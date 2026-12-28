@@ -147,11 +147,11 @@ export class GameSessionList {
   }
 
   /**
-   * 対局日降順・新しいセッション順で参加プレイヤーIDを重複除去して返す。
-   * 新規対局および対局設定モーダルでの直近参加メンバー優先表示に用いる。
-   * @returns {string[]} 直近参加順のプレイヤーID配列
+   * 対局セッションを対局日の新しい日付順・同日は新しい登録順で日付ごとにグループ化して返す。
+   * 対局一覧画面（`00500`）の日付別一覧描画および直近参加メンバー抽出の共通基準として用いる。
+   * @returns {Array<{ date: import('./GameDate.js').GameDate, sessions: GameSessionList }>} 日付降順の対局グループ配列
    */
-  recentParticipantIds() {
+  groupByDateDesc() {
     const ordered = this.#sessions
       .map((session, regIdx) => ({ session, regIdx }))
       .sort((a, b) => {
@@ -159,13 +159,38 @@ export class GameSessionList {
         return dateCmp !== 0 ? dateCmp : b.regIdx - a.regIdx;
       });
 
+    /** @type {Array<{ date: import('./GameDate.js').GameDate, sessions: GameSessionList }>} */
+    const groups = [];
+    /** @type {Map<string, { date: import('./GameDate.js').GameDate, sessions: GameSessionList }>} */
+    const groupByDateKey = new Map();
+    for (const { session } of ordered) {
+      const dateKey = session.date();
+      let group = groupByDateKey.get(dateKey);
+      if (!group) {
+        group = { date: session.gameDate(), sessions: new GameSessionList() };
+        groupByDateKey.set(dateKey, group);
+        groups.push(group);
+      }
+      group.sessions.add(session);
+    }
+    return groups;
+  }
+
+  /**
+   * 対局日降順・新しいセッション順で参加プレイヤーIDを重複除去して返す。
+   * 新規対局および対局設定モーダルでの直近参加メンバー優先表示に用いる。
+   * @returns {string[]} 直近参加順のプレイヤーID配列
+   */
+  recentParticipantIds() {
     const seen = new Set();
     const result = [];
-    for (const { session } of ordered) {
-      for (const pid of session.participantIdsIterable()) {
-        if (!seen.has(pid)) {
-          seen.add(pid);
-          result.push(pid);
+    for (const group of this.groupByDateDesc()) {
+      for (const session of group.sessions) {
+        for (const pid of session.participantIdsIterable()) {
+          if (!seen.has(pid)) {
+            seen.add(pid);
+            result.push(pid);
+          }
         }
       }
     }

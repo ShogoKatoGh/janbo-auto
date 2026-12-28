@@ -7,7 +7,7 @@ import {
 } from '../domain/index.js';
 
 /**
- * 雀簿Autoの3画面・共通モーダル・トーストを統括する単独完結UIクラスである。
+ * 雀簿Autoの2階層画面（対局一覧・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
  * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUIとフォーカス維持ポップアップ入力を提供する。
  */
 export class JanboApp {
@@ -21,8 +21,14 @@ export class JanboApp {
   #storage;
   /** @type {JanboStore} */
   #store;
-  /** @type {'00100'|'00200'|'00400'} */
+  /** @type {'00500'|'00100'|'00200'|'00400'} */
   #activeScreen;
+  /** @type {'00500'|'00100'|'00200'} */
+  #returnScreen;
+  /** @type {string|null} */
+  #returnSessionId;
+  /** @type {number|null} */
+  #lockedScrollY;
   /** @type {string|null} */
   #bootError;
   /** @type {string|null} */
@@ -48,7 +54,7 @@ export class JanboApp {
 
   /**
    * 描画先DOM要素群とローカルストレージ接続を受け取りアプリケーションオブジェクトを生成する。
-   * 画面状態・検索条件・インラインドラフト状態を初期化してイベント委譲を待機する。
+   * 画面状態・遷移元状態・スクロール固定状態・インラインドラフト状態を初期化してイベント委譲を待機する。
    * @param {{
    *   root: HTMLElement,
    *   modalRoot: HTMLElement,
@@ -65,7 +71,10 @@ export class JanboApp {
     this.#toastRoot = options.toastRoot;
     this.#storage = options.storage ?? null;
     this.#store = new JanboStore({ storage: this.#storage });
-    this.#activeScreen = '00100';
+    this.#activeScreen = '00500';
+    this.#returnScreen = '00500';
+    this.#returnSessionId = null;
+    this.#lockedScrollY = null;
     this.#bootError = null;
     this.#inlineBannerError = null;
     this.#isSubmitting = false;
@@ -127,27 +136,53 @@ export class JanboApp {
       typeof window.visualViewport.addEventListener === 'function'
     ) {
       window.visualViewport.addEventListener('resize', () => this.syncVisualViewportMetrics());
-      window.visualViewport.addEventListener('scroll', () => this.syncVisualViewportMetrics());
     }
   }
 
   /**
-   * `window.visualViewport` の可視領域オフセット・高さをCSSカスタムプロパティへ反映する。
-   * モバイルのソフトキーボード展開時に入力ポップアップを見切れさせず可視領域上寄せで収容するために用いる。
+   * `window.visualViewport` の可視領域高さをCSSカスタムプロパティへ反映する。
+   * モバイルのソフトキーボード展開時に入力ポップアップを可視領域内へ収容するために用い、スクロールごとの位置書き換えは行わない。
    */
   syncVisualViewportMetrics() {
     const docEl = typeof document !== 'undefined' ? document.documentElement : null;
     if (!docEl || !docEl.style || typeof docEl.style.setProperty !== 'function') return;
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
     if (!vv || typeof vv.height !== 'number' || !Number.isFinite(vv.height) || vv.height <= 0) {
-      docEl.style.setProperty('--vv-top', '0px');
       docEl.style.setProperty('--vv-height', '100dvh');
       return;
     }
-    const top = Math.max(0, Math.round(vv.offsetTop ?? 0));
     const height = Math.max(160, Math.round(vv.height));
-    docEl.style.setProperty('--vv-top', `${top}px`);
     docEl.style.setProperty('--vv-height', `${height}px`);
+  }
+
+  /**
+   * モーダル表示中に背面ページのスクロールを固定する。
+   * 現在の縦スクロール位置を保持したまま `body` を固定し、iOS Safari での入力フォーカス時スクロール競合を防ぐ。
+   */
+  lockBodyScroll() {
+    if (this.#lockedScrollY !== null) return;
+    if (typeof document === 'undefined' || !document.body) return;
+    const scrollY = typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0;
+    this.#lockedScrollY = scrollY;
+    document.body.classList.add('is-modal-open');
+    document.body.style.top = `-${scrollY}px`;
+  }
+
+  /**
+   * モーダル終了時に背面ページのスクロール固定を解除し、元のスクロール位置を復元する。
+   * 固定中のみ解除処理を実行して不要なスクロール移動を防ぐ。
+   */
+  unlockBodyScroll() {
+    if (this.#lockedScrollY === null) return;
+    const restoreY = this.#lockedScrollY;
+    this.#lockedScrollY = null;
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.remove('is-modal-open');
+      document.body.style.top = '';
+    }
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo(0, restoreY);
+    }
   }
 
   /**
@@ -390,12 +425,13 @@ export class JanboApp {
   }
 
   /**
-   * 共通モーダルを開いて描画する。
-   * 確認ダイアログ・対局設定・ルール編集・改名・テキストコピーの各モーダルを統一管理する。
+   * 共通モーダルを開いて背面スクロールを固定し、モーダルを描画する。
+   * 確認ダイアログ・対局設定・ルール編集・改名・テキストコピー・半荘追加編集・チップ入力の各モーダルを統一管理する。
    * @param {object} modalState モーダル定義状態
    */
   openModal(modalState) {
     this.#activeModal = modalState;
+    this.lockBodyScroll();
     if (modalState?.type === 'halfGame' || modalState?.type === 'chip') {
       this.syncVisualViewportMetrics();
     }
@@ -403,18 +439,19 @@ export class JanboApp {
   }
 
   /**
-   * 現在開いている共通モーダルを閉じる。
+   * 現在開いている共通モーダルを閉じ、背面ページのスクロール固定を解除する。
    * キャンセル操作や `Escape` キー押下時に用いる。
    */
   closeModal() {
     this.#activeModal = null;
     this.#modalRoot.innerHTML = '';
     this.#editingGameId = null;
+    this.unlockBodyScroll();
   }
 
   /**
-   * 現在選択中の対局セッション向けに新規インライン半荘入力ドラフトを初期化する。
-   * 初回半荘は先頭4人、2戦目以降は直前半荘の参加4人を初期選択する。
+   * 現在選択中の対局セッション向けに新規半荘入力ドラフトを初期化する。
+   * 入力枠の並び順と既定の同点優先順はいずれもスコア帳列順の参加4人で初期化する。
    */
   resetInlineDraftForCurrentSession() {
     const session = this.#store.currentSession();
@@ -442,22 +479,25 @@ export class JanboApp {
     this.#inlineDraftSessionId = session.id();
     this.#inlineDraft = {
       participantIds,
+      seatOrderIds: [...participantIds],
       entriesByPlayer,
       lastEditedPlayerId: null,
       lastAuxSignature: '',
+      lastTieGroups: [],
     };
   }
 
   /**
    * 既存の半荘データを編集ドラフトへ読み込み、半荘編集ポップアップを開く。
-   * 画面遷移なしで素点・参加4人・席順・飛ばし相手・焼き鳥を修正できるようにする。
+   * 素点入力4枠の並び順はスコア帳の列順で固定し、保存済みの同点優先順は `seatOrderIds` へ別保持する。
    * @param {string} gameId 編集対象の半荘ID
    */
   startInlineEditGame(gameId) {
     const session = this.#store.currentSession();
     if (!session) return;
     const game = session.gameById(gameId);
-    const participantIds = [];
+    const participantIds = [...session.participantIdsIterable()].filter((pid) => game.hasPlayer(pid));
+    const seatOrderIds = [];
     const entriesByPlayer = new Map();
     for (const pid of session.participantIdsIterable()) {
       entriesByPlayer.set(pid, {
@@ -469,7 +509,7 @@ export class JanboApp {
       });
     }
     for (const entry of game) {
-      participantIds.push(entry.playerId());
+      seatOrderIds.push(entry.playerId());
       entriesByPlayer.set(entry.playerId(), {
         hundredsInput: entry.rawScore().toHundredsString(),
         autoFilled: false,
@@ -482,20 +522,22 @@ export class JanboApp {
     this.#inlineDraftSessionId = session.id();
     this.#inlineDraft = {
       participantIds,
+      seatOrderIds,
       entriesByPlayer,
       lastEditedPlayerId: null,
       lastAuxSignature: '',
+      lastTieGroups: [],
     };
     this.openModal({
       type: 'halfGame',
       mode: 'edit',
       gameId: game.id(),
-      title: `#${game.gameNumber()} 編集`,
+      title: `#${game.gameNumber()} 半荘編集`,
     });
   }
 
   /**
-   * 新規半荘の点数入力ポップアップを開く。
+   * 新規半荘の半荘追加ポップアップを開く。
    * 参加4人初期選択と空欄ドラフトを用意してモーダル表示する。
    */
   openNewHalfGameModal() {
@@ -506,7 +548,7 @@ export class JanboApp {
       type: 'halfGame',
       mode: 'create',
       gameId: null,
-      title: `#${session.gameCount() + 1} 点数入力`,
+      title: `#${session.gameCount() + 1} 半荘追加`,
     });
   }
 
@@ -553,10 +595,15 @@ export class JanboApp {
     } else if (!session) {
       this.#inlineDraft = null;
       this.#inlineDraftSessionId = null;
+      if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+        this.#activeScreen = '00500';
+      }
     }
 
     let bodyHtml = '';
-    if (this.#activeScreen === '00100') {
+    if (this.#activeScreen === '00500') {
+      bodyHtml = this.renderSessionListScreen();
+    } else if (this.#activeScreen === '00100') {
       bodyHtml = this.renderScoreLedgerScreen();
     } else if (this.#activeScreen === '00200') {
       bodyHtml = this.renderSettlementScreen();
@@ -621,22 +668,60 @@ export class JanboApp {
   }
 
   /**
-   * 単一 `<h1>` を含む共通ヘッダー・対局切替バー・トップ2タブナビゲーションのHTMLを組み立てる。
-   * 右上アクションは新規対局・設定の2ボタンとし、トップタブはスコア帳と精算の2列構成とする。
+   * 設定画面（`00400`）からの戻り先画面IDと表示ラベルを解決する。
+   * 遷移元の対局セッションが初期化・復元・取込で存在しなくなった場合は対局一覧画面（`00500`）を返す。
+   * @returns {{ screenId: '00500'|'00100'|'00200', label: string }} 戻り先画面情報
+   */
+  resolveSettingsReturnTarget() {
+    const canReturnToSession =
+      (this.#returnScreen === '00100' || this.#returnScreen === '00200') &&
+      this.#returnSessionId !== null &&
+      this.#store.sessions().has(this.#returnSessionId);
+    if (!canReturnToSession) {
+      return { screenId: '00500', label: '← 対局一覧へ戻る' };
+    }
+    if (this.#returnScreen === '00200') {
+      return { screenId: '00200', label: '← 精算へ戻る' };
+    }
+    return { screenId: '00100', label: '← スコア帳へ戻る' };
+  }
+
+  /**
+   * 現在の画面階層に応じた単一 `<h1>` を含む共通ヘッダーHTMLを組み立てる。
+   * 対局一覧画面（`00500`）は `＋ 新規対局`・`設定`、1日の対局画面（`00100`・`00200`）は左上 `← 対局一覧`・右上 `対局設定`・`設定` と2タブ、設定画面（`00400`）は遷移元へ戻るボタンのみを配置する。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
-    const sessions = [...this.#store.sessions()];
-    const currentId = this.#store.currentSessionId();
-    const sessionOptions =
-      sessions.length === 0
-        ? '<option value="">対局セッションなし</option>'
-        : sessions
-            .map(
-              (s) =>
-                `<option value="${this.escapeHtml(s.id())}" ${s.id() === currentId ? 'selected' : ''}>${this.escapeHtml(s.date())} ${this.escapeHtml(s.title())} (${s.gameCount()}戦)</option>`
-            )
-            .join('');
+    if (this.#activeScreen === '00500') {
+      return `
+        <header class="app-header">
+          <div class="header-top">
+            <h1 class="app-title">雀簿Auto</h1>
+            <div class="header-actions">
+              <button type="button" class="btn btn-primary" data-action="open-new-session">＋ 新規対局</button>
+              <button type="button" class="btn header-settings-btn" data-action="open-settings">設定</button>
+            </div>
+          </div>
+        </header>
+      `;
+    }
+
+    if (this.#activeScreen === '00400') {
+      const returnTarget = this.resolveSettingsReturnTarget();
+      return `
+        <header class="app-header">
+          <div class="header-top">
+            <button type="button" class="btn" data-action="return-from-settings">${this.escapeHtml(returnTarget.label)}</button>
+            <h1 class="app-title">設定・台帳管理</h1>
+          </div>
+        </header>
+      `;
+    }
+
+    const session = this.#store.currentSession();
+    if (!session) {
+      throw new Error('選択中の対局セッションが存在しない状態で1日の対局ヘッダーを描画できない');
+    }
 
     const navItems = [
       { id: '00100', label: 'スコア帳' },
@@ -646,18 +731,15 @@ export class JanboApp {
     return `
       <header class="app-header">
         <div class="header-top">
-          <h1 class="app-title">雀簿Auto</h1>
+          <button type="button" class="btn" data-action="switch-screen" data-screen="00500">← 対局一覧</button>
           <div class="header-actions">
-            <button type="button" class="btn btn-primary" data-action="open-new-session">新規対局</button>
-            <button type="button" class="btn header-settings-btn" data-action="switch-screen" data-screen="00400" ${this.#activeScreen === '00400' ? 'aria-current="page"' : ''}>設定</button>
+            <button type="button" class="btn" data-action="open-edit-session">対局設定</button>
+            <button type="button" class="btn header-settings-btn" data-action="open-settings">設定</button>
           </div>
         </div>
-        <div class="session-bar">
-          <label for="session-switcher" class="sr-only">対局セッション切替</label>
-          <select id="session-switcher" class="session-select" data-action="switch-session" ${sessions.length === 0 ? 'disabled' : ''}>
-            ${sessionOptions}
-          </select>
-          <button type="button" class="btn" data-action="open-edit-session" ${currentId === null ? 'disabled' : ''}>対局設定</button>
+        <div class="session-header-info">
+          <h1 class="app-title session-header-title">${this.escapeHtml(session.title())}</h1>
+          <span class="muted num session-header-sub">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘</span>
         </div>
         <nav class="nav-tabs" aria-label="メインナビゲーション">
           ${navItems
@@ -672,6 +754,56 @@ export class JanboApp {
   }
 
   /**
+   * 対局一覧画面（`00500`）のHTMLを日付ごとの新しい日付順で組み立てる。
+   * 各対局カードを選択すると対象対局のスコア帳画面（`00100`）へ遷移する。
+   * @returns {string} 画面 `00500` HTML
+   */
+  renderSessionListScreen() {
+    const groups = this.#store.sessions().groupByDateDesc();
+    if (groups.length === 0) {
+      return `
+        <section class="empty-state">
+          <h2 class="card-title">対局がありません</h2>
+          <p>「＋ 新規対局」ボタンから4〜6人の対局を作成してください。</p>
+          <button type="button" class="btn btn-primary" data-action="open-new-session">＋ 新規対局</button>
+        </section>
+      `;
+    }
+
+    return groups
+      .map((group) => {
+        const cardsHtml = [...group.sessions]
+          .map((session) => {
+            const rule = this.#store.rules().getById(session.ruleId());
+            const memberNames = [...session.participantIdsIterable()]
+              .map((pid) => this.#store.players().getById(pid).name())
+              .join('・');
+            return `
+              <button type="button" class="session-list-card" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
+                <div class="session-list-card-head">
+                  <span class="session-list-card-title">${this.escapeHtml(session.title())}</span>
+                  <span class="session-list-card-games num">${session.gameCount()}半荘</span>
+                </div>
+                <div class="session-list-card-members ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</div>
+                <div class="session-list-card-meta muted num">
+                  <span class="ellipsis-text">${this.escapeHtml(rule.name())}</span>
+                  <span class="session-list-card-rate">${session.rate()}円/pt</span>
+                </div>
+              </button>
+            `;
+          })
+          .join('');
+        return `
+          <section class="session-date-group" aria-label="${this.escapeHtml(group.date.toIsoString())}の対局一覧">
+            <h2 class="session-date-heading num">${this.escapeHtml(group.date.toIsoString())}</h2>
+            <div class="session-card-list">${cardsHtml}</div>
+          </section>
+        `;
+      })
+      .join('');
+  }
+
+  /**
    * 対局スコア帳画面（`00100`）のHTMLを組み立てる。
    * シンプルな1行ルール切替バーと、計算後ポイント＋素点の2項目のみを表示するスコア帳およびポップアップ起動導線を構成する。
    * @returns {string} 画面 `00100` HTML
@@ -681,9 +813,9 @@ export class JanboApp {
     if (!session) {
       return `
         <section class="empty-state">
-          <h2 class="card-title">対局セッションがありません</h2>
-          <p>「新規対局」ボタンから4〜6人の対局セッションを作成してください。</p>
-          <button type="button" class="btn btn-primary" data-action="open-new-session">新規対局を作成</button>
+          <h2 class="card-title">表示対象の対局が選択されていません</h2>
+          <p>対局一覧から対象の対局を選択してください。</p>
+          <button type="button" class="btn btn-primary" data-action="switch-screen" data-screen="00500">← 対局一覧へ戻る</button>
         </section>
       `;
     }
@@ -787,13 +919,10 @@ export class JanboApp {
 
       <section class="card score-card" aria-label="対局スコア帳">
         <div class="score-card-head">
-          <div class="score-card-meta">
-            <h2 class="card-title">${this.escapeHtml(session.title())}</h2>
-            <span class="muted num score-card-sub">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘</span>
-          </div>
+          <h2 class="card-title">スコア帳</h2>
           <div class="score-card-actions">
             <button type="button" class="btn" data-action="open-chip-modal">チップ</button>
-            <button type="button" class="btn btn-primary" data-action="open-new-game-modal">＋ 点数入力</button>
+            <button type="button" class="btn btn-primary" data-action="open-new-game-modal">＋ 半荘追加</button>
           </div>
         </div>
         <div class="score-table-wrap">
@@ -805,7 +934,7 @@ export class JanboApp {
               </tr>
             </thead>
             <tbody>
-              ${gameRowsHtml || `<tr><td colspan="${participantIds.length + 1}" class="score-empty-row muted">「＋ 点数入力」から記録してください</td></tr>`}
+              ${gameRowsHtml || `<tr><td colspan="${participantIds.length + 1}" class="score-empty-row muted">「＋ 半荘追加」から記録してください</td></tr>`}
             </tbody>
             <tfoot>
               <tr>
@@ -990,7 +1119,7 @@ export class JanboApp {
           </tr>
         </tbody>
       </table>
-      <div class="chip-sum-line num tone-negative" data-chip-sum-status></div>
+      <div class="chip-sum-line num tone-negative" data-chip-sum-status role="status" aria-live="polite"></div>
       <div class="modal-footer chip-sheet-footer">
         <button type="button" class="btn" data-action="close-modal">キャンセル</button>
         <button type="button" class="btn btn-primary" data-action="submit-chip-modal" ${submitBusyAttr}>確定</button>
@@ -1148,15 +1277,11 @@ export class JanboApp {
     // トビ・同点・焼き鳥・5〜6人参加切替の条件判定および無効な飛ばし相手指定の正規化
     const bustedIds = [];
     const nonBustedIds = [];
-    const scoreCountMap = new Map();
-    const effectiveScoreCountMap = new Map();
+    const scoreByPlayer = new Map();
     if (draftResult) {
       for (const item of draftResult.entries) {
         if (item.rawScore !== null) {
-          const val = item.rawScore.value();
-          scoreCountMap.set(val, (scoreCountMap.get(val) ?? 0) + 1);
-          const effVal = rule.showsTobiInput() && !rule.hakoshita() && item.rawScore.isNegative() ? 0 : val;
-          effectiveScoreCountMap.set(effVal, (effectiveScoreCountMap.get(effVal) ?? 0) + 1);
+          scoreByPlayer.set(item.playerId, item.rawScore);
           if (rule.showsTobiInput() && item.rawScore.isNegative()) {
             bustedIds.push(item.playerId);
           } else {
@@ -1179,22 +1304,34 @@ export class JanboApp {
         stateEntry.bustedBy = null;
       }
     }
-    const hasTie =
-      [...scoreCountMap.values()].some((count) => count >= 2) ||
-      [...effectiveScoreCountMap.values()].some((count) => count >= 2);
+
+    const tieGroups =
+      selectedIds.length === 4 && draft.seatOrderIds.length === 4 && draftResult
+        ? session.detectTieGroups(
+            draft.seatOrderIds.map((pid) => ({
+              playerId: pid,
+              rawScore: scoreByPlayer.get(pid) ?? null,
+              bustedBy: draft.entriesByPlayer.get(pid)?.bustedBy ?? null,
+            })),
+            rule
+          )
+        : [];
+    draft.lastTieGroups = tieGroups;
+
+    const tieSignature = tieGroups.map((g) => `${g.score.value()}:${g.playerIds.join(',')}`).join(';');
     const auxSignature = [
       session.participantCount(),
       selectedIds.join(','),
       rule.showsTobiInput() ? `tobi-on:${bustedIds.join(',')}` : 'tobi-off',
       nonBustedIds.join(','),
-      hasTie ? 'tie' : 'no-tie',
+      tieSignature,
       rule.tieRule(),
       rule.showsYakitoriInput() ? 'yaki-on' : 'yaki-off',
     ].join('|');
 
     if (forceAuxRender || auxSignature !== draft.lastAuxSignature) {
       draft.lastAuxSignature = auxSignature;
-      auxEl.innerHTML = this.renderInlineAuxControls(session, rule, bustedIds, nonBustedIds, hasTie);
+      auxEl.innerHTML = this.renderInlineAuxControls(session, rule, bustedIds, nonBustedIds, tieGroups);
     }
 
     const auxStackEl = container.querySelector('[data-inline-aux-stack]');
@@ -1205,16 +1342,16 @@ export class JanboApp {
   }
 
   /**
-   * 該当条件発生時のみ展開するインライン補助入力（参加4人切替・飛ばし相手・席順指定・焼き鳥）のHTMLを組み立てる。
-   * 5人以上対局時のみ参加4人選択を表示し、トビONかつマイナス素点発生時のみ飛ばし相手選択を表示し、席順指定はルールが席順優先かつ同点時のみ表示する。
+   * 該当条件発生時のみ展開するインライン補助入力（参加4人切替・飛ばし相手・同点優先選択・焼き鳥）のHTMLを組み立てる。
+   * 5人以上対局時のみ参加4人選択を表示し、トビONかつマイナス素点発生時のみ飛ばし相手選択を表示し、同点優先はルールが席順優先かつ同点発生時のみ同点メンバー同士の上下選択を表示する。
    * @param {import('../domain/GameSession.js').GameSession} session 対象対局セッション
    * @param {ScoringRule} rule 適用計算ルール
    * @param {string[]} bustedIds トビ該当プレイヤーID一覧
    * @param {string[]} nonBustedIds 非トビプレイヤーID一覧
-   * @param {boolean} hasTie 同点有無
+   * @param {Array<{ score: RawScore, playerIds: readonly string[] }>} tieGroups 同点グループ一覧
    * @returns {string} 補助入力HTML
    */
-  renderInlineAuxControls(session, rule, bustedIds, nonBustedIds, hasTie) {
+  renderInlineAuxControls(session, rule, bustedIds, nonBustedIds, tieGroups) {
     const draft = this.#inlineDraft;
     const blocks = [];
 
@@ -1263,21 +1400,53 @@ export class JanboApp {
       blocks.push(`<div class="inline-aux-block tobi-aux-block" data-tobi-section>${tobiSelectors}</div>`);
     }
 
-    // 席順指定はルールが席順優先かつ同点発生時のみ表示する
-    if (rule.showsSeatOrderInput(hasTie) && draft.participantIds.length === 4) {
-      const seatLabels = ['東', '南', '西', '北'];
-      const seatButtons = draft.participantIds
-        .map((pid, idx) => {
-          const name = this.#store.players().getById(pid).name();
-          return `<button type="button" class="btn seat-btn" data-action="rotate-seat" data-seat-index="${idx}" title="${seatLabels[idx]}: ${this.escapeHtml(name)}"><span class="seat-prefix">${seatLabels[idx]}:</span><span class="ellipsis-text">${this.escapeHtml(name)}</span></button>`;
-        })
-        .join('');
-      blocks.push(`
-        <div class="inline-aux-block" data-seat-section>
-          <span class="inline-aux-label">席順:</span>
-          <div class="seat-btn-row">${seatButtons}</div>
-        </div>
-      `);
+    // 同点優先選択はルールが席順優先かつ同点発生時のみ、同点メンバー同士の上下選択のみ表示する
+    if (rule.showsSeatOrderInput(tieGroups.length > 0) && draft.participantIds.length === 4) {
+      const groupHtmlList = tieGroups.map((group, groupIndex) => {
+        const scoreLabel = `${group.score.format()}点`;
+        if (group.playerIds.length === 2) {
+          const displayPair = draft.participantIds.filter((pid) => group.playerIds.includes(pid));
+          const winnerId = group.playerIds[0];
+          const buttons = displayPair
+            .map((pid) => {
+              const name = this.#store.players().getById(pid).name();
+              const isWinner = pid === winnerId;
+              return `<button type="button" class="btn tie-choice-btn" data-action="set-tie-winner" data-tie-group="${groupIndex}" data-player-id="${this.escapeHtml(pid)}" aria-pressed="${isWinner ? 'true' : 'false'}" title="${this.escapeHtml(name)}が上"><span class="ellipsis-text">${this.escapeHtml(name)}</span><span class="tie-choice-suffix">が上</span></button>`;
+            })
+            .join('');
+          return `
+            <div class="inline-aux-block tie-priority-block" data-tie-section data-tie-group="${groupIndex}">
+              <span class="inline-aux-label">同点優先（${this.escapeHtml(scoreLabel)}）:</span>
+              <div class="tie-choice-row">${buttons}</div>
+            </div>
+          `;
+        }
+
+        const rows = group.playerIds
+          .map((pid, idx) => {
+            const name = this.#store.players().getById(pid).name();
+            const isFirst = idx === 0;
+            const isLast = idx === group.playerIds.length - 1;
+            return `
+              <div class="tie-rank-row">
+                <span class="tie-rank-num num">${idx + 1}.</span>
+                <span class="tie-player-name ellipsis-text" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</span>
+                <div class="tie-move-btns">
+                  <button type="button" class="btn tie-move-btn" data-action="move-tie-player" data-tie-group="${groupIndex}" data-player-id="${this.escapeHtml(pid)}" data-direction="up" aria-label="${this.escapeHtml(name)}を1つ上へ" ${isFirst ? 'disabled' : ''}>↑</button>
+                  <button type="button" class="btn tie-move-btn" data-action="move-tie-player" data-tie-group="${groupIndex}" data-player-id="${this.escapeHtml(pid)}" data-direction="down" aria-label="${this.escapeHtml(name)}を1つ下へ" ${isLast ? 'disabled' : ''}>↓</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+        return `
+          <div class="inline-aux-block tie-priority-block" data-tie-section data-tie-group="${groupIndex}">
+            <span class="inline-aux-label">同点優先（${this.escapeHtml(scoreLabel)}・上位順）:</span>
+            <div class="tie-rank-list">${rows}</div>
+          </div>
+        `;
+      });
+      blocks.push(...groupHtmlList);
     }
 
     // 焼き鳥ON時のみの焼き鳥指定欄
@@ -1310,9 +1479,9 @@ export class JanboApp {
     if (!session) {
       return `
         <section class="empty-state">
-          <h2 class="card-title">精算対象の対局がありません</h2>
-          <p>先に「新規対局」から対局セッションを作成してください。</p>
-          <button type="button" class="btn btn-primary" data-action="open-new-session">新規対局を作成</button>
+          <h2 class="card-title">精算対象の対局が選択されていません</h2>
+          <p>対局一覧から対象の対局を選択してください。</p>
+          <button type="button" class="btn btn-primary" data-action="switch-screen" data-screen="00500">← 対局一覧へ戻る</button>
         </section>
       `;
     }
@@ -1652,11 +1821,6 @@ export class JanboApp {
       .join('');
 
     return `
-      <div class="settings-topbar">
-        <button type="button" class="btn" data-action="switch-screen" data-screen="00100">← スコア帳へ戻る</button>
-        <h2 class="card-title">設定・台帳管理</h2>
-      </div>
-
       <section class="card">
         <div class="card-header">
           <h2 class="card-title">プレイヤー台帳</h2>
@@ -2284,6 +2448,26 @@ export class JanboApp {
       } else if (action === 'switch-screen') {
         this.#activeScreen = target.dataset.screen;
         this.render();
+      } else if (action === 'open-settings') {
+        if (this.#activeScreen !== '00400') {
+          this.#returnScreen = this.#activeScreen;
+          this.#returnSessionId = this.#store.currentSessionId();
+        }
+        this.#activeScreen = '00400';
+        this.render();
+      } else if (action === 'return-from-settings') {
+        const returnTarget = this.resolveSettingsReturnTarget();
+        if (returnTarget.screenId !== '00500' && this.#returnSessionId) {
+          this.#store.selectSession(this.#returnSessionId);
+          this.resetInlineDraftForCurrentSession();
+        }
+        this.#activeScreen = returnTarget.screenId;
+        this.render();
+      } else if (action === 'open-session') {
+        this.#store.selectSession(target.dataset.sessionId);
+        this.resetInlineDraftForCurrentSession();
+        this.#activeScreen = '00100';
+        this.render();
       } else if (action === 'open-new-session') {
         const draft = this.#store.createDefaultSessionDraft();
         this.openModal({
@@ -2447,10 +2631,14 @@ export class JanboApp {
           confirmLabel: 'サンプル復元する',
           danger: true,
           onConfirm: () => {
+            const wasBootError = this.#bootError !== null;
             this.#store.resetToSample({ confirmed: true });
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.resetInlineDraftForCurrentSession();
+            if (wasBootError) {
+              this.#activeScreen = '00500';
+            }
             this.showToast('サンプルデータを復元しました。');
             this.render();
           },
@@ -2463,10 +2651,14 @@ export class JanboApp {
           confirmLabel: '全データを初期化',
           danger: true,
           onConfirm: () => {
+            const wasBootError = this.#bootError !== null;
             this.#store.initializeEmpty({ confirmed: true });
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.resetInlineDraftForCurrentSession();
+            if (wasBootError) {
+              this.#activeScreen = '00500';
+            }
             this.showToast('全データを初期化しました。');
             this.render();
           },
@@ -2494,13 +2686,7 @@ export class JanboApp {
       this.#inlineBannerError = null;
       const session = this.#store.currentSession();
 
-      if (action === 'switch-session') {
-        if (target.value) {
-          this.#store.selectSession(target.value);
-          this.resetInlineDraftForCurrentSession();
-          this.render();
-        }
-      } else if (action === 'change-session-rule') {
+      if (action === 'change-session-rule') {
         this.#store.changeSessionRule(session.id(), target.value);
         this.showToast('適用計算ルールを切り替えました。');
         this.render();
@@ -2547,10 +2733,14 @@ export class JanboApp {
               confirmLabel: '上書き復元する',
               danger: true,
               onConfirm: () => {
+                const wasBootError = this.#bootError !== null;
                 this.#store.importJson(jsonText, { confirmed: true });
                 this.#bootError = null;
                 this.#playerLedgerQuery = '';
                 this.resetInlineDraftForCurrentSession();
+                if (wasBootError) {
+                  this.#activeScreen = '00500';
+                }
                 this.showToast('JSONバックアップを復元しました。');
                 this.render();
               },
@@ -2641,15 +2831,16 @@ export class JanboApp {
 
   /**
    * 5〜6人対局時のインライン参加4人トグル操作を処理する。
-   * 5人目を追加しようとした場合は人数超過エラーを通知して拒否する。
+   * 入力枠の並び順および既定の同点優先順はいずれも常にスコア帳の列順で揃え、5人目を追加しようとした場合は人数超過エラーを通知して拒否する。
    * @param {string} playerId 切替対象のプレイヤーID
    */
   handleInlineParticipantToggle(playerId) {
+    const session = this.#store.currentSession();
     const draft = this.#inlineDraft;
-    if (!draft) return;
-    const idx = draft.participantIds.indexOf(playerId);
-    if (idx !== -1) {
-      draft.participantIds.splice(idx, 1);
+    if (!session || !draft) return;
+    const selectedSet = new Set(draft.participantIds);
+    if (selectedSet.has(playerId)) {
+      selectedSet.delete(playerId);
       const entry = draft.entriesByPlayer.get(playerId);
       entry.hundredsInput = null;
       entry.autoFilled = false;
@@ -2657,26 +2848,28 @@ export class JanboApp {
       entry.bustedBy = null;
       entry.yakitori = false;
     } else {
-      if (draft.participantIds.length >= 4) {
+      if (selectedSet.size >= 4) {
         this.showToast('半荘の参加メンバーは4人までです。先に1人解除してください。', { isError: true });
         return;
       }
-      draft.participantIds.push(playerId);
+      selectedSet.add(playerId);
     }
+    draft.participantIds = [...session.participantIdsIterable()].filter((pid) => selectedSet.has(pid));
+    draft.seatOrderIds = [...draft.participantIds];
     draft.lastEditedPlayerId = null;
     this.renderModal();
   }
 
   /**
-   * 半荘入力ポップアップの半荘データを検証して新規登録または既存更新を実行する。
-   * 二重送信を抑止し、確定後はモーダルを閉じてスコア帳を再描画する。
+   * 半荘追加・編集ポップアップの半荘データを検証して新規登録または既存更新を実行する。
+   * 二重送信を抑止し、確定時は同点優先順（`seatOrderIds`）で席順を付与してモーダルを閉じてスコア帳を再描画する。
    */
   submitInlineGame() {
     if (this.#isSubmitting) return;
     const session = this.#store.currentSession();
     const draft = this.#inlineDraft;
     if (!session || !draft) return;
-    if (draft.participantIds.length !== 4) {
+    if (draft.participantIds.length !== 4 || draft.seatOrderIds.length !== 4) {
       this.showToast('参加メンバーを4人選択してください。', { isError: true });
       return;
     }
@@ -2684,7 +2877,7 @@ export class JanboApp {
     this.#isSubmitting = true;
     try {
       const rule = this.#store.rules().getById(session.ruleId());
-      const entries = draft.participantIds.map((pid, seatOrder) => {
+      const entries = draft.seatOrderIds.map((pid, seatOrder) => {
         const e = draft.entriesByPlayer.get(pid);
         if (e.hundredsInput === null || e.hundredsInput === '') {
           throw new Error('参加4人全員の素点を入力してください。');
@@ -2767,14 +2960,41 @@ export class JanboApp {
         this.handleInlineSignToggle(target.dataset.playerId);
       } else if (action === 'toggle-inline-participant' && this.#activeModal.type === 'halfGame') {
         this.handleInlineParticipantToggle(target.dataset.playerId);
-      } else if (action === 'rotate-seat' && this.#activeModal.type === 'halfGame') {
-        const idx = Number(target.dataset.seatIndex);
-        const ids = this.#inlineDraft.participantIds;
-        if (idx > 0 && idx < ids.length) {
-          const temp = ids[idx - 1];
-          ids[idx - 1] = ids[idx];
-          ids[idx] = temp;
-          this.renderModal();
+      } else if (action === 'set-tie-winner' && this.#activeModal.type === 'halfGame') {
+        const session = this.#store.currentSession();
+        const groupIndex = Number(target.dataset.tieGroup);
+        const winnerPid = target.dataset.playerId;
+        const group = this.#inlineDraft?.lastTieGroups?.[groupIndex];
+        if (session && group && group.playerIds.includes(winnerPid)) {
+          const nextOrder = [winnerPid, ...group.playerIds.filter((id) => id !== winnerPid)];
+          this.#inlineDraft.seatOrderIds = session.applyTieGroupOrder(
+            this.#inlineDraft.seatOrderIds,
+            group.playerIds,
+            nextOrder
+          );
+          this.syncInlineDraftDom({ forceAuxRender: true });
+        }
+      } else if (action === 'move-tie-player' && this.#activeModal.type === 'halfGame') {
+        const session = this.#store.currentSession();
+        const groupIndex = Number(target.dataset.tieGroup);
+        const pid = target.dataset.playerId;
+        const direction = target.dataset.direction;
+        const group = this.#inlineDraft?.lastTieGroups?.[groupIndex];
+        if (session && group) {
+          const idx = group.playerIds.indexOf(pid);
+          const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+          if (idx !== -1 && swapIdx >= 0 && swapIdx < group.playerIds.length) {
+            const nextOrder = [...group.playerIds];
+            const temp = nextOrder[swapIdx];
+            nextOrder[swapIdx] = nextOrder[idx];
+            nextOrder[idx] = temp;
+            this.#inlineDraft.seatOrderIds = session.applyTieGroupOrder(
+              this.#inlineDraft.seatOrderIds,
+              group.playerIds,
+              nextOrder
+            );
+            this.syncInlineDraftDom({ forceAuxRender: true });
+          }
         }
       } else if (action === 'toggle-inline-yakitori' && this.#activeModal.type === 'halfGame') {
         const pid = target.dataset.playerId;
@@ -2874,6 +3094,7 @@ export class JanboApp {
           onConfirm: () => {
             this.#store.removeSession(sessionId);
             this.resetInlineDraftForCurrentSession();
+            this.#activeScreen = '00500';
             this.showToast('対局セッションを削除しました。');
             this.render();
           },
@@ -3010,6 +3231,7 @@ export class JanboApp {
         if (modal.mode === 'create') {
           this.#store.createSession({ id: this.generateId('sess'), ...payload });
           this.resetInlineDraftForCurrentSession();
+          this.#activeScreen = '00100';
           this.closeModal();
           this.showToast('新しい対局セッションを作成しました。');
           this.render();

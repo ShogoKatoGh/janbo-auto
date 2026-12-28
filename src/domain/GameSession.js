@@ -417,8 +417,8 @@ export class GameSession {
   }
 
   /**
-   * 次に入力する半荘の初期参加4人をプレイヤー一覧として返す。
-   * 初回半荘はセッション先頭4人、2戦目以降は直前半荘の参加4人（席順昇順）を初期選択とする。
+   * 次に入力する半荘の初期参加4人をセッションの参加登録順（スコア帳列順）で返す。
+   * 初回半荘はセッション先頭4人、2戦目以降は直前半荘の参加4人をスコア帳列順で初期選択とする。
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
    * @returns {import('./PlayerList.js').PlayerList} 初期参加4人のプレイヤー一覧
    */
@@ -427,10 +427,7 @@ export class GameSession {
       return playerList.selectByIds(this.#playerIds.slice(0, 4));
     }
     const lastGame = this.#games[this.#games.length - 1];
-    const lastIds = [];
-    for (const entry of lastGame) {
-      lastIds.push(entry.playerId());
-    }
+    const lastIds = this.#playerIds.filter((pid) => lastGame.hasPlayer(pid));
     return playerList.selectByIds(lastIds);
   }
 
@@ -648,6 +645,188 @@ export class GameSession {
       diff,
       isReady: allFilled && diff === 0,
     };
+  }
+
+  /**
+   * 半荘入力ドラフトから、適用ルールが `席順優先` のときに同点順位決定が必要な同点グループ一覧を抽出する。
+   * 箱下なし（0点止め）による計算用素点の同点および飛ばし相手未指定時のトップ同点を含め、現在の上位順を保持した同点メンバー組のみを返す。
+   * @param {Array<{
+   *   playerId: string,
+   *   rawScore: RawScore|null,
+   *   bustedBy?: string|null
+   * }>} draftEntries 現在の同点優先順（上位から下位）で並べた参加4人分のドラフト明細
+   * @param {ScoringRule} rule 適用計算ルール
+   * @returns {Array<{ score: RawScore, playerIds: readonly string[] }>} 同点グループ一覧（素点降順）
+   */
+  detectTieGroups(draftEntries, rule) {
+    if (!(rule instanceof ScoringRule)) {
+      throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
+    }
+    if (!Array.isArray(draftEntries) || draftEntries.length !== 4) {
+      throw new Error(
+        `同点検出の対象明細は4人分である必要がある: 件数=${Array.isArray(draftEntries) ? draftEntries.length : '不正'}`
+      );
+    }
+
+    const seen = new Set();
+    const scored = [];
+    for (const entry of draftEntries) {
+      if (!entry || typeof entry !== 'object' || !this.hasParticipant(entry.playerId)) {
+        throw new Error(`セッション外のプレイヤーが同点検出に含まれている: ${String(entry?.playerId)}`);
+      }
+      if (seen.has(entry.playerId)) {
+        throw new Error(`同点検出の対象プレイヤーが重複している: ${entry.playerId}`);
+      }
+      seen.add(entry.playerId);
+      if (entry.rawScore !== null && entry.rawScore !== undefined) {
+        if (!(entry.rawScore instanceof RawScore)) {
+          throw new Error(`同点検出の素点は RawScore インスタンスである必要がある: ${entry.playerId}`);
+        }
+        scored.push({
+          playerId: entry.playerId,
+          rawScore: entry.rawScore,
+          bustedBy: entry.bustedBy ?? null,
+        });
+      }
+    }
+
+    if (!rule.showsSeatOrderInput(true) || scored.length < 2) {
+      return [];
+    }
+
+    /** @type {Map<string, RawScore>} */
+    const effectiveScoreMap = new Map();
+    for (const item of scored) {
+      effectiveScoreMap.set(item.playerId, item.rawScore);
+    }
+
+    let highestRawScore = null;
+    /** @type {string[]} */
+    let topRawTiedIds = [];
+    let hasUnassignedTobi = false;
+
+    if (rule.tobiEnabled() && !rule.hakoshita()) {
+      for (const item of scored) {
+        if (highestRawScore === null || item.rawScore.compareTo(highestRawScore) > 0) {
+          highestRawScore = item.rawScore;
+          topRawTiedIds = [item.playerId];
+        } else if (item.rawScore.equals(highestRawScore)) {
+          topRawTiedIds.push(item.playerId);
+        }
+      }
+      const highestTargetId = topRawTiedIds[0];
+      for (const item of scored) {
+        if (item.rawScore.isNegative()) {
+          effectiveScoreMap.set(item.playerId, new RawScore(0));
+          const explicitTarget =
+            item.bustedBy !== null &&
+            item.bustedBy !== item.playerId &&
+            effectiveScoreMap.has(item.bustedBy) &&
+            !scored.find((s) => s.playerId === item.bustedBy).rawScore.isNegative()
+              ? item.bustedBy
+              : null;
+          if (explicitTarget === null) {
+            hasUnassignedTobi = true;
+          }
+          const targetId = explicitTarget ?? highestTargetId;
+          effectiveScoreMap.set(targetId, effectiveScoreMap.get(targetId).add(item.rawScore));
+        }
+      }
+    }
+
+    /** @type {Map<number, { score: RawScore, playerIds: string[] }>} */
+    const byEffectiveScore = new Map();
+    for (const item of scored) {
+      const eff = effectiveScoreMap.get(item.playerId);
+      const key = eff.value();
+      let bucket = byEffectiveScore.get(key);
+      if (!bucket) {
+        bucket = { score: eff, playerIds: [] };
+        byEffectiveScore.set(key, bucket);
+      }
+      bucket.playerIds.push(item.playerId);
+    }
+
+    const tieGroups = [...byEffectiveScore.values()]
+      .filter((group) => group.playerIds.length >= 2)
+      .sort((a, b) => b.score.compareTo(a.score))
+      .map((group) =>
+        Object.freeze({
+          score: group.score,
+          playerIds: Object.freeze([...group.playerIds]),
+        })
+      );
+
+    if (hasUnassignedTobi && topRawTiedIds.length >= 2 && highestRawScore !== null) {
+      const alreadyCovered = tieGroups.some((g) => topRawTiedIds.every((id) => g.playerIds.includes(id)));
+      if (!alreadyCovered) {
+        const filteredGroups = tieGroups.filter((g) => !g.playerIds.every((id) => topRawTiedIds.includes(id)));
+        filteredGroups.unshift(
+          Object.freeze({
+            score: highestRawScore,
+            playerIds: Object.freeze([...topRawTiedIds]),
+          })
+        );
+        return filteredGroups;
+      }
+    }
+
+    return tieGroups;
+  }
+
+  /**
+   * 参加4人の同点優先順配列に対して、指定された同点グループ内メンバーの上下順のみを差し替えて返す。
+   * 同点グループ外メンバーの相対順を維持しつつ、2人同点の1タップ選択および3人以上同点の順位入替を安全に反映する。
+   * @param {string[]} seatOrderIds 現在の参加4人の同点優先順ID配列
+   * @param {readonly string[]} groupPlayerIds 並び替え対象の同点グループメンバーID配列
+   * @param {readonly string[]} nextGroupOrder 変更後の同点グループメンバー上位順ID配列
+   * @returns {string[]} 更新後の参加4人の同点優先順ID配列
+   */
+  applyTieGroupOrder(seatOrderIds, groupPlayerIds, nextGroupOrder) {
+    if (!Array.isArray(seatOrderIds) || seatOrderIds.length !== 4) {
+      throw new Error('同点優先順配列は4人分である必要がある');
+    }
+    const seatSet = new Set();
+    for (const pid of seatOrderIds) {
+      if (!this.hasParticipant(pid)) {
+        throw new Error(`セッション外のプレイヤーが同点優先順に含まれている: ${String(pid)}`);
+      }
+      if (seatSet.has(pid)) {
+        throw new Error(`同点優先順配列のプレイヤーが重複している: ${pid}`);
+      }
+      seatSet.add(pid);
+    }
+    if (!Array.isArray(groupPlayerIds) || groupPlayerIds.length < 2) {
+      throw new Error('同点グループは2人以上である必要がある');
+    }
+    const groupSet = new Set(groupPlayerIds);
+    if (groupSet.size !== groupPlayerIds.length) {
+      throw new Error('同点グループ内に重複プレイヤーが含まれている');
+    }
+    for (const pid of groupSet) {
+      if (!seatSet.has(pid)) {
+        throw new Error(`同点グループ内のプレイヤーが参加4人に含まれない: ${String(pid)}`);
+      }
+    }
+    if (!Array.isArray(nextGroupOrder) || nextGroupOrder.length !== groupPlayerIds.length) {
+      throw new Error('変更後の同点グループ順は対象グループと同人数である必要がある');
+    }
+    const nextSet = new Set(nextGroupOrder);
+    if (nextSet.size !== groupSet.size || [...nextSet].some((pid) => !groupSet.has(pid))) {
+      throw new Error('変更後の同点グループ順は対象グループのメンバー構成と一致する必要がある');
+    }
+
+    const positions = [];
+    for (let i = 0; i < seatOrderIds.length; i += 1) {
+      if (groupSet.has(seatOrderIds[i])) {
+        positions.push(i);
+      }
+    }
+    const updated = [...seatOrderIds];
+    for (let k = 0; k < positions.length; k += 1) {
+      updated[positions[k]] = nextGroupOrder[k];
+    }
+    return updated;
   }
 
   /**

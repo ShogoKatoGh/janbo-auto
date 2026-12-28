@@ -94,6 +94,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+body.is-modal-open {
+  position: fixed;
+  left: 0;
+  right: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
 button,
 input,
 select,
@@ -215,16 +223,121 @@ button:focus-visible,
   gap: 8px;
 }
 
-.session-bar {
+.session-header-info {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  min-width: 0;
 }
 
-.session-select {
-  flex: 1 1 200px;
+.session-header-title {
+  font-size: 17px;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.session-header-sub {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 00500: 対局一覧画面（日付別一覧） */
+.session-date-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.session-date-heading {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.session-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.session-list-card {
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-sm);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.session-list-card:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+}
+
+.session-list-card:active {
+  opacity: 0.85;
+}
+
+.session-list-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.session-list-card-title {
+  font-size: 15px;
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.session-list-card-games {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.session-list-card-members {
+  font-size: 13px;
+  color: var(--fg);
+  max-width: 100%;
+}
+
+.session-list-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+  width: 100%;
+}
+
+.session-list-card-rate {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .nav-tabs {
@@ -233,12 +346,6 @@ button:focus-visible,
   gap: 8px;
   border-top: 1px solid var(--border);
   padding-top: 10px;
-}
-
-.header-settings-btn[aria-current="page"] {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-fg);
 }
 
 .tab-btn {
@@ -492,17 +599,6 @@ button:focus-visible,
   margin-bottom: 10px;
 }
 
-.score-card-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.score-card-sub {
-  font-size: 12px;
-}
-
 .score-card-actions {
   display: flex;
   align-items: center;
@@ -702,14 +798,16 @@ button:focus-visible,
 }
 
 .chip-sum-line {
+  min-height: 20px;
+  height: 20px;
+  line-height: 20px;
   font-size: 12px;
   font-weight: 700;
   text-align: center;
   min-width: 0;
-}
-
-.chip-sum-line:empty {
-  display: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chip-sheet-footer {
@@ -952,7 +1050,14 @@ button:focus-visible,
 .inline-aux-stack {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.inline-aux-stack [data-inline-aux] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -999,7 +1104,14 @@ button:focus-visible,
   min-width: 0;
 }
 
-.seat-btn-row {
+.tie-priority-block {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.tie-choice-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
@@ -1007,17 +1119,69 @@ button:focus-visible,
   min-width: 0;
 }
 
-.seat-btn {
+.tie-choice-btn {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  justify-content: flex-start;
+  justify-content: center;
   overflow: hidden;
   padding: 8px 10px;
+  gap: 2px;
 }
 
-.seat-prefix {
+.tie-choice-btn[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
+}
+
+.tie-choice-suffix {
   flex-shrink: 0;
+}
+
+.tie-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.tie-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.tie-rank-num {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  min-width: 18px;
+  flex-shrink: 0;
+}
+
+.tie-player-name {
+  flex: 1 1 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.tie-move-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.tie-move-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 700;
 }
 
 .inline-aux-group {
@@ -1308,15 +1472,6 @@ button:focus-visible,
 }
 
 /* 00400: 設定・台帳管理・検索・メンバーピッカー */
-.settings-topbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 2px;
-}
-
 .ledger-search-row,
 .member-picker-search-row {
   display: flex;
@@ -1449,10 +1604,11 @@ button:focus-visible,
   align-items: center;
   justify-content: center;
   padding: 12px;
+  overscroll-behavior: contain;
 }
 
 .modal-backdrop-input {
-  top: var(--vv-top, 0px);
+  top: 0;
   left: 0;
   right: 0;
   bottom: auto;
@@ -1467,6 +1623,7 @@ button:focus-visible,
   max-height: 90vh;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
