@@ -553,6 +553,84 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.equal(draftCleared.entries[3].rawScore, null);
     assert.equal(draftCleared.entries[3].autoFilled, false);
     assert.equal(draftCleared.rawSum, null);
+
+    // 4人入力済みで合計差分が生じている状態から直前編集欄以外の欄へフォーカスが入った時点で残り素点を自動計算・自動入力する
+    const draftFocusFill = session.fillFocusedDraftSlot(
+      [
+        { playerId: 'p1', hundredsInput: '433', manuallyEdited: true },
+        { playerId: 'p2', hundredsInput: '284', manuallyEdited: true },
+        { playerId: 'p3', hundredsInput: '198', manuallyEdited: true },
+        { playerId: 'p4', hundredsInput: '95', manuallyEdited: true },
+      ],
+      'p2',
+      rule,
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(draftFocusFill.filled, true);
+    assert.equal(draftFocusFill.entries[1].hundredsInput, '274');
+    assert.equal(draftFocusFill.entries[1].rawScore.value(), 27400);
+    assert.equal(draftFocusFill.entries[1].autoFilled, true);
+    assert.equal(draftFocusFill.entries[1].manuallyEdited, false);
+    assert.equal(draftFocusFill.diff, 0);
+    assert.equal(draftFocusFill.isReady, true);
+
+    // 直前編集欄自身へフォーカスが戻った場合は上書きしない
+    const draftFocusSameAsEdited = session.fillFocusedDraftSlot(
+      [
+        { playerId: 'p1', hundredsInput: '433', manuallyEdited: true },
+        { playerId: 'p2', hundredsInput: '284', manuallyEdited: true },
+        { playerId: 'p3', hundredsInput: '198', manuallyEdited: true },
+        { playerId: 'p4', hundredsInput: '95', manuallyEdited: true },
+      ],
+      'p1',
+      rule,
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(draftFocusSameAsEdited.filled, false);
+    assert.equal(draftFocusSameAsEdited.entries[0].hundredsInput, '433');
+    assert.equal(draftFocusSameAsEdited.diff, 1000);
+
+    // `-` 入力途中の欄へフォーカスが入った場合は上書きしない
+    const draftFocusMinusInProgress = session.fillFocusedDraftSlot(
+      [
+        { playerId: 'p1', hundredsInput: '433', manuallyEdited: true },
+        { playerId: 'p2', hundredsInput: '-', manuallyEdited: true },
+        { playerId: 'p3', hundredsInput: '198', manuallyEdited: true },
+        { playerId: 'p4', hundredsInput: '95', manuallyEdited: true },
+      ],
+      'p2',
+      rule,
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(draftFocusMinusInProgress.filled, false);
+    assert.equal(draftFocusMinusInProgress.entries[1].hundredsInput, '-');
+    assert.equal(draftFocusMinusInProgress.entries[1].rawScore, null);
+
+    // 他3人に `-` 入力途中が含まれる場合は上書きしない
+    const draftFocusOtherMinus = session.fillFocusedDraftSlot(
+      [
+        { playerId: 'p1', hundredsInput: '-', manuallyEdited: true },
+        { playerId: 'p2', hundredsInput: '284', manuallyEdited: true },
+        { playerId: 'p3', hundredsInput: '198', manuallyEdited: true },
+        { playerId: 'p4', hundredsInput: '95', manuallyEdited: true },
+      ],
+      'p2',
+      rule,
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(draftFocusOtherMinus.filled, false);
+    assert.equal(draftFocusOtherMinus.entries[1].hundredsInput, '284');
+
+    // 既に合計一致している状態でフォーカスが入っても値は書き換えない
+    const draftFocusNoop = session.fillFocusedDraftSlot(
+      draftFocusFill.entries,
+      'p3',
+      rule,
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(draftFocusNoop.filled, false);
+    assert.equal(draftFocusNoop.entries[2].hundredsInput, '198');
+    assert.equal(draftFocusNoop.diff, 0);
     assert.equal(draftCleared.diff, null);
     assert.equal(draftCleared.isReady, false);
 
@@ -784,10 +862,15 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     // base 3人均等割: 20.0 / 3 = 6.666... -> 6.7 x 3 = 20.1 -> 席順先頭(p1)へ -0.1 調整 -> p1=6.6, p2=6.7, p3=6.7
     // uma 3人同点(1-3位枠: 20+10-10 = +20.0) -> 同じく p1=6.6, p2=6.7, p3=6.7, p4=-20
     // yakitori 1人(-10) を非焼き鳥3人(p1,p2,p3)へ山分け: 10.0 / 3 = 3.333... -> 3.3 x 3 = 9.9 -> 席順先頭(p1)へ +0.1 -> p1=3.4, p2=3.3, p3=3.3, p4=-10
+    assert.equal(customRule.tieRuleLabel(), '同点折半');
+    assert.equal(customRule.showsSeatOrderInput(true), false);
+    assert.equal(customRule.showsSeatOrderInput(false), false);
+    assert.equal('resolveTieRule' in ScoringRule.prototype, false);
+    assert.equal('tieRuleOverride' in HalfGame.prototype, false);
+
     const game = new HalfGame({
       id: 'g-3tie',
       gameNumber: 1,
-      tieRuleOverride: null,
       entries: [
         { playerId: 'p1', seatOrder: 0, rawScore: 30000, yakitori: false },
         { playerId: 'p2', seatOrder: 1, rawScore: 30000, yakitori: false },
@@ -795,6 +878,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
         { playerId: 'p4', seatOrder: 3, rawScore: 10000, yakitori: true },
       ],
     });
+    assert.equal('tieRuleOverride' in game.toGameRecord('s1'), false);
     const calc = game.calculate(customRule);
     assert.equal(calc.entryResultFor('p1').rank, 1);
     assert.equal(calc.entryResultFor('p2').rank, 1);
@@ -822,11 +906,19 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.equal(calc.entryResultFor('p4').totalPoint.value(), -50);
     assert.equal(calc.pointSum.value(), 0);
 
-    // 席順優先へ上書きすると個別順位・個別ウマになる
+    // 席順優先ルール適用時は席順どおりに個別順位・個別ウマになる（席順指定欄は同点発生時のみ表示）
+    const seatRule = new ScoringRule({
+      ...customRule.toRecord(),
+      id: 'rule-tie-seat',
+      tieRule: 'seat',
+    });
+    assert.equal(seatRule.tieRuleLabel(), '席順優先');
+    assert.equal(seatRule.showsSeatOrderInput(true), true);
+    assert.equal(seatRule.showsSeatOrderInput(false), false);
+
     const seatGame = new HalfGame({
       id: 'g-seat',
       gameNumber: 2,
-      tieRuleOverride: 'seat',
       entries: [
         { playerId: 'p1', seatOrder: 0, rawScore: 30000, yakitori: true },
         { playerId: 'p2', seatOrder: 1, rawScore: 30000, yakitori: true },
@@ -834,7 +926,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
         { playerId: 'p4', seatOrder: 3, rawScore: 10000, yakitori: true },
       ],
     });
-    const seatCalc = seatGame.calculate(customRule);
+    const seatCalc = seatGame.calculate(seatRule);
     assert.equal(seatCalc.entryResultFor('p1').rank, 1);
     assert.equal(seatCalc.entryResultFor('p2').rank, 2);
     assert.equal(seatCalc.entryResultFor('p3').rank, 3);
@@ -1591,6 +1683,15 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.equal(targetStore.sessions().count(), 1);
     assert.equal(targetStore.players().count(), 5);
     assert.equal(targetStore.currentSession().gameCount(), 3);
+
+    // 旧保存JSONに余分な tieRuleOverride キーが残っていても読込可能とし、次回保存で正規化（除去）される
+    const legacyPayload = JSON.parse(jsonText);
+    legacyPayload.halfGames[0].tieRuleOverride = 'split';
+    const legacyStore = new JanboStore({ storage: new MemoryStorage() });
+    const legacyRes = legacyStore.importJson(JSON.stringify(legacyPayload), { confirmed: true });
+    assert.deepEqual(legacyRes, { validated: true, restored: true });
+    const normalizedAfterSave = JSON.parse(legacyStore.exportJson());
+    assert.equal('tieRuleOverride' in normalizedAfterSave.halfGames[0], false);
 
     // キャンセル時はサンプル復元も全データ初期化も既存データを変更しない
     assert.equal(targetStore.initializeEmpty({ confirmed: false }), false);
