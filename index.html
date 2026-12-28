@@ -417,29 +417,32 @@ button:focus-visible,
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 10px 12px;
+  padding: 8px 10px;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
 }
 
-.rule-bar-label {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--muted);
-}
-
 .rule-bar-select {
-  flex: 1 1 190px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
-/* 00100: スコア帳2次元クロス表（左端列固定） */
+.rule-bar-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* 00100: スコア帳2次元クロス表（4〜6人をスマホ画面幅内に収容） */
+.score-card {
+  padding: 12px;
+}
+
 .score-table-wrap {
   width: 100%;
   max-width: 100%;
-  overflow-x: auto;
+  overflow-x: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -447,18 +450,19 @@ button:focus-visible,
 
 .score-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
-  min-width: 440px;
 }
 
 .score-table th,
 .score-table td {
-  padding: 10px 8px;
+  padding: 8px 4px;
   border-bottom: 1px solid var(--border);
   border-right: 1px solid var(--border);
   text-align: right;
   vertical-align: middle;
+  overflow: hidden;
 }
 
 .score-table th:last-child,
@@ -468,10 +472,11 @@ button:focus-visible,
 
 .score-table thead th {
   background: var(--surface-subtle);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   text-align: center;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .sticky-col {
@@ -480,28 +485,36 @@ button:focus-visible,
   z-index: 2;
   background: var(--surface);
   text-align: left !important;
-  min-width: 78px;
-  width: 78px;
+  min-width: 88px;
   border-right: 2px solid var(--border-strong) !important;
   white-space: nowrap;
+}
+
+.score-table .sticky-col {
+  position: static;
+  min-width: 0;
+  width: 46px;
+  text-align: center !important;
+  font-size: 11px;
+  padding-left: 2px !important;
+  padding-right: 2px !important;
 }
 
 .score-table thead .sticky-col,
 .score-table tfoot .sticky-col {
   background: var(--surface-subtle);
-  z-index: 3;
 }
 
 .score-cell-pt {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 .score-cell-raw {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--muted);
-  line-height: 1.2;
+  line-height: 1.15;
   margin-top: 2px;
 }
 
@@ -518,15 +531,20 @@ button:focus-visible,
   background: var(--surface-subtle);
 }
 
+.game-row.is-editing td,
+.game-row.is-editing .sticky-col {
+  background: var(--warning-bg);
+}
+
 .game-row-trigger {
   min-height: 44px;
-  min-width: 56px;
+  min-width: 44px;
   width: 100%;
-  padding: 6px 4px;
+  padding: 4px 2px;
   border: none;
   background: transparent;
-  text-align: left;
-  font-size: 13px;
+  text-align: center;
+  font-size: 12px;
   font-weight: 700;
   color: var(--fg);
   cursor: pointer;
@@ -535,24 +553,72 @@ button:focus-visible,
 .score-table tfoot td {
   background: var(--surface-subtle);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 12px;
+  padding: 7px 4px;
 }
 
-.score-table tfoot tr:first-child td {
+.score-table tfoot tr:first-child td,
+.score-table tfoot tr:first-child th {
   border-top: 2px solid var(--border-strong);
 }
 
-/* インライン入力行・編集行 */
-.inline-row td {
-  background: var(--bg);
-  vertical-align: top;
+/* スコア帳直下のインライン入力パネル（横スクロール不要の2列×2行グリッド） */
+.inline-input-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inline-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inline-panel-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.inline-score-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.inline-score-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inline-score-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .inline-score-box {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 116px;
+  min-width: 0;
 }
 
 .sign-btn {
@@ -562,7 +628,7 @@ button:focus-visible,
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
   cursor: pointer;
   flex-shrink: 0;
@@ -578,9 +644,9 @@ button:focus-visible,
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding-right: 6px;
-  flex: 1 1 64px;
-  min-width: 64px;
+  padding-right: 4px;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .hundreds-wrap.is-autofilled {
@@ -592,8 +658,8 @@ button:focus-visible,
   background: transparent;
   min-height: 44px;
   width: 100%;
-  min-width: 40px;
-  padding: 6px 2px 6px 6px;
+  min-width: 0;
+  padding: 6px 2px 6px 4px;
   text-align: right;
   font-size: 16px;
   font-weight: 600;
@@ -609,15 +675,10 @@ button:focus-visible,
 }
 
 .hundreds-suffix {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--muted);
   user-select: none;
-}
-
-.inline-aux-cell {
-  background: var(--surface-subtle) !important;
-  text-align: left !important;
-  padding: 12px !important;
+  flex-shrink: 0;
 }
 
 .inline-aux-stack {
@@ -634,18 +695,50 @@ button:focus-visible,
 }
 
 .inline-aux-label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--muted);
-  margin-right: 4px;
 }
 
 .inline-actions-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px;
+}
+
+.inline-actions-buttons {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+@media (min-width: 768px) {
+  .score-table th,
+  .score-table td {
+    padding: 10px 8px;
+  }
+
+  .score-table .sticky-col {
+    width: 68px;
+    font-size: 13px;
+  }
+
+  .score-cell-pt {
+    font-size: 16px;
+  }
+
+  .score-cell-raw {
+    font-size: 12px;
+  }
+
+  .inline-score-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .inline-actions-buttons {
+    width: auto;
+  }
 }
 
 .inline-diff-status {
@@ -7123,9 +7216,7 @@ class JanboApp {
 
     const gameRowsHtml = [...session.gamesIterable()]
       .map((game) => {
-        if (this.#editingGameId === game.id()) {
-          return this.renderInlineEditorRows(session, rule, participantIds, `${game.gameNumber()}戦目編集`);
-        }
+        const isEditingRow = this.#editingGameId === game.id();
         const calc = settlement.gameCalculation(game.id());
         const cellsHtml = participantIds
           .map((pid) => {
@@ -7143,10 +7234,10 @@ class JanboApp {
           })
           .join('');
         return `
-          <tr class="game-row" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}">
+          <tr class="game-row ${isEditingRow ? 'is-editing' : ''}" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}">
             <th scope="row" class="sticky-col">
               <button type="button" class="game-row-trigger" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}" aria-label="${game.gameNumber()}戦目を編集">
-                ${game.gameNumber()}戦目
+                #${game.gameNumber()}
               </button>
             </th>
             ${cellsHtml}
@@ -7155,10 +7246,9 @@ class JanboApp {
       })
       .join('');
 
-    const newInlineRowHtml =
-      this.#editingGameId === null
-        ? this.renderInlineEditorRows(session, rule, participantIds, `${session.gameCount() + 1}戦目`)
-        : '';
+    const editingGame = this.#editingGameId !== null ? session.gameById(this.#editingGameId) : null;
+    const inlineLabel = editingGame ? `#${editingGame.gameNumber()} 編集中` : `#${session.gameCount() + 1} 入力`;
+    const inlinePanelHtml = this.renderInlineInputPanel(session, rule, inlineLabel);
 
     const footerPtCells = participantIds
       .map((pid) => {
@@ -7173,7 +7263,7 @@ class JanboApp {
         const chips = settlement.memberStat(pid).chips;
         const tone = chips > 0 ? 'positive' : chips < 0 ? 'negative' : 'zero';
         const text = chips > 0 ? `+${chips}` : String(chips);
-        return `<td class="num tone-${tone}">${this.escapeHtml(text)}枚</td>`;
+        return `<td class="num tone-${tone}">${this.escapeHtml(text)}</td>`;
       })
       .join('');
 
@@ -7181,22 +7271,21 @@ class JanboApp {
       .map((pid) => {
         const netYen = settlement.memberStat(pid).netProfitAmount;
         const tone = netYen.displayTone('signed');
-        return `<td class="num tone-${tone}">${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</td>`;
+        return `<td class="num tone-${tone}">${this.escapeHtml(netYen.format({ signed: true }))}</td>`;
       })
       .join('');
 
     return `
       <section class="rule-bar" aria-label="適用計算ルール切替">
-        <label for="active-rule-select" class="rule-bar-label">ルール</label>
-        <select id="active-rule-select" class="rule-bar-select" data-action="change-session-rule">
+        <select id="active-rule-select" class="rule-bar-select" data-action="change-session-rule" aria-label="適用計算ルール">
           ${rulesOptions}
         </select>
-        <button type="button" class="btn" data-action="open-active-rule-modal">
-          ${rule.isPreset() ? '複製して調整' : 'ルール設定'}
+        <button type="button" class="btn rule-bar-btn" data-action="open-active-rule-modal">
+          ${rule.isPreset() ? '複製' : '設定'}
         </button>
       </section>
 
-      <section class="card" aria-label="対局スコア帳">
+      <section class="card score-card" aria-label="対局スコア帳">
         <div class="card-header">
           <h2 class="card-title">${this.escapeHtml(session.title())}</h2>
           <span class="muted num">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘</span>
@@ -7211,11 +7300,10 @@ class JanboApp {
             </thead>
             <tbody>
               ${gameRowsHtml}
-              ${newInlineRowHtml}
             </tbody>
             <tfoot>
               <tr>
-                <th scope="row" class="sticky-col">合計pt</th>
+                <th scope="row" class="sticky-col">合計</th>
                 ${footerPtCells}
               </tr>
               <tr>
@@ -7223,44 +7311,43 @@ class JanboApp {
                 ${footerChipCells}
               </tr>
               <tr>
-                <th scope="row" class="sticky-col">実質収支</th>
+                <th scope="row" class="sticky-col">収支</th>
                 ${footerNetCells}
               </tr>
             </tfoot>
           </table>
         </div>
+        ${inlinePanelHtml}
       </section>
     `;
   }
 
   /**
-   * スコア帳テーブル内のインライン素点入力行と補助入力展開行のHTMLを組み立てる。
-   * 入力行のDOM構造を固定し、文字入力時は `syncInlineDraftDom` による差分更新のみを行ってフォーカスを維持する。
+   * スコア帳テーブル直下の横スクロール不要インライン素点入力パネルのHTMLを組み立てる。
+   * 参加4人を2列×2行グリッドへ配置し、文字入力時は `syncInlineDraftDom` による差分更新のみを行ってフォーカスを維持する。
    * @param {import('../domain/GameSession.js').GameSession} session 対象対局セッション
    * @param {ScoringRule} rule 適用計算ルール
-   * @param {string[]} participantIds セッション参加メンバーID一覧
-   * @param {string} rowLabel 左端見出しラベル
-   * @returns {string} インライン入力行HTML
+   * @param {string} panelLabel 入力パネル見出しラベル
+   * @returns {string} インライン入力パネルHTML
    */
-  renderInlineEditorRows(session, rule, participantIds, rowLabel) {
+  renderInlineInputPanel(session, rule, panelLabel) {
     const draft = this.#inlineDraft;
-    const selectedSet = new Set(draft.participantIds);
+    const isEditing = this.#editingGameId !== null;
 
-    const scoreCells = participantIds
+    const scoreItems = draft.participantIds
       .map((pid) => {
-        if (!selectedSet.has(pid)) {
-          return '<td class="score-cell-absent">—</td>';
-        }
         const playerName = this.#store.players().getById(pid).name();
         const entry = draft.entriesByPlayer.get(pid);
         const val = entry?.hundredsInput ?? '';
         const autoClass = entry?.autoFilled && !entry?.manuallyEdited ? 'is-autofilled' : '';
         return `
-          <td>
+          <div class="inline-score-card">
+            <label class="inline-score-name" for="inline-score-${this.escapeHtml(pid)}">${this.escapeHtml(playerName)}</label>
             <div class="inline-score-box">
               <button type="button" class="sign-btn" data-action="toggle-sign" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(playerName)}の符号切替">±</button>
               <div class="hundreds-wrap ${autoClass}" data-inline-wrap="${this.escapeHtml(pid)}">
                 <input
+                  id="inline-score-${this.escapeHtml(pid)}"
                   type="text"
                   inputmode="numeric"
                   class="hundreds-input num"
@@ -7272,40 +7359,37 @@ class JanboApp {
                 <span class="hundreds-suffix">00</span>
               </div>
             </div>
-          </td>
+          </div>
         `;
       })
       .join('');
 
-    const colSpan = participantIds.length + 1;
-    const isEditing = this.#editingGameId !== null;
-
     return `
-      <tr class="inline-row">
-        <th scope="row" class="sticky-col">${this.escapeHtml(rowLabel)}</th>
-        ${scoreCells}
-      </tr>
-      <tr>
-        <td colspan="${colSpan}" class="inline-aux-cell">
-          <div class="inline-aux-stack">
-            <div data-inline-aux></div>
-            <div class="inline-actions-bar">
-              <span class="inline-diff-status num" data-inline-diff></span>
-              <div class="preset-row">
-                ${
-                  isEditing
-                    ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-game" data-game-id="${this.escapeHtml(this.#editingGameId)}">削除</button>
-                       <button type="button" class="btn" data-action="cancel-inline-edit">キャンセル</button>`
-                    : `<button type="button" class="btn" data-action="clear-inline-draft">クリア</button>`
-                }
-                <button type="button" class="btn btn-primary" data-action="submit-inline-game" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>
-                  ${isEditing ? '変更を保存' : '半荘を記録'}
-                </button>
-              </div>
+      <div class="inline-input-panel" aria-label="半荘素点インライン入力">
+        <div class="inline-panel-head">
+          <span class="inline-panel-title">${this.escapeHtml(panelLabel)}</span>
+          <span class="inline-diff-status num" data-inline-diff></span>
+        </div>
+        <div class="inline-score-grid">
+          ${scoreItems}
+        </div>
+        <div class="inline-aux-stack">
+          <div data-inline-aux></div>
+          <div class="inline-actions-bar">
+            <div class="preset-row inline-actions-buttons">
+              ${
+                isEditing
+                  ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-game" data-game-id="${this.escapeHtml(this.#editingGameId)}">削除</button>
+                     <button type="button" class="btn" data-action="cancel-inline-edit">キャンセル</button>`
+                  : `<button type="button" class="btn" data-action="clear-inline-draft">クリア</button>`
+              }
+              <button type="button" class="btn btn-primary" data-action="submit-inline-game" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>
+                ${isEditing ? '保存' : '記録'}
+              </button>
             </div>
           </div>
-        </td>
-      </tr>
+        </div>
+      </div>
     `;
   }
 
@@ -7383,29 +7467,29 @@ class JanboApp {
       }
     }
 
-    // 差分ステータスおよび確定ボタン更新
+    // 差分ステータスおよび確定ボタン更新（通常時の説明文言は表示せず、異常・不一致のみ表示する）
     if (inputErrorText) {
       diffEl.textContent = inputErrorText;
       diffEl.className = 'inline-diff-status num tone-negative';
       submitBtn.disabled = true;
     } else if (waitingSignNumber) {
-      diffEl.textContent = 'マイナス記号に続けて数値を入力してください。';
+      diffEl.textContent = '数値を入力してください';
       diffEl.className = 'inline-diff-status num tone-zero';
       submitBtn.disabled = true;
     } else if (draftResult && draftResult.rawSum !== null) {
       if (draftResult.diff === 0) {
-        diffEl.textContent = `合計 ${draftResult.rawSum.format()}点（一致）`;
-        diffEl.className = 'inline-diff-status num tone-positive';
+        diffEl.textContent = '';
+        diffEl.className = 'inline-diff-status num';
         submitBtn.disabled = this.#isSubmitting;
       } else {
         const sign = draftResult.diff > 0 ? `+${draftResult.diff.toLocaleString('en-US')}` : draftResult.diff.toLocaleString('en-US');
-        diffEl.textContent = `合計 ${draftResult.rawSum.format()}点（期待 ${draftResult.expectedSum.format()}点 / 差分 ${sign}点）`;
+        diffEl.textContent = `合計差 ${sign}点`;
         diffEl.className = 'inline-diff-status num tone-negative';
         submitBtn.disabled = true;
       }
     } else {
-      diffEl.textContent = `目標合計 ${rule.expectedTotalScore().format()}点（3人入力で4人目を自動計算）`;
-      diffEl.className = 'inline-diff-status num tone-zero';
+      diffEl.textContent = '';
+      diffEl.className = 'inline-diff-status num';
       submitBtn.disabled = true;
     }
 

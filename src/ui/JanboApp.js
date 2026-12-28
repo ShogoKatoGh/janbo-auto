@@ -453,9 +453,7 @@ export class JanboApp {
 
     const gameRowsHtml = [...session.gamesIterable()]
       .map((game) => {
-        if (this.#editingGameId === game.id()) {
-          return this.renderInlineEditorRows(session, rule, participantIds, `${game.gameNumber()}戦目編集`);
-        }
+        const isEditingRow = this.#editingGameId === game.id();
         const calc = settlement.gameCalculation(game.id());
         const cellsHtml = participantIds
           .map((pid) => {
@@ -473,10 +471,10 @@ export class JanboApp {
           })
           .join('');
         return `
-          <tr class="game-row" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}">
+          <tr class="game-row ${isEditingRow ? 'is-editing' : ''}" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}">
             <th scope="row" class="sticky-col">
               <button type="button" class="game-row-trigger" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}" aria-label="${game.gameNumber()}戦目を編集">
-                ${game.gameNumber()}戦目
+                #${game.gameNumber()}
               </button>
             </th>
             ${cellsHtml}
@@ -485,10 +483,9 @@ export class JanboApp {
       })
       .join('');
 
-    const newInlineRowHtml =
-      this.#editingGameId === null
-        ? this.renderInlineEditorRows(session, rule, participantIds, `${session.gameCount() + 1}戦目`)
-        : '';
+    const editingGame = this.#editingGameId !== null ? session.gameById(this.#editingGameId) : null;
+    const inlineLabel = editingGame ? `#${editingGame.gameNumber()} 編集中` : `#${session.gameCount() + 1} 入力`;
+    const inlinePanelHtml = this.renderInlineInputPanel(session, rule, inlineLabel);
 
     const footerPtCells = participantIds
       .map((pid) => {
@@ -503,7 +500,7 @@ export class JanboApp {
         const chips = settlement.memberStat(pid).chips;
         const tone = chips > 0 ? 'positive' : chips < 0 ? 'negative' : 'zero';
         const text = chips > 0 ? `+${chips}` : String(chips);
-        return `<td class="num tone-${tone}">${this.escapeHtml(text)}枚</td>`;
+        return `<td class="num tone-${tone}">${this.escapeHtml(text)}</td>`;
       })
       .join('');
 
@@ -511,22 +508,21 @@ export class JanboApp {
       .map((pid) => {
         const netYen = settlement.memberStat(pid).netProfitAmount;
         const tone = netYen.displayTone('signed');
-        return `<td class="num tone-${tone}">${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</td>`;
+        return `<td class="num tone-${tone}">${this.escapeHtml(netYen.format({ signed: true }))}</td>`;
       })
       .join('');
 
     return `
       <section class="rule-bar" aria-label="適用計算ルール切替">
-        <label for="active-rule-select" class="rule-bar-label">ルール</label>
-        <select id="active-rule-select" class="rule-bar-select" data-action="change-session-rule">
+        <select id="active-rule-select" class="rule-bar-select" data-action="change-session-rule" aria-label="適用計算ルール">
           ${rulesOptions}
         </select>
-        <button type="button" class="btn" data-action="open-active-rule-modal">
-          ${rule.isPreset() ? '複製して調整' : 'ルール設定'}
+        <button type="button" class="btn rule-bar-btn" data-action="open-active-rule-modal">
+          ${rule.isPreset() ? '複製' : '設定'}
         </button>
       </section>
 
-      <section class="card" aria-label="対局スコア帳">
+      <section class="card score-card" aria-label="対局スコア帳">
         <div class="card-header">
           <h2 class="card-title">${this.escapeHtml(session.title())}</h2>
           <span class="muted num">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘</span>
@@ -541,11 +537,10 @@ export class JanboApp {
             </thead>
             <tbody>
               ${gameRowsHtml}
-              ${newInlineRowHtml}
             </tbody>
             <tfoot>
               <tr>
-                <th scope="row" class="sticky-col">合計pt</th>
+                <th scope="row" class="sticky-col">合計</th>
                 ${footerPtCells}
               </tr>
               <tr>
@@ -553,44 +548,43 @@ export class JanboApp {
                 ${footerChipCells}
               </tr>
               <tr>
-                <th scope="row" class="sticky-col">実質収支</th>
+                <th scope="row" class="sticky-col">収支</th>
                 ${footerNetCells}
               </tr>
             </tfoot>
           </table>
         </div>
+        ${inlinePanelHtml}
       </section>
     `;
   }
 
   /**
-   * スコア帳テーブル内のインライン素点入力行と補助入力展開行のHTMLを組み立てる。
-   * 入力行のDOM構造を固定し、文字入力時は `syncInlineDraftDom` による差分更新のみを行ってフォーカスを維持する。
+   * スコア帳テーブル直下の横スクロール不要インライン素点入力パネルのHTMLを組み立てる。
+   * 参加4人を2列×2行グリッドへ配置し、文字入力時は `syncInlineDraftDom` による差分更新のみを行ってフォーカスを維持する。
    * @param {import('../domain/GameSession.js').GameSession} session 対象対局セッション
    * @param {ScoringRule} rule 適用計算ルール
-   * @param {string[]} participantIds セッション参加メンバーID一覧
-   * @param {string} rowLabel 左端見出しラベル
-   * @returns {string} インライン入力行HTML
+   * @param {string} panelLabel 入力パネル見出しラベル
+   * @returns {string} インライン入力パネルHTML
    */
-  renderInlineEditorRows(session, rule, participantIds, rowLabel) {
+  renderInlineInputPanel(session, rule, panelLabel) {
     const draft = this.#inlineDraft;
-    const selectedSet = new Set(draft.participantIds);
+    const isEditing = this.#editingGameId !== null;
 
-    const scoreCells = participantIds
+    const scoreItems = draft.participantIds
       .map((pid) => {
-        if (!selectedSet.has(pid)) {
-          return '<td class="score-cell-absent">—</td>';
-        }
         const playerName = this.#store.players().getById(pid).name();
         const entry = draft.entriesByPlayer.get(pid);
         const val = entry?.hundredsInput ?? '';
         const autoClass = entry?.autoFilled && !entry?.manuallyEdited ? 'is-autofilled' : '';
         return `
-          <td>
+          <div class="inline-score-card">
+            <label class="inline-score-name" for="inline-score-${this.escapeHtml(pid)}">${this.escapeHtml(playerName)}</label>
             <div class="inline-score-box">
               <button type="button" class="sign-btn" data-action="toggle-sign" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(playerName)}の符号切替">±</button>
               <div class="hundreds-wrap ${autoClass}" data-inline-wrap="${this.escapeHtml(pid)}">
                 <input
+                  id="inline-score-${this.escapeHtml(pid)}"
                   type="text"
                   inputmode="numeric"
                   class="hundreds-input num"
@@ -602,40 +596,37 @@ export class JanboApp {
                 <span class="hundreds-suffix">00</span>
               </div>
             </div>
-          </td>
+          </div>
         `;
       })
       .join('');
 
-    const colSpan = participantIds.length + 1;
-    const isEditing = this.#editingGameId !== null;
-
     return `
-      <tr class="inline-row">
-        <th scope="row" class="sticky-col">${this.escapeHtml(rowLabel)}</th>
-        ${scoreCells}
-      </tr>
-      <tr>
-        <td colspan="${colSpan}" class="inline-aux-cell">
-          <div class="inline-aux-stack">
-            <div data-inline-aux></div>
-            <div class="inline-actions-bar">
-              <span class="inline-diff-status num" data-inline-diff></span>
-              <div class="preset-row">
-                ${
-                  isEditing
-                    ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-game" data-game-id="${this.escapeHtml(this.#editingGameId)}">削除</button>
-                       <button type="button" class="btn" data-action="cancel-inline-edit">キャンセル</button>`
-                    : `<button type="button" class="btn" data-action="clear-inline-draft">クリア</button>`
-                }
-                <button type="button" class="btn btn-primary" data-action="submit-inline-game" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>
-                  ${isEditing ? '変更を保存' : '半荘を記録'}
-                </button>
-              </div>
+      <div class="inline-input-panel" aria-label="半荘素点インライン入力">
+        <div class="inline-panel-head">
+          <span class="inline-panel-title">${this.escapeHtml(panelLabel)}</span>
+          <span class="inline-diff-status num" data-inline-diff></span>
+        </div>
+        <div class="inline-score-grid">
+          ${scoreItems}
+        </div>
+        <div class="inline-aux-stack">
+          <div data-inline-aux></div>
+          <div class="inline-actions-bar">
+            <div class="preset-row inline-actions-buttons">
+              ${
+                isEditing
+                  ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-game" data-game-id="${this.escapeHtml(this.#editingGameId)}">削除</button>
+                     <button type="button" class="btn" data-action="cancel-inline-edit">キャンセル</button>`
+                  : `<button type="button" class="btn" data-action="clear-inline-draft">クリア</button>`
+              }
+              <button type="button" class="btn btn-primary" data-action="submit-inline-game" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>
+                ${isEditing ? '保存' : '記録'}
+              </button>
             </div>
           </div>
-        </td>
-      </tr>
+        </div>
+      </div>
     `;
   }
 
@@ -713,29 +704,29 @@ export class JanboApp {
       }
     }
 
-    // 差分ステータスおよび確定ボタン更新
+    // 差分ステータスおよび確定ボタン更新（通常時の説明文言は表示せず、異常・不一致のみ表示する）
     if (inputErrorText) {
       diffEl.textContent = inputErrorText;
       diffEl.className = 'inline-diff-status num tone-negative';
       submitBtn.disabled = true;
     } else if (waitingSignNumber) {
-      diffEl.textContent = 'マイナス記号に続けて数値を入力してください。';
+      diffEl.textContent = '数値を入力してください';
       diffEl.className = 'inline-diff-status num tone-zero';
       submitBtn.disabled = true;
     } else if (draftResult && draftResult.rawSum !== null) {
       if (draftResult.diff === 0) {
-        diffEl.textContent = `合計 ${draftResult.rawSum.format()}点（一致）`;
-        diffEl.className = 'inline-diff-status num tone-positive';
+        diffEl.textContent = '';
+        diffEl.className = 'inline-diff-status num';
         submitBtn.disabled = this.#isSubmitting;
       } else {
         const sign = draftResult.diff > 0 ? `+${draftResult.diff.toLocaleString('en-US')}` : draftResult.diff.toLocaleString('en-US');
-        diffEl.textContent = `合計 ${draftResult.rawSum.format()}点（期待 ${draftResult.expectedSum.format()}点 / 差分 ${sign}点）`;
+        diffEl.textContent = `合計差 ${sign}点`;
         diffEl.className = 'inline-diff-status num tone-negative';
         submitBtn.disabled = true;
       }
     } else {
-      diffEl.textContent = `目標合計 ${rule.expectedTotalScore().format()}点（3人入力で4人目を自動計算）`;
-      diffEl.className = 'inline-diff-status num tone-zero';
+      diffEl.textContent = '';
+      diffEl.className = 'inline-diff-status num';
       submitBtn.disabled = true;
     }
 
