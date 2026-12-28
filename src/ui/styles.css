@@ -548,110 +548,184 @@ button:focus-visible,
   cursor: pointer;
 }
 
-/* ポップアップ内の素点入力・チップ入力（幅360pxでも横溢れ・縦スクロールなしで4〜6人収容） */
+/* ポップアップ内の素点入力・表形式チップ入力（幅360px・キーボード展開時も見切れず収容） */
 .inline-popup-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   min-width: 0;
 }
 
-.chip-modal-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+.chip-sheet-header {
+  min-height: 44px;
+}
+
+.chip-auto-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.chip-auto-toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: auto;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.chip-sheet-table {
   width: 100%;
-  min-width: 0;
+  table-layout: fixed;
+  border-collapse: collapse;
 }
 
-.chip-modal-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 6px 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-subtle);
-  min-width: 0;
+.chip-sheet-label-col,
+.chip-sheet-row-label {
+  width: 42px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 4px 2px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.chip-sheet-member-col {
+  padding: 2px 2px 4px;
+  text-align: center;
+  vertical-align: bottom;
   overflow: hidden;
 }
 
-.chip-modal-name {
-  display: block;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.25;
+.chip-member-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
   min-width: 0;
+  width: 100%;
+}
+
+.chip-person-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.chip-member-name {
+  display: block;
   max-width: 100%;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chip-modal-input-row,
-.chip-modal-step-row {
+.chip-sheet-current {
+  text-align: center;
+  padding: 4px 2px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip-sheet-edit-cell {
+  padding: 2px 2px;
+  vertical-align: middle;
+}
+
+.chip-sheet-input-wrap {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  justify-content: center;
+  gap: 1px;
   width: 100%;
+  min-width: 0;
+  border-bottom: 2px solid var(--border-strong);
+}
+
+.chip-sheet-input-wrap:focus-within {
+  border-bottom-color: var(--primary);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+.chip-sheet-input {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  min-height: 44px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 0;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.chip-sheet-input:focus-visible {
+  outline: none;
+}
+
+.chip-sheet-unit {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-left: 1px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.chip-sum-line {
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
   min-width: 0;
 }
 
-.chip-step-btn {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-  font-size: 18px;
-  font-weight: 700;
-  flex: 1 1 44px;
-}
-
-.chip-modal-input-row .chip-step-btn {
-  flex: 0 0 44px;
-}
-
-.chip-adjust-slot {
-  display: inline-flex;
-  flex: 0 0 auto;
-}
-
-.chip-adjust-slot:empty {
+.chip-sum-line:empty {
   display: none;
 }
 
-.chip-adjust-btn {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 4px;
-  font-size: 12px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.chip-modal-input {
-  flex: 1 1 0;
-  min-width: 0;
-  width: 100%;
-  min-height: 44px;
-  text-align: center;
-  font-size: 16px;
-  font-weight: 700;
-  padding: 6px 4px;
-}
-
-.chip-modal-footer {
-  justify-content: space-between;
-  align-items: center;
+.chip-sheet-footer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   padding-top: 8px;
 }
 
-@media (min-width: 420px) {
-  .chip-modal-card {
-    padding: 8px;
+@media (min-width: 480px) {
+  .chip-sheet-label-col,
+  .chip-sheet-row-label {
+    width: 52px;
+    font-size: 12px;
   }
 
-  .chip-adjust-btn {
-    padding: 0 8px;
+  .chip-member-name {
+    font-size: 12px;
+  }
+
+  .chip-sheet-current {
+    font-size: 13px;
   }
 }
 
@@ -773,28 +847,29 @@ button:focus-visible,
   border-top: 2px solid var(--border-strong);
 }
 
-/* 半荘ポップアップ内の素点入力グリッド（横スクロール不要の2列×2行） */
+/* 半荘ポップアップ内の素点入力グリッド（横スクロール不要の2列×2行・キーボード表示時も見切れない圧縮配置） */
 .inline-score-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px 8px;
 }
 
 .inline-score-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 8px;
+  padding: 4px 6px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
   overflow: hidden;
 }
 
 .inline-score-name {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
+  line-height: 1.25;
   color: var(--fg);
   white-space: nowrap;
   overflow: hidden;
@@ -871,28 +946,28 @@ button:focus-visible,
 .inline-aux-stack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   min-width: 0;
+}
+
+.inline-aux-stack.is-empty,
+.inline-aux-stack > :empty {
+  display: none;
 }
 
 .inline-aux-block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   max-width: 100%;
 }
 
 .tobi-aux-block {
-  padding: 8px 10px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
-}
-
-.tobi-guide-text {
-  font-size: 12px;
-  line-height: 1.4;
 }
 
 .tobi-select-row {
@@ -1429,8 +1504,14 @@ button:focus-visible,
   padding: 12px;
 }
 
-.modal-backdrop-chip {
-  padding: 6px;
+.modal-backdrop-input {
+  top: var(--vv-top, 0px);
+  left: 0;
+  right: 0;
+  bottom: auto;
+  height: var(--vv-height, 100dvh);
+  align-items: flex-start;
+  padding: 4px 6px;
 }
 
 .modal-panel {
@@ -1449,18 +1530,36 @@ button:focus-visible,
   gap: 14px;
 }
 
+.modal-panel-input {
+  max-height: calc(var(--vv-height, 100dvh) - 8px);
+}
+
+.modal-panel-halfgame {
+  padding: 8px;
+  gap: 6px;
+}
+
+.modal-panel-halfgame .modal-title {
+  font-size: 15px;
+}
+
+.modal-panel-halfgame .modal-footer {
+  padding-top: 6px;
+}
+
 .modal-panel-chip {
-  padding: 10px 8px;
+  padding: 8px;
   gap: 8px;
 }
 
-@media (min-width: 420px) {
-  .modal-backdrop-chip {
+@media (min-width: 480px) {
+  .modal-panel-halfgame {
     padding: 12px;
+    gap: 8px;
   }
 
   .modal-panel-chip {
-    padding: 14px;
+    padding: 12px;
     gap: 10px;
   }
 }

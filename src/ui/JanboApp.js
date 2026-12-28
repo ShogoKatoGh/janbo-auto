@@ -138,6 +138,51 @@ export class JanboApp {
         this.closeModal();
       }
     });
+
+    this.syncVisualViewportMetrics();
+    if (
+      typeof window !== 'undefined' &&
+      window.visualViewport &&
+      typeof window.visualViewport.addEventListener === 'function'
+    ) {
+      window.visualViewport.addEventListener('resize', () => this.syncVisualViewportMetrics());
+      window.visualViewport.addEventListener('scroll', () => this.syncVisualViewportMetrics());
+    }
+  }
+
+  /**
+   * `window.visualViewport` の可視領域オフセット・高さをCSSカスタムプロパティへ反映する。
+   * モバイルのソフトキーボード展開時に入力ポップアップを見切れさせず可視領域上寄せで収容するために用いる。
+   */
+  syncVisualViewportMetrics() {
+    const docEl = typeof document !== 'undefined' ? document.documentElement : null;
+    if (!docEl || !docEl.style || typeof docEl.style.setProperty !== 'function') return;
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv || typeof vv.height !== 'number' || !Number.isFinite(vv.height) || vv.height <= 0) {
+      docEl.style.setProperty('--vv-top', '0px');
+      docEl.style.setProperty('--vv-height', '100dvh');
+      return;
+    }
+    const top = Math.max(0, Math.round(vv.offsetTop ?? 0));
+    const height = Math.max(160, Math.round(vv.height));
+    docEl.style.setProperty('--vv-top', `${top}px`);
+    docEl.style.setProperty('--vv-height', `${height}px`);
+  }
+
+  /**
+   * チップ入力値または保存済み枚数に対応する表示色トーンクラスを返す。
+   * 負の値は赤字、0または空欄は補助色、正の値は標準文字色とする業務ルールに従う。
+   * @param {string|number} rawValue チップ枚数または入力文字列
+   * @returns {'tone-positive'|'tone-zero'|'tone-negative'} トーンクラス名
+   */
+  chipToneClass(rawValue) {
+    const text = String(rawValue ?? '').trim();
+    if (text === '-') return 'tone-negative';
+    if (!/^-?\d+$/.test(text)) return 'tone-zero';
+    const num = Number(text);
+    if (num < 0) return 'tone-negative';
+    if (num > 0) return 'tone-positive';
+    return 'tone-zero';
   }
 
   /**
@@ -218,13 +263,44 @@ export class JanboApp {
   }
 
   /**
-   * 半荘ポップアップ内の素点入力欄へフォーカスが入った際、合計差分があれば残り素点を自動計算・自動入力して選択状態にする。
-   * 直前編集欄および `-` 入力途中の欄は上書きしない。
+   * 入力ポップアップ（半荘素点・チップ）内の入力欄へフォーカスが入った際の自動計算入力を処理する。
+   * 半荘ポップアップでは差分発生時に直前編集欄以外の欄へ残り素点を、チップポップアップでは自動計算ON時に合計0枚となる値を自動入力して全選択する。
    * @param {FocusEvent} event フォーカスインイベント
    */
   handleModalFocusIn(event) {
-    if (this.#activeModal?.type !== 'halfGame' || !this.#inlineDraft) return;
     const target = event.target;
+    if (this.#activeModal?.type === 'chip') {
+      const pid = target?.dataset?.chipInput;
+      if (!pid || !this.#activeModal.autoCalc) return;
+      const session = this.#store.currentSession();
+      if (!session || !session.hasParticipant(pid)) return;
+      if (this.#activeModal.lastEditedPlayerId === pid) return;
+
+      const draftChips = this.#activeModal.draftChips;
+      const targetText = String(draftChips[pid] ?? '').trim();
+      if (targetText === '-') return;
+      for (const memberId of session.participantIdsIterable()) {
+        const text = String(draftChips[memberId] ?? '').trim();
+        if (memberId !== pid && !/^-?\d+$/.test(text)) return;
+        if (memberId === pid && text !== '' && !/^-?\d+$/.test(text)) return;
+      }
+
+      const filledRes = session.fillFocusedChipDraftSlot(draftChips, pid, {
+        lastEditedPlayerId: this.#activeModal.lastEditedPlayerId,
+      });
+      if (!filledRes.filled) return;
+
+      this.#activeModal.draftChips = filledRes.chips;
+      this.#activeModal.lastEditedPlayerId = null;
+      target.value = filledRes.chips[pid];
+      if (typeof target.select === 'function') {
+        target.select();
+      }
+      this.syncChipModalDom();
+      return;
+    }
+
+    if (this.#activeModal?.type !== 'halfGame' || !this.#inlineDraft) return;
     const pid = target?.dataset?.inlineScore;
     if (!pid) return;
 
@@ -334,6 +410,9 @@ export class JanboApp {
    */
   openModal(modalState) {
     this.#activeModal = modalState;
+    if (modalState?.type === 'halfGame' || modalState?.type === 'chip') {
+      this.syncVisualViewportMetrics();
+    }
     this.renderModal();
   }
 
@@ -446,15 +525,24 @@ export class JanboApp {
   }
 
   /**
-   * チップ増減をスコア帳画面上から直接入力するポップアップを開く。
+   * チップ増減を表形式で一括入力するポップアップを開く。
+   * 現在の保存済み枚数をドラフトへ複写し、自動計算を初期ONとしてモーダルを表示する。
    * @param {string|null} [focusPlayerId] 初期フォーカス対象のプレイヤーID
    */
   openChipModal(focusPlayerId = null) {
     const session = this.#store.currentSession();
     if (!session) return;
+    /** @type {Record<string, string>} */
+    const draftChips = {};
+    for (const pid of session.participantIdsIterable()) {
+      draftChips[pid] = String(session.chipOf(pid));
+    }
     this.openModal({
       type: 'chip',
       focusPlayerId,
+      autoCalc: true,
+      draftChips,
+      lastEditedPlayerId: null,
     });
   }
 
@@ -811,7 +899,7 @@ export class JanboApp {
         <div class="inline-score-grid">
           ${scoreItems}
         </div>
-        <div class="inline-aux-stack">
+        <div class="inline-aux-stack" data-inline-aux-stack>
           <div data-inline-aux></div>
           <span class="inline-diff-status num" data-inline-diff></span>
         </div>
@@ -831,98 +919,141 @@ export class JanboApp {
   }
 
   /**
-   * チップ増減入力ポップアップの内部HTMLを組み立てる。
-   * 幅360pxでも横溢れ・縦スクロールなしで4〜6人を収容する2列横並びグリッドで、`±`/`−`/`＋` 操作・符号付き整数入力・不一致時 `0調整` を提供する。
+   * チップ増減入力ポップアップの内部HTMLを表形式で組み立てる。
+   * ヘッダー（タイトル＋自動計算切替）、全参加メンバー横1列の現在・変更後表、合計ズレ行、およびキャンセル・確定2等分フッターのみで構成する。
+   * @param {object} modal チップモーダル状態
    * @returns {string} モーダル内部HTML
    */
-  renderChipModalContent() {
+  renderChipModalContent(modal) {
     const session = this.#store.currentSession();
     if (!session) return '';
-    const rule = this.#store.rules().getById(session.ruleId());
-    const settlement = session.settle(rule);
-    const chipSum = settlement.chipSum();
+    const participantIds = [...session.participantIdsIterable()];
+    const draftChips = modal.draftChips ?? {};
+    const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
 
-    const cards = [...session.participantIdsIterable()]
+    const personSvg =
+      '<svg class="chip-person-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="currentColor" /><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" fill="currentColor" /></svg>';
+
+    const memberCols = participantIds
       .map((pid) => {
         const name = this.#store.players().getById(pid).name();
-        const count = session.chipOf(pid);
         return `
-          <div class="chip-modal-card">
-            <label class="chip-modal-name" for="modal-chip-${this.escapeHtml(pid)}" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</label>
-            <div class="chip-modal-input-row">
-              <button type="button" class="btn chip-step-btn" data-action="modal-toggle-chip-sign" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(name)}のチップ符号を反転">±</button>
+          <th scope="col" class="chip-sheet-member-col" title="${this.escapeHtml(name)}">
+            <div class="chip-member-head">
+              ${personSvg}
+              <span class="chip-member-name">${this.escapeHtml(name)}</span>
+            </div>
+          </th>
+        `;
+      })
+      .join('');
+
+    const currentCells = participantIds
+      .map((pid) => {
+        const saved = session.chipOf(pid);
+        const tone = this.chipToneClass(saved);
+        const text = saved > 0 ? `+${saved}` : String(saved);
+        return `<td class="chip-sheet-current num ${tone}">${this.escapeHtml(text)}<span class="chip-sheet-unit">枚</span></td>`;
+      })
+      .join('');
+
+    const draftCells = participantIds
+      .map((pid) => {
+        const name = this.#store.players().getById(pid).name();
+        const raw = draftChips[pid] ?? String(session.chipOf(pid));
+        const tone = this.chipToneClass(raw);
+        return `
+          <td class="chip-sheet-edit-cell">
+            <div class="chip-sheet-input-wrap">
               <input
                 id="modal-chip-${this.escapeHtml(pid)}"
                 type="text"
                 inputmode="numeric"
                 data-numeric-mode="signed-int"
-                class="chip-modal-input num"
-                data-action="modal-change-chip"
-                data-player-id="${this.escapeHtml(pid)}"
-                aria-label="${this.escapeHtml(name)}のチップ枚数"
-                value="${count}"
+                data-chip-input="${this.escapeHtml(pid)}"
+                class="chip-sheet-input num ${tone}"
+                aria-label="${this.escapeHtml(name)}の変更後チップ枚数"
+                value="${this.escapeHtml(raw)}"
               />
+              <span class="chip-sheet-unit">枚</span>
             </div>
-            <div class="chip-modal-step-row">
-              <button type="button" class="btn chip-step-btn" data-action="modal-step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="-1" aria-label="${this.escapeHtml(name)}のチップを1枚減らす">−</button>
-              <button type="button" class="btn chip-step-btn" data-action="modal-step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="1" aria-label="${this.escapeHtml(name)}のチップを1枚増やす">＋</button>
-              <span class="chip-adjust-slot" data-chip-adjust-slot="${this.escapeHtml(pid)}">${
-                chipSum !== 0
-                  ? `<button type="button" class="btn chip-adjust-btn" data-action="modal-adjust-chip" data-player-id="${this.escapeHtml(pid)}">0調整</button>`
-                  : ''
-              }</span>
-            </div>
-          </div>
+          </td>
         `;
       })
       .join('');
 
-    const sumStatus = chipSum === 0 ? '' : `合計ズレ ${chipSum > 0 ? `+${chipSum}` : chipSum}枚`;
-
     return `
-      <div class="modal-header">
-        <h2 id="janbo-modal-title" class="modal-title">チップ入力</h2>
-        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      <div class="modal-header chip-sheet-header">
+        <h2 id="janbo-modal-title" class="modal-title">チップ</h2>
+        <label class="chip-auto-toggle">
+          <input type="checkbox" data-action="toggle-chip-autocalc" ${modal.autoCalc ? 'checked' : ''} />
+          <span>自動計算</span>
+        </label>
       </div>
-      <div class="chip-modal-grid">
-        ${cards}
-      </div>
-      <div class="modal-footer chip-modal-footer">
-        <span class="inline-diff-status num tone-negative" data-chip-sum-status>${this.escapeHtml(sumStatus)}</span>
-        <button type="button" class="btn btn-primary" data-action="close-modal">完了</button>
+      <table class="chip-sheet-table">
+        <thead>
+          <tr>
+            <th scope="col" class="chip-sheet-label-col"><span class="sr-only">項目</span></th>
+            ${memberCols}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row" class="chip-sheet-row-label">現在</th>
+            ${currentCells}
+          </tr>
+          <tr>
+            <th scope="row" class="chip-sheet-row-label">変更後</th>
+            ${draftCells}
+          </tr>
+        </tbody>
+      </table>
+      <div class="chip-sum-line num tone-negative" data-chip-sum-status></div>
+      <div class="modal-footer chip-sheet-footer">
+        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <button type="button" class="btn btn-primary" data-action="submit-chip-modal" ${submitBusyAttr}>確定</button>
       </div>
     `;
   }
 
   /**
-   * チップ入力ポップアップ内の各枚数入力欄・0調整ボタン・合計ズレ表示のみをDOM差分更新する。
-   * モーダル全体の再描画を避け、連続入力やボタン操作時のフォーカスとクリックイベントを維持する。
+   * チップ入力ポップアップ内の入力値色トーンおよび合計ズレ行のみをDOM差分更新する。
+   * モーダル全体の再描画を避け、連続入力中のフォーカスとキーボード表示を維持する。
    */
   syncChipModalDom() {
     const session = this.#store.currentSession();
-    if (!session || this.#activeModal?.type !== 'chip') return;
-    const rule = this.#store.rules().getById(session.ruleId());
-    const settlement = session.settle(rule);
-    const chipSum = settlement.chipSum();
+    const modal = this.#activeModal;
+    if (!session || modal?.type !== 'chip') return;
+
+    let allValid = true;
+    let totalSum = 0;
 
     for (const pid of session.participantIdsIterable()) {
-      const count = session.chipOf(pid);
+      const raw = String(modal.draftChips[pid] ?? '').trim();
+      const tone = this.chipToneClass(raw);
       const inputEl = this.#modalRoot.querySelector(`#modal-chip-${CSS.escape(pid)}`);
-      if (inputEl && document.activeElement !== inputEl) {
-        inputEl.value = String(count);
+      if (inputEl) {
+        if (document.activeElement !== inputEl) {
+          inputEl.value = raw;
+        }
+        inputEl.classList.toggle('tone-positive', tone === 'tone-positive');
+        inputEl.classList.toggle('tone-zero', tone === 'tone-zero');
+        inputEl.classList.toggle('tone-negative', tone === 'tone-negative');
       }
-      const adjustSlot = this.#modalRoot.querySelector(`[data-chip-adjust-slot="${CSS.escape(pid)}"]`);
-      if (adjustSlot) {
-        adjustSlot.innerHTML =
-          chipSum !== 0
-            ? `<button type="button" class="btn chip-adjust-btn" data-action="modal-adjust-chip" data-player-id="${this.escapeHtml(pid)}">0調整</button>`
-            : '';
+      if (/^-?\d+$/.test(raw)) {
+        totalSum += Number(raw);
+      } else {
+        allValid = false;
       }
     }
 
     const sumEl = this.#modalRoot.querySelector('[data-chip-sum-status]');
     if (sumEl) {
-      sumEl.textContent = chipSum === 0 ? '' : `合計ズレ ${chipSum > 0 ? `+${chipSum}` : chipSum}枚`;
+      if (allValid && totalSum !== 0) {
+        sumEl.textContent = `合計ズレ ${totalSum > 0 ? `+${totalSum}` : totalSum}枚`;
+      } else {
+        sumEl.textContent = '';
+      }
     }
   }
 
@@ -1083,11 +1214,17 @@ export class JanboApp {
       draft.lastAuxSignature = auxSignature;
       auxEl.innerHTML = this.renderInlineAuxControls(session, rule, bustedIds, nonBustedIds, hasTie);
     }
+
+    const auxStackEl = container.querySelector('[data-inline-aux-stack]');
+    if (auxStackEl) {
+      const isEmptyStack = auxEl.innerHTML.trim() === '' && diffEl.textContent.trim() === '';
+      auxStackEl.classList.toggle('is-empty', isEmptyStack);
+    }
   }
 
   /**
-   * 該当条件発生時のみ展開するインライン補助入力（参加4人切替・トビ案内および飛ばし相手・席順指定・焼き鳥）のHTMLを組み立てる。
-   * 5人以上対局時のみ参加4人選択を表示し、トビON時は常時案内表示してマイナス素点入力時に飛ばし相手選択を有効化し、席順指定はルールが席順優先かつ同点時のみ表示する。
+   * 該当条件発生時のみ展開するインライン補助入力（参加4人切替・飛ばし相手・席順指定・焼き鳥）のHTMLを組み立てる。
+   * 5人以上対局時のみ参加4人選択を表示し、トビONかつマイナス素点発生時のみ飛ばし相手選択を表示し、席順指定はルールが席順優先かつ同点時のみ表示する。
    * @param {import('../domain/GameSession.js').GameSession} session 対象対局セッション
    * @param {ScoringRule} rule 適用計算ルール
    * @param {string[]} bustedIds トビ該当プレイヤーID一覧
@@ -1111,46 +1248,37 @@ export class JanboApp {
         .join('');
       blocks.push(`
         <div class="inline-aux-block" data-participant-section>
-          <span class="inline-aux-label">参加4人選択:</span>
+          <span class="inline-aux-label">参加4人:</span>
           <div class="inline-aux-group">${buttons}</div>
         </div>
       `);
     }
 
-    // トビON時はマイナス素点未発生時も含め常時案内表示し、マイナス素点入力時に飛ばし相手単一選択を有効化（OFF時は非表示）
-    if (rule.showsTobiInput()) {
-      if (bustedIds.length > 0) {
-        const tobiSelectors = bustedIds
-          .map((bustedPid) => {
-            const bustedName = this.#store.players().getById(bustedPid).name();
-            const entry = draft.entriesByPlayer.get(bustedPid);
-            const currentTarget = entry.bustedBy ?? '';
-            const options = [
-              `<option value="" ${currentTarget === '' ? 'selected' : ''}>指定なし（トビ賞なし）</option>`,
-              ...nonBustedIds
-                .filter((pid) => pid !== bustedPid)
-                .map((pid) => {
-                  const name = this.#store.players().getById(pid).name();
-                  return `<option value="${this.escapeHtml(pid)}" ${currentTarget === pid ? 'selected' : ''}>${this.escapeHtml(name)}</option>`;
-                }),
-            ].join('');
-            return `
-              <label class="tobi-select-row">
-                <span class="inline-aux-label tobi-player-label" title="${this.escapeHtml(bustedName)}を飛ばした相手">${this.escapeHtml(bustedName)}を飛ばした相手:</span>
-                <select class="tobi-select" data-action="change-busted-by" data-player-id="${this.escapeHtml(bustedPid)}">${options}</select>
-              </label>
-            `;
-          })
-          .join('');
-        blocks.push(`<div class="inline-aux-block tobi-aux-block" data-tobi-section>${tobiSelectors}</div>`);
-      } else {
-        blocks.push(`
-          <div class="inline-aux-block tobi-aux-block" data-tobi-section>
-            <span class="inline-aux-label">トビ（飛ばし相手）:</span>
-            <span class="muted tobi-guide-text">マイナス素点（0点未満）を入力すると飛ばし相手を選択できます（トビ賞 ${this.escapeHtml(rule.tobiBonus().format({ signed: false }))}pt）</span>
-          </div>
-        `);
-      }
+    // トビONかつマイナス素点発生時のみ飛ばし相手単一選択を表示（未発生時・OFF時は非表示）
+    if (rule.showsTobiInput() && bustedIds.length > 0) {
+      const tobiSelectors = bustedIds
+        .map((bustedPid) => {
+          const bustedName = this.#store.players().getById(bustedPid).name();
+          const entry = draft.entriesByPlayer.get(bustedPid);
+          const currentTarget = entry.bustedBy ?? '';
+          const options = [
+            `<option value="" ${currentTarget === '' ? 'selected' : ''}>なし</option>`,
+            ...nonBustedIds
+              .filter((pid) => pid !== bustedPid)
+              .map((pid) => {
+                const name = this.#store.players().getById(pid).name();
+                return `<option value="${this.escapeHtml(pid)}" ${currentTarget === pid ? 'selected' : ''}>${this.escapeHtml(name)}</option>`;
+              }),
+          ].join('');
+          return `
+            <label class="tobi-select-row">
+              <span class="inline-aux-label tobi-player-label" title="${this.escapeHtml(bustedName)}を飛ばした相手">${this.escapeHtml(bustedName)}を飛ばした相手:</span>
+              <select class="tobi-select" data-action="change-busted-by" data-player-id="${this.escapeHtml(bustedPid)}">${options}</select>
+            </label>
+          `;
+        })
+        .join('');
+      blocks.push(`<div class="inline-aux-block tobi-aux-block" data-tobi-section>${tobiSelectors}</div>`);
     }
 
     // 席順指定はルールが席順優先かつ同点発生時のみ表示する
@@ -1159,12 +1287,12 @@ export class JanboApp {
       const seatButtons = draft.participantIds
         .map((pid, idx) => {
           const name = this.#store.players().getById(pid).name();
-          return `<button type="button" class="btn seat-btn" data-action="rotate-seat" data-seat-index="${idx}" title="${seatLabels[idx]}: ${this.escapeHtml(name)}（タップで左へ入替）"><span class="seat-prefix">${seatLabels[idx]}:</span><span class="ellipsis-text">${this.escapeHtml(name)}</span></button>`;
+          return `<button type="button" class="btn seat-btn" data-action="rotate-seat" data-seat-index="${idx}" title="${seatLabels[idx]}: ${this.escapeHtml(name)}"><span class="seat-prefix">${seatLabels[idx]}:</span><span class="ellipsis-text">${this.escapeHtml(name)}</span></button>`;
         })
         .join('');
       blocks.push(`
         <div class="inline-aux-block" data-seat-section>
-          <span class="inline-aux-label">席順指定（席順優先・タップで左へ入替）:</span>
+          <span class="inline-aux-label">席順:</span>
           <div class="seat-btn-row">${seatButtons}</div>
         </div>
       `);
@@ -1181,7 +1309,7 @@ export class JanboApp {
         .join('');
       blocks.push(`
         <div class="inline-aux-block" data-yakitori-section>
-          <span class="inline-aux-label">焼き鳥該当者:</span>
+          <span class="inline-aux-label">焼き鳥:</span>
           <div class="inline-aux-group">${yakiButtons}</div>
         </div>
       `);
@@ -1223,8 +1351,8 @@ export class JanboApp {
     const chipSum = settlement.chipSum();
     const chipStatusHtml =
       chipSum === 0
-        ? '<span class="banner banner-success">チップ合計: 0枚（一致）</span>'
-        : `<span class="banner banner-warning" role="status">チップ合計: ${chipSum > 0 ? `+${chipSum}` : chipSum}枚（0枚と不一致・いずれかの「調整」ボタンで0枚に合わせられます）</span>`;
+        ? '<span class="banner banner-success">チップ合計: 0枚</span>'
+        : `<span class="banner banner-warning" role="status">合計ズレ ${chipSum > 0 ? `+${chipSum}` : chipSum}枚</span>`;
 
     const chipRowsHtml = participantIds
       .map((pid) => {
@@ -1922,12 +2050,21 @@ export class JanboApp {
     } else if (modal.type === 'halfGame') {
       innerHtml = this.renderHalfGameModalContent(modal);
     } else if (modal.type === 'chip') {
-      innerHtml = this.renderChipModalContent();
+      innerHtml = this.renderChipModalContent(modal);
     }
 
-    const panelClass = modal.type === 'chip' ? 'modal-panel modal-panel-chip' : 'modal-panel';
+    const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
+    const backdropClass = isInputModal ? 'modal-backdrop modal-backdrop-input' : 'modal-backdrop';
+    const panelClass = [
+      'modal-panel',
+      isInputModal ? 'modal-panel-input' : '',
+      modal.type === 'halfGame' ? 'modal-panel-halfgame' : '',
+      modal.type === 'chip' ? 'modal-panel-chip' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
     this.#modalRoot.innerHTML = `
-      <div class="modal-backdrop ${modal.type === 'chip' ? 'modal-backdrop-chip' : ''}" data-action="modal-backdrop">
+      <div class="${backdropClass}" data-action="modal-backdrop">
         <div class="${panelClass}" role="dialog" aria-modal="true" aria-labelledby="janbo-modal-title">
           ${innerHtml}
         </div>
@@ -1938,13 +2075,16 @@ export class JanboApp {
       this.updateRuleModalPreview();
     } else if (modal.type === 'halfGame') {
       this.syncInlineDraftDom({ forceAuxRender: true });
-    } else if (modal.type === 'chip' && modal.focusPlayerId) {
-      const targetInput = this.#modalRoot.querySelector(`#modal-chip-${CSS.escape(modal.focusPlayerId)}`);
-      if (targetInput) {
-        targetInput.focus();
-        targetInput.select();
+    } else if (modal.type === 'chip') {
+      this.syncChipModalDom();
+      if (modal.focusPlayerId) {
+        const targetInput = this.#modalRoot.querySelector(`#modal-chip-${CSS.escape(modal.focusPlayerId)}`);
+        if (targetInput) {
+          targetInput.focus();
+          targetInput.select();
+        }
+        modal.focusPlayerId = null;
       }
-      modal.focusPlayerId = null;
     }
   }
 
@@ -2911,27 +3051,29 @@ export class JanboApp {
             this.render();
           },
         });
-      } else if (action === 'modal-toggle-chip-sign' && this.#activeModal.type === 'chip') {
+      } else if (action === 'submit-chip-modal' && this.#activeModal.type === 'chip') {
+        if (this.#isSubmitting) return;
         const session = this.#store.currentSession();
-        const pid = target.dataset.playerId;
-        const currentVal = session.chipOf(pid);
-        this.#store.updateSessionChip(session.id(), pid, currentVal === 0 ? -1 : -currentVal);
-        this.render({ skipModal: true });
-        this.syncChipModalDom();
-      } else if (action === 'modal-step-chip' && this.#activeModal.type === 'chip') {
-        const session = this.#store.currentSession();
-        const pid = target.dataset.playerId;
-        const nextVal = session.chipOf(pid) + Number(target.dataset.delta);
-        this.#store.updateSessionChip(session.id(), pid, nextVal);
-        this.render({ skipModal: true });
-        this.syncChipModalDom();
-      } else if (action === 'modal-adjust-chip' && this.#activeModal.type === 'chip') {
-        const session = this.#store.currentSession();
-        const pid = target.dataset.playerId;
-        this.#store.adjustSessionChipToZero(session.id(), pid);
-        this.showToast('チップ合計を0枚に調整しました。');
-        this.render({ skipModal: true });
-        this.syncChipModalDom();
+        if (!session) return;
+        this.#isSubmitting = true;
+        try {
+          /** @type {Record<string, number>} */
+          const chipMap = {};
+          for (const pid of session.participantIdsIterable()) {
+            const raw = String(this.#activeModal.draftChips[pid] ?? '').trim();
+            if (!/^-?\d+$/.test(raw)) {
+              throw new Error('全メンバーのチップ枚数を整数で入力してください。');
+            }
+            chipMap[pid] = Number(raw);
+          }
+          this.#store.updateSessionChips(session.id(), chipMap);
+          this.#isSubmitting = false;
+          this.closeModal();
+          this.showToast('チップを更新しました。');
+          this.render();
+        } finally {
+          this.#isSubmitting = false;
+        }
       } else if (action === 'toggle-modal-player' && this.#activeModal.type === 'session') {
         const pid = target.dataset.playerId;
         const idx = this.#activeModal.playerIds.indexOf(pid);
@@ -3052,41 +3194,16 @@ export class JanboApp {
         return;
       }
     }
-    if (this.#activeModal?.type === 'chip' && target?.dataset?.action === 'modal-change-chip') {
-      const session = this.#store.currentSession();
-      if (!session) return;
-      const raw = String(target.value).trim();
-      if (event.type === 'input') {
-        if (/^-?\d+$/.test(raw)) {
-          try {
-            this.#store.updateSessionChip(session.id(), target.dataset.playerId, Number(raw));
-            this.render({ skipModal: true });
-            this.syncChipModalDom();
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            this.showToast(msg, { isError: true });
-            const restored = session.chipOf(target.dataset.playerId);
-            target.value = String(restored);
-            this.syncChipModalDom();
-          }
-        }
+    if (this.#activeModal?.type === 'chip') {
+      if (target?.dataset?.action === 'toggle-chip-autocalc') {
+        this.#activeModal.autoCalc = Boolean(target.checked);
         return;
       }
-      if (event.type === 'change') {
-        try {
-          if (!/^-?\d+$/.test(raw)) {
-            throw new Error('チップ枚数は整数で入力してください。');
-          }
-          this.#store.updateSessionChip(session.id(), target.dataset.playerId, Number(raw));
-          this.render({ skipModal: true });
-          this.syncChipModalDom();
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          this.showToast(msg, { isError: true });
-          const restored = session.chipOf(target.dataset.playerId);
-          target.value = String(restored);
-          this.syncChipModalDom();
-        }
+      const pid = target?.dataset?.chipInput;
+      if (pid) {
+        this.#activeModal.draftChips[pid] = String(target.value).trim();
+        this.#activeModal.lastEditedPlayerId = pid;
+        this.syncChipModalDom();
       }
     }
   }

@@ -449,6 +449,19 @@ export class JanboStore {
   }
 
   /**
+   * 指定対局セッションの全参加メンバーのチップ増減枚数を一括検証・更新し、1回の保存と精算完了状態同期を実行する。
+   * チップ入力ポップアップの確定操作に用いる。
+   * @param {string} sessionId 対象セッションID
+   * @param {Record<string, number>} chipMap 全参加メンバーのチップ枚数マップ
+   */
+  updateSessionChips(sessionId, chipMap) {
+    const session = this.#sessions.getById(sessionId);
+    const rule = this.#rules.getById(session.ruleId());
+    session.updateAllChips(chipMap, rule);
+    this.save();
+  }
+
+  /**
    * 指定メンバーのチップ増減枚数を調整してセッション全体のチップ合計を0枚にし、即時保存する。
    * チップズレ警告時の調整操作に用いる。
    * @param {string} sessionId 対象セッションID

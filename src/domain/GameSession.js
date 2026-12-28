@@ -790,6 +790,137 @@ export class GameSession {
   }
 
   /**
+   * チップ入力ポップアップのドラフトに対して、合計が0枚でない状態で別メンバー欄へフォーカスが入った時点で合計0枚となる枚数を自動計算・自動入力する。
+   * 他メンバー全員が有効な整数入力済みかつ合計不一致（対象空欄を含む）で、対象が直前編集欄および `-` 入力途中でない場合のみ対象欄を更新する。
+   * @param {Record<string, string|number|null>} draftChips 参加メンバー別のチップ入力ドラフト
+   * @param {string} targetPlayerId フォーカスが入ったプレイヤーID
+   * @param {{ lastEditedPlayerId?: string|null }} [options] 直前編集プレイヤーIDオプション
+   * @returns {{
+   *   filled: boolean,
+   *   chips: Record<string, string>,
+   *   value: number|null,
+   *   chipSum: number|null,
+   *   isBalanced: boolean
+   * }} フォーカス補完後のチップドラフト結果
+   */
+  fillFocusedChipDraftSlot(draftChips, targetPlayerId, options = {}) {
+    if (!draftChips || typeof draftChips !== 'object' || Array.isArray(draftChips)) {
+      throw new Error('チップ入力ドラフトはオブジェクトである必要がある');
+    }
+    if (!this.hasParticipant(targetPlayerId)) {
+      throw new Error(`セッション外のプレイヤーはチップ補完できない: ${String(targetPlayerId)}`);
+    }
+    for (const key of Object.keys(draftChips)) {
+      if (!this.hasParticipant(key)) {
+        throw new Error(`セッション外のプレイヤーがチップドラフトに含まれている: ${String(key)}`);
+      }
+    }
+
+    const lastEditedPlayerId = options?.lastEditedPlayerId ?? null;
+    /** @type {Map<string, string>} */
+    const rawMap = new Map();
+    /** @type {Map<string, number|null>} */
+    const parsedMap = new Map();
+
+    for (const pid of this.#playerIds) {
+      const val = draftChips[pid];
+      const text = val === null || val === undefined ? '' : String(val).trim();
+      rawMap.set(pid, text);
+      if (text === '' || text === '-') {
+        parsedMap.set(pid, null);
+      } else if (/^-?\d+$/.test(text)) {
+        const num = Number(text);
+        if (!Number.isSafeInteger(num)) {
+          throw new Error(`チップ枚数は1枚単位の整数である必要がある: ${pid}=${text}`);
+        }
+        parsedMap.set(pid, Object.is(num, -0) ? 0 : num);
+      } else {
+        throw new Error(`チップ枚数の入力が不正である: ${pid}=${text}`);
+      }
+    }
+
+    const others = this.#playerIds.filter((pid) => pid !== targetPlayerId);
+    const allOthersValid = others.every((pid) => parsedMap.get(pid) !== null);
+    const isTargetSignOnly = rawMap.get(targetPlayerId) === '-';
+    const isLastEdited = lastEditedPlayerId !== null && targetPlayerId === lastEditedPlayerId;
+
+    let filled = false;
+    if (allOthersValid && !isTargetSignOnly && !isLastEdited) {
+      let othersSum = 0;
+      for (const pid of others) {
+        othersSum += parsedMap.get(pid);
+      }
+      const targetVal = parsedMap.get(targetPlayerId);
+      const hasDiff = targetVal === null || othersSum + targetVal !== 0;
+      if (hasDiff) {
+        const autoVal = othersSum === 0 ? 0 : -othersSum;
+        parsedMap.set(targetPlayerId, autoVal);
+        rawMap.set(targetPlayerId, String(autoVal));
+        filled = true;
+      }
+    }
+
+    /** @type {Record<string, string>} */
+    const nextChips = {};
+    let allValid = true;
+    let totalSum = 0;
+    for (const pid of this.#playerIds) {
+      nextChips[pid] = rawMap.get(pid);
+      const parsed = parsedMap.get(pid);
+      if (parsed === null) {
+        allValid = false;
+      } else {
+        totalSum += parsed;
+      }
+    }
+
+    const chipSum = allValid ? (Object.is(totalSum, -0) ? 0 : totalSum) : null;
+    return {
+      filled,
+      chips: nextChips,
+      value: parsedMap.get(targetPlayerId),
+      chipSum,
+      isBalanced: allValid && chipSum === 0,
+    };
+  }
+
+  /**
+   * 全参加メンバーのチップ増減枚数を一括検証・更新し、精算完了状態を1回で同期する。
+   * 非参加者キー・欠落メンバー・非整数を1件でも検知した場合は既存値を変更せずエラーを送出する。
+   * @param {Record<string, number>} chipMap 全参加メンバーのチップ枚数マップ
+   * @param {ScoringRule} rule 適用計算ルール
+   */
+  updateAllChips(chipMap, rule) {
+    if (!(rule instanceof ScoringRule)) {
+      throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
+    }
+    if (!chipMap || typeof chipMap !== 'object' || Array.isArray(chipMap)) {
+      throw new Error('チップ一括更新マップはオブジェクトである必要がある');
+    }
+    for (const key of Object.keys(chipMap)) {
+      if (!this.hasParticipant(key)) {
+        throw new Error(`セッション外のプレイヤーのチップは更新できない: ${String(key)}`);
+      }
+    }
+    /** @type {Map<string, number>} */
+    const validated = new Map();
+    for (const pid of this.#playerIds) {
+      if (!(pid in chipMap)) {
+        throw new Error(`参加メンバーのチップ枚数が不足している: ${pid}`);
+      }
+      const val = chipMap[pid];
+      if (typeof val !== 'number' || !Number.isSafeInteger(val)) {
+        throw new Error(`チップ枚数は1枚単位の整数である必要がある: ${pid}=${String(val)}`);
+      }
+      validated.set(pid, Object.is(val, -0) ? 0 : val);
+    }
+    for (const [pid, count] of validated.entries()) {
+      this.#chips.set(pid, count);
+    }
+    this.syncSettledTransfers(rule);
+  }
+
+  /**
    * 指定メンバーのチップ増減枚数を他メンバー合計の逆符号へ調整し、全員合計を0枚にする。
    * チップズレ警告時のワンタップ調整操作に用いる。
    * @param {string} targetPlayerId 調整対象のプレイヤーID
