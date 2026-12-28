@@ -1,27 +1,36 @@
 import { Player } from './Player.js';
 
 /**
- * プレイヤー台帳ストアのコレクションを封入する一覧クラスである。
- * プレイヤーの登録順維持、ID・名称の一意性保証、検索、改名、削除、および初期メンバー生成を担う。
+ * プレイヤー台帳ストアのコレクションと「自分」プレイヤー指定を封入する一覧クラスである。
+ * プレイヤーの登録順維持、ID・名称の一意性保証、「自分」プレイヤー指定・連動解除、検索、改名、削除、および初期メンバー生成を担う。
  */
 export class PlayerList {
   /** @type {Player[]} */
   #players;
+  /** @type {string|null} */
+  #selfPlayerId;
 
   /**
    * プレイヤー一覧オブジェクトを生成する。
-   * 初期要素が渡された場合は各要素を検証し、IDおよび名称の重複がないことを確認して登録する。
+   * 初期要素のID・名称重複を検証して登録し、`selfPlayerId` 指定時は該当プレイヤーが台帳内に存在することを検証する。
    * @param {Array<Player|{ id: string, name: string }>} [initialPlayers] 初期プレイヤー一覧
+   * @param {{ selfPlayerId?: string|null }} [options] 自分プレイヤー指定オプション
    */
-  constructor(initialPlayers = []) {
+  constructor(initialPlayers = [], options = {}) {
     if (!Array.isArray(initialPlayers)) {
       throw new Error('プレイヤー一覧の初期データは配列である必要がある');
     }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('プレイヤー一覧の生成オプションはオブジェクトである必要がある');
+    }
     this.#players = [];
+    this.#selfPlayerId = null;
     for (const item of initialPlayers) {
       const player = item instanceof Player ? item : new Player(item);
       this.add(player);
     }
+    const { selfPlayerId = null } = options;
+    this.setSelfPlayerId(selfPlayerId);
   }
 
   /**
@@ -248,7 +257,86 @@ export class PlayerList {
   }
 
   /**
-   * 指定プレイヤーを台帳から削除する。
+   * 現在「自分」に指定されているプレイヤーIDを返す。
+   * 未設定の場合は `null` を返し、`null` 以外の場合は台帳内の実在を検証して返す。
+   * @returns {string|null} 自分プレイヤーIDまたは `null`
+   */
+  selfPlayerId() {
+    if (this.#selfPlayerId === null) {
+      return null;
+    }
+    return this.selfPlayer().id();
+  }
+
+  /**
+   * 現在「自分」に指定されているプレイヤーオブジェクトを返す。
+   * 未設定の場合は `null` を返し、指定IDの参照先が台帳に存在しない場合はデータ整合性エラーを送出する。
+   * @returns {Player|null} 自分プレイヤーまたは `null`
+   */
+  selfPlayer() {
+    if (this.#selfPlayerId === null) {
+      return null;
+    }
+    if (!this.has(this.#selfPlayerId)) {
+      throw new Error(`自分プレイヤーに指定されたプレイヤーが存在しない: ${String(this.#selfPlayerId)}`);
+    }
+    return this.getById(this.#selfPlayerId);
+  }
+
+  /**
+   * 指定したプレイヤーIDが現在「自分」に指定されているかを判定する。
+   * 設定画面のプレイヤー台帳行における選択状態描画に用いる。
+   * @param {string} playerId 判定対象のプレイヤーID
+   * @returns {boolean} 自分に指定されていれば `true`
+   */
+  isSelf(playerId) {
+    return typeof playerId === 'string' && this.#selfPlayerId !== null && this.#selfPlayerId === playerId;
+  }
+
+  /**
+   * 「自分」プレイヤーを指定ID（最大1人）または未設定 `null` へ設定する。
+   * `null` 以外のIDが台帳に存在しない場合や型が不正な場合は参照整合性エラーを送出して拒否する。
+   * @param {string|null} playerId 設定するプレイヤーIDまたは `null`
+   * @returns {Player|null} 設定後の自分プレイヤーまたは `null`
+   */
+  setSelfPlayerId(playerId) {
+    if (playerId === null) {
+      this.#selfPlayerId = null;
+      return null;
+    }
+    if (typeof playerId !== 'string' || playerId.trim().length === 0) {
+      throw new Error(`自分プレイヤーIDは非空文字列または null である必要がある: ${String(playerId)}`);
+    }
+    const trimmed = playerId.trim();
+    if (!this.has(trimmed)) {
+      throw new Error(`自分プレイヤーに指定されたプレイヤーが存在しない: ${trimmed}`);
+    }
+    const target = this.getById(trimmed);
+    this.#selfPlayerId = target.id();
+    return target;
+  }
+
+  /**
+   * 指定プレイヤーの「自分」指定を切り替える。
+   * 既に指定中のプレイヤーであれば未設定 `null` へ解除し、別プレイヤーであればその1人へ切り替え、不在ID時はエラーを送出する。
+   * @param {string} playerId 切替対象のプレイヤーID
+   * @returns {string|null} 切替後の自分プレイヤーIDまたは `null`
+   */
+  toggleSelfPlayer(playerId) {
+    if (typeof playerId !== 'string' || playerId.trim().length === 0 || !this.has(playerId.trim())) {
+      throw new Error(`自分プレイヤーに指定されたプレイヤーが存在しない: ${String(playerId)}`);
+    }
+    const target = this.getById(playerId.trim());
+    if (this.#selfPlayerId === target.id()) {
+      this.#selfPlayerId = null;
+      return null;
+    }
+    this.#selfPlayerId = target.id();
+    return this.#selfPlayerId;
+  }
+
+  /**
+   * 指定プレイヤーを台帳から削除し、削除対象が「自分」に指定されていた場合は未設定 `null` へ連動解除する。
    * 対象が存在しない場合は対象不在エラーを送出する。参照整合性チェックは呼び出し元の統合ストアで事前に検証する。
    * @param {string} playerId 削除対象プレイヤーID
    */
@@ -257,11 +345,15 @@ export class PlayerList {
     if (index === -1) {
       throw new Error(`削除対象のプレイヤーが存在しない: ${String(playerId)}`);
     }
+    const removedId = this.#players[index].id();
     this.#players.splice(index, 1);
+    if (this.#selfPlayerId === removedId) {
+      this.#selfPlayerId = null;
+    }
   }
 
   /**
-   * 初期サンプルデータ用の5人メンバーで台帳を置き換える。
+   * 初期サンプルデータ用の5人メンバーで台帳を置き換え、`田中`（`p1`）を「自分」プレイヤーへ初期設定する。
    * 初回起動およびサンプルデータ復元時に用いる。
    */
   loadSampleDefaults() {
@@ -273,10 +365,11 @@ export class PlayerList {
       new Player({ id: 'p5', name: '渡辺' }),
     ];
     this.#players = defaults;
+    this.#selfPlayerId = 'p1';
   }
 
   /**
-   * 全データ初期化用の初期プレイヤー4人で台帳を置き換える。
+   * 全データ初期化用の初期プレイヤー4人で台帳を置き換え、「自分」プレイヤー指定を未設定 `null` に初期化する。
    * `プレイヤー1`〜`プレイヤー4` の4名を生成する。
    */
   loadEmptyDefaults() {
@@ -287,6 +380,7 @@ export class PlayerList {
       new Player({ id: 'p4', name: 'プレイヤー4' }),
     ];
     this.#players = defaults;
+    this.#selfPlayerId = null;
   }
 
   /**

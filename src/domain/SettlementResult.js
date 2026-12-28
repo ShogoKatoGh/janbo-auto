@@ -1,5 +1,6 @@
 import { EffectiveRank } from './EffectiveRank.js';
 import { PointValue } from './PointValue.js';
+import { RankCounts } from './RankCounts.js';
 import { ScoringRule } from './ScoringRule.js';
 import { TransferItem } from './TransferItem.js';
 import { YenAmount } from './YenAmount.js';
@@ -107,6 +108,7 @@ export class SettlementResult {
         playerId: pid,
         orderIndex: idx,
         gamesPlayed: 0,
+        rankCounts: new RankCounts(),
         effectiveRankSum: new EffectiveRank(0),
         averageRank: null,
         averageRankText: '—',
@@ -132,6 +134,7 @@ export class SettlementResult {
           throw new Error(`半荘明細のプレイヤーがセッション参加者に存在しない: ${entryResult.playerId}`);
         }
         stat.gamesPlayed += 1;
+        stat.rankCounts = stat.rankCounts.addRank(entryResult.rank);
         stat.effectiveRankSum = stat.effectiveRankSum.add(entryResult.effectiveRank);
         stat.totalPoints = stat.totalPoints.add(entryResult.totalPoint);
       }
@@ -139,6 +142,7 @@ export class SettlementResult {
 
     for (const pid of this.#playerIds) {
       const stat = this.#memberStats.get(pid);
+      stat.rankCounts.validateTotalGames(stat.gamesPlayed);
       if (stat.gamesPlayed >= 1) {
         stat.averageRank = stat.effectiveRankSum.toAverageRank(stat.gamesPlayed);
         stat.averageRankText = stat.averageRank.format();
@@ -563,6 +567,7 @@ export class SettlementResult {
       playerId: stat.playerId,
       orderIndex: stat.orderIndex,
       gamesPlayed: stat.gamesPlayed,
+      rankCounts: stat.rankCounts,
       effectiveRankSum: stat.effectiveRankSum,
       averageRank: stat.averageRank,
       averageRankText: stat.averageRankText,

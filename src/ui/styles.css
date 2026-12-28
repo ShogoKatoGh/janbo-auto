@@ -279,11 +279,6 @@ button:focus-visible,
   flex-shrink: 0;
 }
 
-.flat-row-btn {
-  padding: 6px 10px;
-  font-size: 13px;
-}
-
 .flat-list-footer {
   padding-top: 8px;
   display: flex;
@@ -294,56 +289,21 @@ button:focus-visible,
   width: 100%;
 }
 
-/* 00500: 対局一覧画面（日付別フラット2段構成・プレイヤー別通算平均着順一覧） */
-.session-date-card,
-.avg-rank-card {
+/* 00500: 対局一覧画面（日付別フラット構成・参加対局別の自分成績表示） */
+.session-date-card {
   gap: 4px;
   padding: 12px 14px;
 }
 
-.avg-rank-list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 0;
-  font-size: 12px;
-  font-weight: 700;
+.self-unset-banner {
+  background: var(--surface);
+}
+
+.self-unset-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 13px;
   color: var(--muted);
-  border-bottom: 1px solid var(--border);
-  min-width: 0;
-}
-
-.avg-rank-row {
-  min-height: 44px;
-  padding: 6px 0;
-}
-
-.avg-rank-col-name {
-  flex: 1 1 0;
-  min-width: 0;
-  text-align: left;
-}
-
-.avg-rank-col-avg {
-  min-width: 64px;
-  text-align: right;
-  font-size: 15px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.avg-rank-list-head .avg-rank-col-avg,
-.avg-rank-list-head .avg-rank-col-games {
-  font-size: 12px;
-}
-
-.avg-rank-col-games {
-  min-width: 64px;
-  text-align: right;
-  font-size: 14px;
-  font-weight: 600;
-  flex-shrink: 0;
 }
 
 .session-date-heading {
@@ -408,6 +368,61 @@ button:focus-visible,
 .flat-session-members {
   font-size: 13px;
   max-width: 100%;
+}
+
+.flat-session-self {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
+.flat-session-self-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 13px;
+  min-width: 0;
+  width: 100%;
+}
+
+.session-self-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-self-profit {
+  margin-left: auto;
+  text-align: right;
+}
+
+.flat-session-self-ranks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+  width: 100%;
+}
+
+.session-rank-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.session-rank-item .num {
+  font-weight: 700;
+  text-align: right;
 }
 
 .nav-tabs {
@@ -495,6 +510,21 @@ button:focus-visible,
 
 .btn-ghost {
   background: transparent;
+}
+
+.btn.flat-row-btn {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.ledger-self-btn[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
+}
+
+.ledger-self-btn[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--primary-hover);
 }
 
 .btn[aria-busy="true"]::before {

@@ -45,8 +45,6 @@ export class JanboApp {
   #playerLedgerQuery;
   /** @type {number} */
   #playerLedgerLimit;
-  /** @type {number} */
-  #averageRankLimit;
   /** @type {string|null} */
   #keypadActivePlayerId;
   /** @type {boolean} */
@@ -85,7 +83,6 @@ export class JanboApp {
     this.#inlineDraftSessionId = null;
     this.#playerLedgerQuery = '';
     this.#playerLedgerLimit = 20;
-    this.#averageRankLimit = 10;
     this.#keypadActivePlayerId = null;
     this.#keypadOverwriteNext = false;
     this.#idCounter = 1;
@@ -807,7 +804,7 @@ export class JanboApp {
 
   /**
    * 表示対象の画面IDを切り替え、遷移先画面の段階表示上限を初期値へ一元リセットする。
-   * 対局一覧画面（`00500`）遷移時は通算平均着順上限を `10` 人へ、設定画面（`00400`）遷移時は台帳表示上限を `20` 件へ初期化する。
+   * 設定画面（`00400`）へ遷移した際はプレイヤー台帳の表示上限を初期値 `20` 件へ戻す。
    * @param {'00500'|'00100'|'00200'|'00400'} screenId 遷移先の画面ID
    */
   setActiveScreen(screenId) {
@@ -815,16 +812,14 @@ export class JanboApp {
       throw new Error(`未定義の画面IDである: ${String(screenId)}`);
     }
     this.#activeScreen = screenId;
-    if (screenId === '00500') {
-      this.#averageRankLimit = 10;
-    } else if (screenId === '00400') {
+    if (screenId === '00400') {
       this.#playerLedgerLimit = 20;
     }
   }
 
   /**
    * 画面全体を描画する。
-   * 起動時データ破損エラーがある場合は暗黙上書きを行わず専用エラー画面を描画し、正常時は共通ヘッダーと現在画面を描画する。
+   * 起動時または描画時のデータ不整合エラー検知時は暗黙上書きせず専用エラー画面で停止し、正常時は共通ヘッダーと現在画面を描画する。
    * @param {{ skipModal?: boolean }} [options] モーダル再描画省略オプション
    */
   render(options = {}) {
@@ -837,28 +832,39 @@ export class JanboApp {
       return;
     }
 
-    const session = this.#store.currentSession();
-    if (session && this.#inlineDraftSessionId !== session.id()) {
-      this.resetInlineDraftForCurrentSession();
-    } else if (!session) {
-      this.#inlineDraft = null;
-      this.#inlineDraftSessionId = null;
-      if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
-        this.setActiveScreen('00500');
-      }
-    }
-
+    let headerHtml = '';
     let bodyHtml = '';
-    if (this.#activeScreen === '00500') {
-      bodyHtml = this.renderSessionListScreen();
-    } else if (this.#activeScreen === '00100') {
-      bodyHtml = this.renderScoreLedgerScreen();
-    } else if (this.#activeScreen === '00200') {
-      bodyHtml = this.renderSettlementScreen();
-    } else if (this.#activeScreen === '00400') {
-      bodyHtml = this.renderLedgerScreen();
-    } else {
-      throw new Error(`未定義の画面IDである: ${String(this.#activeScreen)}`);
+    try {
+      const session = this.#store.currentSession();
+      if (session && this.#inlineDraftSessionId !== session.id()) {
+        this.resetInlineDraftForCurrentSession();
+      } else if (!session) {
+        this.#inlineDraft = null;
+        this.#inlineDraftSessionId = null;
+        if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+          this.setActiveScreen('00500');
+        }
+      }
+
+      if (this.#activeScreen === '00500') {
+        bodyHtml = this.renderSessionListScreen();
+      } else if (this.#activeScreen === '00100') {
+        bodyHtml = this.renderScoreLedgerScreen();
+      } else if (this.#activeScreen === '00200') {
+        bodyHtml = this.renderSettlementScreen();
+      } else if (this.#activeScreen === '00400') {
+        bodyHtml = this.renderLedgerScreen();
+      } else {
+        throw new Error(`未定義の画面IDである: ${String(this.#activeScreen)}`);
+      }
+      headerHtml = this.renderHeader();
+    } catch (err) {
+      this.#bootError = err instanceof Error ? err.message : String(err);
+      this.#root.innerHTML = this.renderBootErrorScreen();
+      if (!skipModal) {
+        this.renderModal();
+      }
+      return;
     }
 
     const errorBannerHtml = this.#inlineBannerError
@@ -867,7 +873,7 @@ export class JanboApp {
 
     this.#root.innerHTML = `
       <div class="app-shell">
-        ${this.renderHeader()}
+        ${headerHtml}
         ${errorBannerHtml}
         <main class="main-content" id="main-content">
           ${bodyHtml}
@@ -982,20 +988,30 @@ export class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）のHTMLを日付別対局一覧とプレイヤー別通算平均着順一覧で組み立てる。
-   * 各対局行は水平区切り線ベースの2段構成とし、1戦以上の実績保持者が存在する場合のみ通算平均着順セクションを表示する。
+   * 対局一覧画面（`00500`）のHTMLを日付別対局一覧と参加対局別の「自分」成績表示または未設定案内で組み立てる。
+   * 「自分」未設定時は設定画面を開く単一案内導線を表示し、設定済み時は自分が参加した対局枠のみに自分の成績を表示する。
    * @returns {string} 画面 `00500` HTML
    */
   renderSessionListScreen() {
+    const selfPlayer = this.#store.selfPlayer();
     const groups = this.#store.sessions().groupByDateDesc();
-    const rankingSectionHtml = this.renderPlayerAverageRankSection();
+    const unsetGuideHtml =
+      selfPlayer === null
+        ? `
+          <div class="banner self-unset-banner" data-self-unset-guide>
+            <span class="self-unset-text">「自分」を設定すると参加対局ごとの成績を表示します。</span>
+            <button type="button" class="btn flat-row-btn" data-action="switch-screen" data-screen="00400">設定を開く</button>
+          </div>
+        `
+        : '';
+
     if (groups.length === 0) {
       return `
+        ${unsetGuideHtml}
         <section class="empty-state">
           <h2 class="card-title">対局がありません</h2>
           <p>「＋ 新規対局」から対局を作成してください。</p>
         </section>
-        ${rankingSectionHtml}
       `;
     }
 
@@ -1006,6 +1022,8 @@ export class JanboApp {
             const memberNames = [...session.participantIdsIterable()]
               .map((pid) => this.#store.players().getById(pid).name())
               .join('・');
+            const selfStat = this.#store.selfSessionStat(session.id());
+            const selfSummaryHtml = selfStat !== null ? this.renderSessionSelfSummaryHtml(selfStat) : '';
             return `
               <div class="flat-row-wrap">
                 <button type="button" class="flat-session-row" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
@@ -1014,6 +1032,7 @@ export class JanboApp {
                     <span class="flat-session-games num">${session.gameCount()}半荘</span>
                   </div>
                   <div class="flat-session-members muted ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</div>
+                  ${selfSummaryHtml}
                 </button>
               </div>
             `;
@@ -1028,69 +1047,52 @@ export class JanboApp {
       })
       .join('');
 
-    return `${sessionsHtml}${rankingSectionHtml}`;
+    return `${unsetGuideHtml}${sessionsHtml}`;
   }
 
   /**
-   * 対局一覧画面（`00500`）のプレイヤー別通算平均着順一覧セクションHTMLを生成する。
-   * 通算参加半荘数が1戦以上のプレイヤーが0人の場合は空文字を返してセクション全体を非表示とする。
-   * @returns {string} 通算平均着順セクションHTMLまたは空文字
+   * 対局一覧画面（`00500`）の各参加対局枠内に表示する「自分」の対局成績HTMLを組み立てる。
+   * 多重枠を設けないフラットな2段行で、平均着順・実質収支・1着〜4着獲得回数を業務ルールの符号と文字色で描画する。
+   * @param {object} selfStat 当該対局での自分の精算成績内訳
+   * @returns {string} 自分の対局成績HTML
    */
-  renderPlayerAverageRankSection() {
-    const ranking = this.#store.playerAverageRanks();
-    if (ranking.isEmpty()) {
-      return '';
-    }
-    return `
-      <section class="card avg-rank-card" aria-label="プレイヤー別通算平均着順一覧" data-average-rank-section>
-        <div class="card-header">
-          <h2 class="card-title">プレイヤー別通算平均着順</h2>
-        </div>
-        <div class="avg-rank-list-head" aria-hidden="true">
-          <span class="avg-rank-col-name">プレイヤー</span>
-          <span class="avg-rank-col-avg">平均着順</span>
-          <span class="avg-rank-col-games">参加半荘</span>
-        </div>
-        <div data-average-rank-body>${this.renderPlayerAverageRankItems(ranking)}</div>
-      </section>
-    `;
-  }
+  renderSessionSelfSummaryHtml(selfStat) {
+    const avgRankTone = selfStat.averageRank
+      ? `tone-${selfStat.averageRank.displayTone('unsigned')}`
+      : 'tone-zero';
+    const netYen = selfStat.netProfitAmount;
+    const netTone = `tone-${netYen.displayTone('signed')}`;
+    const rankCounts = selfStat.rankCounts;
+    rankCounts.validateTotalGames(selfStat.gamesPlayed);
 
-  /**
-   * プレイヤー別通算平均着順一覧の1人1行フラット行リストと `さらに表示` フッターHTMLを生成する。
-   * 初期上限10人および10人単位の段階表示規則に従い、平均着順と参加半荘数を標準文字色・符号なし・等幅数字で右揃え描画する。
-   * @param {import('../domain/PlayerAverageRankList.js').PlayerAverageRankList} [ranking] 通算平均着順一覧
-   * @returns {string} 行リストと段階表示ボタンのHTML
-   */
-  renderPlayerAverageRankItems(ranking = this.#store.playerAverageRanks()) {
-    const page = ranking.paginate(this.#averageRankLimit);
-    const rowsHtml = [...page.items]
-      .map((item) => {
-        const tone = item.displayTone('unsigned');
+    const rankItemsHtml = [1, 2, 3, 4]
+      .map((rank) => {
+        const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
+        const rankText = rankCounts.formatOf(rank, { withUnit: true });
         return `
-          <div class="flat-row avg-rank-row" data-average-rank-row="${this.escapeHtml(item.playerId())}">
-            <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(item.playerName())}">${this.escapeHtml(item.playerName())}</span>
-            <span class="avg-rank-col-avg num tone-${tone}" data-average-rank-value>${this.escapeHtml(item.formattedAverageRank())}</span>
-            <span class="avg-rank-col-games num tone-positive" data-average-rank-games>${item.gamesPlayed()}戦</span>
-          </div>
+          <span class="session-rank-item">
+            <span class="muted">${rank}着</span>
+            <span class="num ${rankTone}" data-session-self-rank="${rank}">${this.escapeHtml(rankText)}</span>
+          </span>
         `;
       })
       .join('');
-    const loadMoreHtml = page.hasMore
-      ? `<div class="flat-list-footer"><button type="button" class="btn load-more-btn" data-action="load-more-average-ranks">さらに表示（残り ${page.remainingCount}人）</button></div>`
-      : '';
-    return `<div class="flat-list">${rowsHtml}</div>${loadMoreHtml}`;
-  }
 
-  /**
-   * 対局一覧画面のプレイヤー別通算平均着順一覧ボディのみをDOM差分更新する。
-   * `さらに表示` 操作時に画面全体のスクロール位置を維持したまま10人ずつ追加描画する。
-   */
-  syncAverageRankListDom() {
-    const bodyEl = this.#root.querySelector('[data-average-rank-body]');
-    if (bodyEl) {
-      bodyEl.innerHTML = this.renderPlayerAverageRankItems();
-    }
+    return `
+      <div class="flat-session-self" data-session-self>
+        <div class="flat-session-self-main">
+          <span class="session-self-metric">
+            <span class="muted">平均着順</span>
+            <strong class="num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
+          </span>
+          <span class="session-self-metric session-self-profit">
+            <span class="muted">実質収支</span>
+            <strong class="num ${netTone}" data-session-self-profit>${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</strong>
+          </span>
+        </div>
+        <div class="flat-session-self-ranks">${rankItemsHtml}</div>
+      </div>
+    `;
   }
 
   /**
@@ -2036,10 +2038,19 @@ export class JanboApp {
     const rowsHtml = [...visiblePlayers]
       .map((player) => {
         const referenced = this.#store.sessions().isPlayerReferenced(player.id());
+        const isSelf = this.#store.players().isSelf(player.id());
         return `
-          <div class="flat-row">
+          <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}">
             <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
             <div class="flat-row-actions">
+              <button
+                type="button"
+                class="btn flat-row-btn ledger-self-btn"
+                data-action="toggle-self-player"
+                data-player-id="${this.escapeHtml(player.id())}"
+                aria-pressed="${isSelf ? 'true' : 'false'}"
+                aria-label="${this.escapeHtml(player.name())}を${isSelf ? '自分から解除' : '自分に設定'}"
+              >自分</button>
               <button type="button" class="btn flat-row-btn" data-action="open-rename-player" data-player-id="${this.escapeHtml(player.id())}">改名</button>
               ${
                 referenced
@@ -2734,9 +2745,6 @@ export class JanboApp {
       } else if (action === 'switch-screen') {
         this.setActiveScreen(target.dataset.screen);
         this.render();
-      } else if (action === 'load-more-average-ranks') {
-        this.#averageRankLimit += 10;
-        this.syncAverageRankListDom();
       } else if (action === 'open-session') {
         this.#store.selectSession(target.dataset.sessionId);
         this.resetInlineDraftForCurrentSession();
@@ -2799,6 +2807,15 @@ export class JanboApp {
       } else if (action === 'load-more-ledger-players') {
         this.#playerLedgerLimit += 20;
         this.syncLedgerPlayerListDom();
+      } else if (action === 'toggle-self-player') {
+        const player = this.#store.players().getById(target.dataset.playerId);
+        const nextSelfId = this.#store.toggleSelfPlayer(player.id());
+        this.syncLedgerPlayerListDom();
+        if (nextSelfId === null) {
+          this.showToast(`「${player.name()}」の自分設定を解除しました。`);
+        } else {
+          this.showToast(`「${player.name()}」を自分に設定しました。`);
+        }
       } else if (action === 'open-rename-player') {
         const player = this.#store.players().getById(target.dataset.playerId);
         this.openModal({
@@ -2876,7 +2893,7 @@ export class JanboApp {
         this.openModal({
           type: 'confirm',
           title: 'サンプルデータ復元',
-          message: '現在の保存データを上書きし、プリセット5種・サンプルメンバー5人・サンプル対局1件を復元します。よろしいですか？',
+          message: '現在の保存データを上書きし、プリセット5種・サンプルメンバー5人（自分: 田中）・サンプル対局1件を復元します。よろしいですか？',
           confirmLabel: 'サンプル復元する',
           danger: true,
           onConfirm: () => {
@@ -2885,7 +2902,6 @@ export class JanboApp {
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.#playerLedgerLimit = 20;
-            this.#averageRankLimit = 10;
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
               this.setActiveScreen('00500');
@@ -2898,7 +2914,7 @@ export class JanboApp {
         this.openModal({
           type: 'confirm',
           title: '全データ初期化',
-          message: 'すべての対局・カスタムルール・メンバーを削除し、プリセット5種と初期プレイヤー4人（プレイヤー1〜4）へ初期化します。よろしいですか？',
+          message: 'すべての対局・カスタムルール・メンバーを削除し、プリセット5種と初期プレイヤー4人（プレイヤー1〜4・自分未設定）へ初期化します。よろしいですか？',
           confirmLabel: '全データを初期化',
           danger: true,
           onConfirm: () => {
@@ -2907,7 +2923,6 @@ export class JanboApp {
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.#playerLedgerLimit = 20;
-            this.#averageRankLimit = 10;
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
               this.setActiveScreen('00500');
@@ -2987,7 +3002,6 @@ export class JanboApp {
                 this.#bootError = null;
                 this.#playerLedgerQuery = '';
                 this.#playerLedgerLimit = 20;
-                this.#averageRankLimit = 10;
                 this.resetInlineDraftForCurrentSession();
                 if (wasBootError) {
                   this.setActiveScreen('00500');

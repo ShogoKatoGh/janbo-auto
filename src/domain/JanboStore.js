@@ -3,7 +3,6 @@ import { GameSession } from './GameSession.js';
 import { GameSessionList } from './GameSessionList.js';
 import { HalfGame } from './HalfGame.js';
 import { HalfGameEntry } from './HalfGameEntry.js';
-import { PlayerAverageRankList } from './PlayerAverageRankList.js';
 import { PlayerList } from './PlayerList.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
@@ -88,6 +87,48 @@ export class JanboStore {
   }
 
   /**
+   * 現在「自分」に指定されているプレイヤーIDを返す。
+   * 未設定時は `null` を返し、対局一覧画面および設定画面の「自分」状態判定に用いる。
+   * @returns {string|null} 自分プレイヤーIDまたは `null`
+   */
+  selfPlayerId() {
+    return this.#players.selfPlayerId();
+  }
+
+  /**
+   * 現在「自分」に指定されているプレイヤーオブジェクトを返す。
+   * 未設定時は `null` を返し、参照先プレイヤーが不在の不整合時はエラーを送出する。
+   * @returns {import('./Player.js').Player|null} 自分プレイヤーまたは `null`
+   */
+  selfPlayer() {
+    return this.#players.selfPlayer();
+  }
+
+  /**
+   * 「自分」プレイヤーを指定ID（最大1人）または未設定 `null` に設定し、即時保存する。
+   * 台帳に存在しないプレイヤーIDが指定された場合は参照整合性エラーを送出して拒否する。
+   * @param {string|null} playerId 設定対象のプレイヤーIDまたは `null`
+   * @returns {import('./Player.js').Player|null} 設定された自分プレイヤーまたは `null`
+   */
+  setSelfPlayer(playerId) {
+    const selected = this.#players.setSelfPlayerId(playerId);
+    this.save();
+    return selected;
+  }
+
+  /**
+   * 指定プレイヤーの「自分」設定を切り替え（未指定なら指定、指定中なら `null` 解除）、即時保存する。
+   * 設定画面のプレイヤー台帳各行での単一トグル操作に用い、存在しないID時はエラーを送出する。
+   * @param {string} playerId 切替対象のプレイヤーID
+   * @returns {string|null} 切替後の自分プレイヤーIDまたは `null`
+   */
+  toggleSelfPlayer(playerId) {
+    const nextId = this.#players.toggleSelfPlayer(playerId);
+    this.save();
+    return nextId;
+  }
+
+  /**
    * 計算ルール台帳一覧オブジェクトを返す。
    * 計算ルール参照およびルール切替に用いる。
    * @returns {ScoringRuleList} 計算ルール台帳一覧
@@ -165,7 +206,7 @@ export class JanboStore {
   }
 
   /**
-   * 指定プレイヤーを台帳から削除し、即時保存する。
+   * 指定プレイヤーを台帳から削除し、削除対象が「自分」の場合は未設定 `null` へ連動解除して即時保存する。
    * 対局参加者ストアまたは半荘明細ストアから参照されている場合は参照整合性エラーを送出して拒否する。
    * @param {string} playerId 削除対象のプレイヤーID
    */
@@ -509,16 +550,23 @@ export class JanboStore {
   }
 
   /**
-   * 保存済み全対局を通算したプレイヤー別平均着順一覧を算出して返す。
-   * 5ストア間の参照整合性と実効着順を検証し、通算1戦以上のプレイヤーを0.01単位平均着順昇順・参加半荘数降順・台帳登録順で整列した一覧を生成する。
-   * @returns {PlayerAverageRankList} プレイヤー別通算平均着順一覧
+   * 指定対局セッションにおける「自分」プレイヤーの対局内成績（平均着順・実質収支・着順獲得回数）を算出して返す。
+   * 「自分」が未設定のとき、または当該対局の参加メンバーに「自分」が含まれないときは `null` を返す。
+   * @param {string} sessionId 対象セッションID
+   * @returns {object|null} 当該対局での自分の成績内訳または `null`
    */
-  playerAverageRanks() {
-    return new PlayerAverageRankList({
-      players: this.#players,
-      sessions: this.#sessions,
-      rules: this.#rules,
-    });
+  selfSessionStat(sessionId) {
+    const selfPlayer = this.selfPlayer();
+    if (selfPlayer === null) {
+      return null;
+    }
+    const session = this.#sessions.getById(sessionId);
+    if (!session.hasParticipant(selfPlayer.id())) {
+      return null;
+    }
+    const rule = this.#rules.getById(session.ruleId());
+    const settlement = session.settle(rule);
+    return settlement.memberStat(selfPlayer.id());
   }
 
   /**
@@ -544,6 +592,7 @@ export class JanboStore {
     const payload = {
       version: 1,
       currentSessionId: this.#currentSessionId,
+      selfPlayerId: this.#players.selfPlayerId(),
       players: this.#players.toRecords(),
       rules: this.#rules.toRecords(),
       sessions: txRecords.sessions,
@@ -594,7 +643,10 @@ export class JanboStore {
       }
     }
 
-    const nextPlayers = new PlayerList(parsed.players);
+    const rawSelfPlayerId = Object.prototype.hasOwnProperty.call(parsed, 'selfPlayerId')
+      ? parsed.selfPlayerId
+      : null;
+    const nextPlayers = new PlayerList(parsed.players, { selfPlayerId: rawSelfPlayerId });
     for (const ruleRec of parsed.rules) {
       if (!ruleRec || typeof ruleRec !== 'object' || typeof ruleRec.isPreset !== 'boolean') {
         throw new Error(`計算ルールレコードのプリセット区分が欠落または型不正である: ${String(ruleRec?.id)}`);
@@ -792,11 +844,6 @@ export class JanboStore {
       session.settle(rule);
       nextSessions.add(session);
     }
-    new PlayerAverageRankList({
-      players: nextPlayers,
-      sessions: nextSessions,
-      rules: nextRules,
-    });
 
     let nextCurrentSessionId = parsed.currentSessionId ?? null;
     if (nextCurrentSessionId !== null) {

@@ -286,11 +286,6 @@ button:focus-visible,
   flex-shrink: 0;
 }
 
-.flat-row-btn {
-  padding: 6px 10px;
-  font-size: 13px;
-}
-
 .flat-list-footer {
   padding-top: 8px;
   display: flex;
@@ -301,56 +296,21 @@ button:focus-visible,
   width: 100%;
 }
 
-/* 00500: 対局一覧画面（日付別フラット2段構成・プレイヤー別通算平均着順一覧） */
-.session-date-card,
-.avg-rank-card {
+/* 00500: 対局一覧画面（日付別フラット構成・参加対局別の自分成績表示） */
+.session-date-card {
   gap: 4px;
   padding: 12px 14px;
 }
 
-.avg-rank-list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 0;
-  font-size: 12px;
-  font-weight: 700;
+.self-unset-banner {
+  background: var(--surface);
+}
+
+.self-unset-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 13px;
   color: var(--muted);
-  border-bottom: 1px solid var(--border);
-  min-width: 0;
-}
-
-.avg-rank-row {
-  min-height: 44px;
-  padding: 6px 0;
-}
-
-.avg-rank-col-name {
-  flex: 1 1 0;
-  min-width: 0;
-  text-align: left;
-}
-
-.avg-rank-col-avg {
-  min-width: 64px;
-  text-align: right;
-  font-size: 15px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.avg-rank-list-head .avg-rank-col-avg,
-.avg-rank-list-head .avg-rank-col-games {
-  font-size: 12px;
-}
-
-.avg-rank-col-games {
-  min-width: 64px;
-  text-align: right;
-  font-size: 14px;
-  font-weight: 600;
-  flex-shrink: 0;
 }
 
 .session-date-heading {
@@ -415,6 +375,61 @@ button:focus-visible,
 .flat-session-members {
   font-size: 13px;
   max-width: 100%;
+}
+
+.flat-session-self {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
+.flat-session-self-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 13px;
+  min-width: 0;
+  width: 100%;
+}
+
+.session-self-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-self-profit {
+  margin-left: auto;
+  text-align: right;
+}
+
+.flat-session-self-ranks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+  width: 100%;
+}
+
+.session-rank-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.session-rank-item .num {
+  font-weight: 700;
+  text-align: right;
 }
 
 .nav-tabs {
@@ -502,6 +517,21 @@ button:focus-visible,
 
 .btn-ghost {
   background: transparent;
+}
+
+.btn.flat-row-btn {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.ledger-self-btn[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
+}
+
+.ledger-self-btn[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--primary-hover);
 }
 
 .btn[aria-busy="true"]::before {
@@ -2554,7 +2584,7 @@ class AverageRank {
 
   /**
    * 別の平均着順オブジェクトと0.01単位で同値かを判定する。
-   * 通算平均着順の同値判定やテスト検証に用いる。
+   * 平均着順の同値判定やテスト検証に用いる。
    * @param {AverageRank} other 比較対象の平均着順オブジェクト
    * @returns {boolean} 等しければ `true`
    */
@@ -2564,7 +2594,7 @@ class AverageRank {
 
   /**
    * 非損益項目の表示規則に従い、先頭符号なしの小数第2位固定文字列へ整形して返す。
-   * 対局精算画面の内訳一覧、精算コピー用テキスト、および対局一覧画面の通算平均着順表示で共用する。
+   * 対局精算画面の内訳一覧、精算コピー用テキスト、および対局一覧画面の参加対局別自分成績表示で共用する。
    * @returns {string} 小数第2位固定の平均着順文字列
    */
   format() {
@@ -2672,7 +2702,7 @@ class EffectiveRank {
 
   /**
    * 別の実効着順オブジェクトを加算した新しい実効着順オブジェクトを返す。
-   * 半荘4人の実効着順合計検証およびプレイヤー別の通算実効着順集計に用いる。
+   * 半荘4人の実効着順合計検証および対局内のメンバー別実効着順集計に用いる。
    * @param {EffectiveRank} other 加算対象の実効着順オブジェクト
    * @returns {EffectiveRank} 加算後の実効着順オブジェクト
    */
@@ -2733,6 +2763,213 @@ class EffectiveRank {
    */
   equals(other) {
     return other instanceof EffectiveRank && this.#halves === other.halves();
+  }
+}
+
+// --- src/domain/RankCounts.js ---
+/**
+ * 対局セッション内の1着〜4着の獲得回数を表す不変小粒クラスである。
+ * 各順位獲得回数の非負整数制約、4順位合計と参加半荘数の一致検証、非損益項目の符号なし書式整形、および文字色トーン判定を担う。
+ */
+class RankCounts {
+  /** @type {number} */
+  #first;
+  /** @type {number} */
+  #second;
+  /** @type {number} */
+  #third;
+  /** @type {number} */
+  #fourth;
+
+  /**
+   * 1着〜4着の獲得回数および任意の参加半荘数から着順獲得回数オブジェクトを生成する。
+   * 各順位の獲得回数が0以上の安全な整数であることを検証し、`gamesPlayed` 指定時は4順位合計との一致を検証する。
+   * @param {{
+   *   first?: number,
+   *   second?: number,
+   *   third?: number,
+   *   fourth?: number,
+   *   gamesPlayed?: number
+   * }} [params] 順位別獲得回数と参加半荘数
+   */
+  constructor(params = {}) {
+    if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('着順獲得回数の定義はオブジェクトである必要がある');
+    }
+    const { first = 0, second = 0, third = 0, fourth = 0, gamesPlayed } = params;
+    const entries = [
+      ['1着', first],
+      ['2着', second],
+      ['3着', third],
+      ['4着', fourth],
+    ];
+    for (const [label, val] of entries) {
+      if (typeof val !== 'number' || !Number.isSafeInteger(val) || val < 0) {
+        throw new Error(`${label}の獲得回数は0以上の整数である必要がある: ${String(val)}`);
+      }
+    }
+
+    const f1 = Object.is(first, -0) ? 0 : first;
+    const f2 = Object.is(second, -0) ? 0 : second;
+    const f3 = Object.is(third, -0) ? 0 : third;
+    const f4 = Object.is(fourth, -0) ? 0 : fourth;
+    const total = f1 + f2 + f3 + f4;
+    if (!Number.isSafeInteger(total)) {
+      throw new Error('着順獲得回数の合計が安全な整数範囲を超過している');
+    }
+
+    this.#first = f1;
+    this.#second = f2;
+    this.#third = f3;
+    this.#fourth = f4;
+
+    if (gamesPlayed !== undefined) {
+      this.validateTotalGames(gamesPlayed);
+    }
+
+    Object.freeze(this);
+  }
+
+  /**
+   * 1着の獲得回数を返す。
+   * 対局別成績の参照や同値比較に用いる。
+   * @returns {number} 1着獲得回数
+   */
+  first() {
+    return this.#first;
+  }
+
+  /**
+   * 2着の獲得回数を返す。
+   * 対局別成績の参照や同値比較に用いる。
+   * @returns {number} 2着獲得回数
+   */
+  second() {
+    return this.#second;
+  }
+
+  /**
+   * 3着の獲得回数を返す。
+   * 対局別成績の参照や同値比較に用いる。
+   * @returns {number} 3着獲得回数
+   */
+  third() {
+    return this.#third;
+  }
+
+  /**
+   * 4着の獲得回数を返す。
+   * 対局別成績の参照や同値比較に用いる。
+   * @returns {number} 4着獲得回数
+   */
+  fourth() {
+    return this.#fourth;
+  }
+
+  /**
+   * 指定した順位番号（1〜4）の獲得回数を返す。
+   * 1〜4以外の順位番号が指定された場合は入力検証エラーを送出する。
+   * @param {1|2|3|4} rank 順位番号（1〜4）
+   * @returns {number} 該当順位の獲得回数
+   */
+  countOf(rank) {
+    if (rank === 1) return this.#first;
+    if (rank === 2) return this.#second;
+    if (rank === 3) return this.#third;
+    if (rank === 4) return this.#fourth;
+    throw new Error(`順位番号は1〜4の整数である必要がある: ${String(rank)}`);
+  }
+
+  /**
+   * 1着〜4着の獲得回数合計を返す。
+   * 参加半荘数との整合性検証に用いる。
+   * @returns {number} 4順位の獲得回数合計
+   */
+  totalGames() {
+    return this.#first + this.#second + this.#third + this.#fourth;
+  }
+
+  /**
+   * 指定した順位番号（1〜4）の獲得回数を1回加算した新しい着順獲得回数オブジェクトを返す。
+   * 半荘計算結果の順位番号をメンバー別成績へ累積集計するために用いる。
+   * @param {1|2|3|4} rank 獲得した順位番号（1〜4）
+   * @returns {RankCounts} 加算後の着順獲得回数オブジェクト
+   */
+  addRank(rank) {
+    this.countOf(rank);
+    return new RankCounts({
+      first: rank === 1 ? this.#first + 1 : this.#first,
+      second: rank === 2 ? this.#second + 1 : this.#second,
+      third: rank === 3 ? this.#third + 1 : this.#third,
+      fourth: rank === 4 ? this.#fourth + 1 : this.#fourth,
+    });
+  }
+
+  /**
+   * 1着〜4着の獲得回数合計が指定された参加半荘数と一致することを検証する。
+   * 参加半荘数が不正または合計と不一致の場合はデータ整合性エラーを送出して処理を停止する。
+   * @param {number} gamesPlayed 参加半荘数（0以上の整数）
+   */
+  validateTotalGames(gamesPlayed) {
+    if (typeof gamesPlayed !== 'number' || !Number.isSafeInteger(gamesPlayed) || gamesPlayed < 0) {
+      throw new Error(`参加半荘数は0以上の整数である必要がある: ${String(gamesPlayed)}`);
+    }
+    const total = this.totalGames();
+    if (total !== gamesPlayed) {
+      throw new Error(
+        `1着〜4着の獲得回数合計が参加半荘数と一致しない: 合計=${total}, 参加半荘数=${gamesPlayed}`
+      );
+    }
+  }
+
+  /**
+   * 非損益項目の表示規則に従い、指定順位（1〜4）の獲得回数を先頭符号なしの文字列へ整形して返す。
+   * `withUnit: true` 指定時は末尾に `回` を付与する。
+   * @param {1|2|3|4} rank 順位番号（1〜4）
+   * @param {{ withUnit?: boolean }} [options] 書式オプション
+   * @returns {string} 符号なしの獲得回数文字列
+   */
+  formatOf(rank, options = {}) {
+    if (options === null || typeof options !== 'object') {
+      throw new Error('着順獲得回数の書式オプションはオブジェクトである必要がある');
+    }
+    const count = this.countOf(rank);
+    const suffix = options.withUnit ? '回' : '';
+    return `${count}${suffix}`;
+  }
+
+  /**
+   * 非損益項目の表示区分値を検証し、指定順位（1〜4）の獲得回数に対する文字色トーン区分を返す。
+   * 非損益区分 `unsigned` のみを受け付けて1回以上は `positive`、0回は `zero` を返し、損益区分や未知区分はエラーを送出する。
+   * @param {1|2|3|4} rank 順位番号（1〜4）
+   * @param {'unsigned'} [kind] 表示区分値
+   * @returns {'positive'|'zero'} 表示トーン区分
+   */
+  displayToneOf(rank, kind = 'unsigned') {
+    const count = this.countOf(rank);
+    if (kind === 'signed') {
+      throw new Error('着順獲得回数は非損益項目のため signed 表示区分は指定できない');
+    }
+    if (kind !== 'unsigned') {
+      throw new Error(`未定義の表示区分値である: ${String(kind)}`);
+    }
+    return count > 0 ? 'positive' : 'zero';
+  }
+
+  /**
+   * 別の着順獲得回数オブジェクトと1着〜4着すべての回数が一致するかを判定する。
+   * 集計結果の同値比較およびテスト検証に用いる。
+   * @param {RankCounts} other 比較対象の着順獲得回数オブジェクト
+   * @returns {boolean} 全順位の回数が等しければ `true`
+   */
+  equals(other) {
+    return (
+      other instanceof RankCounts &&
+      this.#first === other.first() &&
+      this.#second === other.second() &&
+      this.#third === other.third() &&
+      this.#fourth === other.fourth()
+    );
   }
 }
 
@@ -2832,27 +3069,36 @@ class Player {
 
 // --- src/domain/PlayerList.js ---
 /**
- * プレイヤー台帳ストアのコレクションを封入する一覧クラスである。
- * プレイヤーの登録順維持、ID・名称の一意性保証、検索、改名、削除、および初期メンバー生成を担う。
+ * プレイヤー台帳ストアのコレクションと「自分」プレイヤー指定を封入する一覧クラスである。
+ * プレイヤーの登録順維持、ID・名称の一意性保証、「自分」プレイヤー指定・連動解除、検索、改名、削除、および初期メンバー生成を担う。
  */
 class PlayerList {
   /** @type {Player[]} */
   #players;
+  /** @type {string|null} */
+  #selfPlayerId;
 
   /**
    * プレイヤー一覧オブジェクトを生成する。
-   * 初期要素が渡された場合は各要素を検証し、IDおよび名称の重複がないことを確認して登録する。
+   * 初期要素のID・名称重複を検証して登録し、`selfPlayerId` 指定時は該当プレイヤーが台帳内に存在することを検証する。
    * @param {Array<Player|{ id: string, name: string }>} [initialPlayers] 初期プレイヤー一覧
+   * @param {{ selfPlayerId?: string|null }} [options] 自分プレイヤー指定オプション
    */
-  constructor(initialPlayers = []) {
+  constructor(initialPlayers = [], options = {}) {
     if (!Array.isArray(initialPlayers)) {
       throw new Error('プレイヤー一覧の初期データは配列である必要がある');
     }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('プレイヤー一覧の生成オプションはオブジェクトである必要がある');
+    }
     this.#players = [];
+    this.#selfPlayerId = null;
     for (const item of initialPlayers) {
       const player = item instanceof Player ? item : new Player(item);
       this.add(player);
     }
+    const { selfPlayerId = null } = options;
+    this.setSelfPlayerId(selfPlayerId);
   }
 
   /**
@@ -3079,7 +3325,86 @@ class PlayerList {
   }
 
   /**
-   * 指定プレイヤーを台帳から削除する。
+   * 現在「自分」に指定されているプレイヤーIDを返す。
+   * 未設定の場合は `null` を返し、`null` 以外の場合は台帳内の実在を検証して返す。
+   * @returns {string|null} 自分プレイヤーIDまたは `null`
+   */
+  selfPlayerId() {
+    if (this.#selfPlayerId === null) {
+      return null;
+    }
+    return this.selfPlayer().id();
+  }
+
+  /**
+   * 現在「自分」に指定されているプレイヤーオブジェクトを返す。
+   * 未設定の場合は `null` を返し、指定IDの参照先が台帳に存在しない場合はデータ整合性エラーを送出する。
+   * @returns {Player|null} 自分プレイヤーまたは `null`
+   */
+  selfPlayer() {
+    if (this.#selfPlayerId === null) {
+      return null;
+    }
+    if (!this.has(this.#selfPlayerId)) {
+      throw new Error(`自分プレイヤーに指定されたプレイヤーが存在しない: ${String(this.#selfPlayerId)}`);
+    }
+    return this.getById(this.#selfPlayerId);
+  }
+
+  /**
+   * 指定したプレイヤーIDが現在「自分」に指定されているかを判定する。
+   * 設定画面のプレイヤー台帳行における選択状態描画に用いる。
+   * @param {string} playerId 判定対象のプレイヤーID
+   * @returns {boolean} 自分に指定されていれば `true`
+   */
+  isSelf(playerId) {
+    return typeof playerId === 'string' && this.#selfPlayerId !== null && this.#selfPlayerId === playerId;
+  }
+
+  /**
+   * 「自分」プレイヤーを指定ID（最大1人）または未設定 `null` へ設定する。
+   * `null` 以外のIDが台帳に存在しない場合や型が不正な場合は参照整合性エラーを送出して拒否する。
+   * @param {string|null} playerId 設定するプレイヤーIDまたは `null`
+   * @returns {Player|null} 設定後の自分プレイヤーまたは `null`
+   */
+  setSelfPlayerId(playerId) {
+    if (playerId === null) {
+      this.#selfPlayerId = null;
+      return null;
+    }
+    if (typeof playerId !== 'string' || playerId.trim().length === 0) {
+      throw new Error(`自分プレイヤーIDは非空文字列または null である必要がある: ${String(playerId)}`);
+    }
+    const trimmed = playerId.trim();
+    if (!this.has(trimmed)) {
+      throw new Error(`自分プレイヤーに指定されたプレイヤーが存在しない: ${trimmed}`);
+    }
+    const target = this.getById(trimmed);
+    this.#selfPlayerId = target.id();
+    return target;
+  }
+
+  /**
+   * 指定プレイヤーの「自分」指定を切り替える。
+   * 既に指定中のプレイヤーであれば未設定 `null` へ解除し、別プレイヤーであればその1人へ切り替え、不在ID時はエラーを送出する。
+   * @param {string} playerId 切替対象のプレイヤーID
+   * @returns {string|null} 切替後の自分プレイヤーIDまたは `null`
+   */
+  toggleSelfPlayer(playerId) {
+    if (typeof playerId !== 'string' || playerId.trim().length === 0 || !this.has(playerId.trim())) {
+      throw new Error(`自分プレイヤーに指定されたプレイヤーが存在しない: ${String(playerId)}`);
+    }
+    const target = this.getById(playerId.trim());
+    if (this.#selfPlayerId === target.id()) {
+      this.#selfPlayerId = null;
+      return null;
+    }
+    this.#selfPlayerId = target.id();
+    return this.#selfPlayerId;
+  }
+
+  /**
+   * 指定プレイヤーを台帳から削除し、削除対象が「自分」に指定されていた場合は未設定 `null` へ連動解除する。
    * 対象が存在しない場合は対象不在エラーを送出する。参照整合性チェックは呼び出し元の統合ストアで事前に検証する。
    * @param {string} playerId 削除対象プレイヤーID
    */
@@ -3088,11 +3413,15 @@ class PlayerList {
     if (index === -1) {
       throw new Error(`削除対象のプレイヤーが存在しない: ${String(playerId)}`);
     }
+    const removedId = this.#players[index].id();
     this.#players.splice(index, 1);
+    if (this.#selfPlayerId === removedId) {
+      this.#selfPlayerId = null;
+    }
   }
 
   /**
-   * 初期サンプルデータ用の5人メンバーで台帳を置き換える。
+   * 初期サンプルデータ用の5人メンバーで台帳を置き換え、`田中`（`p1`）を「自分」プレイヤーへ初期設定する。
    * 初回起動およびサンプルデータ復元時に用いる。
    */
   loadSampleDefaults() {
@@ -3104,10 +3433,11 @@ class PlayerList {
       new Player({ id: 'p5', name: '渡辺' }),
     ];
     this.#players = defaults;
+    this.#selfPlayerId = 'p1';
   }
 
   /**
-   * 全データ初期化用の初期プレイヤー4人で台帳を置き換える。
+   * 全データ初期化用の初期プレイヤー4人で台帳を置き換え、「自分」プレイヤー指定を未設定 `null` に初期化する。
    * `プレイヤー1`〜`プレイヤー4` の4名を生成する。
    */
   loadEmptyDefaults() {
@@ -3118,6 +3448,7 @@ class PlayerList {
       new Player({ id: 'p4', name: 'プレイヤー4' }),
     ];
     this.#players = defaults;
+    this.#selfPlayerId = null;
   }
 
   /**
@@ -4714,6 +5045,7 @@ class SettlementResult {
         playerId: pid,
         orderIndex: idx,
         gamesPlayed: 0,
+        rankCounts: new RankCounts(),
         effectiveRankSum: new EffectiveRank(0),
         averageRank: null,
         averageRankText: '—',
@@ -4739,6 +5071,7 @@ class SettlementResult {
           throw new Error(`半荘明細のプレイヤーがセッション参加者に存在しない: ${entryResult.playerId}`);
         }
         stat.gamesPlayed += 1;
+        stat.rankCounts = stat.rankCounts.addRank(entryResult.rank);
         stat.effectiveRankSum = stat.effectiveRankSum.add(entryResult.effectiveRank);
         stat.totalPoints = stat.totalPoints.add(entryResult.totalPoint);
       }
@@ -4746,6 +5079,7 @@ class SettlementResult {
 
     for (const pid of this.#playerIds) {
       const stat = this.#memberStats.get(pid);
+      stat.rankCounts.validateTotalGames(stat.gamesPlayed);
       if (stat.gamesPlayed >= 1) {
         stat.averageRank = stat.effectiveRankSum.toAverageRank(stat.gamesPlayed);
         stat.averageRankText = stat.averageRank.format();
@@ -5170,6 +5504,7 @@ class SettlementResult {
       playerId: stat.playerId,
       orderIndex: stat.orderIndex,
       gamesPlayed: stat.gamesPlayed,
+      rankCounts: stat.rankCounts,
       effectiveRankSum: stat.effectiveRankSum,
       averageRank: stat.averageRank,
       averageRankText: stat.averageRankText,
@@ -6746,404 +7081,6 @@ class GameSessionList {
   }
 }
 
-// --- src/domain/PlayerAverageRank.js ---
-/**
- * 全対局を通算したプレイヤー1人分の平均着順集計結果を表す結果クラスである。
- * 対象プレイヤー、台帳登録順、1戦以上の通算参加半荘数、通算実効着順合計、および0.01単位の通算平均着順を保持し、一覧整列比較を担う。
- */
-class PlayerAverageRank {
-  /** @type {Player} */
-  #player;
-  /** @type {number} */
-  #ledgerIndex;
-  /** @type {number} */
-  #gamesPlayed;
-  /** @type {EffectiveRank} */
-  #effectiveRankSum;
-  /** @type {AverageRank} */
-  #averageRank;
-
-  /**
-   * プレイヤー別の通算参加半荘数と通算実効着順合計を検証して集計結果オブジェクトを生成する。
-   * 参加半荘数が1戦以上であること、および算出される通算平均着順が `1.00`〜`4.00` の範囲に整合することを検証する。
-   * @param {{
-   *   player: Player|{ id: string, name: string },
-   *   ledgerIndex: number,
-   *   gamesPlayed: number,
-   *   effectiveRankSum: EffectiveRank|number,
-   *   averageRank?: AverageRank|number
-   * }} params 通算平均着順集計項目
-   */
-  constructor(params) {
-    if (!params || typeof params !== 'object') {
-      throw new Error('プレイヤー別通算平均着順の定義オブジェクトが必須である');
-    }
-    const { player, ledgerIndex, gamesPlayed, effectiveRankSum, averageRank } = params;
-    const resolvedPlayer = player instanceof Player ? player : new Player(player);
-
-    if (typeof ledgerIndex !== 'number' || !Number.isSafeInteger(ledgerIndex) || ledgerIndex < 0) {
-      throw new Error(`プレイヤー台帳の登録順インデックスが不正である: ${String(ledgerIndex)}`);
-    }
-    if (typeof gamesPlayed !== 'number' || !Number.isSafeInteger(gamesPlayed) || gamesPlayed < 1) {
-      throw new Error(`通算平均着順の対象は参加半荘数1戦以上である必要がある: ${String(gamesPlayed)}`);
-    }
-
-    const resolvedSum =
-      effectiveRankSum instanceof EffectiveRank ? effectiveRankSum : new EffectiveRank(effectiveRankSum);
-    const calculatedAverage = resolvedSum.toAverageRank(gamesPlayed);
-
-    if (averageRank !== undefined) {
-      const explicitAverage = averageRank instanceof AverageRank ? averageRank : new AverageRank(averageRank);
-      if (!explicitAverage.equals(calculatedAverage)) {
-        throw new Error(
-          `通算平均着順が実効着順合計と参加半荘数からの算出値と一致しない: 指定=${explicitAverage.format()}, 算出=${calculatedAverage.format()}`
-        );
-      }
-    }
-
-    this.#player = resolvedPlayer;
-    this.#ledgerIndex = ledgerIndex;
-    this.#gamesPlayed = gamesPlayed;
-    this.#effectiveRankSum = resolvedSum;
-    this.#averageRank = calculatedAverage;
-    Object.freeze(this);
-  }
-
-  /**
-   * 集計対象のプレイヤーオブジェクトを返す。
-   * 一覧描画でのプレイヤー情報参照に用いる。
-   * @returns {Player} プレイヤーオブジェクト
-   */
-  player() {
-    return this.#player;
-  }
-
-  /**
-   * 集計対象のプレイヤーIDを返す。
-   * 一覧内のプレイヤー検索および重複検証に用いる。
-   * @returns {string} プレイヤーID
-   */
-  playerId() {
-    return this.#player.id();
-  }
-
-  /**
-   * 集計対象のプレイヤー名を返す。
-   * 対局一覧画面での1人1行表示に用いる。
-   * @returns {string} プレイヤー名
-   */
-  playerName() {
-    return this.#player.name();
-  }
-
-  /**
-   * プレイヤー台帳ストアにおける0始まりの登録順インデックスを返す。
-   * 通算平均着順および通算参加半荘数が同値となった際の第3整列キーとして用いる。
-   * @returns {number} 台帳登録順インデックス
-   */
-  ledgerIndex() {
-    return this.#ledgerIndex;
-  }
-
-  /**
-   * 保存済み全対局を通算した参加半荘数を返す。
-   * 対局一覧画面の戦数表示および同平均着順時の降順整列に用いる。
-   * @returns {number} 通算参加半荘数
-   */
-  gamesPlayed() {
-    return this.#gamesPlayed;
-  }
-
-  /**
-   * 保存済み全対局を通算した実効着順合計オブジェクトを返す。
-   * 集計値の検算および内訳参照に用いる。
-   * @returns {EffectiveRank} 通算実効着順合計
-   */
-  effectiveRankSum() {
-    return this.#effectiveRankSum;
-  }
-
-  /**
-   * 小数第3位を四捨五入した0.01単位の通算平均着順オブジェクトを返す。
-   * 書式出力および0.01単位での昇順比較に用いる。
-   * @returns {AverageRank} 通算平均着順
-   */
-  averageRank() {
-    return this.#averageRank;
-  }
-
-  /**
-   * 先頭符号なしの小数第2位固定表記で通算平均着順文字列を返す。
-   * 対局一覧画面の通算平均着順列の表示に用いる。
-   * @returns {string} 小数第2位固定の通算平均着順文字列
-   */
-  formattedAverageRank() {
-    return this.#averageRank.format();
-  }
-
-  /**
-   * 非損益項目の表示規則に従う文字色トーン区分を返す。
-   * 平均着順小粒クラスへ表示区分検証とトーン判定を委譲する。
-   * @param {'unsigned'} [kind] 表示区分値
-   * @returns {'positive'} 標準文字色トーン区分
-   */
-  displayTone(kind = 'unsigned') {
-    return this.#averageRank.displayTone(kind);
-  }
-
-  /**
-   * 業務ルールの3段階整列条件に従い別のプレイヤー別通算平均着順と並び順を比較する。
-   * 0.01単位通算平均着順の昇順、同値時は通算参加半荘数の降順、さらに同値時はプレイヤー台帳の登録順で比較する。
-   * @param {PlayerAverageRank} other 比較対象の通算平均着順結果
-   * @returns {number} 自身が上位なら負数、同順位なら `0`、下位なら正数
-   */
-  compareOrderTo(other) {
-    if (!(other instanceof PlayerAverageRank)) {
-      throw new Error('比較対象は PlayerAverageRank インスタンスである必要がある');
-    }
-    const rankDiff = this.#averageRank.compareTo(other.averageRank());
-    if (rankDiff !== 0) {
-      return rankDiff;
-    }
-    const gamesDiff = other.gamesPlayed() - this.#gamesPlayed;
-    if (gamesDiff !== 0) {
-      return gamesDiff;
-    }
-    return this.#ledgerIndex - other.ledgerIndex();
-  }
-}
-
-// --- src/domain/PlayerAverageRankList.js ---
-/**
- * 全対局通算のプレイヤー別平均着順結果のコレクションを封入する一覧クラスである。
- * 5ストア間の参照整合性検証、1戦以上プレイヤーの抽出、0.01単位平均着順昇順・参加数降順・台帳登録順での整列、および10人単位の段階取得を担う。
- */
-class PlayerAverageRankList {
-  /** @type {PlayerAverageRank[]} */
-  #items;
-
-  /**
-   * 台帳・対局ストア一式からの集計または既存の集計項目反復子から通算平均着順一覧を生成する。
-   * ストア一式が渡された場合は参照整合性と全半荘の実効着順を検証して1戦以上のプレイヤーを集計し、規定の並び順で整列して保持する。
-   * @param {{
-   *   players: PlayerList,
-   *   sessions: GameSessionList,
-   *   rules: ScoringRuleList
-   * }|Iterable<PlayerAverageRank|object>} [source] 集計元ストア束または初期項目反復子
-   */
-  constructor(source) {
-    if (source === undefined) {
-      this.#items = [];
-      Object.freeze(this);
-      return;
-    }
-
-    if (source !== null && typeof source === 'object' && typeof source[Symbol.iterator] === 'function') {
-      const parsed = [];
-      const seenPlayerIds = new Set();
-      for (const candidate of source) {
-        const item = candidate instanceof PlayerAverageRank ? candidate : new PlayerAverageRank(candidate);
-        if (seenPlayerIds.has(item.playerId())) {
-          throw new Error(`通算平均着順一覧のプレイヤーIDが重複している: ${item.playerId()}`);
-        }
-        seenPlayerIds.add(item.playerId());
-        parsed.push(item);
-      }
-      parsed.sort((a, b) => a.compareOrderTo(b));
-      this.#items = parsed;
-      Object.freeze(this);
-      return;
-    }
-
-    if (source !== null && typeof source === 'object' && !Array.isArray(source)) {
-      const { players, sessions, rules } = source;
-      if (!(players instanceof PlayerList)) {
-        throw new Error('通算平均着順集計の players は PlayerList インスタンスである必要がある');
-      }
-      if (!(sessions instanceof GameSessionList)) {
-        throw new Error('通算平均着順集計の sessions は GameSessionList インスタンスである必要がある');
-      }
-      if (!(rules instanceof ScoringRuleList)) {
-        throw new Error('通算平均着順集計の rules は ScoringRuleList インスタンスである必要がある');
-      }
-
-      /** @type {Map<string, { player: import('./Player.js').Player, ledgerIndex: number, gamesPlayed: number, effectiveRankSum: EffectiveRank }>} */
-      const accumulatorByPlayerId = new Map();
-      let ledgerIndex = 0;
-      for (const player of players) {
-        accumulatorByPlayerId.set(player.id(), {
-          player,
-          ledgerIndex,
-          gamesPlayed: 0,
-          effectiveRankSum: new EffectiveRank(0),
-        });
-        ledgerIndex += 1;
-      }
-
-      for (const session of sessions) {
-        if (!rules.has(session.ruleId())) {
-          throw new Error(`対局セッションが参照する計算ルールが存在しない: ${session.ruleId()}`);
-        }
-        const rule = rules.getById(session.ruleId());
-
-        for (const participantId of session.participantIdsIterable()) {
-          if (!accumulatorByPlayerId.has(participantId)) {
-            throw new Error(`対局参加者がプレイヤー台帳に存在しない: ${participantId}`);
-          }
-        }
-
-        for (const game of session.gamesIterable()) {
-          for (const entry of game) {
-            if (!accumulatorByPlayerId.has(entry.playerId())) {
-              throw new Error(`半荘明細が参照するプレイヤーがプレイヤー台帳に存在しない: ${entry.playerId()}`);
-            }
-            if (!session.hasParticipant(entry.playerId())) {
-              throw new Error(`半荘明細のプレイヤーが対局参加者に存在しない: ${entry.playerId()}`);
-            }
-          }
-          const calculation = game.calculate(rule);
-          for (const entryResult of calculation) {
-            const acc = accumulatorByPlayerId.get(entryResult.playerId);
-            if (!acc) {
-              throw new Error(`半荘計算結果のプレイヤーがプレイヤー台帳に存在しない: ${entryResult.playerId}`);
-            }
-            acc.gamesPlayed += 1;
-            acc.effectiveRankSum = acc.effectiveRankSum.add(entryResult.effectiveRank);
-          }
-        }
-      }
-
-      const aggregated = [];
-      for (const acc of accumulatorByPlayerId.values()) {
-        if (acc.gamesPlayed >= 1) {
-          aggregated.push(
-            new PlayerAverageRank({
-              player: acc.player,
-              ledgerIndex: acc.ledgerIndex,
-              gamesPlayed: acc.gamesPlayed,
-              effectiveRankSum: acc.effectiveRankSum,
-            })
-          );
-        }
-      }
-      aggregated.sort((a, b) => a.compareOrderTo(b));
-      this.#items = aggregated;
-      Object.freeze(this);
-      return;
-    }
-
-    throw new Error('通算平均着順一覧の生成引数が不正である');
-  }
-
-  /**
-   * 整列済みの順序でプレイヤー別通算平均着順を走査する反復子を返す。
-   * 対局一覧画面の行描画や集計結果検証での安全な反復アクセスに用いる。
-   * @returns {Iterator<PlayerAverageRank>} 通算平均着順結果の反復子
-   */
-  [Symbol.iterator]() {
-    return this.#items[Symbol.iterator]();
-  }
-
-  /**
-   * 通算参加半荘数が1戦以上の対象プレイヤー人数を返す。
-   * 一覧の総件数確認および残り表示件数の算出に用いる。
-   * @returns {number} 対象プレイヤー人数
-   */
-  count() {
-    return this.#items.length;
-  }
-
-  /**
-   * 通算参加半荘数が1戦以上の実績保持者が0人かを判定する。
-   * 対局一覧画面で通算平均着順一覧セクション全体を非表示とする判定に用いる。
-   * @returns {boolean} 対象プレイヤーが0人であれば `true`
-   */
-  isEmpty() {
-    return this.#items.length === 0;
-  }
-
-  /**
-   * 指定IDのプレイヤーが通算1戦以上の集計結果に含まれるかを判定する。
-   * プレイヤー単位の通算実績有無の確認に用いる。
-   * @param {string} playerId プレイヤーID
-   * @returns {boolean} 含まれていれば `true`
-   */
-  has(playerId) {
-    return this.#items.some((item) => item.playerId() === playerId);
-  }
-
-  /**
-   * 指定IDのプレイヤーの通算平均着順結果を取得する。
-   * 該当プレイヤーが存在しない（未登録または通算0戦）場合は対象不在エラーを送出する。
-   * @param {string} playerId プレイヤーID
-   * @returns {PlayerAverageRank} 該当プレイヤーの通算平均着順結果
-   */
-  getById(playerId) {
-    const found = this.#items.find((item) => item.playerId() === playerId);
-    if (!found) {
-      throw new Error(`指定プレイヤーの通算平均着順実績が存在しない: ${String(playerId)}`);
-    }
-    return found;
-  }
-
-  /**
-   * 整列後の0始まりインデックス位置にある通算平均着順結果を取得する。
-   * 範囲外のインデックスが指定された場合はエラーを送出する。
-   * @param {number} index 0始まりの順位位置
-   * @returns {PlayerAverageRank} 該当位置の通算平均着順結果
-   */
-  at(index) {
-    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= this.#items.length) {
-      throw new Error(`通算平均着順一覧のインデックスが範囲外である: ${String(index)}`);
-    }
-    return this.#items[index];
-  }
-
-  /**
-   * 整列済み一覧の先頭から指定人数分を抽出した新しい通算平均着順一覧を返す。
-   * 省略時は業務ルールの初期表示上限である `10` 人を適用する。
-   * @param {number} [limit] 取得上限人数（0以上の整数、既定値10）
-   * @returns {PlayerAverageRankList} 先頭から抽出された通算平均着順一覧
-   */
-  takeFirst(limit = 10) {
-    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 0) {
-      throw new Error(`通算平均着順一覧の取得人数が不正である: ${String(limit)}`);
-    }
-    return new PlayerAverageRankList(this.#items.slice(0, limit));
-  }
-
-  /**
-   * 初期上限10人および10人単位の追加表示規則に従う段階表示スライス情報を返す。
-   * 表示対象の通算平均着順一覧、総人数、表示人数、残り人数、追加表示有無、および次回上限人数を一括導出する。
-   * @param {number} [limit] 現在の表示上限人数（1以上の整数、既定値10）
-   * @returns {{
-   *   items: PlayerAverageRankList,
-   *   totalCount: number,
-   *   visibleCount: number,
-   *   remainingCount: number,
-   *   hasMore: boolean,
-   *   nextLimit: number
-   * }} 段階表示スライス結果
-   */
-  paginate(limit = 10) {
-    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1) {
-      throw new Error(`段階表示の表示上限人数は1以上の整数である必要がある: ${String(limit)}`);
-    }
-    const visibleItems = this.takeFirst(limit);
-    const totalCount = this.#items.length;
-    const visibleCount = visibleItems.count();
-    const remainingCount = Math.max(0, totalCount - visibleCount);
-    return Object.freeze({
-      items: visibleItems,
-      totalCount,
-      visibleCount,
-      remainingCount,
-      hasMore: remainingCount > 0,
-      nextLimit: limit + 10,
-    });
-  }
-}
-
 // --- src/domain/JanboStore.js ---
 /**
  * 雀簿Autoの7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
@@ -7224,6 +7161,48 @@ class JanboStore {
   }
 
   /**
+   * 現在「自分」に指定されているプレイヤーIDを返す。
+   * 未設定時は `null` を返し、対局一覧画面および設定画面の「自分」状態判定に用いる。
+   * @returns {string|null} 自分プレイヤーIDまたは `null`
+   */
+  selfPlayerId() {
+    return this.#players.selfPlayerId();
+  }
+
+  /**
+   * 現在「自分」に指定されているプレイヤーオブジェクトを返す。
+   * 未設定時は `null` を返し、参照先プレイヤーが不在の不整合時はエラーを送出する。
+   * @returns {import('./Player.js').Player|null} 自分プレイヤーまたは `null`
+   */
+  selfPlayer() {
+    return this.#players.selfPlayer();
+  }
+
+  /**
+   * 「自分」プレイヤーを指定ID（最大1人）または未設定 `null` に設定し、即時保存する。
+   * 台帳に存在しないプレイヤーIDが指定された場合は参照整合性エラーを送出して拒否する。
+   * @param {string|null} playerId 設定対象のプレイヤーIDまたは `null`
+   * @returns {import('./Player.js').Player|null} 設定された自分プレイヤーまたは `null`
+   */
+  setSelfPlayer(playerId) {
+    const selected = this.#players.setSelfPlayerId(playerId);
+    this.save();
+    return selected;
+  }
+
+  /**
+   * 指定プレイヤーの「自分」設定を切り替え（未指定なら指定、指定中なら `null` 解除）、即時保存する。
+   * 設定画面のプレイヤー台帳各行での単一トグル操作に用い、存在しないID時はエラーを送出する。
+   * @param {string} playerId 切替対象のプレイヤーID
+   * @returns {string|null} 切替後の自分プレイヤーIDまたは `null`
+   */
+  toggleSelfPlayer(playerId) {
+    const nextId = this.#players.toggleSelfPlayer(playerId);
+    this.save();
+    return nextId;
+  }
+
+  /**
    * 計算ルール台帳一覧オブジェクトを返す。
    * 計算ルール参照およびルール切替に用いる。
    * @returns {ScoringRuleList} 計算ルール台帳一覧
@@ -7301,7 +7280,7 @@ class JanboStore {
   }
 
   /**
-   * 指定プレイヤーを台帳から削除し、即時保存する。
+   * 指定プレイヤーを台帳から削除し、削除対象が「自分」の場合は未設定 `null` へ連動解除して即時保存する。
    * 対局参加者ストアまたは半荘明細ストアから参照されている場合は参照整合性エラーを送出して拒否する。
    * @param {string} playerId 削除対象のプレイヤーID
    */
@@ -7645,16 +7624,23 @@ class JanboStore {
   }
 
   /**
-   * 保存済み全対局を通算したプレイヤー別平均着順一覧を算出して返す。
-   * 5ストア間の参照整合性と実効着順を検証し、通算1戦以上のプレイヤーを0.01単位平均着順昇順・参加半荘数降順・台帳登録順で整列した一覧を生成する。
-   * @returns {PlayerAverageRankList} プレイヤー別通算平均着順一覧
+   * 指定対局セッションにおける「自分」プレイヤーの対局内成績（平均着順・実質収支・着順獲得回数）を算出して返す。
+   * 「自分」が未設定のとき、または当該対局の参加メンバーに「自分」が含まれないときは `null` を返す。
+   * @param {string} sessionId 対象セッションID
+   * @returns {object|null} 当該対局での自分の成績内訳または `null`
    */
-  playerAverageRanks() {
-    return new PlayerAverageRankList({
-      players: this.#players,
-      sessions: this.#sessions,
-      rules: this.#rules,
-    });
+  selfSessionStat(sessionId) {
+    const selfPlayer = this.selfPlayer();
+    if (selfPlayer === null) {
+      return null;
+    }
+    const session = this.#sessions.getById(sessionId);
+    if (!session.hasParticipant(selfPlayer.id())) {
+      return null;
+    }
+    const rule = this.#rules.getById(session.ruleId());
+    const settlement = session.settle(rule);
+    return settlement.memberStat(selfPlayer.id());
   }
 
   /**
@@ -7680,6 +7666,7 @@ class JanboStore {
     const payload = {
       version: 1,
       currentSessionId: this.#currentSessionId,
+      selfPlayerId: this.#players.selfPlayerId(),
       players: this.#players.toRecords(),
       rules: this.#rules.toRecords(),
       sessions: txRecords.sessions,
@@ -7730,7 +7717,10 @@ class JanboStore {
       }
     }
 
-    const nextPlayers = new PlayerList(parsed.players);
+    const rawSelfPlayerId = Object.prototype.hasOwnProperty.call(parsed, 'selfPlayerId')
+      ? parsed.selfPlayerId
+      : null;
+    const nextPlayers = new PlayerList(parsed.players, { selfPlayerId: rawSelfPlayerId });
     for (const ruleRec of parsed.rules) {
       if (!ruleRec || typeof ruleRec !== 'object' || typeof ruleRec.isPreset !== 'boolean') {
         throw new Error(`計算ルールレコードのプリセット区分が欠落または型不正である: ${String(ruleRec?.id)}`);
@@ -7928,11 +7918,6 @@ class JanboStore {
       session.settle(rule);
       nextSessions.add(session);
     }
-    new PlayerAverageRankList({
-      players: nextPlayers,
-      sessions: nextSessions,
-      rules: nextRules,
-    });
 
     let nextCurrentSessionId = parsed.currentSessionId ?? null;
     if (nextCurrentSessionId !== null) {
@@ -8099,8 +8084,6 @@ class JanboApp {
   #playerLedgerQuery;
   /** @type {number} */
   #playerLedgerLimit;
-  /** @type {number} */
-  #averageRankLimit;
   /** @type {string|null} */
   #keypadActivePlayerId;
   /** @type {boolean} */
@@ -8139,7 +8122,6 @@ class JanboApp {
     this.#inlineDraftSessionId = null;
     this.#playerLedgerQuery = '';
     this.#playerLedgerLimit = 20;
-    this.#averageRankLimit = 10;
     this.#keypadActivePlayerId = null;
     this.#keypadOverwriteNext = false;
     this.#idCounter = 1;
@@ -8861,7 +8843,7 @@ class JanboApp {
 
   /**
    * 表示対象の画面IDを切り替え、遷移先画面の段階表示上限を初期値へ一元リセットする。
-   * 対局一覧画面（`00500`）遷移時は通算平均着順上限を `10` 人へ、設定画面（`00400`）遷移時は台帳表示上限を `20` 件へ初期化する。
+   * 設定画面（`00400`）へ遷移した際はプレイヤー台帳の表示上限を初期値 `20` 件へ戻す。
    * @param {'00500'|'00100'|'00200'|'00400'} screenId 遷移先の画面ID
    */
   setActiveScreen(screenId) {
@@ -8869,16 +8851,14 @@ class JanboApp {
       throw new Error(`未定義の画面IDである: ${String(screenId)}`);
     }
     this.#activeScreen = screenId;
-    if (screenId === '00500') {
-      this.#averageRankLimit = 10;
-    } else if (screenId === '00400') {
+    if (screenId === '00400') {
       this.#playerLedgerLimit = 20;
     }
   }
 
   /**
    * 画面全体を描画する。
-   * 起動時データ破損エラーがある場合は暗黙上書きを行わず専用エラー画面を描画し、正常時は共通ヘッダーと現在画面を描画する。
+   * 起動時または描画時のデータ不整合エラー検知時は暗黙上書きせず専用エラー画面で停止し、正常時は共通ヘッダーと現在画面を描画する。
    * @param {{ skipModal?: boolean }} [options] モーダル再描画省略オプション
    */
   render(options = {}) {
@@ -8891,28 +8871,39 @@ class JanboApp {
       return;
     }
 
-    const session = this.#store.currentSession();
-    if (session && this.#inlineDraftSessionId !== session.id()) {
-      this.resetInlineDraftForCurrentSession();
-    } else if (!session) {
-      this.#inlineDraft = null;
-      this.#inlineDraftSessionId = null;
-      if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
-        this.setActiveScreen('00500');
-      }
-    }
-
+    let headerHtml = '';
     let bodyHtml = '';
-    if (this.#activeScreen === '00500') {
-      bodyHtml = this.renderSessionListScreen();
-    } else if (this.#activeScreen === '00100') {
-      bodyHtml = this.renderScoreLedgerScreen();
-    } else if (this.#activeScreen === '00200') {
-      bodyHtml = this.renderSettlementScreen();
-    } else if (this.#activeScreen === '00400') {
-      bodyHtml = this.renderLedgerScreen();
-    } else {
-      throw new Error(`未定義の画面IDである: ${String(this.#activeScreen)}`);
+    try {
+      const session = this.#store.currentSession();
+      if (session && this.#inlineDraftSessionId !== session.id()) {
+        this.resetInlineDraftForCurrentSession();
+      } else if (!session) {
+        this.#inlineDraft = null;
+        this.#inlineDraftSessionId = null;
+        if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+          this.setActiveScreen('00500');
+        }
+      }
+
+      if (this.#activeScreen === '00500') {
+        bodyHtml = this.renderSessionListScreen();
+      } else if (this.#activeScreen === '00100') {
+        bodyHtml = this.renderScoreLedgerScreen();
+      } else if (this.#activeScreen === '00200') {
+        bodyHtml = this.renderSettlementScreen();
+      } else if (this.#activeScreen === '00400') {
+        bodyHtml = this.renderLedgerScreen();
+      } else {
+        throw new Error(`未定義の画面IDである: ${String(this.#activeScreen)}`);
+      }
+      headerHtml = this.renderHeader();
+    } catch (err) {
+      this.#bootError = err instanceof Error ? err.message : String(err);
+      this.#root.innerHTML = this.renderBootErrorScreen();
+      if (!skipModal) {
+        this.renderModal();
+      }
+      return;
     }
 
     const errorBannerHtml = this.#inlineBannerError
@@ -8921,7 +8912,7 @@ class JanboApp {
 
     this.#root.innerHTML = `
       <div class="app-shell">
-        ${this.renderHeader()}
+        ${headerHtml}
         ${errorBannerHtml}
         <main class="main-content" id="main-content">
           ${bodyHtml}
@@ -9036,20 +9027,30 @@ class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）のHTMLを日付別対局一覧とプレイヤー別通算平均着順一覧で組み立てる。
-   * 各対局行は水平区切り線ベースの2段構成とし、1戦以上の実績保持者が存在する場合のみ通算平均着順セクションを表示する。
+   * 対局一覧画面（`00500`）のHTMLを日付別対局一覧と参加対局別の「自分」成績表示または未設定案内で組み立てる。
+   * 「自分」未設定時は設定画面を開く単一案内導線を表示し、設定済み時は自分が参加した対局枠のみに自分の成績を表示する。
    * @returns {string} 画面 `00500` HTML
    */
   renderSessionListScreen() {
+    const selfPlayer = this.#store.selfPlayer();
     const groups = this.#store.sessions().groupByDateDesc();
-    const rankingSectionHtml = this.renderPlayerAverageRankSection();
+    const unsetGuideHtml =
+      selfPlayer === null
+        ? `
+          <div class="banner self-unset-banner" data-self-unset-guide>
+            <span class="self-unset-text">「自分」を設定すると参加対局ごとの成績を表示します。</span>
+            <button type="button" class="btn flat-row-btn" data-action="switch-screen" data-screen="00400">設定を開く</button>
+          </div>
+        `
+        : '';
+
     if (groups.length === 0) {
       return `
+        ${unsetGuideHtml}
         <section class="empty-state">
           <h2 class="card-title">対局がありません</h2>
           <p>「＋ 新規対局」から対局を作成してください。</p>
         </section>
-        ${rankingSectionHtml}
       `;
     }
 
@@ -9060,6 +9061,8 @@ class JanboApp {
             const memberNames = [...session.participantIdsIterable()]
               .map((pid) => this.#store.players().getById(pid).name())
               .join('・');
+            const selfStat = this.#store.selfSessionStat(session.id());
+            const selfSummaryHtml = selfStat !== null ? this.renderSessionSelfSummaryHtml(selfStat) : '';
             return `
               <div class="flat-row-wrap">
                 <button type="button" class="flat-session-row" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
@@ -9068,6 +9071,7 @@ class JanboApp {
                     <span class="flat-session-games num">${session.gameCount()}半荘</span>
                   </div>
                   <div class="flat-session-members muted ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</div>
+                  ${selfSummaryHtml}
                 </button>
               </div>
             `;
@@ -9082,69 +9086,52 @@ class JanboApp {
       })
       .join('');
 
-    return `${sessionsHtml}${rankingSectionHtml}`;
+    return `${unsetGuideHtml}${sessionsHtml}`;
   }
 
   /**
-   * 対局一覧画面（`00500`）のプレイヤー別通算平均着順一覧セクションHTMLを生成する。
-   * 通算参加半荘数が1戦以上のプレイヤーが0人の場合は空文字を返してセクション全体を非表示とする。
-   * @returns {string} 通算平均着順セクションHTMLまたは空文字
+   * 対局一覧画面（`00500`）の各参加対局枠内に表示する「自分」の対局成績HTMLを組み立てる。
+   * 多重枠を設けないフラットな2段行で、平均着順・実質収支・1着〜4着獲得回数を業務ルールの符号と文字色で描画する。
+   * @param {object} selfStat 当該対局での自分の精算成績内訳
+   * @returns {string} 自分の対局成績HTML
    */
-  renderPlayerAverageRankSection() {
-    const ranking = this.#store.playerAverageRanks();
-    if (ranking.isEmpty()) {
-      return '';
-    }
-    return `
-      <section class="card avg-rank-card" aria-label="プレイヤー別通算平均着順一覧" data-average-rank-section>
-        <div class="card-header">
-          <h2 class="card-title">プレイヤー別通算平均着順</h2>
-        </div>
-        <div class="avg-rank-list-head" aria-hidden="true">
-          <span class="avg-rank-col-name">プレイヤー</span>
-          <span class="avg-rank-col-avg">平均着順</span>
-          <span class="avg-rank-col-games">参加半荘</span>
-        </div>
-        <div data-average-rank-body>${this.renderPlayerAverageRankItems(ranking)}</div>
-      </section>
-    `;
-  }
+  renderSessionSelfSummaryHtml(selfStat) {
+    const avgRankTone = selfStat.averageRank
+      ? `tone-${selfStat.averageRank.displayTone('unsigned')}`
+      : 'tone-zero';
+    const netYen = selfStat.netProfitAmount;
+    const netTone = `tone-${netYen.displayTone('signed')}`;
+    const rankCounts = selfStat.rankCounts;
+    rankCounts.validateTotalGames(selfStat.gamesPlayed);
 
-  /**
-   * プレイヤー別通算平均着順一覧の1人1行フラット行リストと `さらに表示` フッターHTMLを生成する。
-   * 初期上限10人および10人単位の段階表示規則に従い、平均着順と参加半荘数を標準文字色・符号なし・等幅数字で右揃え描画する。
-   * @param {import('../domain/PlayerAverageRankList.js').PlayerAverageRankList} [ranking] 通算平均着順一覧
-   * @returns {string} 行リストと段階表示ボタンのHTML
-   */
-  renderPlayerAverageRankItems(ranking = this.#store.playerAverageRanks()) {
-    const page = ranking.paginate(this.#averageRankLimit);
-    const rowsHtml = [...page.items]
-      .map((item) => {
-        const tone = item.displayTone('unsigned');
+    const rankItemsHtml = [1, 2, 3, 4]
+      .map((rank) => {
+        const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
+        const rankText = rankCounts.formatOf(rank, { withUnit: true });
         return `
-          <div class="flat-row avg-rank-row" data-average-rank-row="${this.escapeHtml(item.playerId())}">
-            <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(item.playerName())}">${this.escapeHtml(item.playerName())}</span>
-            <span class="avg-rank-col-avg num tone-${tone}" data-average-rank-value>${this.escapeHtml(item.formattedAverageRank())}</span>
-            <span class="avg-rank-col-games num tone-positive" data-average-rank-games>${item.gamesPlayed()}戦</span>
-          </div>
+          <span class="session-rank-item">
+            <span class="muted">${rank}着</span>
+            <span class="num ${rankTone}" data-session-self-rank="${rank}">${this.escapeHtml(rankText)}</span>
+          </span>
         `;
       })
       .join('');
-    const loadMoreHtml = page.hasMore
-      ? `<div class="flat-list-footer"><button type="button" class="btn load-more-btn" data-action="load-more-average-ranks">さらに表示（残り ${page.remainingCount}人）</button></div>`
-      : '';
-    return `<div class="flat-list">${rowsHtml}</div>${loadMoreHtml}`;
-  }
 
-  /**
-   * 対局一覧画面のプレイヤー別通算平均着順一覧ボディのみをDOM差分更新する。
-   * `さらに表示` 操作時に画面全体のスクロール位置を維持したまま10人ずつ追加描画する。
-   */
-  syncAverageRankListDom() {
-    const bodyEl = this.#root.querySelector('[data-average-rank-body]');
-    if (bodyEl) {
-      bodyEl.innerHTML = this.renderPlayerAverageRankItems();
-    }
+    return `
+      <div class="flat-session-self" data-session-self>
+        <div class="flat-session-self-main">
+          <span class="session-self-metric">
+            <span class="muted">平均着順</span>
+            <strong class="num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
+          </span>
+          <span class="session-self-metric session-self-profit">
+            <span class="muted">実質収支</span>
+            <strong class="num ${netTone}" data-session-self-profit>${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</strong>
+          </span>
+        </div>
+        <div class="flat-session-self-ranks">${rankItemsHtml}</div>
+      </div>
+    `;
   }
 
   /**
@@ -10090,10 +10077,19 @@ class JanboApp {
     const rowsHtml = [...visiblePlayers]
       .map((player) => {
         const referenced = this.#store.sessions().isPlayerReferenced(player.id());
+        const isSelf = this.#store.players().isSelf(player.id());
         return `
-          <div class="flat-row">
+          <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}">
             <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
             <div class="flat-row-actions">
+              <button
+                type="button"
+                class="btn flat-row-btn ledger-self-btn"
+                data-action="toggle-self-player"
+                data-player-id="${this.escapeHtml(player.id())}"
+                aria-pressed="${isSelf ? 'true' : 'false'}"
+                aria-label="${this.escapeHtml(player.name())}を${isSelf ? '自分から解除' : '自分に設定'}"
+              >自分</button>
               <button type="button" class="btn flat-row-btn" data-action="open-rename-player" data-player-id="${this.escapeHtml(player.id())}">改名</button>
               ${
                 referenced
@@ -10788,9 +10784,6 @@ class JanboApp {
       } else if (action === 'switch-screen') {
         this.setActiveScreen(target.dataset.screen);
         this.render();
-      } else if (action === 'load-more-average-ranks') {
-        this.#averageRankLimit += 10;
-        this.syncAverageRankListDom();
       } else if (action === 'open-session') {
         this.#store.selectSession(target.dataset.sessionId);
         this.resetInlineDraftForCurrentSession();
@@ -10853,6 +10846,15 @@ class JanboApp {
       } else if (action === 'load-more-ledger-players') {
         this.#playerLedgerLimit += 20;
         this.syncLedgerPlayerListDom();
+      } else if (action === 'toggle-self-player') {
+        const player = this.#store.players().getById(target.dataset.playerId);
+        const nextSelfId = this.#store.toggleSelfPlayer(player.id());
+        this.syncLedgerPlayerListDom();
+        if (nextSelfId === null) {
+          this.showToast(`「${player.name()}」の自分設定を解除しました。`);
+        } else {
+          this.showToast(`「${player.name()}」を自分に設定しました。`);
+        }
       } else if (action === 'open-rename-player') {
         const player = this.#store.players().getById(target.dataset.playerId);
         this.openModal({
@@ -10930,7 +10932,7 @@ class JanboApp {
         this.openModal({
           type: 'confirm',
           title: 'サンプルデータ復元',
-          message: '現在の保存データを上書きし、プリセット5種・サンプルメンバー5人・サンプル対局1件を復元します。よろしいですか？',
+          message: '現在の保存データを上書きし、プリセット5種・サンプルメンバー5人（自分: 田中）・サンプル対局1件を復元します。よろしいですか？',
           confirmLabel: 'サンプル復元する',
           danger: true,
           onConfirm: () => {
@@ -10939,7 +10941,6 @@ class JanboApp {
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.#playerLedgerLimit = 20;
-            this.#averageRankLimit = 10;
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
               this.setActiveScreen('00500');
@@ -10952,7 +10953,7 @@ class JanboApp {
         this.openModal({
           type: 'confirm',
           title: '全データ初期化',
-          message: 'すべての対局・カスタムルール・メンバーを削除し、プリセット5種と初期プレイヤー4人（プレイヤー1〜4）へ初期化します。よろしいですか？',
+          message: 'すべての対局・カスタムルール・メンバーを削除し、プリセット5種と初期プレイヤー4人（プレイヤー1〜4・自分未設定）へ初期化します。よろしいですか？',
           confirmLabel: '全データを初期化',
           danger: true,
           onConfirm: () => {
@@ -10961,7 +10962,6 @@ class JanboApp {
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.#playerLedgerLimit = 20;
-            this.#averageRankLimit = 10;
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
               this.setActiveScreen('00500');
@@ -11041,7 +11041,6 @@ class JanboApp {
                 this.#bootError = null;
                 this.#playerLedgerQuery = '';
                 this.#playerLedgerLimit = 20;
-                this.#averageRankLimit = 10;
                 this.resetInlineDraftForCurrentSession();
                 if (wasBootError) {
                   this.setActiveScreen('00500');
