@@ -12,8 +12,6 @@ export class HalfGame {
   #id;
   /** @type {number} */
   #gameNumber;
-  /** @type {'split'|'seat'|null} */
-  #tieRuleOverride;
   /** @type {HalfGameEntry[]} */
   #entries;
 
@@ -23,7 +21,6 @@ export class HalfGame {
    * @param {{
    *   id: string,
    *   gameNumber: number,
-   *   tieRuleOverride?: 'split'|'seat'|null,
    *   entries: Array<HalfGameEntry|object>
    * }} params 半荘定義
    */
@@ -31,15 +28,12 @@ export class HalfGame {
     if (!params || typeof params !== 'object') {
       throw new Error('半荘定義オブジェクトが必須である');
     }
-    const { id, gameNumber, tieRuleOverride = null, entries } = params;
+    const { id, gameNumber, entries } = params;
     if (typeof id !== 'string' || id.trim().length === 0) {
       throw new Error('半荘IDは非空文字列である必要がある');
     }
     if (typeof gameNumber !== 'number' || !Number.isSafeInteger(gameNumber) || gameNumber < 1) {
       throw new Error(`半荘順番号は1以上の整数である必要がある: ${String(gameNumber)}`);
-    }
-    if (tieRuleOverride !== null && tieRuleOverride !== 'split' && tieRuleOverride !== 'seat') {
-      throw new Error(`未定義の同点処理上書き区分である: ${String(tieRuleOverride)}`);
     }
     if (!Array.isArray(entries) || entries.length !== 4) {
       throw new Error(`半荘の参加明細は厳密に4人分である必要がある: 件数=${Array.isArray(entries) ? entries.length : '不正'}`);
@@ -67,7 +61,6 @@ export class HalfGame {
     parsedEntries.sort((a, b) => a.seatOrder() - b.seatOrder());
     this.#id = id.trim();
     this.#gameNumber = gameNumber;
-    this.#tieRuleOverride = tieRuleOverride;
     this.#entries = parsedEntries;
   }
 
@@ -96,15 +89,6 @@ export class HalfGame {
    */
   gameNumber() {
     return this.#gameNumber;
-  }
-
-  /**
-   * 半荘個別の同点処理上書き指定を返す。
-   * 未指定の場合は `null` を返す。
-   * @returns {'split'|'seat'|null} 同点処理上書き指定
-   */
-  tieRuleOverride() {
-    return this.#tieRuleOverride;
   }
 
   /**
@@ -223,8 +207,11 @@ export class HalfGame {
       }
     }
 
-    // 順位決定と同点処理（RULE-00100-008, RULE-00100-013）
-    const effectiveTieRule = rule.resolveTieRule(this.#tieRuleOverride);
+    // 順位決定とルール基準の同点処理（RULE-00100-008, RULE-00100-013）
+    const effectiveTieRule = rule.tieRule();
+    if (effectiveTieRule !== 'split' && effectiveTieRule !== 'seat') {
+      throw new Error(`未定義の同点処理区分である: ${String(effectiveTieRule)}`);
+    }
     const sorted = [...this.#entries].sort((a, b) => {
       const diff = effectiveScoreMap.get(b.playerId()).compareTo(effectiveScoreMap.get(a.playerId()));
       return diff !== 0 ? diff : a.seatOrder() - b.seatOrder();
@@ -394,7 +381,7 @@ export class HalfGame {
    * 永続化およびJSON出力用の半荘ストアレコードへ変換する。
    * 半荘ストアの1レコード構造を返す。
    * @param {string} sessionId 親対局セッションID
-   * @returns {{ id: string, sessionId: string, gameNumber: number, tieRuleOverride: 'split'|'seat'|null }} 半荘レコード
+   * @returns {{ id: string, sessionId: string, gameNumber: number }} 半荘レコード
    */
   toGameRecord(sessionId) {
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
@@ -404,7 +391,6 @@ export class HalfGame {
       id: this.#id,
       sessionId: sessionId.trim(),
       gameNumber: this.#gameNumber,
-      tieRuleOverride: this.#tieRuleOverride,
     };
   }
 

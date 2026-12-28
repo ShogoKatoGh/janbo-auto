@@ -116,14 +116,18 @@ export class JanboApp {
 
   /**
    * ルート要素・モーダル要素・キーボードイベントへ操作ハンドラを登録する。
-   * イベント委譲によりタブ切替・インライン入力差分更新・精算更新・モーダル操作を一元処理する。
+   * イベント委譲によりタブ切替・入力文字サニタイズ・フォーカス自動入力・精算更新・モーダル操作を一元処理する。
    */
   bindEvents() {
     this.#root.addEventListener('click', (event) => this.handleRootClick(event));
+    this.#root.addEventListener('keydown', (event) => this.handleNumericKeyDown(event));
+    this.#root.addEventListener('input', (event) => this.handleRootInput(event));
     this.#root.addEventListener('change', (event) => this.handleRootChange(event));
     this.#root.addEventListener('submit', (event) => this.handleRootSubmit(event));
 
     this.#modalRoot.addEventListener('click', (event) => this.handleModalClick(event));
+    this.#modalRoot.addEventListener('keydown', (event) => this.handleNumericKeyDown(event));
+    this.#modalRoot.addEventListener('focusin', (event) => this.handleModalFocusIn(event));
     this.#modalRoot.addEventListener('input', (event) => this.handleModalInput(event));
     this.#modalRoot.addEventListener('change', (event) => this.handleModalInput(event));
     this.#modalRoot.addEventListener('submit', (event) => this.handleModalSubmit(event));
@@ -134,6 +138,149 @@ export class JanboApp {
         this.closeModal();
       }
     });
+  }
+
+  /**
+   * 整数入力欄の文字列から許可外文字を即時除外して正規化文字列を返す。
+   * 符号付き整数欄は半角数字 `0-9` と先頭 `-` のみ、非負整数欄は半角数字 `0-9` のみ許可する。
+   * @param {string} rawValue 入力文字列
+   * @param {'signed-int'|'unsigned-int'} mode 数値入力モード
+   * @returns {string} サニタイズ済み文字列
+   */
+  sanitizeIntegerInput(rawValue, mode) {
+    const str = String(rawValue ?? '');
+    if (mode === 'unsigned-int') {
+      return str.replace(/[^0-9]/g, '');
+    }
+    if (mode === 'signed-int') {
+      const hasLeadingMinus = str.startsWith('-');
+      const digits = str.replace(/[^0-9]/g, '');
+      return hasLeadingMinus ? `-${digits}` : digits;
+    }
+    throw new Error(`未定義の数値入力モードである: ${String(mode)}`);
+  }
+
+  /**
+   * 整数入力欄での `keydown` イベントを検証し、許可外のキー入力を即時抑止する。
+   * 制御キー・ショートカット・半角数字（および符号付き欄の先頭 `-`）以外の文字入力を `preventDefault` で遮断する。
+   * @param {KeyboardEvent} event キー押下イベント
+   */
+  handleNumericKeyDown(event) {
+    const target = event.target;
+    const mode = target?.dataset?.numericMode;
+    if (!mode) return;
+
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const allowedControlKeys = [
+      'Backspace',
+      'Delete',
+      'Tab',
+      'Enter',
+      'Escape',
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+      'Home',
+      'End',
+      'Process',
+      'Unidentified',
+    ];
+    if (allowedControlKeys.includes(event.key)) return;
+    if (/^[0-9]$/.test(event.key)) return;
+
+    if (mode === 'signed-int' && event.key === '-') {
+      const value = String(target.value ?? '');
+      const start = typeof target.selectionStart === 'number' ? target.selectionStart : value.length;
+      const end = typeof target.selectionEnd === 'number' ? target.selectionEnd : value.length;
+      const hasRemainingMinus = value.slice(0, start).includes('-') || value.slice(end).includes('-');
+      if (start === 0 && !hasRemainingMinus) {
+        return;
+      }
+    }
+
+    event.preventDefault();
+  }
+
+  /**
+   * メイン画面領域の `input` イベントで数値入力欄の許可外文字を即時除外する。
+   * ペーストやIME確定により混入した許可外文字を直ちに取り除く。
+   * @param {Event} event 入力イベント
+   */
+  handleRootInput(event) {
+    const target = event.target;
+    const mode = target?.dataset?.numericMode;
+    if (!mode) return;
+    const sanitized = this.sanitizeIntegerInput(target.value, mode);
+    if (target.value !== sanitized) {
+      target.value = sanitized;
+    }
+  }
+
+  /**
+   * 半荘ポップアップ内の素点入力欄へフォーカスが入った際、合計差分があれば残り素点を自動計算・自動入力して選択状態にする。
+   * 直前編集欄および `-` 入力途中の欄は上書きしない。
+   * @param {FocusEvent} event フォーカスインイベント
+   */
+  handleModalFocusIn(event) {
+    if (this.#activeModal?.type !== 'halfGame' || !this.#inlineDraft) return;
+    const target = event.target;
+    const pid = target?.dataset?.inlineScore;
+    if (!pid) return;
+
+    const session = this.#store.currentSession();
+    const draft = this.#inlineDraft;
+    if (!session || draft.participantIds.length !== 4) return;
+    if (!draft.participantIds.includes(pid)) return;
+    if (draft.lastEditedPlayerId === pid) return;
+
+    const targetEntry = draft.entriesByPlayer.get(pid);
+    if (!targetEntry) return;
+    const targetText = targetEntry.hundredsInput === null ? '' : String(targetEntry.hundredsInput).trim();
+    if (targetText === '-') return;
+
+    const draftInputs = draft.participantIds.map((id) => {
+      const e = draft.entriesByPlayer.get(id);
+      const text = e.hundredsInput === null ? null : String(e.hundredsInput).trim();
+      return {
+        playerId: id,
+        hundredsInput: text === '' ? null : text,
+        autoFilled: e.autoFilled,
+        manuallyEdited: e.manuallyEdited,
+      };
+    });
+
+    const hasInvalidOther = draftInputs.some(
+      (item) =>
+        item.playerId !== pid &&
+        (item.hundredsInput === null || item.hundredsInput === '-' || !/^-?\d+$/.test(item.hundredsInput))
+    );
+    if (hasInvalidOther) return;
+    if (targetText !== '' && !/^-?\d+$/.test(targetText)) return;
+
+    const rule = this.#store.rules().getById(session.ruleId());
+    const filledRes = session.fillFocusedDraftSlot(draftInputs, pid, rule, {
+      lastEditedPlayerId: draft.lastEditedPlayerId,
+    });
+    if (!filledRes.filled) return;
+
+    const updatedTarget = filledRes.entries.find((item) => item.playerId === pid);
+    if (!updatedTarget) return;
+
+    targetEntry.hundredsInput = updatedTarget.hundredsInput;
+    targetEntry.autoFilled = updatedTarget.autoFilled;
+    targetEntry.manuallyEdited = updatedTarget.manuallyEdited;
+    draft.lastEditedPlayerId = null;
+
+    target.value = updatedTarget.hundredsInput ?? '';
+    const wrapEl = this.#modalRoot.querySelector(`[data-inline-wrap="${CSS.escape(pid)}"]`);
+    if (wrapEl) {
+      wrapEl.classList.toggle('is-autofilled', updatedTarget.autoFilled && !updatedTarget.manuallyEdited);
+    }
+    if (typeof target.select === 'function') {
+      target.select();
+    }
+    this.syncInlineDraftDom();
   }
 
   /**
@@ -231,14 +378,14 @@ export class JanboApp {
     this.#inlineDraft = {
       participantIds,
       entriesByPlayer,
-      tieRuleOverride: null,
+      lastEditedPlayerId: null,
       lastAuxSignature: '',
     };
   }
 
   /**
    * 既存の半荘データを編集ドラフトへ読み込み、半荘編集ポップアップを開く。
-   * 画面遷移なしで素点・参加4人・席順・同点処理・飛ばし相手・焼き鳥を修正できるようにする。
+   * 画面遷移なしで素点・参加4人・席順・飛ばし相手・焼き鳥を修正できるようにする。
    * @param {string} gameId 編集対象の半荘ID
    */
   startInlineEditGame(gameId) {
@@ -271,7 +418,7 @@ export class JanboApp {
     this.#inlineDraft = {
       participantIds,
       entriesByPlayer,
-      tieRuleOverride: game.tieRuleOverride(),
+      lastEditedPlayerId: null,
       lastAuxSignature: '',
     };
     this.openModal({
@@ -484,7 +631,7 @@ export class JanboApp {
     const headerCols = participantIds
       .map((pid) => {
         const name = this.#store.players().getById(pid).name();
-        return `<th scope="col">${this.escapeHtml(name)}</th>`;
+        return `<th scope="col" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</th>`;
       })
       .join('');
 
@@ -553,12 +700,19 @@ export class JanboApp {
 
     return `
       <section class="rule-bar" aria-label="適用計算ルール切替">
-        <select id="active-rule-select" class="rule-bar-select" data-action="change-session-rule" aria-label="適用計算ルール">
-          ${rulesOptions}
-        </select>
-        <button type="button" class="btn rule-bar-btn" data-action="open-active-rule-modal">
-          ${rule.isPreset() ? '複製' : '設定'}
-        </button>
+        <div class="rule-bar-main">
+          <select id="active-rule-select" class="rule-bar-select" data-action="change-session-rule" aria-label="適用計算ルール">
+            ${rulesOptions}
+          </select>
+          <button type="button" class="btn rule-bar-btn" data-action="open-active-rule-modal">
+            ${rule.isPreset() ? '複製' : '設定'}
+          </button>
+        </div>
+        <div class="rule-bar-tags" aria-label="適用計算ルール設定要約">
+          <span class="rule-tag">同点処理: ${this.escapeHtml(rule.tieRuleLabel())}</span>
+          <span class="rule-tag">トビ: ${rule.tobiEnabled() ? 'ON' : 'OFF'}</span>
+          <span class="rule-tag">焼き鳥: ${rule.yakitoriEnabled() ? 'ON' : 'OFF'}</span>
+        </div>
       </section>
 
       <section class="card score-card" aria-label="対局スコア帳">
@@ -625,7 +779,7 @@ export class JanboApp {
         const autoClass = entry?.autoFilled && !entry?.manuallyEdited ? 'is-autofilled' : '';
         return `
           <div class="inline-score-card">
-            <label class="inline-score-name" for="inline-score-${this.escapeHtml(pid)}">${this.escapeHtml(playerName)}</label>
+            <label class="inline-score-name" for="inline-score-${this.escapeHtml(pid)}" title="${this.escapeHtml(playerName)}">${this.escapeHtml(playerName)}</label>
             <div class="inline-score-box">
               <button type="button" class="sign-btn" data-action="toggle-sign" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(playerName)}の符号切替">±</button>
               <div class="hundreds-wrap ${autoClass}" data-inline-wrap="${this.escapeHtml(pid)}">
@@ -633,6 +787,7 @@ export class JanboApp {
                   id="inline-score-${this.escapeHtml(pid)}"
                   type="text"
                   inputmode="numeric"
+                  data-numeric-mode="signed-int"
                   class="hundreds-input num"
                   data-inline-score="${this.escapeHtml(pid)}"
                   aria-label="${this.escapeHtml(playerName)}の素点（百点単位）"
@@ -677,7 +832,7 @@ export class JanboApp {
 
   /**
    * チップ増減入力ポップアップの内部HTMLを組み立てる。
-   * マイナス枚数を含む直接入力、`±`/`−`/`＋` ボタン操作、および不一致時の合計0枚自動調整ボタンを提供する。
+   * 幅360pxでも横溢れ・縦スクロールなしで4〜6人を収容する2列横並びグリッドで、`±`/`−`/`＋` 操作・符号付き整数入力・不一致時 `0調整` を提供する。
    * @returns {string} モーダル内部HTML
    */
   renderChipModalContent() {
@@ -687,34 +842,35 @@ export class JanboApp {
     const settlement = session.settle(rule);
     const chipSum = settlement.chipSum();
 
-    const rows = [...session.participantIdsIterable()]
+    const cards = [...session.participantIdsIterable()]
       .map((pid) => {
         const name = this.#store.players().getById(pid).name();
         const count = session.chipOf(pid);
         return `
-          <div class="chip-modal-row">
-            <div class="chip-modal-head">
-              <label class="chip-modal-name" for="modal-chip-${this.escapeHtml(pid)}">${this.escapeHtml(name)}</label>
-              <span data-chip-adjust-slot="${this.escapeHtml(pid)}">${
-                chipSum !== 0
-                  ? `<button type="button" class="btn chip-adjust-btn" data-action="modal-adjust-chip" data-player-id="${this.escapeHtml(pid)}">0調整</button>`
-                  : ''
-              }</span>
-            </div>
-            <div class="chip-modal-controls">
+          <div class="chip-modal-card">
+            <label class="chip-modal-name" for="modal-chip-${this.escapeHtml(pid)}" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</label>
+            <div class="chip-modal-input-row">
               <button type="button" class="btn chip-step-btn" data-action="modal-toggle-chip-sign" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(name)}のチップ符号を反転">±</button>
-              <button type="button" class="btn chip-step-btn" data-action="modal-step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="-1" aria-label="${this.escapeHtml(name)}のチップを1枚減らす">−</button>
               <input
                 id="modal-chip-${this.escapeHtml(pid)}"
                 type="text"
                 inputmode="numeric"
+                data-numeric-mode="signed-int"
                 class="chip-modal-input num"
                 data-action="modal-change-chip"
                 data-player-id="${this.escapeHtml(pid)}"
                 aria-label="${this.escapeHtml(name)}のチップ枚数"
                 value="${count}"
               />
+            </div>
+            <div class="chip-modal-step-row">
+              <button type="button" class="btn chip-step-btn" data-action="modal-step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="-1" aria-label="${this.escapeHtml(name)}のチップを1枚減らす">−</button>
               <button type="button" class="btn chip-step-btn" data-action="modal-step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="1" aria-label="${this.escapeHtml(name)}のチップを1枚増やす">＋</button>
+              <span class="chip-adjust-slot" data-chip-adjust-slot="${this.escapeHtml(pid)}">${
+                chipSum !== 0
+                  ? `<button type="button" class="btn chip-adjust-btn" data-action="modal-adjust-chip" data-player-id="${this.escapeHtml(pid)}">0調整</button>`
+                  : ''
+              }</span>
             </div>
           </div>
         `;
@@ -728,11 +884,11 @@ export class JanboApp {
         <h2 id="janbo-modal-title" class="modal-title">チップ入力</h2>
         <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
       </div>
-      <div class="chip-modal-list">
-        ${rows}
+      <div class="chip-modal-grid">
+        ${cards}
       </div>
-      <span class="inline-diff-status num tone-negative" data-chip-sum-status>${this.escapeHtml(sumStatus)}</span>
-      <div class="modal-footer">
+      <div class="modal-footer chip-modal-footer">
+        <span class="inline-diff-status num tone-negative" data-chip-sum-status>${this.escapeHtml(sumStatus)}</span>
         <button type="button" class="btn btn-primary" data-action="close-modal">完了</button>
       </div>
     `;
@@ -880,11 +1036,14 @@ export class JanboApp {
     const bustedIds = [];
     const nonBustedIds = [];
     const scoreCountMap = new Map();
+    const effectiveScoreCountMap = new Map();
     if (draftResult) {
       for (const item of draftResult.entries) {
         if (item.rawScore !== null) {
           const val = item.rawScore.value();
           scoreCountMap.set(val, (scoreCountMap.get(val) ?? 0) + 1);
+          const effVal = rule.showsTobiInput() && !rule.hakoshita() && item.rawScore.isNegative() ? 0 : val;
+          effectiveScoreCountMap.set(effVal, (effectiveScoreCountMap.get(effVal) ?? 0) + 1);
           if (rule.showsTobiInput() && item.rawScore.isNegative()) {
             bustedIds.push(item.playerId);
           } else {
@@ -907,14 +1066,16 @@ export class JanboApp {
         stateEntry.bustedBy = null;
       }
     }
-    const hasTie = [...scoreCountMap.values()].some((count) => count >= 2);
+    const hasTie =
+      [...scoreCountMap.values()].some((count) => count >= 2) ||
+      [...effectiveScoreCountMap.values()].some((count) => count >= 2);
     const auxSignature = [
       session.participantCount(),
       selectedIds.join(','),
-      rule.showsTobiInput() ? bustedIds.join(',') : 'no-tobi',
+      rule.showsTobiInput() ? `tobi-on:${bustedIds.join(',')}` : 'tobi-off',
       nonBustedIds.join(','),
       hasTie ? 'tie' : 'no-tie',
-      draft.tieRuleOverride ?? 'default',
+      rule.tieRule(),
       rule.showsYakitoriInput() ? 'yaki-on' : 'yaki-off',
     ].join('|');
 
@@ -925,8 +1086,8 @@ export class JanboApp {
   }
 
   /**
-   * 該当条件発生時のみ展開するインライン補助入力（参加4人切替・飛ばし相手・同点処理・焼き鳥）のHTMLを組み立てる。
-   * トビ設定OFF時は飛ばし相手欄を、焼き鳥設定OFF時は焼き鳥指定欄を非表示とする。
+   * 該当条件発生時のみ展開するインライン補助入力（参加4人切替・トビ案内および飛ばし相手・席順指定・焼き鳥）のHTMLを組み立てる。
+   * 5人以上対局時のみ参加4人選択を表示し、トビON時は常時案内表示してマイナス素点入力時に飛ばし相手選択を有効化し、席順指定はルールが席順優先かつ同点時のみ表示する。
    * @param {import('../domain/GameSession.js').GameSession} session 対象対局セッション
    * @param {ScoringRule} rule 適用計算ルール
    * @param {string[]} bustedIds トビ該当プレイヤーID一覧
@@ -938,68 +1099,73 @@ export class JanboApp {
     const draft = this.#inlineDraft;
     const blocks = [];
 
-    // 5〜6人対局時の参加4人切替
+    // 5〜6人対局時のみの参加4人切替（4人対局時は非表示）
     if (session.participantCount() > 4) {
       const selectedSet = new Set(draft.participantIds);
       const buttons = [...session.participantIdsIterable()]
         .map((pid) => {
           const name = this.#store.players().getById(pid).name();
           const pressed = selectedSet.has(pid);
-          return `<button type="button" class="toggle-pill" data-action="toggle-inline-participant" data-player-id="${this.escapeHtml(pid)}" aria-pressed="${pressed ? 'true' : 'false'}">${this.escapeHtml(name)}</button>`;
+          return `<button type="button" class="toggle-pill" data-action="toggle-inline-participant" data-player-id="${this.escapeHtml(pid)}" aria-pressed="${pressed ? 'true' : 'false'}" title="${this.escapeHtml(name)}"><span class="ellipsis-text">${this.escapeHtml(name)}</span></button>`;
         })
         .join('');
       blocks.push(`
-        <div class="inline-aux-group">
+        <div class="inline-aux-block" data-participant-section>
           <span class="inline-aux-label">参加4人選択:</span>
-          ${buttons}
+          <div class="inline-aux-group">${buttons}</div>
         </div>
       `);
     }
 
-    // トビ発生時（ルールONのみ）の飛ばし相手単一選択
-    if (rule.showsTobiInput() && bustedIds.length > 0) {
-      const tobiSelectors = bustedIds
-        .map((bustedPid) => {
-          const bustedName = this.#store.players().getById(bustedPid).name();
-          const entry = draft.entriesByPlayer.get(bustedPid);
-          const currentTarget = entry.bustedBy ?? '';
-          const options = [
-            `<option value="" ${currentTarget === '' ? 'selected' : ''}>指定なし（トビ賞なし）</option>`,
-            ...nonBustedIds
-              .filter((pid) => pid !== bustedPid)
-              .map((pid) => {
-                const name = this.#store.players().getById(pid).name();
-                return `<option value="${this.escapeHtml(pid)}" ${currentTarget === pid ? 'selected' : ''}>${this.escapeHtml(name)}</option>`;
-              }),
-          ].join('');
-          return `
-            <label class="inline-aux-group">
-              <span class="inline-aux-label">${this.escapeHtml(bustedName)}を飛ばした相手:</span>
-              <select data-action="change-busted-by" data-player-id="${this.escapeHtml(bustedPid)}">${options}</select>
-            </label>
-          `;
-        })
-        .join('');
-      blocks.push(`<div class="inline-aux-group">${tobiSelectors}</div>`);
+    // トビON時はマイナス素点未発生時も含め常時案内表示し、マイナス素点入力時に飛ばし相手単一選択を有効化（OFF時は非表示）
+    if (rule.showsTobiInput()) {
+      if (bustedIds.length > 0) {
+        const tobiSelectors = bustedIds
+          .map((bustedPid) => {
+            const bustedName = this.#store.players().getById(bustedPid).name();
+            const entry = draft.entriesByPlayer.get(bustedPid);
+            const currentTarget = entry.bustedBy ?? '';
+            const options = [
+              `<option value="" ${currentTarget === '' ? 'selected' : ''}>指定なし（トビ賞なし）</option>`,
+              ...nonBustedIds
+                .filter((pid) => pid !== bustedPid)
+                .map((pid) => {
+                  const name = this.#store.players().getById(pid).name();
+                  return `<option value="${this.escapeHtml(pid)}" ${currentTarget === pid ? 'selected' : ''}>${this.escapeHtml(name)}</option>`;
+                }),
+            ].join('');
+            return `
+              <label class="tobi-select-row">
+                <span class="inline-aux-label tobi-player-label" title="${this.escapeHtml(bustedName)}を飛ばした相手">${this.escapeHtml(bustedName)}を飛ばした相手:</span>
+                <select class="tobi-select" data-action="change-busted-by" data-player-id="${this.escapeHtml(bustedPid)}">${options}</select>
+              </label>
+            `;
+          })
+          .join('');
+        blocks.push(`<div class="inline-aux-block tobi-aux-block" data-tobi-section>${tobiSelectors}</div>`);
+      } else {
+        blocks.push(`
+          <div class="inline-aux-block tobi-aux-block" data-tobi-section>
+            <span class="inline-aux-label">トビ（飛ばし相手）:</span>
+            <span class="muted tobi-guide-text">マイナス素点（0点未満）を入力すると飛ばし相手を選択できます（トビ賞 ${this.escapeHtml(rule.tobiBonus().format({ signed: false }))}pt）</span>
+          </div>
+        `);
+      }
     }
 
-    // 同点発生時の同点処理切替と席順（東→南→西→北）調整
-    if (hasTie && draft.participantIds.length === 4) {
-      const effectiveTie = rule.resolveTieRule(draft.tieRuleOverride);
+    // 席順指定はルールが席順優先かつ同点発生時のみ表示する
+    if (rule.showsSeatOrderInput(hasTie) && draft.participantIds.length === 4) {
       const seatLabels = ['東', '南', '西', '北'];
       const seatButtons = draft.participantIds
         .map((pid, idx) => {
           const name = this.#store.players().getById(pid).name();
-          return `<button type="button" class="btn" data-action="rotate-seat" data-seat-index="${idx}" title="席順を左へ移動">${seatLabels[idx]}: ${this.escapeHtml(name)}</button>`;
+          return `<button type="button" class="btn seat-btn" data-action="rotate-seat" data-seat-index="${idx}" title="${seatLabels[idx]}: ${this.escapeHtml(name)}（タップで左へ入替）"><span class="seat-prefix">${seatLabels[idx]}:</span><span class="ellipsis-text">${this.escapeHtml(name)}</span></button>`;
         })
         .join('');
       blocks.push(`
-        <div class="inline-aux-group">
-          <span class="inline-aux-label">同点処理:</span>
-          <button type="button" class="toggle-pill" data-action="set-inline-tie" data-tie="split" aria-pressed="${effectiveTie === 'split' ? 'true' : 'false'}">同点折半</button>
-          <button type="button" class="toggle-pill" data-action="set-inline-tie" data-tie="seat" aria-pressed="${effectiveTie === 'seat' ? 'true' : 'false'}">席順優先</button>
-          <span class="inline-aux-label">席順（タップで先頭側へ入替）:</span>
-          ${seatButtons}
+        <div class="inline-aux-block" data-seat-section>
+          <span class="inline-aux-label">席順指定（席順優先・タップで左へ入替）:</span>
+          <div class="seat-btn-row">${seatButtons}</div>
         </div>
       `);
     }
@@ -1010,13 +1176,13 @@ export class JanboApp {
         .map((pid) => {
           const name = this.#store.players().getById(pid).name();
           const checked = Boolean(draft.entriesByPlayer.get(pid)?.yakitori);
-          return `<button type="button" class="toggle-pill" data-action="toggle-inline-yakitori" data-player-id="${this.escapeHtml(pid)}" aria-pressed="${checked ? 'true' : 'false'}">${this.escapeHtml(name)}</button>`;
+          return `<button type="button" class="toggle-pill" data-action="toggle-inline-yakitori" data-player-id="${this.escapeHtml(pid)}" aria-pressed="${checked ? 'true' : 'false'}" title="${this.escapeHtml(name)}"><span class="ellipsis-text">${this.escapeHtml(name)}</span></button>`;
         })
         .join('');
       blocks.push(`
-        <div class="inline-aux-group">
+        <div class="inline-aux-block" data-yakitori-section>
           <span class="inline-aux-label">焼き鳥該当者:</span>
-          ${yakiButtons}
+          <div class="inline-aux-group">${yakiButtons}</div>
         </div>
       `);
     }
@@ -1066,10 +1232,10 @@ export class JanboApp {
         const chips = session.chipOf(pid);
         return `
           <div class="member-input-row">
-            <span><strong>${this.escapeHtml(name)}</strong></span>
+            <span class="member-row-name" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</span>
             <div class="stepper-group">
               <button type="button" class="btn" data-action="step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="-1" aria-label="${this.escapeHtml(name)}のチップを1枚減らす">−</button>
-              <input type="number" step="1" class="stepper-input num" data-action="change-chip" data-player-id="${this.escapeHtml(pid)}" value="${chips}" aria-label="${this.escapeHtml(name)}のチップ枚数" />
+              <input type="text" inputmode="numeric" data-numeric-mode="signed-int" class="stepper-input num" data-action="change-chip" data-player-id="${this.escapeHtml(pid)}" value="${chips}" aria-label="${this.escapeHtml(name)}のチップ枚数" />
               <button type="button" class="btn" data-action="step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="1" aria-label="${this.escapeHtml(name)}のチップを1枚増やす">＋</button>
               ${
                 chipSum !== 0
@@ -1088,8 +1254,8 @@ export class JanboApp {
         const paid = session.feePaidOf(pid);
         return `
           <div class="member-input-row">
-            <label for="fee-paid-${this.escapeHtml(pid)}"><strong>${this.escapeHtml(name)}</strong></label>
-            <input id="fee-paid-${this.escapeHtml(pid)}" type="number" min="0" step="1" class="money-input num" data-action="change-fee-paid" data-player-id="${this.escapeHtml(pid)}" value="${paid}" />
+            <label class="member-row-name" for="fee-paid-${this.escapeHtml(pid)}" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</label>
+            <input id="fee-paid-${this.escapeHtml(pid)}" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="money-input num" data-action="change-fee-paid" data-player-id="${this.escapeHtml(pid)}" value="${paid}" />
           </div>
         `;
       })
@@ -1111,8 +1277,8 @@ export class JanboApp {
                 const manual = session.manualFeeShareOf(pid);
                 return `
                   <div class="member-input-row">
-                    <label for="manual-fee-${this.escapeHtml(pid)}"><strong>${this.escapeHtml(name)}</strong></label>
-                    <input id="manual-fee-${this.escapeHtml(pid)}" type="number" min="0" step="1" class="money-input num" data-action="change-manual-fee" data-player-id="${this.escapeHtml(pid)}" value="${manual}" />
+                    <label class="member-row-name" for="manual-fee-${this.escapeHtml(pid)}" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</label>
+                    <input id="manual-fee-${this.escapeHtml(pid)}" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="money-input num" data-action="change-manual-fee" data-player-id="${this.escapeHtml(pid)}" value="${manual}" />
                   </div>
                 `;
               })
@@ -1146,7 +1312,7 @@ export class JanboApp {
                   data-to-id="${this.escapeHtml(item.toPlayerId())}"
                   aria-pressed="${item.isSettled() ? 'true' : 'false'}"
                 >
-                  <span>${item.isSettled() ? '☑' : '☐'} ${this.escapeHtml(fromName)} → ${this.escapeHtml(toName)}</span>
+                  <span class="transfer-label">${item.isSettled() ? '☑' : '☐'} ${this.escapeHtml(fromName)} → ${this.escapeHtml(toName)}</span>
                   <span class="transfer-amount num">${this.escapeHtml(item.yenAmount().format({ withUnit: true }))}</span>
                 </button>
               `;
@@ -1165,7 +1331,7 @@ export class JanboApp {
         const feePaid = new YenAmount(st.feePaid);
         return `
           <tr>
-            <th scope="row" class="sticky-col">${this.escapeHtml(name)}</th>
+            <th scope="row" class="sticky-col" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</th>
             <td class="num">${st.gamesPlayed}戦</td>
             <td class="num tone-${st.totalPoints.displayTone('signed')}">${this.escapeHtml(st.totalPoints.format({ signed: true }))}</td>
             <td class="num tone-${gameBal.displayTone('signed')}">${this.escapeHtml(gameBal.format({ signed: true, withUnit: true }))}</td>
@@ -1188,8 +1354,8 @@ export class JanboApp {
         return `
           <article class="entity-card">
             <div class="entity-card-head">
-              <span>${this.escapeHtml(name)} (${st.gamesPlayed}戦)</span>
-              <span class="num tone-${st.settlementNetAmount.displayTone('signed')}">精算 ${this.escapeHtml(st.settlementNetAmount.format({ signed: true, withUnit: true }))}</span>
+              <span class="entity-card-name" title="${this.escapeHtml(name)}">${this.escapeHtml(name)} <span class="muted">(${st.gamesPlayed}戦)</span></span>
+              <span class="entity-card-metric num tone-${st.settlementNetAmount.displayTone('signed')}">精算 ${this.escapeHtml(st.settlementNetAmount.format({ signed: true, withUnit: true }))}</span>
             </div>
             <div class="entity-card-grid">
               <div class="kv-pair"><span class="muted">合計pt</span><span class="num tone-${st.totalPoints.displayTone('signed')}">${this.escapeHtml(st.totalPoints.format({ signed: true }))}</span></div>
@@ -1209,7 +1375,7 @@ export class JanboApp {
         <div class="form-grid form-grid-2">
           <div class="field">
             <label for="rate-input" class="field-label">レート（円 / 1pt）</label>
-            <input id="rate-input" type="number" min="0" step="1" class="num" data-action="change-rate" value="${session.rate()}" />
+            <input id="rate-input" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" data-action="change-rate" value="${session.rate()}" />
             <div class="preset-row">
               ${ratePresets
                 .map(
@@ -1221,7 +1387,7 @@ export class JanboApp {
           </div>
           <div class="field">
             <label for="chip-price-input" class="field-label">チップ単価（円 / 1枚）</label>
-            <input id="chip-price-input" type="number" min="0" step="1" class="num" data-action="change-chip-price" value="${session.chipPrice()}" />
+            <input id="chip-price-input" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" data-action="change-chip-price" value="${session.chipPrice()}" />
             <div class="preset-row">
               ${chipPresets
                 .map(
@@ -1364,9 +1530,10 @@ export class JanboApp {
                     data-action="toggle-graph-player"
                     data-player-id="${this.escapeHtml(series.playerId)}"
                     aria-pressed="${series.visible ? 'true' : 'false'}"
+                    title="${this.escapeHtml(series.playerName)}"
                   >
                     <span class="color-swatch" style="background: var(--chart-${series.colorIdx});"></span>
-                    ${this.escapeHtml(series.playerName)}
+                    <span class="ellipsis-text">${this.escapeHtml(series.playerName)}</span>
                   </button>
                 `
               )
@@ -1385,8 +1552,8 @@ export class JanboApp {
                 (row) => `
                   <div class="dist-row">
                     <div class="dist-meta">
-                      <strong>${this.escapeHtml(row.playerName)}</strong>
-                      <span class="muted num">${row.gamesPlayed}戦 / 平均 ${this.escapeHtml(row.averageRankDisplay)}位（${row.segments.map((s) => `${s.rank}位:${s.count}`).join(' ')}）</span>
+                      <strong class="dist-player-name" title="${this.escapeHtml(row.playerName)}">${this.escapeHtml(row.playerName)}</strong>
+                      <span class="muted num dist-stats-text">${row.gamesPlayed}戦 / 平均 ${this.escapeHtml(row.averageRankDisplay)}位（${row.segments.map((s) => `${s.rank}位:${s.count}`).join(' ')}）</span>
                     </div>
                     <div class="dist-bar" role="img" aria-label="${this.escapeHtml(row.playerName)}の着順分布">
                       ${row.segments
@@ -1421,7 +1588,7 @@ export class JanboApp {
         const netYen = new YenAmount(row.netProfit);
         return `
           <tr>
-            <th scope="row" class="sticky-col">${this.escapeHtml(row.playerName)}</th>
+            <th scope="row" class="sticky-col" title="${this.escapeHtml(row.playerName)}">${this.escapeHtml(row.playerName)}</th>
             <td class="num tone-${row.totalPoints.displayTone('signed')}">${this.escapeHtml(row.totalPoints.format({ signed: true }))}</td>
             <td class="num tone-${netYen.displayTone('signed')}">${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</td>
             <td class="num">${row.gamesPlayed}</td>
@@ -1442,8 +1609,8 @@ export class JanboApp {
         return `
           <article class="entity-card">
             <div class="entity-card-head">
-              <span>${this.escapeHtml(row.playerName)} (${row.gamesPlayed}戦)</span>
-              <span class="num tone-${row.totalPoints.displayTone('signed')}">${this.escapeHtml(row.totalPoints.format({ signed: true }))}pt</span>
+              <span class="entity-card-name" title="${this.escapeHtml(row.playerName)}">${this.escapeHtml(row.playerName)} <span class="muted">(${row.gamesPlayed}戦)</span></span>
+              <span class="entity-card-metric num tone-${row.totalPoints.displayTone('signed')}">${this.escapeHtml(row.totalPoints.format({ signed: true }))}pt</span>
             </div>
             <div class="entity-card-grid">
               <div class="kv-pair"><span class="muted">実質収支</span><span class="num tone-${netYen.displayTone('signed')}">${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</span></div>
@@ -1588,10 +1755,10 @@ export class JanboApp {
         return `
           <div class="ledger-item">
             <div class="ledger-item-main">
-              <div class="inline-aux-group">
+              <div class="ledger-player-head">
                 <span class="color-swatch" style="background: var(--chart-${player.colorIdx()});"></span>
-                <strong>${this.escapeHtml(player.name())}</strong>
-                ${referenced ? '<span class="muted">（対局履歴あり）</span>' : ''}
+                <strong class="ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</strong>
+                ${referenced ? '<span class="muted ledger-ref-tag">（対局履歴あり）</span>' : ''}
               </div>
               <div class="color-picker-row">${paletteSwatches}</div>
             </div>
@@ -1607,12 +1774,12 @@ export class JanboApp {
     const rulesHtml = [...this.#store.rules()]
       .map((r) => {
         const umaText = [0, 1, 2, 3].map((i) => r.umaAt(i).format({ signed: true })).join('/');
-        const summary = `${r.startPoints().format()}持/${r.returnPoints().format()}返・ウマ ${umaText}・${r.roundingUnit()}点(${r.roundingMethod()})・トビ${r.tobiEnabled() ? 'ON' : 'OFF'}・焼鳥${r.yakitoriEnabled() ? 'ON' : 'OFF'}`;
+        const summary = `${r.startPoints().format()}持/${r.returnPoints().format()}返・ウマ ${umaText}・${r.roundingUnit()}点(${r.roundingMethod()})・同点処理:${r.tieRuleLabel()}・トビ${r.tobiEnabled() ? 'ON' : 'OFF'}・焼鳥${r.yakitoriEnabled() ? 'ON' : 'OFF'}`;
         return `
           <div class="ledger-item">
             <div class="ledger-item-main">
-              <strong>${this.escapeHtml(r.name())} ${r.isPreset() ? '<span class="muted">[プリセット]</span>' : ''}</strong>
-              <span class="muted num">${this.escapeHtml(summary)}</span>
+              <strong class="ledger-item-title">${this.escapeHtml(r.name())} ${r.isPreset() ? '<span class="muted">[プリセット]</span>' : ''}</strong>
+              <span class="muted num ledger-item-summary">${this.escapeHtml(summary)}</span>
             </div>
             <div class="ledger-item-actions">
               ${
@@ -1712,7 +1879,7 @@ export class JanboApp {
           <h2 id="janbo-modal-title" class="modal-title">${this.escapeHtml(modal.title)}</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
-        <p>${this.escapeHtml(modal.message)}</p>
+        <p class="modal-message">${this.escapeHtml(modal.message)}</p>
         <div class="modal-footer">
           <button type="button" class="btn" data-action="close-modal">キャンセル</button>
           <button type="button" class="btn ${modal.danger ? 'btn-danger' : 'btn-primary'}" data-action="confirm-modal-ok" ${submitBusyAttr}>${this.escapeHtml(modal.confirmLabel ?? '実行')}</button>
@@ -1758,9 +1925,10 @@ export class JanboApp {
       innerHtml = this.renderChipModalContent();
     }
 
+    const panelClass = modal.type === 'chip' ? 'modal-panel modal-panel-chip' : 'modal-panel';
     this.#modalRoot.innerHTML = `
-      <div class="modal-backdrop" data-action="modal-backdrop">
-        <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="janbo-modal-title">
+      <div class="modal-backdrop ${modal.type === 'chip' ? 'modal-backdrop-chip' : ''}" data-action="modal-backdrop">
+        <div class="${panelClass}" role="dialog" aria-modal="true" aria-labelledby="janbo-modal-title">
           ${innerHtml}
         </div>
       </div>
@@ -1793,9 +1961,9 @@ export class JanboApp {
       .map((p) => {
         const selected = selectedSet.has(p.id());
         return `
-          <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="${selected ? 'true' : 'false'}">
+          <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="${selected ? 'true' : 'false'}" title="${this.escapeHtml(p.name())}">
             <span class="color-swatch" style="background: var(--chart-${p.colorIdx()});"></span>
-            ${this.escapeHtml(p.name())}
+            <span class="ellipsis-text">${this.escapeHtml(p.name())}</span>
           </button>
         `;
       })
@@ -1839,11 +2007,11 @@ export class JanboApp {
         <div class="form-grid form-grid-2">
           <div class="field">
             <label for="session-rate-input" class="field-label">レート（円/pt）</label>
-            <input id="session-rate-input" name="rate" type="number" min="0" step="1" class="num" value="${modal.rate}" required />
+            <input id="session-rate-input" name="rate" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${modal.rate}" required />
           </div>
           <div class="field">
             <label for="session-chip-input" class="field-label">チップ単価（円/枚）</label>
-            <input id="session-chip-input" name="chipPrice" type="number" min="0" step="1" class="num" value="${modal.chipPrice}" required />
+            <input id="session-chip-input" name="chipPrice" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${modal.chipPrice}" required />
           </div>
         </div>
         <div class="field">
@@ -1889,11 +2057,11 @@ export class JanboApp {
         <div class="form-grid form-grid-2">
           <div class="field">
             <label for="rule-start-input" class="field-label">持ち点（1000点単位）</label>
-            <input id="rule-start-input" name="startPoints" type="number" min="1000" step="1000" class="num" value="${d.startPoints}" ${disabledAttr} required />
+            <input id="rule-start-input" name="startPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.startPoints}" ${disabledAttr} required />
           </div>
           <div class="field">
             <label for="rule-return-input" class="field-label">返し点（1000点単位・持ち点以上）</label>
-            <input id="rule-return-input" name="returnPoints" type="number" min="1000" step="1000" class="num" value="${d.returnPoints}" ${disabledAttr} required />
+            <input id="rule-return-input" name="returnPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.returnPoints}" ${disabledAttr} required />
           </div>
         </div>
         <div class="field">
@@ -1927,7 +2095,7 @@ export class JanboApp {
         </div>
         <div class="form-grid form-grid-2">
           <div class="field">
-            <label for="rule-tie-select" class="field-label">同点処理既定</label>
+            <label for="rule-tie-select" class="field-label">同点処理</label>
             <select id="rule-tie-select" name="tieRule" ${disabledAttr}>
               <option value="split" ${d.tieRule === 'split' ? 'selected' : ''}>同点折半</option>
               <option value="seat" ${d.tieRule === 'seat' ? 'selected' : ''}>席順優先</option>
@@ -2437,26 +2605,31 @@ export class JanboApp {
         this.showToast('適用計算ルールを切り替えました。');
         this.render();
       } else if (action === 'change-rate') {
-        const num = target.validity?.badInput || String(target.value).trim() === '' ? NaN : Number(target.value);
+        const raw = String(target.value).trim();
+        const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionRate(session.id(), num);
         this.render();
       } else if (action === 'change-chip-price') {
-        const num = target.validity?.badInput || String(target.value).trim() === '' ? NaN : Number(target.value);
+        const raw = String(target.value).trim();
+        const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionChipPrice(session.id(), num);
         this.render();
       } else if (action === 'change-chip') {
-        const num = target.validity?.badInput || String(target.value).trim() === '' ? NaN : Number(target.value);
+        const raw = String(target.value).trim();
+        const num = /^-?\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionChip(session.id(), target.dataset.playerId, num);
         this.render();
       } else if (action === 'change-fee-paid') {
-        const num = target.validity?.badInput || String(target.value).trim() === '' ? NaN : Number(target.value);
+        const raw = String(target.value).trim();
+        const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionFeePayment(session.id(), target.dataset.playerId, num);
         this.render();
       } else if (action === 'change-fee-split-mode') {
         this.#store.updateSessionFeeSplitMode(session.id(), target.value);
         this.render();
       } else if (action === 'change-manual-fee') {
-        const num = target.validity?.badInput || String(target.value).trim() === '' ? NaN : Number(target.value);
+        const raw = String(target.value).trim();
+        const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionManualFeeShare(session.id(), target.dataset.playerId, num);
         this.render();
       } else if (action === 'change-stats-sort-select') {
@@ -2556,17 +2729,20 @@ export class JanboApp {
     if (current === '' || current === '0') {
       entry.hundredsInput = '-';
       entry.manuallyEdited = true;
+      draft.lastEditedPlayerId = playerId;
       inputEl.value = '-';
       inputEl.focus();
     } else if (current === '-') {
       entry.hundredsInput = null;
       entry.autoFilled = false;
       entry.manuallyEdited = false;
+      draft.lastEditedPlayerId = null;
       inputEl.value = '';
     } else if (/^-?\d+$/.test(current)) {
       const negated = new RawScore(current, { unit: 'hundreds' }).negate().toHundredsString();
       entry.hundredsInput = negated;
       entry.manuallyEdited = true;
+      draft.lastEditedPlayerId = playerId;
       inputEl.value = negated;
     }
     this.syncInlineDraftDom();
@@ -2596,6 +2772,7 @@ export class JanboApp {
       }
       draft.participantIds.push(playerId);
     }
+    draft.lastEditedPlayerId = null;
     this.renderModal();
   }
 
@@ -2633,14 +2810,12 @@ export class JanboApp {
 
       if (this.#editingGameId !== null) {
         this.#store.updateHalfGame(session.id(), this.#editingGameId, {
-          tieRuleOverride: draft.tieRuleOverride,
           entries,
         });
         this.showToast('半荘スコアを更新しました。');
       } else {
         this.#store.addHalfGame(session.id(), {
           id: this.generateId('g'),
-          tieRuleOverride: draft.tieRuleOverride,
           entries,
         });
         this.showToast('半荘スコアを記録しました。');
@@ -2701,9 +2876,6 @@ export class JanboApp {
         this.handleInlineSignToggle(target.dataset.playerId);
       } else if (action === 'toggle-inline-participant' && this.#activeModal.type === 'halfGame') {
         this.handleInlineParticipantToggle(target.dataset.playerId);
-      } else if (action === 'set-inline-tie' && this.#activeModal.type === 'halfGame') {
-        this.#inlineDraft.tieRuleOverride = target.dataset.tie;
-        this.syncInlineDraftDom({ forceAuxRender: true });
       } else if (action === 'rotate-seat' && this.#activeModal.type === 'halfGame') {
         const idx = Number(target.dataset.seatIndex);
         const ids = this.#inlineDraft.participantIds;
@@ -2826,20 +2998,27 @@ export class JanboApp {
     this.#activeModal.title = String(fd.get('title') ?? '');
     this.#activeModal.date = String(fd.get('date') ?? '');
     this.#activeModal.ruleId = String(fd.get('ruleId') ?? '');
-    this.#activeModal.rate = rateEl?.validity?.badInput || rateRaw === '' ? '' : Number(rateRaw);
-    this.#activeModal.chipPrice = chipEl?.validity?.badInput || chipRaw === '' ? '' : Number(chipRaw);
-    this.#activeModal.rateBadInput = Boolean(rateEl?.validity?.badInput);
-    this.#activeModal.chipPriceBadInput = Boolean(chipEl?.validity?.badInput);
+    this.#activeModal.rate = /^\d+$/.test(rateRaw) ? Number(rateRaw) : '';
+    this.#activeModal.chipPrice = /^\d+$/.test(chipRaw) ? Number(chipRaw) : '';
+    this.#activeModal.rateBadInput = Boolean(rateEl?.validity?.badInput) || (rateRaw !== '' && !/^\d+$/.test(rateRaw));
+    this.#activeModal.chipPriceBadInput = Boolean(chipEl?.validity?.badInput) || (chipRaw !== '' && !/^\d+$/.test(chipRaw));
     this.#activeModal.memo = String(fd.get('memo') ?? '');
   }
 
   /**
-   * モーダル内の入力変更時に計算ルール検算プレビューをリアルタイム更新する。
-   * ルール作成・複製・編集モーダルでの即時検証フィードバックを提供する。
+   * モーダル内の入力変更時に整数サニタイズ・計算ルール検算プレビュー・半荘ドラフト・チップ差分更新を処理する。
+   * 許可外文字を即時除外し、半荘素点およびチップのフォーカス維持差分更新を提供する。
    * @param {Event} event 入力イベント
    */
   handleModalInput(event) {
     const target = event.target;
+    const numericMode = target?.dataset?.numericMode;
+    if (numericMode) {
+      const sanitized = this.sanitizeIntegerInput(target.value, numericMode);
+      if (target.value !== sanitized) {
+        target.value = sanitized;
+      }
+    }
     if (this.#activeModal?.type === 'rule' && target.closest('form[data-modal-form="rule"]')) {
       this.updateRuleModalPreview();
       return;
@@ -2854,9 +3033,11 @@ export class JanboApp {
           entry.hundredsInput = null;
           entry.autoFilled = false;
           entry.manuallyEdited = false;
+          this.#inlineDraft.lastEditedPlayerId = null;
         } else {
           entry.hundredsInput = val;
           entry.manuallyEdited = true;
+          this.#inlineDraft.lastEditedPlayerId = pid;
         }
         this.syncInlineDraftDom();
         return;
@@ -2871,23 +3052,41 @@ export class JanboApp {
         return;
       }
     }
-    if (this.#activeModal?.type === 'chip' && event.type === 'change' && target?.dataset?.action === 'modal-change-chip') {
+    if (this.#activeModal?.type === 'chip' && target?.dataset?.action === 'modal-change-chip') {
       const session = this.#store.currentSession();
       if (!session) return;
       const raw = String(target.value).trim();
-      try {
-        if (!/^-?\d+$/.test(raw)) {
-          throw new Error('チップ枚数は整数で入力してください。');
+      if (event.type === 'input') {
+        if (/^-?\d+$/.test(raw)) {
+          try {
+            this.#store.updateSessionChip(session.id(), target.dataset.playerId, Number(raw));
+            this.render({ skipModal: true });
+            this.syncChipModalDom();
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            this.showToast(msg, { isError: true });
+            const restored = session.chipOf(target.dataset.playerId);
+            target.value = String(restored);
+            this.syncChipModalDom();
+          }
         }
-        this.#store.updateSessionChip(session.id(), target.dataset.playerId, Number(raw));
-        this.render({ skipModal: true });
-        this.syncChipModalDom();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.showToast(msg, { isError: true });
-        const restored = session.chipOf(target.dataset.playerId);
-        target.value = String(restored);
-        this.syncChipModalDom();
+        return;
+      }
+      if (event.type === 'change') {
+        try {
+          if (!/^-?\d+$/.test(raw)) {
+            throw new Error('チップ枚数は整数で入力してください。');
+          }
+          this.#store.updateSessionChip(session.id(), target.dataset.playerId, Number(raw));
+          this.render({ skipModal: true });
+          this.syncChipModalDom();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.showToast(msg, { isError: true });
+          const restored = session.chipOf(target.dataset.playerId);
+          target.value = String(restored);
+          this.syncChipModalDom();
+        }
       }
     }
   }

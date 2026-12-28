@@ -3,7 +3,7 @@ import { RawScore } from './RawScore.js';
 
 /**
  * 計算ルール台帳の1件を表す物クラスである。
- * 持ち点・返し点・ウマ・端数設定・同点既定・トビ・箱下・焼き鳥の制約検証、プリセット不変保護、複製、およびルール連動判定を担う。
+ * 持ち点・返し点・ウマ・端数設定・同点処理・トビ・箱下・焼き鳥の制約検証、プリセット不変保護、複製、およびルール連動判定を担う。
  */
 export class ScoringRule {
   /** @type {string} */
@@ -275,12 +275,27 @@ export class ScoringRule {
   }
 
   /**
-   * ルール既定の同点処理区分を返す。
-   * 半荘個別の上書き指定がない場合に適用する。
+   * 計算ルールの同点処理区分（`split`: 同点折半 / `seat`: 席順優先）を返す。
+   * 半荘の順位決定および席順指定欄の表示判定に用いる。
    * @returns {'split'|'seat'} 同点処理区分
    */
   tieRule() {
     return this.#tieRule;
+  }
+
+  /**
+   * 計算ルールの同点処理区分の日本語表示名を返す。
+   * ルール切替バー要約タグおよび計算ルール台帳一覧の条件要約表示に用いる。
+   * @returns {'同点折半'|'席順優先'} 同点処理表示名
+   */
+  tieRuleLabel() {
+    if (this.#tieRule === 'split') {
+      return '同点折半';
+    }
+    if (this.#tieRule === 'seat') {
+      return '席順優先';
+    }
+    throw new Error(`未定義の同点処理区分である: ${String(this.#tieRule)}`);
   }
 
   /**
@@ -356,6 +371,16 @@ export class ScoringRule {
   }
 
   /**
+   * 半荘入力時に席順指定欄を表示すべきかを判定する。
+   * 同点処理が席順優先かつ同点発生時のみ表示する業務ルールに従う。
+   * @param {boolean} hasTie 同点発生有無
+   * @returns {boolean} 表示する場合は `true`
+   */
+  showsSeatOrderInput(hasTie) {
+    return this.#tieRule === 'seat' && Boolean(hasTie);
+  }
+
+  /**
    * 計算用素点を本ルールの端数対象位と丸め方式で丸めた素点オブジェクトを返す。
    * 端数丸め計算を素点小粒クラスへ委譲する。
    * @param {RawScore} effectiveRawScore 計算用素点
@@ -380,22 +405,6 @@ export class ScoringRule {
     }
     const diffPoints = roundedRawScore.value() - this.#returnPoints.value();
     return new PointValue(diffPoints / 100, { unit: 'tenths' });
-  }
-
-  /**
-   * 半荘の上書き指定を加味した実効同点処理区分を解決する。
-   * 上書き指定が未設定の場合はルール既定値を返し、未定義の区分値が指定された場合はエラーを送出する。
-   * @param {'split'|'seat'|null|undefined} overrideTieRule 半荘の同点処理上書き指定
-   * @returns {'split'|'seat'} 適用する同点処理区分
-   */
-  resolveTieRule(overrideTieRule) {
-    if (overrideTieRule === null || overrideTieRule === undefined) {
-      return this.#tieRule;
-    }
-    if (overrideTieRule !== 'split' && overrideTieRule !== 'seat') {
-      throw new Error(`未定義の同点処理区分である: ${String(overrideTieRule)}`);
-    }
-    return overrideTieRule;
   }
 
   /**

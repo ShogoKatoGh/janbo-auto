@@ -551,6 +551,116 @@ export class GameSession {
   }
 
   /**
+   * 合計差分が生じている状態で直前編集欄以外の入力欄へフォーカスが入った時点で残り素点を自動計算・自動入力する。
+   * 対象以外の3人が有効な素点入力済みかつ現在の4人合計が `持ち点 × 4` と一致しない場合のみ対象欄を更新し、`-` 入力途中の欄および直前編集欄は上書きしない。
+   * @param {Array<{
+   *   playerId: string,
+   *   hundredsInput: string|null,
+   *   autoFilled?: boolean,
+   *   manuallyEdited?: boolean
+   * }>} draftInputs 参加4人分の入力ドラフト
+   * @param {string} targetPlayerId フォーカスが入ったプレイヤーID
+   * @param {ScoringRule} rule 適用計算ルール
+   * @param {{ lastEditedPlayerId?: string|null }} [options] 直前編集プレイヤーIDオプション
+   * @returns {{
+   *   filled: boolean,
+   *   entries: Array<{ playerId: string, hundredsInput: string|null, rawScore: RawScore|null, autoFilled: boolean, manuallyEdited: boolean }>,
+   *   expectedSum: RawScore,
+   *   rawSum: RawScore|null,
+   *   diff: number|null,
+   *   isReady: boolean
+   * }} フォーカス補完後のドラフト計算結果
+   */
+  fillFocusedDraftSlot(draftInputs, targetPlayerId, rule, options = {}) {
+    if (!(rule instanceof ScoringRule)) {
+      throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
+    }
+    if (!Array.isArray(draftInputs) || draftInputs.length !== 4) {
+      throw new Error(
+        `半荘参加メンバーは4人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
+      );
+    }
+
+    const lastEditedPlayerId = options?.lastEditedPlayerId ?? null;
+    const seen = new Set();
+    const items = [];
+    let targetItem = null;
+    for (const draft of draftInputs) {
+      if (!this.hasParticipant(draft.playerId)) {
+        throw new Error(`セッション外のプレイヤーは半荘へ参加できない: ${String(draft.playerId)}`);
+      }
+      if (seen.has(draft.playerId)) {
+        throw new Error(`半荘参加メンバーが重複している: ${draft.playerId}`);
+      }
+      seen.add(draft.playerId);
+
+      const rawText = draft.hundredsInput === null || draft.hundredsInput === undefined ? '' : String(draft.hundredsInput).trim();
+      const hasInput = rawText.length > 0 && rawText !== '-';
+      const parsedScore = hasInput ? new RawScore(rawText, { unit: 'hundreds' }) : null;
+      const item = {
+        playerId: draft.playerId,
+        hundredsInput: rawText.length > 0 ? rawText : null,
+        rawScore: parsedScore,
+        autoFilled: Boolean(draft.autoFilled),
+        manuallyEdited: Boolean(draft.manuallyEdited),
+      };
+      if (draft.playerId === targetPlayerId) {
+        targetItem = item;
+      }
+      items.push(item);
+    }
+
+    if (!targetItem) {
+      throw new Error(`フォーカス対象プレイヤーが参加4人に含まれない: ${String(targetPlayerId)}`);
+    }
+
+    const expectedSum = rule.expectedTotalScore();
+    const others = items.filter((item) => item.playerId !== targetPlayerId);
+    const allOthersValid = others.every((item) => item.rawScore !== null);
+    const isTargetSignOnly = targetItem.hundredsInput === '-';
+    const isLastEdited = lastEditedPlayerId !== null && targetPlayerId === lastEditedPlayerId;
+
+    let filled = false;
+    if (allOthersValid && !isTargetSignOnly && !isLastEdited) {
+      const currentAllValid = targetItem.rawScore !== null;
+      const currentSum = currentAllValid
+        ? items.reduce((acc, item) => acc.add(item.rawScore), new RawScore(0))
+        : null;
+      const hasDiff = !currentAllValid || !currentSum.equals(expectedSum);
+
+      if (hasDiff) {
+        let othersSum = new RawScore(0);
+        for (const item of others) {
+          othersSum = othersSum.add(item.rawScore);
+        }
+        const remaining = expectedSum.subtract(othersSum);
+        targetItem.rawScore = remaining;
+        targetItem.hundredsInput = remaining.toHundredsString();
+        targetItem.autoFilled = true;
+        targetItem.manuallyEdited = false;
+        filled = true;
+      }
+    }
+
+    const allFilled = items.every((item) => item.rawScore !== null);
+    let rawSum = null;
+    let diff = null;
+    if (allFilled) {
+      rawSum = items.reduce((acc, item) => acc.add(item.rawScore), new RawScore(0));
+      diff = rawSum.subtract(expectedSum).value();
+    }
+
+    return {
+      filled,
+      entries: items,
+      expectedSum,
+      rawSum,
+      diff,
+      isReady: allFilled && diff === 0,
+    };
+  }
+
+  /**
    * 対局セッションの設定（タイトル・日付・メモ・ルール・参加メンバー・単価）を検証のうえ更新する。
    * 実績保持メンバーの除外禁止および半荘登録済みセッションでの持ち点変更禁止を検証し、更新後に完了状態を同期する。
    * @param {{
@@ -752,7 +862,7 @@ export class GameSession {
   /**
    * 新しい半荘を検証のうえセッション末尾へ追加し、精算完了状態を同期する。
    * セッション参加者所属検証、素点合計一致、トビ・飛ばし相手整合、およびポイント計算整合性を検証してから追加する。
-   * @param {{ id: string, tieRuleOverride?: 'split'|'seat'|null, entries: Array<object> }} params 半荘入力
+   * @param {{ id: string, entries: Array<object> }} params 半荘入力
    * @param {ScoringRule} rule 適用計算ルール
    * @returns {HalfGame} 追加された半荘
    */
@@ -764,7 +874,6 @@ export class GameSession {
     const game = new HalfGame({
       id: params.id,
       gameNumber: nextGameNumber,
-      tieRuleOverride: params.tieRuleOverride ?? null,
       entries: params.entries,
     });
     for (const entry of game) {
@@ -782,7 +891,7 @@ export class GameSession {
    * 既存の半荘を検証のうえ更新し、精算完了状態を同期する。
    * 対象半荘IDが存在しない場合は対象不在エラーを送出する。
    * @param {string} gameId 更新対象の半荘ID
-   * @param {{ tieRuleOverride?: 'split'|'seat'|null, entries: Array<object> }} params 更新パラメータ
+   * @param {{ entries: Array<object> }} params 更新パラメータ
    * @param {ScoringRule} rule 適用計算ルール
    * @returns {HalfGame} 更新後の半荘
    */
@@ -795,7 +904,6 @@ export class GameSession {
     const updated = new HalfGame({
       id: gameId,
       gameNumber: currentNumber,
-      tieRuleOverride: params.tieRuleOverride ?? null,
       entries: params.entries,
     });
     for (const entry of updated) {

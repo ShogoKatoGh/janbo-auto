@@ -368,7 +368,7 @@ export class JanboStore {
    * 指定対局セッションへ半荘を追加し、即時保存する。
    * 半荘の参加4人検証、素点合計一致検証、トビ検証、および精算完了状態同期を実行する。
    * @param {string} sessionId 対象セッションID
-   * @param {{ id: string, tieRuleOverride?: 'split'|'seat'|null, entries: Array<object> }} params 半荘入力
+   * @param {{ id: string, entries: Array<object> }} params 半荘入力
    * @returns {HalfGame} 追加された半荘
    */
   addHalfGame(sessionId, params) {
@@ -384,7 +384,7 @@ export class JanboStore {
    * 検証通過後に差し替え、精算完了状態を同期する。
    * @param {string} sessionId 対象セッションID
    * @param {string} gameId 更新対象の半荘ID
-   * @param {{ tieRuleOverride?: 'split'|'seat'|null, entries: Array<object> }} params 更新パラメータ
+   * @param {{ entries: Array<object> }} params 更新パラメータ
    * @returns {HalfGame} 更新後の半荘
    */
   updateHalfGame(sessionId, gameId, params) {
@@ -702,7 +702,7 @@ export class JanboStore {
       if (!gameRec || typeof gameRec !== 'object' || typeof gameRec.id !== 'string' || gameRec.id.trim().length === 0) {
         throw new Error('半荘レコードのIDが不正である');
       }
-      if (typeof gameRec.gameNumber !== 'number' || !('tieRuleOverride' in gameRec)) {
+      if (typeof gameRec.gameNumber !== 'number') {
         throw new Error(`半荘レコードの必須項目が欠落している: ${gameRec.id}`);
       }
       const gid = gameRec.id.trim();
@@ -797,7 +797,6 @@ export class JanboStore {
           new HalfGame({
             id: gRec.id,
             gameNumber: gRec.gameNumber,
-            tieRuleOverride: gRec.tieRuleOverride ?? null,
             entries: entriesByHalfGame.get(gRec.id.trim()),
           })
       );
@@ -884,7 +883,6 @@ export class JanboStore {
         new HalfGame({
           id: 'g1',
           gameNumber: 1,
-          tieRuleOverride: null,
           entries: [
             { playerId: 'p1', seatOrder: 0, rawScore: 42300, bustedBy: null, yakitori: false },
             { playerId: 'p2', seatOrder: 1, rawScore: 28400, bustedBy: null, yakitori: false },
@@ -895,7 +893,6 @@ export class JanboStore {
         new HalfGame({
           id: 'g2',
           gameNumber: 2,
-          tieRuleOverride: null,
           entries: [
             { playerId: 'p2', seatOrder: 0, rawScore: 51200, bustedBy: null, yakitori: false },
             { playerId: 'p3', seatOrder: 1, rawScore: 31400, bustedBy: null, yakitori: false },
@@ -906,7 +903,6 @@ export class JanboStore {
         new HalfGame({
           id: 'g3',
           gameNumber: 3,
-          tieRuleOverride: 'split',
           entries: [
             { playerId: 'p1', seatOrder: 0, rawScore: 35500, bustedBy: null, yakitori: false },
             { playerId: 'p5', seatOrder: 1, rawScore: 35500, bustedBy: null, yakitori: false },
