@@ -181,10 +181,10 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     // プレイヤー4人未満のとき初期値生成を拒否
     store.removePlayer('p4');
     assert.throws(() => store.createDefaultSessionDraft(), /4人以上/);
-    store.addPlayer({ id: 'p4', name: 'プレイヤー4', colorIdx: 3 });
-    store.addPlayer({ id: 'p5', name: 'プレイヤー5', colorIdx: 4 });
-    store.addPlayer({ id: 'p6', name: 'プレイヤー6', colorIdx: 5 });
-    store.addPlayer({ id: 'p7', name: 'プレイヤー7', colorIdx: 0 });
+    store.addPlayer({ id: 'p4', name: 'プレイヤー4' });
+    store.addPlayer({ id: 'p5', name: 'プレイヤー5' });
+    store.addPlayer({ id: 'p6', name: 'プレイヤー6' });
+    store.addPlayer({ id: 'p7', name: 'プレイヤー7' });
 
     // 6人対局の場代割り勘初期値は参加半荘数按分（games）
     const session6Preview = new GameSession({
@@ -301,9 +301,26 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       yakitoriPenalty: 0,
       yakitoriMode: 'top',
     });
-    store.changeSessionRule('s1', 'rule-30k');
+    assert.equal('changeSessionRule' in JanboStore.prototype, false);
+    assert.equal('changeRule' in GameSession.prototype, false);
+
+    store.updateSessionSettings('s1', {
+      title: '3万点へ変更',
+      date: '2026-09-05',
+      ruleId: 'rule-30k',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+    });
     assert.equal(store.sessions().getById('s1').ruleId(), 'rule-30k');
-    store.changeSessionRule('s1', 'rule-one-three');
+    store.updateSessionSettings('s1', {
+      title: 'ワンスリーへ戻す',
+      date: '2026-09-05',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+    });
+
+    // レート・チップ単価は精算側で変更した後も updateSessionSettings で維持される
+    store.updateSessionRate('s1', 100);
+    store.updateSessionChipPrice('s1', 500);
 
     // 半荘1件登録（p1〜p4参加、p5抜け番）
     store.addHalfGame('s1', {
@@ -316,8 +333,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       ],
     });
 
-    // 半荘登録後は持ち点が異なるルールへの切替・更新を拒否
-    assert.throws(() => store.changeSessionRule('s1', 'rule-30k'), /持ち点が異なる/);
+    // 半荘登録後は持ち点が異なるルールへの更新を拒否
     assert.throws(
       () =>
         store.updateSessionSettings('s1', {
@@ -325,15 +341,20 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
           date: '2026-09-05',
           ruleId: 'rule-30k',
           playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
-          rate: 50,
-          chipPrice: 200,
         }),
       /持ち点が異なる/
     );
 
-    // 持ち点が同じ別ルールへの切替は許可
-    store.changeSessionRule('s1', 'rule-one-two');
+    // 持ち点が同じ別ルールへの更新は許可され、既存のレート・チップ単価を維持する
+    store.updateSessionSettings('s1', {
+      title: 'ワンツーへ変更',
+      date: '2026-09-05',
+      ruleId: 'rule-one-two',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+    });
     assert.equal(store.sessions().getById('s1').ruleId(), 'rule-one-two');
+    assert.equal(store.sessions().getById('s1').rate(), 100);
+    assert.equal(store.sessions().getById('s1').chipPrice(), 500);
 
     // 実績保持メンバー（p1: 半荘参加済み）の除外は拒否
     assert.throws(
@@ -343,8 +364,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
           date: '2026-09-05',
           ruleId: 'rule-one-two',
           playerIds: ['p2', 'p3', 'p4', 'p5'],
-          rate: 50,
-          chipPrice: 200,
         }),
       /除外できない/
     );
@@ -358,8 +377,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
           date: '2026-09-05',
           ruleId: 'rule-one-two',
           playerIds: ['p1', 'p2', 'p3', 'p4'],
-          rate: 50,
-          chipPrice: 200,
         }),
       /除外できない/
     );
@@ -372,8 +389,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
           date: '2026-09-05',
           ruleId: 'rule-one-two',
           playerIds: ['p1', 'p2', 'p3', 'p4'],
-          rate: 50,
-          chipPrice: 200,
         }),
       /除外できない/
     );
@@ -386,8 +401,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
           date: '2026-09-05',
           ruleId: 'rule-one-two',
           playerIds: ['p1', 'p2', 'p3', 'p4'],
-          rate: 50,
-          chipPrice: 200,
         }),
       /除外できない/
     );
@@ -399,8 +412,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       date: '2026-09-05',
       ruleId: 'rule-one-two',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
-      rate: 50,
-      chipPrice: 200,
     });
     assert.equal(store.sessions().getById('s1').participantCount(), 4);
   });
@@ -411,13 +422,16 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
 
     // 合計100人になるよう追加（既存4人 + 96人、うち Alice 系16人を含む）
     for (let i = 1; i <= 15; i += 1) {
-      store.addPlayer({ id: `pa-${i}`, name: `Alice${String(i).padStart(2, '0')}`, colorIdx: i % 6 });
+      store.addPlayer({ id: `pa-${i}`, name: `Alice${String(i).padStart(2, '0')}` });
     }
-    store.addPlayer({ id: 'pa-16', name: 'alice16', colorIdx: 0 });
+    store.addPlayer({ id: 'pa-16', name: 'alice16' });
     for (let i = 1; i <= 80; i += 1) {
-      store.addPlayer({ id: `pm-${i}`, name: `メンバー${String(i).padStart(3, '0')}`, colorIdx: i % 6 });
+      store.addPlayer({ id: `pm-${i}`, name: `メンバー${String(i).padStart(3, '0')}` });
     }
     assert.equal(store.players().count(), 100);
+    assert.equal(store.players().filterByName('').takeFirst(20).count(), 20);
+    assert.equal(store.players().filterByName('メンバー').takeFirst(20).count(), 20);
+    assert.equal(store.players().filterByName('メンバー').takeFirst(40).count(), 40);
 
     // 対局履歴0件のときは登録先頭8件、残り92件
     const emptyHistory = store.searchPlayerCandidates({ query: '' });
@@ -975,7 +989,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     // base 3人均等割: 20.0 / 3 = 6.666... -> 6.7 x 3 = 20.1 -> 席順先頭(p1)へ -0.1 調整 -> p1=6.6, p2=6.7, p3=6.7
     // uma 3人同点(1-3位枠: 20+10-10 = +20.0) -> 同じく p1=6.6, p2=6.7, p3=6.7, p4=-20
     // yakitori 1人(-10) を非焼き鳥3人(p1,p2,p3)へ山分け: 10.0 / 3 = 3.333... -> 3.3 x 3 = 9.9 -> 席順先頭(p1)へ +0.1 -> p1=3.4, p2=3.3, p3=3.3, p4=-10
-    assert.equal(customRule.tieRuleLabel(), '同点折半');
+    assert.equal('tieRuleLabel' in ScoringRule.prototype, false);
     assert.equal(customRule.showsSeatOrderInput(true), false);
     assert.equal(customRule.showsSeatOrderInput(false), false);
     assert.equal('resolveTieRule' in ScoringRule.prototype, false);
@@ -1025,7 +1039,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       id: 'rule-tie-seat',
       tieRule: 'seat',
     });
-    assert.equal(seatRule.tieRuleLabel(), '席順優先');
     assert.equal(seatRule.showsSeatOrderInput(true), true);
     assert.equal(seatRule.showsSeatOrderInput(false), false);
 
@@ -1587,27 +1600,30 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
 });
 
 describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007)', () => {
-  it('RULE-00400-001: プレイヤー台帳の文字数・重複・識別色・参照中削除拒否・名前検索絞り込みを検証する', () => {
+  it('RULE-00400-001: プレイヤー台帳の文字数・重複・識別色廃止・参照中削除拒否・名前検索絞り込みを検証する', () => {
     const store = new JanboStore();
     store.resetToSample({ confirmed: true });
 
-    // 空文字・17文字・同名重複・色範囲外の拒否
-    assert.throws(() => store.addPlayer({ id: 'px1', name: '   ', colorIdx: 0 }), /1文字以上16文字以下/);
-    assert.throws(() => store.addPlayer({ id: 'px2', name: 'あいうえおかきくけこさしすせそたち', colorIdx: 0 }), /1文字以上16文字以下/);
-    assert.throws(() => store.addPlayer({ id: 'px3', name: ' 田中 ', colorIdx: 0 }), /同名/);
-    assert.throws(() => store.addPlayer({ id: 'px4', name: '新メンバー', colorIdx: 6 }), /0〜5の整数/);
+    // 廃止された識別色メソッドが存在せず、レコードに colorIdx を含まないこと
+    assert.equal('colorIdx' in Player.prototype, false);
+    assert.equal('changeColor' in Player.prototype, false);
+    assert.equal('changePlayerColor' in JanboStore.prototype, false);
+    assert.equal('colorIdx' in store.players().getById('p1').toRecord(), false);
 
-    // 16文字ちょうどは登録可能・改名・色変更可能・未参照なら削除可能
-    const added = store.addPlayer({ id: 'p6', name: ' 1234567890123456 ', colorIdx: 5 });
+    // 空文字・17文字・同名重複の拒否
+    assert.throws(() => store.addPlayer({ id: 'px1', name: '   ' }), /1文字以上16文字以下/);
+    assert.throws(() => store.addPlayer({ id: 'px2', name: 'あいうえおかきくけこさしすせそたち' }), /1文字以上16文字以下/);
+    assert.throws(() => store.addPlayer({ id: 'px3', name: ' 田中 ' }), /同名/);
+
+    // 16文字ちょうどは登録可能・改名可能・未参照なら削除可能
+    const added = store.addPlayer({ id: 'p6', name: ' 1234567890123456 ' });
     assert.equal(added.name(), '1234567890123456');
     store.renamePlayer('p6', '小林');
-    store.changePlayerColor('p6', 2);
     assert.equal(store.players().getById('p6').name(), '小林');
-    assert.equal(store.players().getById('p6').colorIdx(), 2);
 
     // 名前検索絞り込み（空欄全件・部分一致・大文字小文字無視・0件・不正型エラー）
-    store.addPlayer({ id: 'p7', name: 'Kenji_A', colorIdx: 3 });
-    store.addPlayer({ id: 'p8', name: 'kenji_B', colorIdx: 4 });
+    store.addPlayer({ id: 'p7', name: 'Kenji_A' });
+    store.addPlayer({ id: 'p8', name: 'kenji_B' });
     assert.equal(store.players().filterByName('').count(), 8);
     assert.equal(store.players().filterByName('   ').count(), 8);
     assert.deepEqual(
@@ -1798,14 +1814,16 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.equal(targetStore.players().count(), 5);
     assert.equal(targetStore.currentSession().gameCount(), 3);
 
-    // 旧保存JSONに余分な tieRuleOverride キーが残っていても読込可能とし、次回保存で正規化（除去）される
+    // 旧保存JSONに余分な tieRuleOverride や colorIdx キーが残っていても読込可能とし、次回保存で正規化（除去）される
     const legacyPayload = JSON.parse(jsonText);
     legacyPayload.halfGames[0].tieRuleOverride = 'split';
+    legacyPayload.players[0].colorIdx = 3;
     const legacyStore = new JanboStore({ storage: new MemoryStorage() });
     const legacyRes = legacyStore.importJson(JSON.stringify(legacyPayload), { confirmed: true });
     assert.deepEqual(legacyRes, { validated: true, restored: true });
     const normalizedAfterSave = JSON.parse(legacyStore.exportJson());
     assert.equal('tieRuleOverride' in normalizedAfterSave.halfGames[0], false);
+    assert.equal('colorIdx' in normalizedAfterSave.players[0], false);
 
     // キャンセル時はサンプル復元も全データ初期化も既存データを変更しない
     assert.equal(targetStore.initializeEmpty({ confirmed: false }), false);
