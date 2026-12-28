@@ -137,20 +137,18 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.throws(() => new YenAmount(-1, { nonNegative: true }), /0円以上の整数/);
     assert.throws(() => new YenAmount(0, { positive: true }), /1円以上の正の整数/);
 
-    // GameDate: 日付検証・書式・年/年月判定・比較・バックアップファイル名
+    // GameDate: 日付検証・書式・比較・バックアップファイル名
     const d1 = new GameDate('2026-04-05');
     const d2 = new GameDate(new Date(2026, 3, 20));
-    const d3 = new GameDate('2026-05-01');
-    const d4 = new GameDate('2025-04-05');
     assert.equal(d1.toIsoString(), '2026-04-05');
     assert.equal(d1.toMonthDayString(), '04/05');
     assert.equal(d1.toDefaultSessionTitle(), '04/05 セット対局');
     assert.equal(d1.toBackupFileName(), 'janbo-auto-backup-2026-04-05.json');
-    assert.equal(d1.isSameYear(d2), true);
-    assert.equal(d1.isSameYear(d4), false);
-    assert.equal(d1.isSameYearMonth(d2), true);
-    assert.equal(d1.isSameYearMonth(d3), false);
     assert.ok(d1.compareTo(d2) < 0);
+    assert.equal(d1.equals(new GameDate('2026-04-05')), true);
+    assert.equal('isSameYear' in GameDate.prototype, false);
+    assert.equal('isSameYearMonth' in GameDate.prototype, false);
+    assert.equal('participantOrderIndex' in GameSession.prototype, false);
     assert.throws(() => new GameDate('2026-02-30'), /実在する日付ではない/);
     assert.throws(() => new GameDate('2026/04/05'), /YYYY-MM-DD/);
 
@@ -352,7 +350,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     );
 
     // チップ・立替場代・手動負担額が非ゼロのメンバー（p5）も除外拒否
-    store.updateSessionChip('s1', 'p5', 2);
+    store.updateSessionChips('s1', { p1: 0, p2: 0, p3: 0, p4: -2, p5: 2 });
     assert.throws(
       () =>
         store.updateSessionSettings('s1', {
@@ -365,7 +363,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
         }),
       /除外できない/
     );
-    store.updateSessionChip('s1', 'p5', 0);
+    store.updateSessionChips('s1', { p1: 0, p2: 0, p3: 0, p4: 0, p5: 0 });
     store.updateSessionFeePayment('s1', 'p5', 1000);
     assert.throws(
       () =>
@@ -405,6 +403,121 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       chipPrice: 200,
     });
     assert.equal(store.sessions().getById('s1').participantCount(), 4);
+  });
+
+  it('RULE-00100-001: 100人登録時の直近参加優先8件・部分一致上限12件・大文字小文字無視・履歴0件登録順を検証する', () => {
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+
+    // 合計100人になるよう追加（既存4人 + 96人、うち Alice 系16人を含む）
+    for (let i = 1; i <= 15; i += 1) {
+      store.addPlayer({ id: `pa-${i}`, name: `Alice${String(i).padStart(2, '0')}`, colorIdx: i % 6 });
+    }
+    store.addPlayer({ id: 'pa-16', name: 'alice16', colorIdx: 0 });
+    for (let i = 1; i <= 80; i += 1) {
+      store.addPlayer({ id: `pm-${i}`, name: `メンバー${String(i).padStart(3, '0')}`, colorIdx: i % 6 });
+    }
+    assert.equal(store.players().count(), 100);
+
+    // 対局履歴0件のときは登録先頭8件、残り92件
+    const emptyHistory = store.searchPlayerCandidates({ query: '' });
+    assert.equal(emptyHistory.isQueryEmpty, true);
+    assert.equal(emptyHistory.limit, 8);
+    assert.equal(emptyHistory.totalMatched, 100);
+    assert.equal(emptyHistory.remainingCount, 92);
+    assert.deepEqual(
+      [...emptyHistory.players].map((p) => p.id()),
+      ['p1', 'p2', 'p3', 'p4', 'pa-1', 'pa-2', 'pa-3', 'pa-4']
+    );
+
+    // 複数セッションを登録（古い日付・新しい日付・同日の後発セッション）
+    store.createSession({
+      id: 's-old',
+      title: '旧対局',
+      date: '2026-04-01',
+      ruleId: 'rule-one-three',
+      playerIds: ['pm-70', 'pm-71', 'pm-72', 'pm-73'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    store.createSession({
+      id: 's-mid',
+      title: '同日1戦目',
+      date: '2026-04-10',
+      ruleId: 'rule-one-three',
+      playerIds: ['pa-15', 'pm-50', 'pm-51', 'pm-52'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    store.createSession({
+      id: 's-latest',
+      title: '同日2戦目（最新）',
+      date: '2026-04-10',
+      ruleId: 'rule-one-three',
+      playerIds: ['pa-16', 'pm-80', 'pm-50', 'pm-79'],
+      rate: 50,
+      chipPrice: 200,
+    });
+
+    // recentParticipantIds: 対局日降順・同日新セッション順で重複除去
+    assert.deepEqual(store.sessions().recentParticipantIds(), [
+      'pa-16',
+      'pm-80',
+      'pm-50',
+      'pm-79',
+      'pa-15',
+      'pm-51',
+      'pm-52',
+      'pm-70',
+      'pm-71',
+      'pm-72',
+      'pm-73',
+    ]);
+
+    // 検索語空欄時: 直近順優先で上限8人・残り92人
+    const recentTop8 = store.searchPlayerCandidates();
+    assert.equal(recentTop8.players.count(), 8);
+    assert.equal(recentTop8.totalMatched, 100);
+    assert.equal(recentTop8.remainingCount, 92);
+    assert.deepEqual(
+      [...recentTop8.players].map((p) => p.id()),
+      ['pa-16', 'pm-80', 'pm-50', 'pm-79', 'pa-15', 'pm-51', 'pm-52', 'pm-70']
+    );
+
+    // 検索語あり時: 大文字小文字無視の部分一致（直近順優先→登録順）で上限12件、総一致16件、残り4件
+    const aliceSearch = store.searchPlayerCandidates({ query: '  ALICE ' });
+    assert.equal(aliceSearch.isQueryEmpty, false);
+    assert.equal(aliceSearch.query, 'ALICE');
+    assert.equal(aliceSearch.limit, 12);
+    assert.equal(aliceSearch.totalMatched, 16);
+    assert.equal(aliceSearch.players.count(), 12);
+    assert.equal(aliceSearch.remainingCount, 4);
+    assert.deepEqual(
+      [...aliceSearch.players].map((p) => p.id()),
+      ['pa-16', 'pa-15', 'pa-1', 'pa-2', 'pa-3', 'pa-4', 'pa-5', 'pa-6', 'pa-7', 'pa-8', 'pa-9', 'pa-10']
+    );
+
+    // 大文字小文字混在のピンポイント一致・0件一致・カスタムlimit・異常系
+    const exactCaseInsensitive = store.searchPlayerCandidates({ query: 'ALICE16' });
+    assert.deepEqual(
+      [...exactCaseInsensitive.players].map((p) => p.id()),
+      ['pa-16']
+    );
+    assert.equal(exactCaseInsensitive.totalMatched, 1);
+    assert.equal(exactCaseInsensitive.remainingCount, 0);
+
+    const noHit = store.searchPlayerCandidates({ query: '該当なしXYZ' });
+    assert.equal(noHit.players.count(), 0);
+    assert.equal(noHit.totalMatched, 0);
+    assert.equal(noHit.remainingCount, 0);
+
+    const customLimit = store.searchPlayerCandidates({ query: 'alice', limit: 3 });
+    assert.equal(customLimit.players.count(), 3);
+    assert.equal(customLimit.remainingCount, 13);
+
+    assert.throws(() => store.players().searchCandidates({ query: 123 }), /文字列である必要がある/);
+    assert.throws(() => store.players().searchCandidates({ limit: -1 }), /0以上の整数/);
+    assert.throws(() => store.players().searchCandidates({ recentPlayerIds: 'p1' }), /配列である必要がある/);
   });
 
   it('RULE-00100-003: 半荘参加4人の初期選択・抜け番管理・人数制約エラーを検証する', () => {
@@ -766,7 +879,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.equal(res.entryResultFor('p3').effectiveRawScore.value(), 0);
     assert.equal(res.entryResultFor('p4').effectiveRawScore.value(), 0);
     assert.equal(res.entryResultFor('p2').tobiPoint.value(), 10);
-    assert.equal(res.entryResultFor('p2').bustedOthersCount, 1);
+    assert.equal('bustedOthersCount' in res.entryResultFor('p2'), false);
     assert.equal(res.entryResultFor('p3').tobiPoint.value(), -10);
     assert.equal(res.entryResultFor('p4').tobiPoint.value(), 0);
     assert.equal(res.entryResultFor('p4').isBusted, true);
@@ -1120,7 +1233,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     assert.equal(res.settlementSum(), 0);
 
     // チップ合計不一致時: 計算自体は停止せず警告を出し、送金算出・完了チェック・テキスト出力を抑止する
-    store.updateSessionChip('s-round', 'p1', 3);
+    store.updateSessionChips('s-round', { p1: 3, p2: 0, p3: 0, p4: 0 });
     const mismatchRes = store.settleSession('s-round');
     assert.equal(mismatchRes.hasChipMismatch(), true);
     assert.equal(mismatchRes.isTransferSuppressed(), true);
@@ -1129,9 +1242,8 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     assert.throws(() => mismatchRes.formatShareText(store.players()), /不一致が未解消/);
     assert.throws(() => store.toggleTransferSettled('s-round', 'p4', 'p1'), /不一致が未解消/);
 
-    // チップ0枚調整ボタン操作で整合復帰
-    const adjusted = store.adjustSessionChipToZero('s-round', 'p2');
-    assert.equal(adjusted, -3);
+    // 一括更新で合計0枚へ整合復帰
+    store.updateSessionChips('s-round', { p1: 3, p2: -3, p3: 0, p4: 0 });
     const fixedRes = store.settleSession('s-round');
     assert.equal(fixedRes.hasChipMismatch(), false);
     assert.equal(fixedRes.isTransferSuppressed(), false);
@@ -1139,11 +1251,19 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     assert.equal(fixedRes.settlementSum(), 0);
     assert.ok(fixedRes.formatShareText(store.players()).includes('【雀簿Auto 精算】'));
 
+    // 廃止メソッドが撤去されていること
+    assert.equal('updateChip' in GameSession.prototype, false);
+    assert.equal('adjustChipToZero' in GameSession.prototype, false);
+    assert.equal('updateSessionChip' in JanboStore.prototype, false);
+    assert.equal('adjustSessionChipToZero' in JanboStore.prototype, false);
+    assert.equal('aggregateStats' in JanboStore.prototype, false);
+    assert.equal('aggregateStats' in GameSessionList.prototype, false);
+
     // 負の単価・非整数は拒否
     assert.throws(() => store.updateSessionRate('s-round', -1), /0円以上の整数/);
     assert.throws(() => store.updateSessionChipPrice('s-round', -100), /0円以上の整数/);
     assert.throws(() => store.updateSessionChipPrice('s-round', 1.5), /1円単位の整数/);
-    assert.throws(() => store.updateSessionChip('s-round', 'p1', 1.5), /1枚単位の整数/);
+    assert.throws(() => store.updateSessionChips('s-round', { p1: 1.5, p2: 0, p3: 0, p4: 0 }), /1枚単位の整数/);
   });
 
   it('RULE-00200-001: チップ自動計算（fillFocusedChipDraftSlot）と全メンバー一括更新（updateSessionChips）を検証する', () => {
@@ -1466,181 +1586,8 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
   });
 });
 
-describe('累計成績・グラフ集計ルール (RULE-00300-001〜004)', () => {
-  it('RULE-00300-001〜004: 期間絞込4区分・指標丸め・未対局者平均順位末尾配置・同値時登録順・推移グラフ凡例・着順14%ラベルを検証する', () => {
-    const store = new JanboStore();
-    store.initializeEmpty({ confirmed: true });
-    store.addPlayer({ id: 'p5', name: 'プレイヤー5', colorIdx: 4 });
-
-    // 2025年セッション（全期間のみ該当）
-    store.createSession({
-      id: 's-2025',
-      title: '去年対局',
-      date: '2025-12-20',
-      ruleId: 'rule-one-three',
-      playerIds: ['p1', 'p2', 'p3', 'p4'],
-      rate: 50,
-      chipPrice: 0,
-    });
-    store.addHalfGame('s-2025', {
-      id: 'g-2025-1',
-      entries: [
-        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
-        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
-        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
-        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
-      ],
-    });
-
-    // 2026年1月セッション（全期間・今年に該当）
-    store.createSession({
-      id: 's-2026-01',
-      title: '今年1月対局',
-      date: '2026-01-15',
-      ruleId: 'rule-one-three',
-      playerIds: ['p1', 'p2', 'p3', 'p4'],
-      rate: 50,
-      chipPrice: 0,
-    });
-    store.addHalfGame('s-2026-01', {
-      id: 'g-2026-01-1',
-      entries: [
-        { playerId: 'p2', seatOrder: 0, rawScore: 40000 },
-        { playerId: 'p1', seatOrder: 1, rawScore: 30000 },
-        { playerId: 'p4', seatOrder: 2, rawScore: 20000 },
-        { playerId: 'p3', seatOrder: 3, rawScore: 10000 },
-      ],
-    });
-
-    // 2026年4月セッション（全期間・今年・今月・現在対局に該当、p5は未対局だがチップ収支のみあり）
-    store.createSession({
-      id: 's-2026-04',
-      title: '今月対局',
-      date: '2026-04-10',
-      ruleId: 'rule-one-three',
-      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
-      rate: 50,
-      chipPrice: 100,
-      chips: { p1: 0, p2: 0, p3: 0, p4: -1, p5: 1 },
-    });
-    // p1 が8戦中1回だけ4位(12.5% < 14% → ラベルなし)となるテスト用に8半荘を作成せずとも、まず今月1戦で未対局者検証
-    store.addHalfGame('s-2026-04', {
-      id: 'g-2026-04-1',
-      entries: [
-        { playerId: 'p1', seatOrder: 0, rawScore: 25000 },
-        { playerId: 'p2', seatOrder: 1, rawScore: 25000 },
-        { playerId: 'p3', seatOrder: 2, rawScore: 25000 },
-        { playerId: 'p4', seatOrder: 3, rawScore: 25000 },
-      ],
-    });
-
-    const refDate = new Date(2026, 3, 20);
-
-    // 期間4区分抽出件数
-    assert.equal(store.aggregateStats({ period: 'all', referenceDate: refDate }).sessionCount, 3);
-    assert.equal(store.aggregateStats({ period: 'year', referenceDate: refDate }).sessionCount, 2);
-    assert.equal(store.aggregateStats({ period: 'month', referenceDate: refDate }).sessionCount, 1);
-    assert.equal(store.aggregateStats({ period: 'current', referenceDate: refDate }).sessionCount, 1);
-
-    // 未対局・収支のみ発生プレイヤー(p5)の指標と平均順位ソート（昇順・降順とも末尾配置）
-    const avgAsc = store.aggregateStats({
-      period: 'current',
-      referenceDate: refDate,
-      sortKey: 'averageRank',
-      sortDirection: null, // averageRankの初回は昇順
-    });
-    assert.equal(avgAsc.sortDirection, 'asc');
-    assert.equal(avgAsc.ranking[avgAsc.ranking.length - 1].playerId, 'p5');
-    assert.equal(avgAsc.ranking[avgAsc.ranking.length - 1].averageRank, null);
-    assert.equal(avgAsc.ranking[avgAsc.ranking.length - 1].averageRankDisplay, '-');
-    assert.equal(avgAsc.ranking[avgAsc.ranking.length - 1].topRateDisplay, '0.0%');
-    // 全員同点(p1〜p4)はプレイヤー台帳登録順維持
-    assert.deepEqual(
-      avgAsc.ranking.slice(0, 4).map((r) => r.playerId),
-      ['p1', 'p2', 'p3', 'p4']
-    );
-
-    const avgDesc = store.aggregateStats({
-      period: 'current',
-      referenceDate: refDate,
-      sortKey: 'averageRank',
-      sortDirection: 'desc',
-    });
-    assert.equal(avgDesc.ranking[avgDesc.ranking.length - 1].playerId, 'p5');
-
-    // 推移グラフ凡例非表示切替
-    const withHidden = store.aggregateStats({
-      period: 'all',
-      referenceDate: refDate,
-      hiddenPlayerIds: ['p2'],
-    });
-    assert.equal(withHidden.hasGraphData, true);
-    assert.equal(withHidden.pointTrendSeries.find((s) => s.playerId === 'p2').visible, false);
-    assert.equal(withHidden.pointTrendSeries.find((s) => s.playerId === 'p1').visible, true);
-
-    // 着順分布バー 14% 境界検証（8戦中1回=12.5%はラベルnull、7回=87.5%は"88%"）
-    store.createSession({
-      id: 's-dist',
-      title: '分布検証',
-      date: '2026-05-01',
-      ruleId: 'rule-one-three',
-      playerIds: ['p1', 'p2', 'p3', 'p4'],
-      rate: 0,
-      chipPrice: 0,
-    });
-    for (let i = 1; i <= 7; i += 1) {
-      store.addHalfGame('s-dist', {
-        id: `gd-${i}`,
-        entries: [
-          { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
-          { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
-          { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
-          { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
-        ],
-      });
-    }
-    store.addHalfGame('s-dist', {
-      id: 'gd-8',
-      entries: [
-        { playerId: 'p2', seatOrder: 0, rawScore: 40000 },
-        { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
-        { playerId: 'p4', seatOrder: 2, rawScore: 20000 },
-        { playerId: 'p1', seatOrder: 3, rawScore: 10000 },
-      ],
-    });
-    const distStats = store.aggregateStats({ period: 'current' });
-    const p1Dist = distStats.rankDistribution.find((d) => d.playerId === 'p1');
-    assert.equal(p1Dist.segments[0].percentage, 87.5);
-    assert.equal(p1Dist.segments[0].label, '88%');
-    assert.equal(p1Dist.segments[3].percentage, 12.5);
-    assert.equal(p1Dist.segments[3].label, null);
-
-    // 7戦中1回 = 14.3% >= 14% のときはラベル表示される
-    store.removeHalfGame('s-dist', 'gd-1');
-    const distStats7 = store.aggregateStats({ period: 'current' });
-    const p1Dist7 = distStats7.rankDistribution.find((d) => d.playerId === 'p1');
-    assert.equal(p1Dist7.segments[3].percentage, 14.3);
-    assert.equal(p1Dist7.segments[3].label, '14%');
-
-    // ソート対象7項目の初回方向（averageRankのみasc、他6項目はdesc）を検証する
-    for (const key of ['totalPoints', 'netProfit', 'gamesPlayed', 'topRate', 'rentaiRate', 'avoidLastRate']) {
-      const s = store.aggregateStats({ period: 'all', referenceDate: refDate, sortKey: key });
-      assert.equal(s.sortDirection, 'desc');
-    }
-
-    // 空期間・半荘0件時の空データ案内と未知区分・未知ソートエラー
-    const emptyMonth = store.aggregateStats({ period: 'month', referenceDate: new Date(2026, 10, 1) });
-    assert.equal(emptyMonth.isEmpty, true);
-    assert.equal(emptyMonth.hasGraphData, false);
-    assert.ok(emptyMonth.emptyMessage);
-
-    assert.throws(() => store.aggregateStats({ period: 'invalid' }), /未定義の集計期間区分/);
-    assert.throws(() => store.aggregateStats({ period: 'all', sortKey: 'unknown' }), /未定義のソート項目キー/);
-  });
-});
-
 describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007)', () => {
-  it('RULE-00400-001: プレイヤー台帳の文字数・重複・識別色・参照中削除拒否を検証する', () => {
+  it('RULE-00400-001: プレイヤー台帳の文字数・重複・識別色・参照中削除拒否・名前検索絞り込みを検証する', () => {
     const store = new JanboStore();
     store.resetToSample({ confirmed: true });
 
@@ -1657,6 +1604,25 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     store.changePlayerColor('p6', 2);
     assert.equal(store.players().getById('p6').name(), '小林');
     assert.equal(store.players().getById('p6').colorIdx(), 2);
+
+    // 名前検索絞り込み（空欄全件・部分一致・大文字小文字無視・0件・不正型エラー）
+    store.addPlayer({ id: 'p7', name: 'Kenji_A', colorIdx: 3 });
+    store.addPlayer({ id: 'p8', name: 'kenji_B', colorIdx: 4 });
+    assert.equal(store.players().filterByName('').count(), 8);
+    assert.equal(store.players().filterByName('   ').count(), 8);
+    assert.deepEqual(
+      [...store.players().filterByName('KENJI')].map((p) => p.id()),
+      ['p7', 'p8']
+    );
+    assert.deepEqual(
+      [...store.players().filterByName('藤')].map((p) => p.name()),
+      ['佐藤']
+    );
+    assert.equal(store.players().filterByName('存在しない名前').count(), 0);
+    assert.throws(() => store.players().filterByName(123), /文字列である必要がある/);
+
+    store.removePlayer('p8');
+    store.removePlayer('p7');
     store.removePlayer('p6');
     assert.equal(store.players().has('p6'), false);
 
