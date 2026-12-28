@@ -231,7 +231,7 @@ export class GameSession {
 
   /**
    * 対局日の日付小粒オブジェクトを返す。
-   * 累計成績集計の期間絞込および日付順整列に用いる。
+   * 直近対局順の比較および日付単位の判定に用いる。
    * @returns {GameDate} 対局日オブジェクト
    */
   gameDate() {
@@ -312,16 +312,6 @@ export class GameSession {
   }
 
   /**
-   * 指定プレイヤーのセッション参加登録順インデックスを返す。
-   * 同点時の端数調整や送金タイブレークに用いる。不在時は `-1` を返す。
-   * @param {string} playerId プレイヤーID
-   * @returns {number} 0始まりの参加登録順インデックス
-   */
-  participantOrderIndex(playerId) {
-    return this.#playerIds.indexOf(playerId);
-  }
-
-  /**
    * 参加メンバーIDを参加登録順で走査する反復子を返す。
    * 描画や集計での安全な反復アクセスに用いる。
    * @returns {Iterator<string>} 参加プレイヤーID反復子
@@ -332,7 +322,7 @@ export class GameSession {
 
   /**
    * 半荘を半荘順番号昇順で走査する反復子を返す。
-   * スコア帳描画および累計成績推移グラフ集計に用いる。
+   * スコア帳描画および精算計算に用いる。
    * @returns {Iterator<HalfGame>} 半荘反復子
    */
   gamesIterable() {
@@ -772,24 +762,6 @@ export class GameSession {
   }
 
   /**
-   * 指定参加者のチップ増減枚数を更新し、精算完了状態を同期する。
-   * 1枚単位の整数であることを検証する。
-   * @param {string} playerId 対象プレイヤーID
-   * @param {number} chipCount 新しいチップ増減枚数
-   * @param {ScoringRule} rule 適用計算ルール
-   */
-  updateChip(playerId, chipCount, rule) {
-    if (!this.hasParticipant(playerId)) {
-      throw new Error(`セッション外のプレイヤーのチップは更新できない: ${String(playerId)}`);
-    }
-    if (typeof chipCount !== 'number' || !Number.isSafeInteger(chipCount)) {
-      throw new Error(`チップ枚数は1枚単位の整数である必要がある: ${String(chipCount)}`);
-    }
-    this.#chips.set(playerId, Object.is(chipCount, -0) ? 0 : chipCount);
-    this.syncSettledTransfers(rule);
-  }
-
-  /**
    * チップ入力ポップアップのドラフトに対して、合計が0枚でない状態で別メンバー欄へフォーカスが入った時点で合計0枚となる枚数を自動計算・自動入力する。
    * 他メンバー全員が有効な整数入力済みかつ合計不一致（対象空欄を含む）で、対象が直前編集欄および `-` 入力途中でない場合のみ対象欄を更新する。
    * @param {Record<string, string|number|null>} draftChips 参加メンバー別のチップ入力ドラフト
@@ -918,29 +890,6 @@ export class GameSession {
       this.#chips.set(pid, count);
     }
     this.syncSettledTransfers(rule);
-  }
-
-  /**
-   * 指定メンバーのチップ増減枚数を他メンバー合計の逆符号へ調整し、全員合計を0枚にする。
-   * チップズレ警告時のワンタップ調整操作に用いる。
-   * @param {string} targetPlayerId 調整対象のプレイヤーID
-   * @param {ScoringRule} rule 適用計算ルール
-   * @returns {number} 調整後のチップ増減枚数
-   */
-  adjustChipToZero(targetPlayerId, rule) {
-    if (!this.hasParticipant(targetPlayerId)) {
-      throw new Error(`セッション外のプレイヤーでチップ調整はできない: ${String(targetPlayerId)}`);
-    }
-    let othersSum = 0;
-    for (const pid of this.#playerIds) {
-      if (pid !== targetPlayerId) {
-        othersSum += this.#chips.get(pid) ?? 0;
-      }
-    }
-    const adjusted = othersSum === 0 ? 0 : -othersSum;
-    this.#chips.set(targetPlayerId, adjusted);
-    this.syncSettledTransfers(rule);
-    return adjusted;
   }
 
   /**

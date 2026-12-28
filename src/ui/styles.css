@@ -229,10 +229,16 @@ button:focus-visible,
 
 .nav-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   border-top: 1px solid var(--border);
   padding-top: 10px;
+}
+
+.header-settings-btn[aria-current="page"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
 }
 
 .tab-btn {
@@ -1139,19 +1145,6 @@ button:focus-visible,
   border-bottom: none;
 }
 
-.stepper-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-}
-
-.stepper-input {
-  width: 88px;
-  text-align: right;
-}
-
 .money-input {
   width: 128px;
   text-align: right;
@@ -1258,20 +1251,6 @@ button:focus-visible,
   text-overflow: ellipsis;
 }
 
-.sort-btn {
-  min-height: 44px;
-  min-width: 44px;
-  padding: 4px 6px;
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .entity-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1320,25 +1299,6 @@ button:focus-visible,
   gap: 6px;
 }
 
-/* 00300: 推移グラフ・着順分布バー */
-.chart-box {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.chart-svg {
-  width: 100%;
-  height: auto;
-  min-height: 210px;
-  display: block;
-}
-
-.legend-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .color-swatch {
   display: inline-block;
   width: 14px;
@@ -1347,68 +1307,55 @@ button:focus-visible,
   flex-shrink: 0;
 }
 
-.dist-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.dist-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.dist-meta {
+/* 00400: 設定・台帳管理・検索・メンバーピッカー */
+.settings-topbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 8px;
-  font-size: 13px;
-  min-width: 0;
-}
-
-.dist-player-name {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dist-stats-text {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.dist-bar {
-  display: flex;
-  width: 100%;
-  height: 24px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-}
-
-.dist-seg {
-  display: flex;
   align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  color: #ffffff;
-  overflow: hidden;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 2px;
 }
 
-.dist-seg-1 { background: #1d4d8f; }
-.dist-seg-2 { background: #2b7a78; }
-.dist-seg-3 { background: #8a6d3b; }
-.dist-seg-4 { background: #9b2c2c; }
+.ledger-search-row,
+.member-picker-search-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
 
-/* 00400: 台帳管理・パレット */
+.ledger-search-row input[type="search"],
+.member-picker-search-row input[type="search"] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.member-picker-selected,
+.member-picker-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.member-picker-hint {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.member-picker-empty {
+  margin: 0;
+  font-size: 13px;
+}
+
 .color-picker-row {
   display: flex;
   flex-wrap: wrap;

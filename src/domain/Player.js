@@ -1,6 +1,6 @@
 /**
  * プレイヤー台帳の1件を表す物クラスである。
- * プレイヤー識別子、前後空白除去後1〜16文字の名称、およびグラフ描画用6色パレット識別色番号0〜5を保持・検証する。
+ * プレイヤー識別子、前後空白除去後1〜16文字の名称、およびメンバー選択識別用6色パレット識別色番号0〜5を保持・検証する。
  */
 export class Player {
   /** @type {string} */
@@ -32,7 +32,7 @@ export class Player {
       throw new Error(`プレイヤー名は1文字以上16文字以下である必要がある: ${trimmed}`);
     }
     if (typeof colorIdx !== 'number' || !Number.isSafeInteger(colorIdx) || colorIdx < 0 || colorIdx > 5) {
-      throw new Error(`グラフ識別色番号は0〜5の整数である必要がある: ${String(colorIdx)}`);
+      throw new Error(`識別色番号は0〜5の整数である必要がある: ${String(colorIdx)}`);
     }
     this.#id = id.trim();
     this.#name = trimmed;
@@ -50,7 +50,7 @@ export class Player {
 
   /**
    * プレイヤー名を返す。
-   * スコア帳見出し、精算テキスト、および累計成績ランキングの表示に用いる。
+   * スコア帳見出し、精算テキスト、およびメンバー選択の表示に用いる。
    * @returns {string} プレイヤー名
    */
   name() {
@@ -58,8 +58,8 @@ export class Player {
   }
 
   /**
-   * グラフ描画用6色パレットの識別色番号（0〜5）を返す。
-   * 累計ポイント推移グラフの折れ線・凡例ピルおよびメンバー選択色識別に用いる。
+   * 6色パレットの識別色番号（0〜5）を返す。
+   * プレイヤー台帳および対局メンバー選択時の色識別に用いる。
    * @returns {number} 識別色番号
    */
   colorIdx() {
@@ -84,7 +84,7 @@ export class Player {
   }
 
   /**
-   * グラフ描画用の識別色番号を変更する。
+   * メンバー選択識別用の識別色番号を変更する。
    * 0〜5の整数であることを検証して更新する。
    * @param {number} newColorIdx 新しい識別色番号（0〜5）
    */
@@ -95,7 +95,7 @@ export class Player {
       newColorIdx < 0 ||
       newColorIdx > 5
     ) {
-      throw new Error(`グラフ識別色番号は0〜5の整数である必要がある: ${String(newColorIdx)}`);
+      throw new Error(`識別色番号は0〜5の整数である必要がある: ${String(newColorIdx)}`);
     }
     this.#colorIdx = newColorIdx;
   }

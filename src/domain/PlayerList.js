@@ -68,7 +68,7 @@ export class PlayerList {
 
   /**
    * 指定IDのプレイヤーの台帳登録順インデックスを返す。
-   * 累計成績ランキングの同値時整列順判定に用いる。存在しない場合は `-1` を返す。
+   * 候補検索の同順時整列および削除位置特定に用いる。存在しない場合は `-1` を返す。
    * @param {string} playerId プレイヤーID
    * @returns {number} 0始まりの登録順インデックス
    */
@@ -112,6 +112,104 @@ export class PlayerList {
   }
 
   /**
+   * 名前検索語による大文字小文字を区別しない部分一致でプレイヤー一覧を絞り込んで返す。
+   * 検索語が空欄または空白のみの場合は登録順の全プレイヤー一覧を返す。設定画面のプレイヤー台帳絞り込みに用いる。
+   * @param {string} [query] 検索語
+   * @returns {PlayerList} 一致したプレイヤー一覧
+   */
+  filterByName(query = '') {
+    if (query !== undefined && query !== null && typeof query !== 'string') {
+      throw new Error('プレイヤー検索語は文字列である必要がある');
+    }
+    const normalized = String(query ?? '').trim().toLowerCase();
+    if (normalized.length === 0) {
+      return new PlayerList(this.#players);
+    }
+    const matched = this.#players.filter((player) => player.name().toLowerCase().includes(normalized));
+    return new PlayerList(matched);
+  }
+
+  /**
+   * 直近参加メンバー優先順位と部分一致検索により、対局メンバー選択用の候補一覧と件数情報を返す。
+   * 検索語空欄時は直近参加優先（残りは登録順）で上限8件、検索語あり時は大文字小文字無視の部分一致（直近順優先→登録順）で上限12件を既定とする。
+   * @param {{
+   *   query?: string,
+   *   recentPlayerIds?: string[],
+   *   limit?: number
+   * }} [options] 検索条件
+   * @returns {{
+   *   players: PlayerList,
+   *   totalMatched: number,
+   *   remainingCount: number,
+   *   limit: number,
+   *   isQueryEmpty: boolean,
+   *   query: string
+   * }} 候補検索結果
+   */
+  searchCandidates(options = {}) {
+    if (options !== null && typeof options !== 'object') {
+      throw new Error('候補検索オプションはオブジェクトである必要がある');
+    }
+    const { query = '', recentPlayerIds = [], limit } = options ?? {};
+    if (typeof query !== 'string') {
+      throw new Error('プレイヤー検索語は文字列である必要がある');
+    }
+    if (!Array.isArray(recentPlayerIds)) {
+      throw new Error('直近参加プレイヤーID一覧は配列である必要がある');
+    }
+
+    const trimmedQuery = query.trim();
+    const normalized = trimmedQuery.toLowerCase();
+    const isQueryEmpty = normalized.length === 0;
+    const resolvedLimit = limit === undefined ? (isQueryEmpty ? 8 : 12) : limit;
+    if (typeof resolvedLimit !== 'number' || !Number.isSafeInteger(resolvedLimit) || resolvedLimit < 0) {
+      throw new Error(`候補上限件数は0以上の整数である必要がある: ${String(resolvedLimit)}`);
+    }
+
+    /** @type {Map<string, number>} */
+    const recentOrder = new Map();
+    for (let idx = 0; idx < recentPlayerIds.length; idx += 1) {
+      const pid = recentPlayerIds[idx];
+      if (typeof pid === 'string' && !recentOrder.has(pid)) {
+        recentOrder.set(pid, idx);
+      }
+    }
+
+    const indexed = [];
+    for (let regIdx = 0; regIdx < this.#players.length; regIdx += 1) {
+      const player = this.#players[regIdx];
+      if (!isQueryEmpty && !player.name().toLowerCase().includes(normalized)) {
+        continue;
+      }
+      indexed.push({
+        player,
+        regIdx,
+        recentIdx: recentOrder.has(player.id()) ? recentOrder.get(player.id()) : Number.POSITIVE_INFINITY,
+      });
+    }
+
+    indexed.sort((a, b) => {
+      if (a.recentIdx !== b.recentIdx) {
+        return a.recentIdx - b.recentIdx;
+      }
+      return a.regIdx - b.regIdx;
+    });
+
+    const totalMatched = indexed.length;
+    const selectedPlayers = indexed.slice(0, resolvedLimit).map((item) => item.player);
+    const remainingCount = Math.max(0, totalMatched - selectedPlayers.length);
+
+    return Object.freeze({
+      players: new PlayerList(selectedPlayers),
+      totalMatched,
+      remainingCount,
+      limit: resolvedLimit,
+      isQueryEmpty,
+      query: trimmedQuery,
+    });
+  }
+
+  /**
    * プレイヤーを台帳へ新規追加する。
    * ID重複または既存プレイヤーとの同名重複がある場合は入力検証エラーを送出する。
    * @param {Player|{ id: string, name: string, colorIdx: number }} candidate 追加するプレイヤー
@@ -150,7 +248,7 @@ export class PlayerList {
   }
 
   /**
-   * 指定プレイヤーのグラフ識別色番号を変更する。
+   * 指定プレイヤーのメンバー選択識別用の識別色番号を変更する。
    * 対象の存在と0〜5の整数制約を検証して更新する。
    * @param {string} playerId 対象プレイヤーID
    * @param {number} newColorIdx 新しい識別色番号

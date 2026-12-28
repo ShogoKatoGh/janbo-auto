@@ -97,7 +97,7 @@ export class JanboStore {
 
   /**
    * 対局セッション一覧オブジェクトを返す。
-   * 対局一覧参照および累計集計に用いる。
+   * 対局一覧参照および参照整合性確認に用いる。
    * @returns {GameSessionList} 対局セッション一覧
    */
   sessions() {
@@ -164,7 +164,7 @@ export class JanboStore {
   }
 
   /**
-   * 指定プレイヤーのグラフ識別色番号を変更し、即時保存する。
+   * 指定プレイヤーのメンバー選択識別用の識別色番号を変更し、即時保存する。
    * 0〜5の整数制約を検証する。
    * @param {string} playerId 対象プレイヤーID
    * @param {number} newColorIdx 新しい識別色番号
@@ -435,17 +435,21 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションのメンバー別チップ増減枚数を更新し、即時保存する。
-   * 送金変化時の精算完了状態クリアを連動実行する。
-   * @param {string} sessionId 対象セッションID
-   * @param {string} playerId 対象プレイヤーID
-   * @param {number} chipCount チップ増減枚数
+   * 直近参加履歴を考慮した対局メンバー選択用の候補一覧を検索して返す。
+   * 検索語空欄時は直近対局の参加メンバー優先で上限8件、検索語あり時は部分一致で上限12件を既定とする。
+   * @param {{ query?: string, limit?: number }} [options] 検索条件
+   * @returns {{
+   *   players: PlayerList,
+   *   totalMatched: number,
+   *   remainingCount: number,
+   *   limit: number,
+   *   isQueryEmpty: boolean,
+   *   query: string
+   * }} 候補検索結果
    */
-  updateSessionChip(sessionId, playerId, chipCount) {
-    const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
-    session.updateChip(playerId, chipCount, rule);
-    this.save();
+  searchPlayerCandidates({ query = '', limit } = {}) {
+    const recentPlayerIds = this.#sessions.recentParticipantIds();
+    return this.#players.searchCandidates({ query, recentPlayerIds, limit });
   }
 
   /**
@@ -459,21 +463,6 @@ export class JanboStore {
     const rule = this.#rules.getById(session.ruleId());
     session.updateAllChips(chipMap, rule);
     this.save();
-  }
-
-  /**
-   * 指定メンバーのチップ増減枚数を調整してセッション全体のチップ合計を0枚にし、即時保存する。
-   * チップズレ警告時の調整操作に用いる。
-   * @param {string} sessionId 対象セッションID
-   * @param {string} playerId 調整対象プレイヤーID
-   * @returns {number} 調整後のチップ増減枚数
-   */
-  adjustSessionChipToZero(sessionId, playerId) {
-    const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
-    const adjusted = session.adjustChipToZero(playerId, rule);
-    this.save();
-    return adjusted;
   }
 
   /**
@@ -546,27 +535,6 @@ export class JanboStore {
   }
 
   /**
-   * 指定条件による期間別累計成績を集計して返す。
-   * ランキング、累計ポイント推移グラフ、および着順分布データを生成する。
-   * @param {{
-   *   period: 'all'|'year'|'month'|'current',
-   *   referenceDate?: Date,
-   *   sortKey?: 'totalPoints'|'netProfit'|'gamesPlayed'|'averageRank'|'topRate'|'rentaiRate'|'avoidLastRate',
-   *   sortDirection?: 'asc'|'desc'|null,
-   *   hiddenPlayerIds?: string[]
-   * }} options 集計条件
-   * @returns {object} 累計成績集計結果
-   */
-  aggregateStats(options) {
-    return this.#sessions.aggregateStats({
-      ...options,
-      currentSessionId: this.#currentSessionId,
-      playerList: this.#players,
-      ruleList: this.#rules,
-    });
-  }
-
-  /**
    * バックアップファイル名と7論理データストア一式のUTF-8 JSON文字列をまとめて生成して返す。
    * JSONエクスポート実行時のファイル出力に用いる。
    * @param {Date|GameDate|string} [referenceDate] 出力基準日
@@ -581,7 +549,7 @@ export class JanboStore {
 
   /**
    * 7つの論理データストア一式をUTF-8向けJSON文字列へシリアライズして返す。
-   * ローカルストレージ保存、JSONバックアップ出力、およびスタンドアロンHTML内包データ生成に用いる。
+   * ローカルストレージ保存およびJSONバックアップ出力に用いる。
    * @returns {string} 7論理データストア一式のJSON文字列
    */
   exportJson() {

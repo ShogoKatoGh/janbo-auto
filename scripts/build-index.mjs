@@ -101,7 +101,6 @@ class SingleFileHtmlBuilder {
       '  <div id="app"></div>',
       '  <div id="modal-root"></div>',
       '  <div id="toast-root" class="toast-root"></div>',
-      '  <script id="janbo-embedded-state" type="application/json"></script>',
       `  <script id="janbo-app-bundle">\n${bundleScript}\n  </script>`,
       '</body>',
       '</html>',

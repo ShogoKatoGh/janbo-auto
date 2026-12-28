@@ -274,11 +274,8 @@ export class HalfGame {
     // トビ賞ポイントの加減算（RULE-00100-011）
     /** @type {Map<string, PointValue>} */
     const tobiPointMap = new Map();
-    /** @type {Map<string, number>} */
-    const bustedOthersCountMap = new Map();
     for (const entry of this.#entries) {
       tobiPointMap.set(entry.playerId(), new PointValue(0));
-      bustedOthersCountMap.set(entry.playerId(), 0);
     }
     if (rule.tobiEnabled() && !rule.tobiBonus().isZero()) {
       const bonus = rule.tobiBonus();
@@ -287,7 +284,6 @@ export class HalfGame {
           const targetId = entry.bustedBy();
           tobiPointMap.set(entry.playerId(), tobiPointMap.get(entry.playerId()).subtract(bonus));
           tobiPointMap.set(targetId, tobiPointMap.get(targetId).add(bonus));
-          bustedOthersCountMap.set(targetId, bustedOthersCountMap.get(targetId) + 1);
         }
       }
     }
@@ -351,7 +347,6 @@ export class HalfGame {
         totalPoint,
         isBusted: entry.isBusted(rule),
         bustedBy: entry.isBusted(rule) ? entry.bustedBy() : null,
-        bustedOthersCount: bustedOthersCountMap.get(pid),
         yakitori: rule.yakitoriEnabled() && entry.yakitori(),
       });
       entryResults.push(item);

@@ -236,10 +236,16 @@ button:focus-visible,
 
 .nav-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   border-top: 1px solid var(--border);
   padding-top: 10px;
+}
+
+.header-settings-btn[aria-current="page"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
 }
 
 .tab-btn {
@@ -1146,19 +1152,6 @@ button:focus-visible,
   border-bottom: none;
 }
 
-.stepper-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-}
-
-.stepper-input {
-  width: 88px;
-  text-align: right;
-}
-
 .money-input {
   width: 128px;
   text-align: right;
@@ -1265,20 +1258,6 @@ button:focus-visible,
   text-overflow: ellipsis;
 }
 
-.sort-btn {
-  min-height: 44px;
-  min-width: 44px;
-  padding: 4px 6px;
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .entity-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1327,25 +1306,6 @@ button:focus-visible,
   gap: 6px;
 }
 
-/* 00300: 推移グラフ・着順分布バー */
-.chart-box {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.chart-svg {
-  width: 100%;
-  height: auto;
-  min-height: 210px;
-  display: block;
-}
-
-.legend-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .color-swatch {
   display: inline-block;
   width: 14px;
@@ -1354,68 +1314,55 @@ button:focus-visible,
   flex-shrink: 0;
 }
 
-.dist-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.dist-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.dist-meta {
+/* 00400: 設定・台帳管理・検索・メンバーピッカー */
+.settings-topbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 8px;
-  font-size: 13px;
-  min-width: 0;
-}
-
-.dist-player-name {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dist-stats-text {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.dist-bar {
-  display: flex;
-  width: 100%;
-  height: 24px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-}
-
-.dist-seg {
-  display: flex;
   align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  color: #ffffff;
-  overflow: hidden;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 2px;
 }
 
-.dist-seg-1 { background: #1d4d8f; }
-.dist-seg-2 { background: #2b7a78; }
-.dist-seg-3 { background: #8a6d3b; }
-.dist-seg-4 { background: #9b2c2c; }
+.ledger-search-row,
+.member-picker-search-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
 
-/* 00400: 台帳管理・パレット */
+.ledger-search-row input[type="search"],
+.member-picker-search-row input[type="search"] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.member-picker-selected,
+.member-picker-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.member-picker-hint {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.member-picker-empty {
+  margin: 0;
+  font-size: 13px;
+}
+
 .color-picker-row {
   display: flex;
   flex-wrap: wrap;
@@ -1645,19 +1592,16 @@ button:focus-visible,
   <div id="app"></div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root"></div>
-  <script id="janbo-embedded-state" type="application/json"></script>
   <script id="janbo-app-bundle">
 (function () {
 'use strict';
 
 // --- src/domain/GameDate.js ---
 /**
- * 対局日や集計基準日を表す小粒クラスである。
- * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、年月日書式整形、年・年月一致判定、およびバックアップファイル名生成を担う。
+ * 対局日やバックアップ出力基準日を表す小粒クラスである。
+ * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、年月日書式整形、日付比較、およびバックアップファイル名生成を担う。
  */
 class GameDate {
-  /** @type {number} */
-  #year;
   /** @type {number} */
   #month;
   /** @type {number} */
@@ -1703,7 +1647,6 @@ class GameDate {
       throw new Error(`日付の入力形式が不正である: ${String(value)}`);
     }
 
-    this.#year = year;
     this.#month = month;
     this.#day = day;
     this.#isoString = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -1744,59 +1687,6 @@ class GameDate {
    */
   toBackupFileName() {
     return `janbo-auto-backup-${this.#isoString}.json`;
-  }
-
-  /**
-   * 指定された基準日と西暦年が一致するかを判定する。
-   * 累計成績画面の `今年` 期間絞込に用いる。
-   * @param {GameDate} other 比較対象の日付オブジェクト
-   * @returns {boolean} 同じ年であれば `true`
-   */
-  isSameYear(other) {
-    if (!(other instanceof GameDate)) {
-      throw new Error('比較対象は GameDate インスタンスである必要がある');
-    }
-    return this.#year === other.year();
-  }
-
-  /**
-   * 指定された基準日と年月が一致するかを判定する。
-   * 累計成績画面の `今月` 期間絞込に用いる。
-   * @param {GameDate} other 比較対象の日付オブジェクト
-   * @returns {boolean} 同じ年月であれば `true`
-   */
-  isSameYearMonth(other) {
-    if (!(other instanceof GameDate)) {
-      throw new Error('比較対象は GameDate インスタンスである必要がある');
-    }
-    return this.#year === other.year() && this.#month === other.month();
-  }
-
-  /**
-   * 西暦年を返す。
-   * 年単位の比較に用いる。
-   * @returns {number} 西暦年
-   */
-  year() {
-    return this.#year;
-  }
-
-  /**
-   * 月（1〜12）を返す。
-   * 年月単位の比較に用いる。
-   * @returns {number} 月
-   */
-  month() {
-    return this.#month;
-  }
-
-  /**
-   * 日（1〜31）を返す。
-   * 日単位の参照に用いる。
-   * @returns {number} 日
-   */
-  day() {
-    return this.#day;
   }
 
   /**
@@ -2313,7 +2203,7 @@ class PointValue {
 
   /**
    * 別のポイントオブジェクトを加算した新しいポイントオブジェクトを返す。
-   * 半荘内訳の合算や期間累計ポイントの合算に用いる。
+   * 半荘内訳の合算やセッション合計ポイントの合算に用いる。
    * @param {PointValue} other 加算するポイントオブジェクト
    * @returns {PointValue} 加算後のポイントオブジェクト
    */
@@ -2444,7 +2334,7 @@ class PointValue {
 // --- src/domain/Player.js ---
 /**
  * プレイヤー台帳の1件を表す物クラスである。
- * プレイヤー識別子、前後空白除去後1〜16文字の名称、およびグラフ描画用6色パレット識別色番号0〜5を保持・検証する。
+ * プレイヤー識別子、前後空白除去後1〜16文字の名称、およびメンバー選択識別用6色パレット識別色番号0〜5を保持・検証する。
  */
 class Player {
   /** @type {string} */
@@ -2476,7 +2366,7 @@ class Player {
       throw new Error(`プレイヤー名は1文字以上16文字以下である必要がある: ${trimmed}`);
     }
     if (typeof colorIdx !== 'number' || !Number.isSafeInteger(colorIdx) || colorIdx < 0 || colorIdx > 5) {
-      throw new Error(`グラフ識別色番号は0〜5の整数である必要がある: ${String(colorIdx)}`);
+      throw new Error(`識別色番号は0〜5の整数である必要がある: ${String(colorIdx)}`);
     }
     this.#id = id.trim();
     this.#name = trimmed;
@@ -2494,7 +2384,7 @@ class Player {
 
   /**
    * プレイヤー名を返す。
-   * スコア帳見出し、精算テキスト、および累計成績ランキングの表示に用いる。
+   * スコア帳見出し、精算テキスト、およびメンバー選択の表示に用いる。
    * @returns {string} プレイヤー名
    */
   name() {
@@ -2502,8 +2392,8 @@ class Player {
   }
 
   /**
-   * グラフ描画用6色パレットの識別色番号（0〜5）を返す。
-   * 累計ポイント推移グラフの折れ線・凡例ピルおよびメンバー選択色識別に用いる。
+   * 6色パレットの識別色番号（0〜5）を返す。
+   * プレイヤー台帳および対局メンバー選択時の色識別に用いる。
    * @returns {number} 識別色番号
    */
   colorIdx() {
@@ -2528,7 +2418,7 @@ class Player {
   }
 
   /**
-   * グラフ描画用の識別色番号を変更する。
+   * メンバー選択識別用の識別色番号を変更する。
    * 0〜5の整数であることを検証して更新する。
    * @param {number} newColorIdx 新しい識別色番号（0〜5）
    */
@@ -2539,7 +2429,7 @@ class Player {
       newColorIdx < 0 ||
       newColorIdx > 5
     ) {
-      throw new Error(`グラフ識別色番号は0〜5の整数である必要がある: ${String(newColorIdx)}`);
+      throw new Error(`識別色番号は0〜5の整数である必要がある: ${String(newColorIdx)}`);
     }
     this.#colorIdx = newColorIdx;
   }
@@ -2637,7 +2527,7 @@ class PlayerList {
 
   /**
    * 指定IDのプレイヤーの台帳登録順インデックスを返す。
-   * 累計成績ランキングの同値時整列順判定に用いる。存在しない場合は `-1` を返す。
+   * 候補検索の同順時整列および削除位置特定に用いる。存在しない場合は `-1` を返す。
    * @param {string} playerId プレイヤーID
    * @returns {number} 0始まりの登録順インデックス
    */
@@ -2681,6 +2571,104 @@ class PlayerList {
   }
 
   /**
+   * 名前検索語による大文字小文字を区別しない部分一致でプレイヤー一覧を絞り込んで返す。
+   * 検索語が空欄または空白のみの場合は登録順の全プレイヤー一覧を返す。設定画面のプレイヤー台帳絞り込みに用いる。
+   * @param {string} [query] 検索語
+   * @returns {PlayerList} 一致したプレイヤー一覧
+   */
+  filterByName(query = '') {
+    if (query !== undefined && query !== null && typeof query !== 'string') {
+      throw new Error('プレイヤー検索語は文字列である必要がある');
+    }
+    const normalized = String(query ?? '').trim().toLowerCase();
+    if (normalized.length === 0) {
+      return new PlayerList(this.#players);
+    }
+    const matched = this.#players.filter((player) => player.name().toLowerCase().includes(normalized));
+    return new PlayerList(matched);
+  }
+
+  /**
+   * 直近参加メンバー優先順位と部分一致検索により、対局メンバー選択用の候補一覧と件数情報を返す。
+   * 検索語空欄時は直近参加優先（残りは登録順）で上限8件、検索語あり時は大文字小文字無視の部分一致（直近順優先→登録順）で上限12件を既定とする。
+   * @param {{
+   *   query?: string,
+   *   recentPlayerIds?: string[],
+   *   limit?: number
+   * }} [options] 検索条件
+   * @returns {{
+   *   players: PlayerList,
+   *   totalMatched: number,
+   *   remainingCount: number,
+   *   limit: number,
+   *   isQueryEmpty: boolean,
+   *   query: string
+   * }} 候補検索結果
+   */
+  searchCandidates(options = {}) {
+    if (options !== null && typeof options !== 'object') {
+      throw new Error('候補検索オプションはオブジェクトである必要がある');
+    }
+    const { query = '', recentPlayerIds = [], limit } = options ?? {};
+    if (typeof query !== 'string') {
+      throw new Error('プレイヤー検索語は文字列である必要がある');
+    }
+    if (!Array.isArray(recentPlayerIds)) {
+      throw new Error('直近参加プレイヤーID一覧は配列である必要がある');
+    }
+
+    const trimmedQuery = query.trim();
+    const normalized = trimmedQuery.toLowerCase();
+    const isQueryEmpty = normalized.length === 0;
+    const resolvedLimit = limit === undefined ? (isQueryEmpty ? 8 : 12) : limit;
+    if (typeof resolvedLimit !== 'number' || !Number.isSafeInteger(resolvedLimit) || resolvedLimit < 0) {
+      throw new Error(`候補上限件数は0以上の整数である必要がある: ${String(resolvedLimit)}`);
+    }
+
+    /** @type {Map<string, number>} */
+    const recentOrder = new Map();
+    for (let idx = 0; idx < recentPlayerIds.length; idx += 1) {
+      const pid = recentPlayerIds[idx];
+      if (typeof pid === 'string' && !recentOrder.has(pid)) {
+        recentOrder.set(pid, idx);
+      }
+    }
+
+    const indexed = [];
+    for (let regIdx = 0; regIdx < this.#players.length; regIdx += 1) {
+      const player = this.#players[regIdx];
+      if (!isQueryEmpty && !player.name().toLowerCase().includes(normalized)) {
+        continue;
+      }
+      indexed.push({
+        player,
+        regIdx,
+        recentIdx: recentOrder.has(player.id()) ? recentOrder.get(player.id()) : Number.POSITIVE_INFINITY,
+      });
+    }
+
+    indexed.sort((a, b) => {
+      if (a.recentIdx !== b.recentIdx) {
+        return a.recentIdx - b.recentIdx;
+      }
+      return a.regIdx - b.regIdx;
+    });
+
+    const totalMatched = indexed.length;
+    const selectedPlayers = indexed.slice(0, resolvedLimit).map((item) => item.player);
+    const remainingCount = Math.max(0, totalMatched - selectedPlayers.length);
+
+    return Object.freeze({
+      players: new PlayerList(selectedPlayers),
+      totalMatched,
+      remainingCount,
+      limit: resolvedLimit,
+      isQueryEmpty,
+      query: trimmedQuery,
+    });
+  }
+
+  /**
    * プレイヤーを台帳へ新規追加する。
    * ID重複または既存プレイヤーとの同名重複がある場合は入力検証エラーを送出する。
    * @param {Player|{ id: string, name: string, colorIdx: number }} candidate 追加するプレイヤー
@@ -2719,7 +2707,7 @@ class PlayerList {
   }
 
   /**
-   * 指定プレイヤーのグラフ識別色番号を変更する。
+   * 指定プレイヤーのメンバー選択識別用の識別色番号を変更する。
    * 対象の存在と0〜5の整数制約を検証して更新する。
    * @param {string} playerId 対象プレイヤーID
    * @param {number} newColorIdx 新しい識別色番号
@@ -3974,11 +3962,8 @@ class HalfGame {
     // トビ賞ポイントの加減算（RULE-00100-011）
     /** @type {Map<string, PointValue>} */
     const tobiPointMap = new Map();
-    /** @type {Map<string, number>} */
-    const bustedOthersCountMap = new Map();
     for (const entry of this.#entries) {
       tobiPointMap.set(entry.playerId(), new PointValue(0));
-      bustedOthersCountMap.set(entry.playerId(), 0);
     }
     if (rule.tobiEnabled() && !rule.tobiBonus().isZero()) {
       const bonus = rule.tobiBonus();
@@ -3987,7 +3972,6 @@ class HalfGame {
           const targetId = entry.bustedBy();
           tobiPointMap.set(entry.playerId(), tobiPointMap.get(entry.playerId()).subtract(bonus));
           tobiPointMap.set(targetId, tobiPointMap.get(targetId).add(bonus));
-          bustedOthersCountMap.set(targetId, bustedOthersCountMap.get(targetId) + 1);
         }
       }
     }
@@ -4051,7 +4035,6 @@ class HalfGame {
         totalPoint,
         isBusted: entry.isBusted(rule),
         bustedBy: entry.isBusted(rule) ? entry.bustedBy() : null,
-        bustedOthersCount: bustedOthersCountMap.get(pid),
         yakitori: rule.yakitoriEnabled() && entry.yakitori(),
       });
       entryResults.push(item);
@@ -4382,10 +4365,6 @@ class SettlementResult {
         feeShare: new YenAmount(0),
         netProfit: new YenAmount(0),
         settlementNet: new YenAmount(0),
-        ranks: [0, 0, 0, 0],
-        bustedTimes: 0,
-        bustedOthersTimes: 0,
-        yakitoriTimes: 0,
       });
     }
 
@@ -4400,14 +4379,6 @@ class SettlementResult {
         }
         stat.gamesPlayed += 1;
         stat.totalPoints = stat.totalPoints.add(entryResult.totalPoint);
-        stat.ranks[entryResult.rank - 1] += 1;
-        if (entryResult.isBusted) {
-          stat.bustedTimes += 1;
-        }
-        stat.bustedOthersTimes += entryResult.bustedOthersCount;
-        if (entryResult.yakitori) {
-          stat.yakitoriTimes += 1;
-        }
       }
     }
 
@@ -4840,10 +4811,6 @@ class SettlementResult {
       settlementNet: stat.settlementNet.value(),
       netProfitAmount: stat.netProfit,
       settlementNetAmount: stat.settlementNet,
-      ranks: [...stat.ranks],
-      bustedTimes: stat.bustedTimes,
-      bustedOthersTimes: stat.bustedOthersTimes,
-      yakitoriTimes: stat.yakitoriTimes,
     };
   }
 
@@ -5119,7 +5086,7 @@ class GameSession {
 
   /**
    * 対局日の日付小粒オブジェクトを返す。
-   * 累計成績集計の期間絞込および日付順整列に用いる。
+   * 直近対局順の比較および日付単位の判定に用いる。
    * @returns {GameDate} 対局日オブジェクト
    */
   gameDate() {
@@ -5200,16 +5167,6 @@ class GameSession {
   }
 
   /**
-   * 指定プレイヤーのセッション参加登録順インデックスを返す。
-   * 同点時の端数調整や送金タイブレークに用いる。不在時は `-1` を返す。
-   * @param {string} playerId プレイヤーID
-   * @returns {number} 0始まりの参加登録順インデックス
-   */
-  participantOrderIndex(playerId) {
-    return this.#playerIds.indexOf(playerId);
-  }
-
-  /**
    * 参加メンバーIDを参加登録順で走査する反復子を返す。
    * 描画や集計での安全な反復アクセスに用いる。
    * @returns {Iterator<string>} 参加プレイヤーID反復子
@@ -5220,7 +5177,7 @@ class GameSession {
 
   /**
    * 半荘を半荘順番号昇順で走査する反復子を返す。
-   * スコア帳描画および累計成績推移グラフ集計に用いる。
+   * スコア帳描画および精算計算に用いる。
    * @returns {Iterator<HalfGame>} 半荘反復子
    */
   gamesIterable() {
@@ -5660,24 +5617,6 @@ class GameSession {
   }
 
   /**
-   * 指定参加者のチップ増減枚数を更新し、精算完了状態を同期する。
-   * 1枚単位の整数であることを検証する。
-   * @param {string} playerId 対象プレイヤーID
-   * @param {number} chipCount 新しいチップ増減枚数
-   * @param {ScoringRule} rule 適用計算ルール
-   */
-  updateChip(playerId, chipCount, rule) {
-    if (!this.hasParticipant(playerId)) {
-      throw new Error(`セッション外のプレイヤーのチップは更新できない: ${String(playerId)}`);
-    }
-    if (typeof chipCount !== 'number' || !Number.isSafeInteger(chipCount)) {
-      throw new Error(`チップ枚数は1枚単位の整数である必要がある: ${String(chipCount)}`);
-    }
-    this.#chips.set(playerId, Object.is(chipCount, -0) ? 0 : chipCount);
-    this.syncSettledTransfers(rule);
-  }
-
-  /**
    * チップ入力ポップアップのドラフトに対して、合計が0枚でない状態で別メンバー欄へフォーカスが入った時点で合計0枚となる枚数を自動計算・自動入力する。
    * 他メンバー全員が有効な整数入力済みかつ合計不一致（対象空欄を含む）で、対象が直前編集欄および `-` 入力途中でない場合のみ対象欄を更新する。
    * @param {Record<string, string|number|null>} draftChips 参加メンバー別のチップ入力ドラフト
@@ -5806,29 +5745,6 @@ class GameSession {
       this.#chips.set(pid, count);
     }
     this.syncSettledTransfers(rule);
-  }
-
-  /**
-   * 指定メンバーのチップ増減枚数を他メンバー合計の逆符号へ調整し、全員合計を0枚にする。
-   * チップズレ警告時のワンタップ調整操作に用いる。
-   * @param {string} targetPlayerId 調整対象のプレイヤーID
-   * @param {ScoringRule} rule 適用計算ルール
-   * @returns {number} 調整後のチップ増減枚数
-   */
-  adjustChipToZero(targetPlayerId, rule) {
-    if (!this.hasParticipant(targetPlayerId)) {
-      throw new Error(`セッション外のプレイヤーでチップ調整はできない: ${String(targetPlayerId)}`);
-    }
-    let othersSum = 0;
-    for (const pid of this.#playerIds) {
-      if (pid !== targetPlayerId) {
-        othersSum += this.#chips.get(pid) ?? 0;
-      }
-    }
-    const adjusted = othersSum === 0 ? 0 : -othersSum;
-    this.#chips.set(targetPlayerId, adjusted);
-    this.syncSettledTransfers(rule);
-    return adjusted;
   }
 
   /**
@@ -6067,8 +5983,8 @@ class GameSession {
 
 // --- src/domain/GameSessionList.js ---
 /**
- * 対局セッション一覧を封入し、期間別累計成績・推移グラフ・着順分布の集計を担う一覧クラスである。
- * セッションの追加・検索・削除、参照整合性判定、およびランキング整列を一元管理する。
+ * 対局セッション一覧を封入し、参照整合性判定および直近参加メンバー抽出を担う一覧クラスである。
+ * セッションの追加・検索・削除、ルール更新時の精算完了状態同期、および対局履歴からの参加順抽出を一元管理する。
  */
 class GameSessionList {
   /** @type {GameSession[]} */
@@ -6213,271 +6129,29 @@ class GameSessionList {
   }
 
   /**
-   * 指定期間の対局実績を集計し、ランキング一覧・累計ポイント推移グラフ・着順分布データを生成する。
-   * 期間区分4種・ソート対象7項目・平均順位未対局者末尾配置・同値時台帳登録順・構成比14%以上ラベル規則を適用する。
-   * @param {{
-   *   period: 'all'|'year'|'month'|'current',
-   *   currentSessionId?: string|null,
-   *   referenceDate?: Date|GameDate|string,
-   *   playerList: import('./PlayerList.js').PlayerList,
-   *   ruleList: import('./ScoringRuleList.js').ScoringRuleList,
-   *   sortKey?: 'totalPoints'|'netProfit'|'gamesPlayed'|'averageRank'|'topRate'|'rentaiRate'|'avoidLastRate',
-   *   sortDirection?: 'asc'|'desc'|null,
-   *   hiddenPlayerIds?: string[]
-   * }} params 集計条件
-   * @returns {object} 期間別累計成績集計結果
+   * 対局日降順・新しいセッション順で参加プレイヤーIDを重複除去して返す。
+   * 新規対局および対局設定モーダルでの直近参加メンバー優先表示に用いる。
+   * @returns {string[]} 直近参加順のプレイヤーID配列
    */
-  aggregateStats(params) {
-    if (!params || typeof params !== 'object') {
-      throw new Error('累計成績集計パラメータが必須である');
-    }
-    const {
-      period,
-      currentSessionId = null,
-      referenceDate = new Date(),
-      playerList,
-      ruleList,
-      sortKey = 'totalPoints',
-      sortDirection = null,
-      hiddenPlayerIds = [],
-    } = params;
-
-    if (!['all', 'year', 'month', 'current'].includes(period)) {
-      throw new Error(`未定義の集計期間区分である: ${String(period)}`);
-    }
-    const validSortKeys = [
-      'totalPoints',
-      'netProfit',
-      'gamesPlayed',
-      'averageRank',
-      'topRate',
-      'rentaiRate',
-      'avoidLastRate',
-    ];
-    if (!validSortKeys.includes(sortKey)) {
-      throw new Error(`未定義のソート項目キーである: ${String(sortKey)}`);
-    }
-    if (sortDirection !== null && sortDirection !== 'asc' && sortDirection !== 'desc') {
-      throw new Error(`未定義のソート方向である: ${String(sortDirection)}`);
-    }
-    const resolvedDirection = sortDirection ?? (sortKey === 'averageRank' ? 'asc' : 'desc');
-    const refGameDate = new GameDate(referenceDate);
-
-    const indexedSessions = this.#sessions.map((session, regIdx) => ({ session, regIdx }));
-    const filtered = indexedSessions.filter(({ session }) => {
-      if (period === 'all') return true;
-      if (period === 'year') return session.gameDate().isSameYear(refGameDate);
-      if (period === 'month') return session.gameDate().isSameYearMonth(refGameDate);
-      return currentSessionId !== null && session.id() === currentSessionId;
-    });
-
-    filtered.sort((a, b) => {
-      const dateCmp = a.session.gameDate().compareTo(b.session.gameDate());
-      return dateCmp !== 0 ? dateCmp : a.regIdx - b.regIdx;
-    });
-
-    if (filtered.length === 0) {
-      return {
-        period,
-        sortKey,
-        sortDirection: resolvedDirection,
-        sessionCount: 0,
-        totalGames: 0,
-        isEmpty: true,
-        emptyMessage: '指定期間の対局データが存在しない。',
-        hasGraphData: false,
-        graphEmptyMessage: '集計対象の半荘が0件のためグラフを表示できない。',
-        ranking: [],
-        pointTrendSeries: [],
-        rankDistribution: [],
-      };
-    }
-
-    /** @type {Map<string, object>} */
-    const playerTotals = new Map();
-    /** @type {Map<string, PointValue>} */
-    const runningPoints = new Map();
-    /** @type {Map<string, Array<{ step: number, sessionId: string, gameId: string, point: PointValue }>>} */
-    const trendPointsByPlayer = new Map();
-
-    for (const player of playerList) {
-      const pid = player.id();
-      playerTotals.set(pid, {
-        playerId: pid,
-        playerName: player.name(),
-        colorIdx: player.colorIdx(),
-        registrationOrder: playerList.indexOfId(pid),
-        gamesPlayed: 0,
-        totalPoints: new PointValue(0),
-        netProfit: 0,
-        ranks: [0, 0, 0, 0],
-        bustedTimes: 0,
-        bustedOthersTimes: 0,
-        yakitoriTimes: 0,
+  recentParticipantIds() {
+    const ordered = this.#sessions
+      .map((session, regIdx) => ({ session, regIdx }))
+      .sort((a, b) => {
+        const dateCmp = b.session.gameDate().compareTo(a.session.gameDate());
+        return dateCmp !== 0 ? dateCmp : b.regIdx - a.regIdx;
       });
-      runningPoints.set(pid, new PointValue(0));
-      trendPointsByPlayer.set(pid, []);
-    }
 
-    let totalGames = 0;
-    for (const { session } of filtered) {
-      const rule = ruleList.getById(session.ruleId());
-      const settlement = session.settle(rule);
-
+    const seen = new Set();
+    const result = [];
+    for (const { session } of ordered) {
       for (const pid of session.participantIdsIterable()) {
-        const total = playerTotals.get(pid);
-        if (!total) continue;
-        const memberStat = settlement.memberStat(pid);
-        total.gamesPlayed += memberStat.gamesPlayed;
-        total.totalPoints = total.totalPoints.add(memberStat.totalPoints);
-        total.netProfit += memberStat.netProfit;
-        for (let r = 0; r < 4; r += 1) {
-          total.ranks[r] += memberStat.ranks[r];
-        }
-        total.bustedTimes += memberStat.bustedTimes;
-        total.bustedOthersTimes += memberStat.bustedOthersTimes;
-        total.yakitoriTimes += memberStat.yakitoriTimes;
-      }
-
-      for (const game of session.gamesIterable()) {
-        totalGames += 1;
-        const calc = settlement.gameCalculation(game.id());
-        for (const entryRes of calc) {
-          const nextPt = runningPoints.get(entryRes.playerId).add(entryRes.totalPoint);
-          runningPoints.set(entryRes.playerId, nextPt);
-        }
-        for (const pid of runningPoints.keys()) {
-          trendPointsByPlayer.get(pid).push({
-            step: totalGames,
-            sessionId: session.id(),
-            gameId: game.id(),
-            point: runningPoints.get(pid),
-          });
+        if (!seen.has(pid)) {
+          seen.add(pid);
+          result.push(pid);
         }
       }
     }
-
-    const activeRows = [];
-    for (const total of playerTotals.values()) {
-      if (total.gamesPlayed === 0 && total.netProfit === 0) {
-        continue;
-      }
-      const g = total.gamesPlayed;
-      let averageRank = null;
-      let topRate = 0;
-      let rentaiRate = 0;
-      let avoidLastRate = 0;
-      if (g > 0) {
-        const rankWeighted =
-          total.ranks[0] * 1 + total.ranks[1] * 2 + total.ranks[2] * 3 + total.ranks[3] * 4;
-        averageRank = Math.round((rankWeighted / g) * 100) / 100;
-        topRate = Math.round((total.ranks[0] / g) * 1000) / 10;
-        rentaiRate = Math.round(((total.ranks[0] + total.ranks[1]) / g) * 1000) / 10;
-        avoidLastRate = Math.round(((g - total.ranks[3]) / g) * 1000) / 10;
-      }
-      activeRows.push({
-        playerId: total.playerId,
-        playerName: total.playerName,
-        colorIdx: total.colorIdx,
-        registrationOrder: total.registrationOrder,
-        gamesPlayed: g,
-        totalPoints: total.totalPoints,
-        netProfit: total.netProfit,
-        ranks: [...total.ranks],
-        averageRank,
-        averageRankDisplay: averageRank === null ? '-' : averageRank.toFixed(2),
-        topRate,
-        topRateDisplay: `${topRate.toFixed(1)}%`,
-        rentaiRate,
-        rentaiRateDisplay: `${rentaiRate.toFixed(1)}%`,
-        avoidLastRate,
-        avoidLastRateDisplay: `${avoidLastRate.toFixed(1)}%`,
-        bustedTimes: total.bustedTimes,
-        bustedOthersTimes: total.bustedOthersTimes,
-        yakitoriTimes: total.yakitoriTimes,
-      });
-    }
-
-    activeRows.sort((a, b) => {
-      if (sortKey === 'averageRank') {
-        const aNull = a.averageRank === null;
-        const bNull = b.averageRank === null;
-        if (aNull && bNull) return a.registrationOrder - b.registrationOrder;
-        if (aNull) return 1;
-        if (bNull) return -1;
-        const diff = resolvedDirection === 'asc' ? a.averageRank - b.averageRank : b.averageRank - a.averageRank;
-        return diff !== 0 ? diff : a.registrationOrder - b.registrationOrder;
-      }
-
-      let diff = 0;
-      if (sortKey === 'totalPoints') {
-        diff = a.totalPoints.compareTo(b.totalPoints);
-      } else {
-        diff = a[sortKey] - b[sortKey];
-      }
-      if (diff !== 0) {
-        return resolvedDirection === 'asc' ? diff : -diff;
-      }
-      return a.registrationOrder - b.registrationOrder;
-    });
-
-    const hiddenSet = new Set(hiddenPlayerIds);
-    const hasGraphData = totalGames > 0;
-    const pointTrendSeries = hasGraphData
-      ? activeRows
-          .filter((row) => row.gamesPlayed > 0)
-          .map((row) => ({
-            playerId: row.playerId,
-            playerName: row.playerName,
-            colorIdx: row.colorIdx,
-            visible: !hiddenSet.has(row.playerId),
-            points: [
-              { step: 0, sessionId: null, gameId: null, point: new PointValue(0) },
-              ...trendPointsByPlayer.get(row.playerId),
-            ],
-          }))
-      : [];
-
-    const rankDistribution = hasGraphData
-      ? activeRows
-          .filter((row) => row.gamesPlayed >= 1)
-          .map((row) => {
-            const g = row.gamesPlayed;
-            const segments = row.ranks.map((count, idx) => {
-              const percentage = Math.round((count / g) * 1000) / 10;
-              return {
-                rank: idx + 1,
-                count,
-                percentage,
-                label: percentage >= 14 ? `${Math.round(percentage)}%` : null,
-              };
-            });
-            return {
-              playerId: row.playerId,
-              playerName: row.playerName,
-              colorIdx: row.colorIdx,
-              gamesPlayed: g,
-              averageRank: row.averageRank,
-              averageRankDisplay: row.averageRankDisplay,
-              segments,
-            };
-          })
-      : [];
-
-    return {
-      period,
-      sortKey,
-      sortDirection: resolvedDirection,
-      sessionCount: filtered.length,
-      totalGames,
-      isEmpty: activeRows.length === 0,
-      emptyMessage: activeRows.length === 0 ? '指定期間の集計対象実績が存在しない。' : null,
-      hasGraphData,
-      graphEmptyMessage: hasGraphData ? null : '集計対象の半荘が0件のためグラフを表示できない。',
-      ranking: activeRows,
-      pointTrendSeries,
-      rankDistribution,
-    };
+    return result;
   }
 
   /**
@@ -6607,7 +6281,7 @@ class JanboStore {
 
   /**
    * 対局セッション一覧オブジェクトを返す。
-   * 対局一覧参照および累計集計に用いる。
+   * 対局一覧参照および参照整合性確認に用いる。
    * @returns {GameSessionList} 対局セッション一覧
    */
   sessions() {
@@ -6674,7 +6348,7 @@ class JanboStore {
   }
 
   /**
-   * 指定プレイヤーのグラフ識別色番号を変更し、即時保存する。
+   * 指定プレイヤーのメンバー選択識別用の識別色番号を変更し、即時保存する。
    * 0〜5の整数制約を検証する。
    * @param {string} playerId 対象プレイヤーID
    * @param {number} newColorIdx 新しい識別色番号
@@ -6945,17 +6619,21 @@ class JanboStore {
   }
 
   /**
-   * 指定対局セッションのメンバー別チップ増減枚数を更新し、即時保存する。
-   * 送金変化時の精算完了状態クリアを連動実行する。
-   * @param {string} sessionId 対象セッションID
-   * @param {string} playerId 対象プレイヤーID
-   * @param {number} chipCount チップ増減枚数
+   * 直近参加履歴を考慮した対局メンバー選択用の候補一覧を検索して返す。
+   * 検索語空欄時は直近対局の参加メンバー優先で上限8件、検索語あり時は部分一致で上限12件を既定とする。
+   * @param {{ query?: string, limit?: number }} [options] 検索条件
+   * @returns {{
+   *   players: PlayerList,
+   *   totalMatched: number,
+   *   remainingCount: number,
+   *   limit: number,
+   *   isQueryEmpty: boolean,
+   *   query: string
+   * }} 候補検索結果
    */
-  updateSessionChip(sessionId, playerId, chipCount) {
-    const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
-    session.updateChip(playerId, chipCount, rule);
-    this.save();
+  searchPlayerCandidates({ query = '', limit } = {}) {
+    const recentPlayerIds = this.#sessions.recentParticipantIds();
+    return this.#players.searchCandidates({ query, recentPlayerIds, limit });
   }
 
   /**
@@ -6969,21 +6647,6 @@ class JanboStore {
     const rule = this.#rules.getById(session.ruleId());
     session.updateAllChips(chipMap, rule);
     this.save();
-  }
-
-  /**
-   * 指定メンバーのチップ増減枚数を調整してセッション全体のチップ合計を0枚にし、即時保存する。
-   * チップズレ警告時の調整操作に用いる。
-   * @param {string} sessionId 対象セッションID
-   * @param {string} playerId 調整対象プレイヤーID
-   * @returns {number} 調整後のチップ増減枚数
-   */
-  adjustSessionChipToZero(sessionId, playerId) {
-    const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
-    const adjusted = session.adjustChipToZero(playerId, rule);
-    this.save();
-    return adjusted;
   }
 
   /**
@@ -7056,27 +6719,6 @@ class JanboStore {
   }
 
   /**
-   * 指定条件による期間別累計成績を集計して返す。
-   * ランキング、累計ポイント推移グラフ、および着順分布データを生成する。
-   * @param {{
-   *   period: 'all'|'year'|'month'|'current',
-   *   referenceDate?: Date,
-   *   sortKey?: 'totalPoints'|'netProfit'|'gamesPlayed'|'averageRank'|'topRate'|'rentaiRate'|'avoidLastRate',
-   *   sortDirection?: 'asc'|'desc'|null,
-   *   hiddenPlayerIds?: string[]
-   * }} options 集計条件
-   * @returns {object} 累計成績集計結果
-   */
-  aggregateStats(options) {
-    return this.#sessions.aggregateStats({
-      ...options,
-      currentSessionId: this.#currentSessionId,
-      playerList: this.#players,
-      ruleList: this.#rules,
-    });
-  }
-
-  /**
    * バックアップファイル名と7論理データストア一式のUTF-8 JSON文字列をまとめて生成して返す。
    * JSONエクスポート実行時のファイル出力に用いる。
    * @param {Date|GameDate|string} [referenceDate] 出力基準日
@@ -7091,7 +6733,7 @@ class JanboStore {
 
   /**
    * 7つの論理データストア一式をUTF-8向けJSON文字列へシリアライズして返す。
-   * ローカルストレージ保存、JSONバックアップ出力、およびスタンドアロンHTML内包データ生成に用いる。
+   * ローカルストレージ保存およびJSONバックアップ出力に用いる。
    * @returns {string} 7論理データストア一式のJSON文字列
    */
   exportJson() {
@@ -7475,7 +7117,7 @@ class JanboStore {
 
 // --- src/ui/JanboApp.js ---
 /**
- * 雀簿Autoの4画面・共通モーダル・トースト・オフラインHTML出力を統括する単独完結UIクラスである。
+ * 雀簿Autoの3画面・共通モーダル・トーストを統括する単独完結UIクラスである。
  * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUIとフォーカス維持ポップアップ入力を提供する。
  */
 class JanboApp {
@@ -7489,7 +7131,7 @@ class JanboApp {
   #storage;
   /** @type {JanboStore} */
   #store;
-  /** @type {'00100'|'00200'|'00300'|'00400'} */
+  /** @type {'00100'|'00200'|'00400'} */
   #activeScreen;
   /** @type {string|null} */
   #bootError;
@@ -7507,14 +7149,8 @@ class JanboApp {
   #editingGameId;
   /** @type {string|null} */
   #inlineDraftSessionId;
-  /** @type {'all'|'year'|'month'|'current'} */
-  #statsPeriod;
-  /** @type {'totalPoints'|'netProfit'|'gamesPlayed'|'averageRank'|'topRate'|'rentaiRate'|'avoidLastRate'} */
-  #statsSortKey;
-  /** @type {'asc'|'desc'} */
-  #statsSortDirection;
-  /** @type {Set<string>} */
-  #hiddenGraphPlayerIds;
+  /** @type {string} */
+  #playerLedgerQuery;
   /** @type {number} */
   #newPlayerColorIdx;
   /** @type {number} */
@@ -7522,7 +7158,7 @@ class JanboApp {
 
   /**
    * 描画先DOM要素群とローカルストレージ接続を受け取りアプリケーションオブジェクトを生成する。
-   * 画面状態・集計条件・インラインドラフト状態を初期化してイベント委譲を待機する。
+   * 画面状態・検索条件・インラインドラフト状態を初期化してイベント委譲を待機する。
    * @param {{
    *   root: HTMLElement,
    *   modalRoot: HTMLElement,
@@ -7548,30 +7184,19 @@ class JanboApp {
     this.#inlineDraft = null;
     this.#editingGameId = null;
     this.#inlineDraftSessionId = null;
-    this.#statsPeriod = 'all';
-    this.#statsSortKey = 'totalPoints';
-    this.#statsSortDirection = 'desc';
-    this.#hiddenGraphPlayerIds = new Set();
+    this.#playerLedgerQuery = '';
     this.#newPlayerColorIdx = 0;
     this.#idCounter = 1;
   }
 
   /**
    * アプリケーションを起動し、イベントリスナ登録・保存データ読込・初回描画を実行する。
-   * ローカルストレージが空かつ埋め込みJSONデータが存在する場合は検証復元し、破損検知時は暗黙上書きせずエラー画面で停止する。
+   * 保存データ破損検知時は暗黙上書きせずエラー画面で停止する。
    */
   mount() {
     this.bindEvents();
     try {
-      const existingRaw = this.#storage ? this.#storage.getItem('janbo_auto_state_v1') : null;
-      const embeddedEl = document.getElementById('janbo-embedded-state');
-      const embeddedText = embeddedEl ? embeddedEl.textContent.trim() : '';
-
-      if ((existingRaw === null || existingRaw === undefined) && embeddedText.length > 0) {
-        this.#store.importJson(embeddedText, { confirmed: true });
-      } else {
-        this.#store.load();
-      }
+      this.#store.load();
       this.#bootError = null;
       this.resetInlineDraftForCurrentSession();
     } catch (err) {
@@ -7714,12 +7339,17 @@ class JanboApp {
   }
 
   /**
-   * メイン画面領域の `input` イベントで数値入力欄の許可外文字を即時除外する。
-   * ペーストやIME確定により混入した許可外文字を直ちに取り除く。
+   * メイン画面領域の `input` イベントでプレイヤー台帳検索のDOM差分更新および数値入力欄の許可外文字除外を実行する。
+   * 検索時は画面全体の再描画を避けてフォーカスを維持し、数値欄ではペースト・IME確定由来の不正文字を直ちに取り除く。
    * @param {Event} event 入力イベント
    */
   handleRootInput(event) {
     const target = event.target;
+    if (target?.dataset?.action === 'search-ledger-players') {
+      this.#playerLedgerQuery = String(target.value ?? '');
+      this.syncLedgerPlayerListDom();
+      return;
+    }
     const mode = target?.dataset?.numericMode;
     if (!mode) return;
     const sanitized = this.sanitizeIntegerInput(target.value, mode);
@@ -8040,8 +7670,6 @@ class JanboApp {
       bodyHtml = this.renderScoreLedgerScreen();
     } else if (this.#activeScreen === '00200') {
       bodyHtml = this.renderSettlementScreen();
-    } else if (this.#activeScreen === '00300') {
-      bodyHtml = this.renderStatsScreen();
     } else if (this.#activeScreen === '00400') {
       bodyHtml = this.renderLedgerScreen();
     } else {
@@ -8103,8 +7731,8 @@ class JanboApp {
   }
 
   /**
-   * 単一 `<h1>` を含む共通ヘッダー・対局切替バー・4画面タブナビゲーションのHTMLを組み立てる。
-   * 対局切替・新規対局・設定編集・スタンドアロンHTML保存の共通導線を1箇所へ集約する。
+   * 単一 `<h1>` を含む共通ヘッダー・対局切替バー・トップ2タブナビゲーションのHTMLを組み立てる。
+   * 右上アクションは新規対局・設定の2ボタンとし、トップタブはスコア帳と精算の2列構成とする。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
@@ -8122,9 +7750,7 @@ class JanboApp {
 
     const navItems = [
       { id: '00100', label: 'スコア帳' },
-      { id: '00200', label: '対局精算' },
-      { id: '00300', label: '累計成績' },
-      { id: '00400', label: '台帳管理' },
+      { id: '00200', label: '精算' },
     ];
 
     return `
@@ -8133,7 +7759,7 @@ class JanboApp {
           <h1 class="app-title">雀簿Auto</h1>
           <div class="header-actions">
             <button type="button" class="btn btn-primary" data-action="open-new-session">新規対局</button>
-            <button type="button" class="btn" data-action="download-standalone-html">HTML保存</button>
+            <button type="button" class="btn header-settings-btn" data-action="switch-screen" data-screen="00400" ${this.#activeScreen === '00400' ? 'aria-current="page"' : ''}>設定</button>
           </div>
         </div>
         <div class="session-bar">
@@ -8786,7 +8412,7 @@ class JanboApp {
 
   /**
    * 対局精算画面（`00200`）のHTMLを組み立てる。
-   * 単価設定、チップ入力・0枚調整、立替場代5方式、最小送金リスト・完了チェック・コピー、および収支内訳一覧を構成する。
+   * 単価設定、立替場代5方式、最小送金リスト・完了チェック・コピー、および収支内訳一覧の4カードで構成する。
    * @returns {string} 画面 `00200` HTML
    */
   renderSettlementScreen() {
@@ -8813,34 +8439,6 @@ class JanboApp {
       { id: 'top', label: 'トップ払い' },
       { id: 'manual', label: '手動で各自の負担額を指定' },
     ];
-
-    const chipSum = settlement.chipSum();
-    const chipStatusHtml =
-      chipSum === 0
-        ? '<span class="banner banner-success">チップ合計: 0枚</span>'
-        : `<span class="banner banner-warning" role="status">合計ズレ ${chipSum > 0 ? `+${chipSum}` : chipSum}枚</span>`;
-
-    const chipRowsHtml = participantIds
-      .map((pid) => {
-        const name = this.#store.players().getById(pid).name();
-        const chips = session.chipOf(pid);
-        return `
-          <div class="member-input-row">
-            <span class="member-row-name" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</span>
-            <div class="stepper-group">
-              <button type="button" class="btn" data-action="step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="-1" aria-label="${this.escapeHtml(name)}のチップを1枚減らす">−</button>
-              <input type="text" inputmode="numeric" data-numeric-mode="signed-int" class="stepper-input num" data-action="change-chip" data-player-id="${this.escapeHtml(pid)}" value="${chips}" aria-label="${this.escapeHtml(name)}のチップ枚数" />
-              <button type="button" class="btn" data-action="step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="1" aria-label="${this.escapeHtml(name)}のチップを1枚増やす">＋</button>
-              ${
-                chipSum !== 0
-                  ? `<button type="button" class="btn" data-action="adjust-chip" data-player-id="${this.escapeHtml(pid)}">調整</button>`
-                  : ''
-              }
-            </div>
-          </div>
-        `;
-      })
-      .join('');
 
     const feePaidRowsHtml = participantIds
       .map((pid) => {
@@ -8995,12 +8593,6 @@ class JanboApp {
       </section>
 
       <section class="card">
-        <h2 class="card-title">チップ増減入力</h2>
-        ${chipStatusHtml}
-        <div>${chipRowsHtml}</div>
-      </section>
-
-      <section class="card">
         <div class="card-header">
           <h2 class="card-title">立替場代支払・割り勘方法</h2>
           <strong class="num">場代総額: ${new YenAmount(settlement.totalFee()).format({ withUnit: true })}</strong>
@@ -9055,289 +8647,20 @@ class JanboApp {
   }
 
   /**
-   * 累計成績画面（`00300`）のHTMLを組み立てる。
-   * 期間絞込4区分、SVG累積pt推移グラフ・凡例切替、着順分布バー（14%以上ラベル）、およびソート可能ランキング一覧を構成する。
-   * @returns {string} 画面 `00300` HTML
+   * 設定・台帳管理画面（`00400`）のプレイヤー台帳一覧HTMLを現在の検索語で絞り込んで生成する。
+   * 検索語が空欄の場合は全登録メンバー、入力時は大文字小文字無視の部分一致結果を描画する。
+   * @returns {string} プレイヤー台帳一覧HTML
    */
-  renderStatsScreen() {
-    const stats = this.#store.aggregateStats({
-      period: this.#statsPeriod,
-      sortKey: this.#statsSortKey,
-      sortDirection: this.#statsSortDirection,
-      hiddenPlayerIds: [...this.#hiddenGraphPlayerIds],
-    });
-
-    const periods = [
-      { id: 'all', label: '全期間' },
-      { id: 'year', label: '今年' },
-      { id: 'month', label: '今月' },
-      { id: 'current', label: '現在の対局' },
-    ];
-
-    const sortColumns = [
-      { key: 'totalPoints', label: '累計pt' },
-      { key: 'netProfit', label: '実質収支' },
-      { key: 'gamesPlayed', label: '半荘' },
-      { key: 'averageRank', label: '平均順位' },
-      { key: 'topRate', label: 'トップ率' },
-      { key: 'rentaiRate', label: '連対率' },
-      { key: 'avoidLastRate', label: 'ラス回避' },
-    ];
-
-    const periodBarHtml = `
-      <section class="card">
-        <div class="card-header">
-          <h2 class="card-title">集計期間</h2>
-          <span class="muted num">${stats.sessionCount}対局 / 計${stats.totalGames}半荘</span>
-        </div>
-        <div class="preset-row">
-          ${periods
-            .map(
-              (p) =>
-                `<button type="button" class="toggle-pill" data-action="set-stats-period" data-period="${p.id}" aria-pressed="${this.#statsPeriod === p.id ? 'true' : 'false'}">${p.label}</button>`
-            )
-            .join('')}
-        </div>
-      </section>
-    `;
-
-    if (stats.isEmpty) {
+  renderLedgerPlayerItems() {
+    const filteredPlayers = this.#store.players().filterByName(this.#playerLedgerQuery);
+    if (filteredPlayers.count() === 0) {
       return `
-        ${periodBarHtml}
-        <section class="empty-state">
-          <p>${this.escapeHtml(stats.emptyMessage ?? '対象期間の対局データがありません。')}</p>
-        </section>
+        <div class="empty-state">
+          <p>「${this.escapeHtml(this.#playerLedgerQuery.trim())}」に一致するプレイヤーがいません。</p>
+        </div>
       `;
     }
-
-    const graphSectionHtml = stats.hasGraphData
-      ? `
-        <section class="card">
-          <h2 class="card-title">累計ポイント推移グラフ</h2>
-          <div class="legend-row">
-            ${stats.pointTrendSeries
-              .map(
-                (series) => `
-                  <button
-                    type="button"
-                    class="toggle-pill"
-                    data-action="toggle-graph-player"
-                    data-player-id="${this.escapeHtml(series.playerId)}"
-                    aria-pressed="${series.visible ? 'true' : 'false'}"
-                    title="${this.escapeHtml(series.playerName)}"
-                  >
-                    <span class="color-swatch" style="background: var(--chart-${series.colorIdx});"></span>
-                    <span class="ellipsis-text">${this.escapeHtml(series.playerName)}</span>
-                  </button>
-                `
-              )
-              .join('')}
-          </div>
-          <div class="chart-box">
-            ${this.renderPointTrendSvg(stats.pointTrendSeries, stats.totalGames)}
-          </div>
-        </section>
-
-        <section class="card">
-          <h2 class="card-title">着順分布</h2>
-          <div class="dist-list">
-            ${stats.rankDistribution
-              .map(
-                (row) => `
-                  <div class="dist-row">
-                    <div class="dist-meta">
-                      <strong class="dist-player-name" title="${this.escapeHtml(row.playerName)}">${this.escapeHtml(row.playerName)}</strong>
-                      <span class="muted num dist-stats-text">${row.gamesPlayed}戦 / 平均 ${this.escapeHtml(row.averageRankDisplay)}位（${row.segments.map((s) => `${s.rank}位:${s.count}`).join(' ')}）</span>
-                    </div>
-                    <div class="dist-bar" role="img" aria-label="${this.escapeHtml(row.playerName)}の着順分布">
-                      ${row.segments
-                        .map((seg) =>
-                          seg.count > 0
-                            ? `<div class="dist-seg dist-seg-${seg.rank}" style="width: ${seg.percentage}%;">${seg.label ? this.escapeHtml(seg.label) : ''}</div>`
-                            : ''
-                        )
-                        .join('')}
-                    </div>
-                  </div>
-                `
-              )
-              .join('')}
-          </div>
-        </section>
-      `
-      : `
-        <section class="card">
-          <h2 class="card-title">累計ポイント推移グラフ・着順分布</h2>
-          <div class="empty-state"><p>${this.escapeHtml(stats.graphEmptyMessage)}</p></div>
-        </section>
-      `;
-
-    const sortIndicator = (key) => {
-      if (this.#statsSortKey !== key) return '';
-      return this.#statsSortDirection === 'asc' ? ' ▲' : ' ▼';
-    };
-
-    const desktopRankingRows = stats.ranking
-      .map((row) => {
-        const netYen = new YenAmount(row.netProfit);
-        return `
-          <tr>
-            <th scope="row" class="sticky-col" title="${this.escapeHtml(row.playerName)}">${this.escapeHtml(row.playerName)}</th>
-            <td class="num tone-${row.totalPoints.displayTone('signed')}">${this.escapeHtml(row.totalPoints.format({ signed: true }))}</td>
-            <td class="num tone-${netYen.displayTone('signed')}">${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</td>
-            <td class="num">${row.gamesPlayed}</td>
-            <td class="num">${this.escapeHtml(row.averageRankDisplay)}</td>
-            <td class="num">${this.escapeHtml(row.topRateDisplay)}</td>
-            <td class="num">${this.escapeHtml(row.rentaiRateDisplay)}</td>
-            <td class="num">${this.escapeHtml(row.avoidLastRateDisplay)}</td>
-            <td class="num">${row.bustedTimes} / ${row.bustedOthersTimes}</td>
-            <td class="num">${row.yakitoriTimes}</td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    const mobileRankingCards = stats.ranking
-      .map((row) => {
-        const netYen = new YenAmount(row.netProfit);
-        return `
-          <article class="entity-card">
-            <div class="entity-card-head">
-              <span class="entity-card-name" title="${this.escapeHtml(row.playerName)}">${this.escapeHtml(row.playerName)} <span class="muted">(${row.gamesPlayed}戦)</span></span>
-              <span class="entity-card-metric num tone-${row.totalPoints.displayTone('signed')}">${this.escapeHtml(row.totalPoints.format({ signed: true }))}pt</span>
-            </div>
-            <div class="entity-card-grid">
-              <div class="kv-pair"><span class="muted">実質収支</span><span class="num tone-${netYen.displayTone('signed')}">${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</span></div>
-              <div class="kv-pair"><span class="muted">平均順位</span><span class="num">${this.escapeHtml(row.averageRankDisplay)}</span></div>
-              <div class="kv-pair"><span class="muted">トップ率</span><span class="num">${this.escapeHtml(row.topRateDisplay)}</span></div>
-              <div class="kv-pair"><span class="muted">連対率</span><span class="num">${this.escapeHtml(row.rentaiRateDisplay)}</span></div>
-              <div class="kv-pair"><span class="muted">ラス回避</span><span class="num">${this.escapeHtml(row.avoidLastRateDisplay)}</span></div>
-              <div class="kv-pair"><span class="muted">飛/飛ばし・焼鳥</span><span class="num">${row.bustedTimes}/${row.bustedOthersTimes}・${row.yakitoriTimes}</span></div>
-            </div>
-          </article>
-        `;
-      })
-      .join('');
-
-    return `
-      ${periodBarHtml}
-      ${graphSectionHtml}
-      <section class="card">
-        <div class="card-header">
-          <h2 class="card-title">累計成績ランキング</h2>
-          <div class="preset-row">
-            <label for="mobile-sort-select" class="sr-only">並び替え項目</label>
-            <select id="mobile-sort-select" data-action="change-stats-sort-select">
-              ${sortColumns
-                .map(
-                  (col) =>
-                    `<option value="${col.key}" ${this.#statsSortKey === col.key ? 'selected' : ''}>${col.label}${sortIndicator(col.key)}</option>`
-                )
-                .join('')}
-            </select>
-            <button type="button" class="btn" data-action="toggle-stats-sort-direction">
-              ${this.#statsSortDirection === 'asc' ? '昇順 ▲' : '降順 ▼'}
-            </button>
-          </div>
-        </div>
-        <div class="desktop-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th scope="col" class="sticky-col">プレイヤー</th>
-                ${sortColumns
-                  .map(
-                    (col) =>
-                      `<th scope="col"><button type="button" class="sort-btn" data-action="sort-stats" data-sort-key="${col.key}">${col.label}${sortIndicator(col.key)}</button></th>`
-                  )
-                  .join('')}
-                <th scope="col">飛/飛ばし</th>
-                <th scope="col">焼鳥</th>
-              </tr>
-            </thead>
-            <tbody>${desktopRankingRows}</tbody>
-          </table>
-        </div>
-        <div class="mobile-cards">${mobileRankingCards}</div>
-      </section>
-    `;
-  }
-
-  /**
-   * 累計ポイント推移折れ線グラフのSVGマークアップを生成する。
-   * 外部グラフライブラリを使わず、0pt基準線・Y軸目盛・プレイヤー識別色折れ線・プロット点を描画する。
-   * @param {Array<object>} seriesList プレイヤー別推移シリーズ配列
-   * @param {number} totalGames 通算半荘数
-   * @returns {string} SVG文字列
-   */
-  renderPointTrendSvg(seriesList, totalGames) {
-    const visibleSeries = seriesList.filter((s) => s.visible);
-    if (visibleSeries.length === 0) {
-      return '<div class="empty-state"><p>表示対象のプレイヤーを凡例から選択してください。</p></div>';
-    }
-
-    const width = 640;
-    const height = 240;
-    const padLeft = 48;
-    const padRight = 18;
-    const padTop = 16;
-    const padBottom = 28;
-    const plotW = width - padLeft - padRight;
-    const plotH = height - padTop - padBottom;
-
-    let minVal = 0;
-    let maxVal = 0;
-    for (const s of visibleSeries) {
-      for (const pt of s.points) {
-        const v = pt.point.value();
-        if (v < minVal) minVal = v;
-        if (v > maxVal) maxVal = v;
-      }
-    }
-    const span = Math.max(20, maxVal - minVal);
-    const yMin = minVal - span * 0.1;
-    const yMax = maxVal + span * 0.1;
-    const xPos = (step) => padLeft + (totalGames > 0 ? (step / totalGames) * plotW : 0);
-    const yPos = (val) => padTop + ((yMax - val) / (yMax - yMin)) * plotH;
-
-    const zeroY = yPos(0);
-    const pathsHtml = visibleSeries
-      .map((s) => {
-        const coords = s.points.map((pt) => `${xPos(pt.step).toFixed(1)},${yPos(pt.point.value()).toFixed(1)}`).join(' ');
-        const dots = s.points
-          .map(
-            (pt) =>
-              `<circle cx="${xPos(pt.step).toFixed(1)}" cy="${yPos(pt.point.value()).toFixed(1)}" r="3.2" fill="var(--chart-${s.colorIdx})" />`
-          )
-          .join('');
-        return `
-          <polyline fill="none" stroke="var(--chart-${s.colorIdx})" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${coords}" />
-          ${dots}
-        `;
-      })
-      .join('');
-
-    return `
-      <svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="累計ポイント推移折れ線グラフ">
-        <line x1="${padLeft}" y1="${padTop}" x2="${padLeft}" y2="${height - padBottom}" stroke="var(--border-strong)" stroke-width="1" />
-        <line x1="${padLeft}" y1="${zeroY.toFixed(1)}" x2="${width - padRight}" y2="${zeroY.toFixed(1)}" stroke="var(--border-strong)" stroke-dasharray="4 4" stroke-width="1.2" />
-        <text x="${padLeft - 6}" y="${(padTop + 10).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--muted)">${Math.round(yMax)}</text>
-        <text x="${padLeft - 6}" y="${(zeroY + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--muted)">0</text>
-        <text x="${padLeft - 6}" y="${(height - padBottom).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--muted)">${Math.round(yMin)}</text>
-        <text x="${padLeft}" y="${height - 8}" text-anchor="start" font-size="11" fill="var(--muted)">0戦</text>
-        <text x="${width - padRight}" y="${height - 8}" text-anchor="end" font-size="11" fill="var(--muted)">${totalGames}戦</text>
-        ${pathsHtml}
-      </svg>
-    `;
-  }
-
-  /**
-   * 台帳管理画面（`00400`）のHTMLを組み立てる。
-   * プレイヤー台帳、計算ルール台帳（プリセット不変保護）、およびローカル保存・バックアップ復元カードを構成する。
-   * @returns {string} 画面 `00400` HTML
-   */
-  renderLedgerScreen() {
-    const playersHtml = [...this.#store.players()]
+    return [...filteredPlayers]
       .map((player) => {
         const referenced = this.#store.sessions().isPlayerReferenced(player.id());
         const paletteSwatches = [0, 1, 2, 3, 4, 5]
@@ -9364,7 +8687,48 @@ class JanboApp {
         `;
       })
       .join('');
+  }
 
+  /**
+   * プレイヤー台帳の件数表示ラベルを返す。
+   * 検索語が空欄のときは総登録人数、絞り込み時は「一致件数 / 総人数」を返す。
+   * @returns {string} 件数表示文字列
+   */
+  formatLedgerPlayerCountText() {
+    const totalCount = this.#store.players().count();
+    const trimmed = this.#playerLedgerQuery.trim();
+    if (trimmed.length === 0) {
+      return `全${totalCount}人`;
+    }
+    const matchedCount = this.#store.players().filterByName(trimmed).count();
+    return `${matchedCount} / ${totalCount}人`;
+  }
+
+  /**
+   * プレイヤー台帳の検索絞り込み結果・件数・クリアボタンのみをDOM差分更新する。
+   * 画面全体の再描画を避け、検索入力欄のフォーカスおよびIME変換状態を維持する。
+   */
+  syncLedgerPlayerListDom() {
+    const listEl = this.#root.querySelector('[data-ledger-player-list]');
+    if (listEl) {
+      listEl.innerHTML = this.renderLedgerPlayerItems();
+    }
+    const countEl = this.#root.querySelector('[data-ledger-player-count]');
+    if (countEl) {
+      countEl.textContent = this.formatLedgerPlayerCountText();
+    }
+    const clearBtn = this.#root.querySelector('[data-action="clear-ledger-player-search"]');
+    if (clearBtn) {
+      clearBtn.disabled = this.#playerLedgerQuery.trim().length === 0;
+    }
+  }
+
+  /**
+   * 設定・台帳管理画面（`00400`）のHTMLを組み立てる。
+   * 上部のスコア帳へ戻る導線、名前検索付きプレイヤー台帳、計算ルール台帳、およびJSONバックアップ・初期化カードを構成する。
+   * @returns {string} 画面 `00400` HTML
+   */
+  renderLedgerScreen() {
     const rulesHtml = [...this.#store.rules()]
       .map((r) => {
         const umaText = [0, 1, 2, 3].map((i) => r.umaAt(i).format({ signed: true })).join('/');
@@ -9397,11 +8761,17 @@ class JanboApp {
       )
       .join('');
 
-    const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-
     return `
+      <div class="settings-topbar">
+        <button type="button" class="btn" data-action="switch-screen" data-screen="00100">← スコア帳へ戻る</button>
+        <h2 class="card-title">設定・台帳管理</h2>
+      </div>
+
       <section class="card">
-        <h2 class="card-title">プレイヤー台帳</h2>
+        <div class="card-header">
+          <h2 class="card-title">プレイヤー台帳</h2>
+          <span class="muted num" data-ledger-player-count>${this.escapeHtml(this.formatLedgerPlayerCountText())}</span>
+        </div>
         <form data-form="add-player" class="form-grid">
           <div class="field">
             <label for="new-player-name" class="field-label">新規メンバー名（1〜16文字・重複不可）</label>
@@ -9414,7 +8784,21 @@ class JanboApp {
             ${newColorChoices}
           </div>
         </form>
-        <div class="ledger-list">${playersHtml}</div>
+        <div class="field">
+          <label for="ledger-player-search" class="field-label">プレイヤー検索</label>
+          <div class="ledger-search-row">
+            <input
+              id="ledger-player-search"
+              type="search"
+              data-action="search-ledger-players"
+              value="${this.escapeHtml(this.#playerLedgerQuery)}"
+              placeholder="名前の一部で絞り込み（大文字小文字無視）"
+              autocomplete="off"
+            />
+            <button type="button" class="btn" data-action="clear-ledger-player-search" ${this.#playerLedgerQuery.trim().length === 0 ? 'disabled' : ''}>クリア</button>
+          </div>
+        </div>
+        <div class="ledger-list" data-ledger-player-list>${this.renderLedgerPlayerItems()}</div>
       </section>
 
       <section class="card">
@@ -9426,19 +8810,11 @@ class JanboApp {
       </section>
 
       <section class="card">
-        <h2 class="card-title">ローカル保存・データバックアップ</h2>
-        <div class="field">
-          <h3 class="section-subtitle">スタンドアロンHTML出力（データ内包）</h3>
-          <div class="preset-row">
-            <button type="button" class="btn btn-primary" data-action="download-standalone-html" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>HTMLをダウンロード</button>
-            ${canNativeShare ? `<button type="button" class="btn" data-action="share-standalone-html" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>共有シートで保存</button>` : ''}
-            <button type="button" class="btn" data-action="copy-standalone-html" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>HTMLコードをコピー</button>
-          </div>
-        </div>
+        <h2 class="card-title">ローカル保存・JSONバックアップ</h2>
         <div class="field">
           <h3 class="section-subtitle">JSONバックアップ入出力</h3>
           <div class="preset-row">
-            <button type="button" class="btn" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>JSONエクスポート</button>
+            <button type="button" class="btn btn-primary" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>JSONエクスポート</button>
             <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONインポート復元</label>
             <input id="ledger-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
           </div>
@@ -9555,25 +8931,123 @@ class JanboApp {
   }
 
   /**
+   * 対局設定モーダル内の選択済みメンバー固定表示エリアHTMLを生成する。
+   * 選択中の0〜6人を識別色付きで上部に表示し、タップで選択解除できるようにする。
+   * @param {object} modal セッションモーダル状態
+   * @returns {string} 選択済みメンバーHTML
+   */
+  renderSessionSelectedMembersHtml(modal) {
+    if (!modal.playerIds || modal.playerIds.length === 0) {
+      return '<p class="muted member-picker-empty">未選択です（下の候補または検索から4〜6人選択してください）</p>';
+    }
+    return `
+      <div class="preset-row">
+        ${modal.playerIds
+          .map((pid) => {
+            const p = this.#store.players().getById(pid);
+            return `
+              <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="true" title="${this.escapeHtml(p.name())}を選択解除">
+                <span class="color-swatch" style="background: var(--chart-${p.colorIdx()});"></span>
+                <span class="ellipsis-text">${this.escapeHtml(p.name())}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  /**
+   * 対局設定モーダル内のメンバー候補エリアHTMLを検索語・直近参加履歴に基づき生成する。
+   * 空欄時は直近参加優先で上限8人＋他N件案内、検索時は部分一致上限12件＋残り件数案内を表示する。
+   * @param {object} modal セッションモーダル状態
+   * @returns {string} 候補エリアHTML
+   */
+  renderSessionCandidateAreaHtml(modal) {
+    const result = this.#store.searchPlayerCandidates({ query: modal.memberQuery ?? '' });
+    const hasRecentHistory = this.#store.sessions().recentParticipantIds().length > 0;
+    const selectedSet = new Set(modal.playerIds ?? []);
+
+    let hintText = '';
+    if (result.isQueryEmpty) {
+      const baseLabel = hasRecentHistory ? '直近の対局メンバー（上限8人）' : '登録メンバー（上限8人）';
+      hintText =
+        result.remainingCount > 0
+          ? `${baseLabel}・他 ${result.remainingCount}人（検索で絞り込み）`
+          : baseLabel;
+    } else if (result.totalMatched === 0) {
+      hintText = `「${result.query}」に一致するメンバーは0人です`;
+    } else if (result.remainingCount > 0) {
+      hintText = `一致 ${result.totalMatched}人（上位${result.limit}件を表示・残り ${result.remainingCount}件）`;
+    } else {
+      hintText = `一致 ${result.totalMatched}人`;
+    }
+
+    const candidatesHtml =
+      result.players.count() === 0
+        ? '<p class="muted member-picker-empty">一致するメンバーがいません。下の入力欄から新規追加できます。</p>'
+        : `
+          <div class="preset-row">
+            ${[...result.players]
+              .map((p) => {
+                const selected = selectedSet.has(p.id());
+                return `
+                  <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="${selected ? 'true' : 'false'}" title="${this.escapeHtml(p.name())}">
+                    <span class="color-swatch" style="background: var(--chart-${p.colorIdx()});"></span>
+                    <span class="ellipsis-text">${this.escapeHtml(p.name())}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+
+    return `
+      <div class="member-picker-hint muted num">${this.escapeHtml(hintText)}</div>
+      ${candidatesHtml}
+    `;
+  }
+
+  /**
+   * 対局設定モーダル内の選択済みメンバー・件数・検索候補のみをDOM差分更新する。
+   * モーダル全体の再描画を避け、検索入力欄のフォーカスおよび他フォーム項目の入力状態を維持する。
+   */
+  syncSessionMemberPickerDom() {
+    const modal = this.#activeModal;
+    if (!modal || modal.type !== 'session') return;
+
+    const countEl = this.#modalRoot.querySelector('[data-session-selected-count]');
+    if (countEl) {
+      countEl.textContent = `参加メンバー（4〜6人選択: 現在 ${modal.playerIds.length}人）`;
+    }
+    const selectedEl = this.#modalRoot.querySelector('[data-session-selected-list]');
+    if (selectedEl) {
+      selectedEl.innerHTML = this.renderSessionSelectedMembersHtml(modal);
+    }
+    const candidateEl = this.#modalRoot.querySelector('[data-session-candidate-area]');
+    if (candidateEl) {
+      candidateEl.innerHTML = this.renderSessionCandidateAreaHtml(modal);
+    }
+    const clearBtn = this.#modalRoot.querySelector('[data-action="clear-session-member-search"]');
+    if (clearBtn) {
+      clearBtn.disabled = String(modal.memberQuery ?? '').trim().length === 0;
+    }
+    const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
+    if (searchInput) {
+      searchInput.placeholder = `メンバー名で検索（全${this.#store.players().count()}人）`;
+    }
+  }
+
+  /**
    * 対局セッション新規作成・設定編集モーダルの内部HTMLを組み立てる。
-   * 4〜6人選択、その場での新規メンバー追加、および設定編集時の対局連動削除ボタンを提供する。
+   * 100人以上登録時に対応した選択済みメンバー固定表示・名前検索・直近候補表示・その場での新規追加、および設定編集時の対局削除を提供する。
    * @param {object} modal セッションモーダル状態
    * @returns {string} モーダル内部HTML
    */
   renderSessionModalContent(modal) {
     const isEdit = modal.mode === 'edit';
-    const selectedSet = new Set(modal.playerIds);
-    const playerButtons = [...this.#store.players()]
-      .map((p) => {
-        const selected = selectedSet.has(p.id());
-        return `
-          <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="${selected ? 'true' : 'false'}" title="${this.escapeHtml(p.name())}">
-            <span class="color-swatch" style="background: var(--chart-${p.colorIdx()});"></span>
-            <span class="ellipsis-text">${this.escapeHtml(p.name())}</span>
-          </button>
-        `;
-      })
-      .join('');
+    const memberQuery = modal.memberQuery ?? '';
 
     const ruleOptions = [...this.#store.rules()]
       .map(
@@ -9603,8 +9077,25 @@ class JanboApp {
           </div>
         </div>
         <div class="field">
-          <span class="field-label">参加メンバー（4〜6人選択: 現在 ${modal.playerIds.length}人）</span>
-          <div class="preset-row">${playerButtons}</div>
+          <span class="field-label" data-session-selected-count>参加メンバー（4〜6人選択: 現在 ${modal.playerIds.length}人）</span>
+          <div class="member-picker-selected" data-session-selected-list>
+            ${this.renderSessionSelectedMembersHtml(modal)}
+          </div>
+          <div class="member-picker-search-row">
+            <label for="session-member-search" class="sr-only">参加メンバーを名前で検索</label>
+            <input
+              id="session-member-search"
+              type="search"
+              data-session-member-search
+              value="${this.escapeHtml(memberQuery)}"
+              placeholder="メンバー名で検索（全${this.#store.players().count()}人）"
+              autocomplete="off"
+            />
+            <button type="button" class="btn" data-action="clear-session-member-search" ${memberQuery.trim().length === 0 ? 'disabled' : ''}>クリア</button>
+          </div>
+          <div class="member-picker-candidates" data-session-candidate-area>
+            ${this.renderSessionCandidateAreaHtml(modal)}
+          </div>
           <div class="preset-row">
             <input type="text" data-inline-new-member maxlength="16" placeholder="その場で新規メンバー追加" aria-label="新規メンバー名" />
             <button type="button" class="btn" data-action="quick-add-member">追加</button>
@@ -9843,43 +9334,6 @@ class JanboApp {
   }
 
   /**
-   * 現在のアプリケーション本体とローカル保存データ一式を内包したスタンドアロンHTML文字列を生成する。
-   * 埋め込みJSONの `<` およびUnicode行区切り文字をエスケープし、外部依存ゼロでオフライン単一ファイル実行できるHTMLを構築する。
-   * @returns {string} スタンドアロンHTML文字列
-   */
-  buildStandaloneHtml() {
-    const styleEl = document.getElementById('janbo-app-styles');
-    const bundleEl = document.getElementById('janbo-app-bundle');
-    if (!styleEl || !bundleEl) {
-      throw new Error('スタンドアロンHTML出力に必要なスタイルまたはスクリプト要素が見つからない');
-    }
-    const closeScriptTag = '<' + '/script>';
-    const safeStateJson = this.#store
-      .exportJson()
-      .replace(/</g, '\\u003c')
-      .replace(/\u2028/g, '\\u2028')
-      .replace(/\u2029/g, '\\u2029');
-    return [
-      '<!DOCTYPE html>',
-      '<html lang="ja">',
-      '<head>',
-      '  <meta charset="UTF-8" />',
-      '  <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
-      '  <title>雀簿Auto — 麻雀スコア・精算スコア帳</title>',
-      `  <style id="janbo-app-styles">${styleEl.textContent}</style>`,
-      '</head>',
-      '<body>',
-      '  <div id="app"></div>',
-      '  <div id="modal-root"></div>',
-      '  <div id="toast-root" class="toast-root"></div>',
-      `  <script id="janbo-embedded-state" type="application/json">${safeStateJson}${closeScriptTag}`,
-      `  <script id="janbo-app-bundle">${bundleEl.textContent}${closeScriptTag}`,
-      '</body>',
-      '</html>',
-    ].join('\n');
-  }
-
-  /**
    * 指定テキストをクリップボードへコピーし、権限不在や失敗時は選択コピー用共通モーダルを開く。
    * 無言失敗を防ぎ、全ブラウザ環境で確実にテキストをコピーできるようにする。
    * @param {string} text コピー対象テキスト
@@ -9905,7 +9359,7 @@ class JanboApp {
 
   /**
    * 文字列データをUTF-8ファイルとしてブラウザからダウンロード出力する。
-   * JSONバックアップ出力およびスタンドアロンHTML出力に用いる。
+   * JSONバックアップ出力に用いる。
    * @param {string} content 出力ファイル本文
    * @param {string} fileName ダウンロードファイル名
    * @param {string} mimeType MIMEタイプ
@@ -9924,7 +9378,7 @@ class JanboApp {
 
   /**
    * メイン画面領域のクリックイベントをアクション別に処理する。
-   * タブ切替・インライン操作・精算操作・累計集計操作・台帳保守・バックアップ操作を委譲する。
+   * タブ切替・ポップアップ起動・精算操作・台帳保守・バックアップ操作を委譲する。
    * @param {MouseEvent} event クリックイベント
    */
   handleRootClick(event) {
@@ -9946,6 +9400,7 @@ class JanboApp {
           type: 'session',
           mode: 'create',
           sessionId: null,
+          memberQuery: '',
           ...draft,
         });
       } else if (action === 'open-edit-session') {
@@ -9955,6 +9410,7 @@ class JanboApp {
           type: 'session',
           mode: 'edit',
           sessionId: session.id(),
+          memberQuery: '',
           title: session.title(),
           date: session.date(),
           memo: session.memo(),
@@ -9997,18 +9453,6 @@ class JanboApp {
         const session = this.#store.currentSession();
         this.#store.updateSessionChipPrice(session.id(), Number(target.dataset.value));
         this.render();
-      } else if (action === 'step-chip') {
-        const session = this.#store.currentSession();
-        const pid = target.dataset.playerId;
-        const nextVal = session.chipOf(pid) + Number(target.dataset.delta);
-        this.#store.updateSessionChip(session.id(), pid, nextVal);
-        this.render();
-      } else if (action === 'adjust-chip') {
-        const session = this.#store.currentSession();
-        const pid = target.dataset.playerId;
-        this.#store.adjustSessionChipToZero(session.id(), pid);
-        this.showToast('チップ合計を0枚に調整しました。');
-        this.render();
       } else if (action === 'toggle-transfer-settled') {
         const session = this.#store.currentSession();
         this.#store.toggleTransferSettled(session.id(), target.dataset.fromId, target.dataset.toId);
@@ -10017,29 +9461,14 @@ class JanboApp {
         const session = this.#store.currentSession();
         const text = this.#store.settleSession(session.id()).formatShareText(this.#store.players());
         this.copyTextWithFallback(text, '精算テキスト');
-      } else if (action === 'set-stats-period') {
-        this.#statsPeriod = target.dataset.period;
-        this.render();
-      } else if (action === 'toggle-graph-player') {
-        const pid = target.dataset.playerId;
-        if (this.#hiddenGraphPlayerIds.has(pid)) {
-          this.#hiddenGraphPlayerIds.delete(pid);
-        } else {
-          this.#hiddenGraphPlayerIds.add(pid);
+      } else if (action === 'clear-ledger-player-search') {
+        this.#playerLedgerQuery = '';
+        const searchInput = this.#root.querySelector('#ledger-player-search');
+        if (searchInput) {
+          searchInput.value = '';
+          searchInput.focus();
         }
-        this.render();
-      } else if (action === 'sort-stats') {
-        const key = target.dataset.sortKey;
-        if (this.#statsSortKey === key) {
-          this.#statsSortDirection = this.#statsSortDirection === 'asc' ? 'desc' : 'asc';
-        } else {
-          this.#statsSortKey = key;
-          this.#statsSortDirection = key === 'averageRank' ? 'asc' : 'desc';
-        }
-        this.render();
-      } else if (action === 'toggle-stats-sort-direction') {
-        this.#statsSortDirection = this.#statsSortDirection === 'asc' ? 'desc' : 'asc';
-        this.render();
+        this.syncLedgerPlayerListDom();
       } else if (action === 'select-new-player-color') {
         this.#newPlayerColorIdx = Number(target.dataset.colorIdx);
         this.render();
@@ -10112,33 +9541,6 @@ class JanboApp {
         const backup = this.#store.exportBackup();
         this.downloadTextFile(backup.content, backup.fileName, 'application/json;charset=utf-8');
         this.showToast(`${backup.fileName} を出力しました。`);
-      } else if (action === 'download-standalone-html') {
-        const html = this.buildStandaloneHtml();
-        this.downloadTextFile(html, 'janbo_auto.html', 'text/html;charset=utf-8');
-        this.showToast('データ内包 janbo_auto.html を出力しました。');
-      } else if (action === 'share-standalone-html') {
-        if (this.#isSubmitting) return;
-        const html = this.buildStandaloneHtml();
-        const file = new File([html], 'janbo_auto.html', { type: 'text/html;charset=utf-8' });
-        if (navigator.share) {
-          this.#isSubmitting = true;
-          this.render();
-          navigator
-            .share({ title: '雀簿Auto バックアップHTML', files: [file] })
-            .then(() => this.showToast('共有シートでHTMLを出力しました。'))
-            .catch((err) => {
-              if (err && err.name !== 'AbortError') {
-                this.showToast(`共有出力に失敗しました: ${err.message}`, { isError: true });
-              }
-            })
-            .finally(() => {
-              this.#isSubmitting = false;
-              this.render();
-            });
-        }
-      } else if (action === 'copy-standalone-html') {
-        const html = this.buildStandaloneHtml();
-        this.copyTextWithFallback(html, 'スタンドアロンHTMLコード');
       } else if (action === 'copy-broken-storage') {
         const raw = this.#storage ? this.#storage.getItem('janbo_auto_state_v1') ?? '' : '';
         this.openModal({
@@ -10157,6 +9559,7 @@ class JanboApp {
           onConfirm: () => {
             this.#store.resetToSample({ confirmed: true });
             this.#bootError = null;
+            this.#playerLedgerQuery = '';
             this.resetInlineDraftForCurrentSession();
             this.showToast('サンプルデータを復元しました。');
             this.render();
@@ -10172,6 +9575,7 @@ class JanboApp {
           onConfirm: () => {
             this.#store.initializeEmpty({ confirmed: true });
             this.#bootError = null;
+            this.#playerLedgerQuery = '';
             this.resetInlineDraftForCurrentSession();
             this.showToast('全データを初期化しました。');
             this.render();
@@ -10220,11 +9624,6 @@ class JanboApp {
         const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionChipPrice(session.id(), num);
         this.render();
-      } else if (action === 'change-chip') {
-        const raw = String(target.value).trim();
-        const num = /^-?\d+$/.test(raw) ? Number(raw) : NaN;
-        this.#store.updateSessionChip(session.id(), target.dataset.playerId, num);
-        this.render();
       } else if (action === 'change-fee-paid') {
         const raw = String(target.value).trim();
         const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
@@ -10237,11 +9636,6 @@ class JanboApp {
         const raw = String(target.value).trim();
         const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionManualFeeShare(session.id(), target.dataset.playerId, num);
-        this.render();
-      } else if (action === 'change-stats-sort-select') {
-        const key = target.value;
-        this.#statsSortKey = key;
-        this.#statsSortDirection = key === 'averageRank' ? 'asc' : 'desc';
         this.render();
       } else if (action === 'import-json-file') {
         if (this.#isSubmitting) return;
@@ -10265,6 +9659,7 @@ class JanboApp {
               onConfirm: () => {
                 this.#store.importJson(jsonText, { confirmed: true });
                 this.#bootError = null;
+                this.#playerLedgerQuery = '';
                 this.resetInlineDraftForCurrentSession();
                 this.showToast('JSONバックアップを復元しました。');
                 this.render();
@@ -10540,6 +9935,14 @@ class JanboApp {
         } finally {
           this.#isSubmitting = false;
         }
+      } else if (action === 'clear-session-member-search' && this.#activeModal.type === 'session') {
+        this.#activeModal.memberQuery = '';
+        const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
+        if (searchInput) {
+          searchInput.value = '';
+          searchInput.focus();
+        }
+        this.syncSessionMemberPickerDom();
       } else if (action === 'toggle-modal-player' && this.#activeModal.type === 'session') {
         const pid = target.dataset.playerId;
         const idx = this.#activeModal.playerIds.indexOf(pid);
@@ -10552,12 +9955,10 @@ class JanboApp {
           }
           this.#activeModal.playerIds.push(pid);
         }
-        this.syncSessionModalFieldsFromDom();
-        this.renderModal();
+        this.syncSessionMemberPickerDom();
       } else if (action === 'quick-add-member' && this.#activeModal.type === 'session') {
         const input = this.#modalRoot.querySelector('[data-inline-new-member]');
         const name = input ? input.value : '';
-        this.syncSessionModalFieldsFromDom();
         const added = this.#store.addPlayer({
           id: this.generateId('p'),
           name,
@@ -10566,8 +9967,11 @@ class JanboApp {
         if (this.#activeModal.playerIds.length < 6) {
           this.#activeModal.playerIds.push(added.id());
         }
+        if (input) {
+          input.value = '';
+        }
         this.showToast(`「${added.name()}」を追加しました。`);
-        this.renderModal();
+        this.syncSessionMemberPickerDom();
       } else if (action === 'confirm-delete-session') {
         const sessionId = target.dataset.sessionId;
         const session = this.#store.sessions().getById(sessionId);
@@ -10626,6 +10030,11 @@ class JanboApp {
       if (target.value !== sanitized) {
         target.value = sanitized;
       }
+    }
+    if (this.#activeModal?.type === 'session' && target?.hasAttribute?.('data-session-member-search')) {
+      this.#activeModal.memberQuery = String(target.value ?? '');
+      this.syncSessionMemberPickerDom();
+      return;
     }
     if (this.#activeModal?.type === 'rule' && target.closest('form[data-modal-form="rule"]')) {
       this.updateRuleModalPreview();

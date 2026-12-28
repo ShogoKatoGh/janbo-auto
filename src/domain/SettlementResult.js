@@ -115,10 +115,6 @@ export class SettlementResult {
         feeShare: new YenAmount(0),
         netProfit: new YenAmount(0),
         settlementNet: new YenAmount(0),
-        ranks: [0, 0, 0, 0],
-        bustedTimes: 0,
-        bustedOthersTimes: 0,
-        yakitoriTimes: 0,
       });
     }
 
@@ -133,14 +129,6 @@ export class SettlementResult {
         }
         stat.gamesPlayed += 1;
         stat.totalPoints = stat.totalPoints.add(entryResult.totalPoint);
-        stat.ranks[entryResult.rank - 1] += 1;
-        if (entryResult.isBusted) {
-          stat.bustedTimes += 1;
-        }
-        stat.bustedOthersTimes += entryResult.bustedOthersCount;
-        if (entryResult.yakitori) {
-          stat.yakitoriTimes += 1;
-        }
       }
     }
 
@@ -573,10 +561,6 @@ export class SettlementResult {
       settlementNet: stat.settlementNet.value(),
       netProfitAmount: stat.netProfit,
       settlementNetAmount: stat.settlementNet,
-      ranks: [...stat.ranks],
-      bustedTimes: stat.bustedTimes,
-      bustedOthersTimes: stat.bustedOthersTimes,
-      yakitoriTimes: stat.yakitoriTimes,
     };
   }
 

@@ -1,10 +1,8 @@
-import { GameDate } from './GameDate.js';
 import { GameSession } from './GameSession.js';
-import { PointValue } from './PointValue.js';
 
 /**
- * 対局セッション一覧を封入し、期間別累計成績・推移グラフ・着順分布の集計を担う一覧クラスである。
- * セッションの追加・検索・削除、参照整合性判定、およびランキング整列を一元管理する。
+ * 対局セッション一覧を封入し、参照整合性判定および直近参加メンバー抽出を担う一覧クラスである。
+ * セッションの追加・検索・削除、ルール更新時の精算完了状態同期、および対局履歴からの参加順抽出を一元管理する。
  */
 export class GameSessionList {
   /** @type {GameSession[]} */
@@ -149,271 +147,29 @@ export class GameSessionList {
   }
 
   /**
-   * 指定期間の対局実績を集計し、ランキング一覧・累計ポイント推移グラフ・着順分布データを生成する。
-   * 期間区分4種・ソート対象7項目・平均順位未対局者末尾配置・同値時台帳登録順・構成比14%以上ラベル規則を適用する。
-   * @param {{
-   *   period: 'all'|'year'|'month'|'current',
-   *   currentSessionId?: string|null,
-   *   referenceDate?: Date|GameDate|string,
-   *   playerList: import('./PlayerList.js').PlayerList,
-   *   ruleList: import('./ScoringRuleList.js').ScoringRuleList,
-   *   sortKey?: 'totalPoints'|'netProfit'|'gamesPlayed'|'averageRank'|'topRate'|'rentaiRate'|'avoidLastRate',
-   *   sortDirection?: 'asc'|'desc'|null,
-   *   hiddenPlayerIds?: string[]
-   * }} params 集計条件
-   * @returns {object} 期間別累計成績集計結果
+   * 対局日降順・新しいセッション順で参加プレイヤーIDを重複除去して返す。
+   * 新規対局および対局設定モーダルでの直近参加メンバー優先表示に用いる。
+   * @returns {string[]} 直近参加順のプレイヤーID配列
    */
-  aggregateStats(params) {
-    if (!params || typeof params !== 'object') {
-      throw new Error('累計成績集計パラメータが必須である');
-    }
-    const {
-      period,
-      currentSessionId = null,
-      referenceDate = new Date(),
-      playerList,
-      ruleList,
-      sortKey = 'totalPoints',
-      sortDirection = null,
-      hiddenPlayerIds = [],
-    } = params;
-
-    if (!['all', 'year', 'month', 'current'].includes(period)) {
-      throw new Error(`未定義の集計期間区分である: ${String(period)}`);
-    }
-    const validSortKeys = [
-      'totalPoints',
-      'netProfit',
-      'gamesPlayed',
-      'averageRank',
-      'topRate',
-      'rentaiRate',
-      'avoidLastRate',
-    ];
-    if (!validSortKeys.includes(sortKey)) {
-      throw new Error(`未定義のソート項目キーである: ${String(sortKey)}`);
-    }
-    if (sortDirection !== null && sortDirection !== 'asc' && sortDirection !== 'desc') {
-      throw new Error(`未定義のソート方向である: ${String(sortDirection)}`);
-    }
-    const resolvedDirection = sortDirection ?? (sortKey === 'averageRank' ? 'asc' : 'desc');
-    const refGameDate = new GameDate(referenceDate);
-
-    const indexedSessions = this.#sessions.map((session, regIdx) => ({ session, regIdx }));
-    const filtered = indexedSessions.filter(({ session }) => {
-      if (period === 'all') return true;
-      if (period === 'year') return session.gameDate().isSameYear(refGameDate);
-      if (period === 'month') return session.gameDate().isSameYearMonth(refGameDate);
-      return currentSessionId !== null && session.id() === currentSessionId;
-    });
-
-    filtered.sort((a, b) => {
-      const dateCmp = a.session.gameDate().compareTo(b.session.gameDate());
-      return dateCmp !== 0 ? dateCmp : a.regIdx - b.regIdx;
-    });
-
-    if (filtered.length === 0) {
-      return {
-        period,
-        sortKey,
-        sortDirection: resolvedDirection,
-        sessionCount: 0,
-        totalGames: 0,
-        isEmpty: true,
-        emptyMessage: '指定期間の対局データが存在しない。',
-        hasGraphData: false,
-        graphEmptyMessage: '集計対象の半荘が0件のためグラフを表示できない。',
-        ranking: [],
-        pointTrendSeries: [],
-        rankDistribution: [],
-      };
-    }
-
-    /** @type {Map<string, object>} */
-    const playerTotals = new Map();
-    /** @type {Map<string, PointValue>} */
-    const runningPoints = new Map();
-    /** @type {Map<string, Array<{ step: number, sessionId: string, gameId: string, point: PointValue }>>} */
-    const trendPointsByPlayer = new Map();
-
-    for (const player of playerList) {
-      const pid = player.id();
-      playerTotals.set(pid, {
-        playerId: pid,
-        playerName: player.name(),
-        colorIdx: player.colorIdx(),
-        registrationOrder: playerList.indexOfId(pid),
-        gamesPlayed: 0,
-        totalPoints: new PointValue(0),
-        netProfit: 0,
-        ranks: [0, 0, 0, 0],
-        bustedTimes: 0,
-        bustedOthersTimes: 0,
-        yakitoriTimes: 0,
+  recentParticipantIds() {
+    const ordered = this.#sessions
+      .map((session, regIdx) => ({ session, regIdx }))
+      .sort((a, b) => {
+        const dateCmp = b.session.gameDate().compareTo(a.session.gameDate());
+        return dateCmp !== 0 ? dateCmp : b.regIdx - a.regIdx;
       });
-      runningPoints.set(pid, new PointValue(0));
-      trendPointsByPlayer.set(pid, []);
-    }
 
-    let totalGames = 0;
-    for (const { session } of filtered) {
-      const rule = ruleList.getById(session.ruleId());
-      const settlement = session.settle(rule);
-
+    const seen = new Set();
+    const result = [];
+    for (const { session } of ordered) {
       for (const pid of session.participantIdsIterable()) {
-        const total = playerTotals.get(pid);
-        if (!total) continue;
-        const memberStat = settlement.memberStat(pid);
-        total.gamesPlayed += memberStat.gamesPlayed;
-        total.totalPoints = total.totalPoints.add(memberStat.totalPoints);
-        total.netProfit += memberStat.netProfit;
-        for (let r = 0; r < 4; r += 1) {
-          total.ranks[r] += memberStat.ranks[r];
-        }
-        total.bustedTimes += memberStat.bustedTimes;
-        total.bustedOthersTimes += memberStat.bustedOthersTimes;
-        total.yakitoriTimes += memberStat.yakitoriTimes;
-      }
-
-      for (const game of session.gamesIterable()) {
-        totalGames += 1;
-        const calc = settlement.gameCalculation(game.id());
-        for (const entryRes of calc) {
-          const nextPt = runningPoints.get(entryRes.playerId).add(entryRes.totalPoint);
-          runningPoints.set(entryRes.playerId, nextPt);
-        }
-        for (const pid of runningPoints.keys()) {
-          trendPointsByPlayer.get(pid).push({
-            step: totalGames,
-            sessionId: session.id(),
-            gameId: game.id(),
-            point: runningPoints.get(pid),
-          });
+        if (!seen.has(pid)) {
+          seen.add(pid);
+          result.push(pid);
         }
       }
     }
-
-    const activeRows = [];
-    for (const total of playerTotals.values()) {
-      if (total.gamesPlayed === 0 && total.netProfit === 0) {
-        continue;
-      }
-      const g = total.gamesPlayed;
-      let averageRank = null;
-      let topRate = 0;
-      let rentaiRate = 0;
-      let avoidLastRate = 0;
-      if (g > 0) {
-        const rankWeighted =
-          total.ranks[0] * 1 + total.ranks[1] * 2 + total.ranks[2] * 3 + total.ranks[3] * 4;
-        averageRank = Math.round((rankWeighted / g) * 100) / 100;
-        topRate = Math.round((total.ranks[0] / g) * 1000) / 10;
-        rentaiRate = Math.round(((total.ranks[0] + total.ranks[1]) / g) * 1000) / 10;
-        avoidLastRate = Math.round(((g - total.ranks[3]) / g) * 1000) / 10;
-      }
-      activeRows.push({
-        playerId: total.playerId,
-        playerName: total.playerName,
-        colorIdx: total.colorIdx,
-        registrationOrder: total.registrationOrder,
-        gamesPlayed: g,
-        totalPoints: total.totalPoints,
-        netProfit: total.netProfit,
-        ranks: [...total.ranks],
-        averageRank,
-        averageRankDisplay: averageRank === null ? '-' : averageRank.toFixed(2),
-        topRate,
-        topRateDisplay: `${topRate.toFixed(1)}%`,
-        rentaiRate,
-        rentaiRateDisplay: `${rentaiRate.toFixed(1)}%`,
-        avoidLastRate,
-        avoidLastRateDisplay: `${avoidLastRate.toFixed(1)}%`,
-        bustedTimes: total.bustedTimes,
-        bustedOthersTimes: total.bustedOthersTimes,
-        yakitoriTimes: total.yakitoriTimes,
-      });
-    }
-
-    activeRows.sort((a, b) => {
-      if (sortKey === 'averageRank') {
-        const aNull = a.averageRank === null;
-        const bNull = b.averageRank === null;
-        if (aNull && bNull) return a.registrationOrder - b.registrationOrder;
-        if (aNull) return 1;
-        if (bNull) return -1;
-        const diff = resolvedDirection === 'asc' ? a.averageRank - b.averageRank : b.averageRank - a.averageRank;
-        return diff !== 0 ? diff : a.registrationOrder - b.registrationOrder;
-      }
-
-      let diff = 0;
-      if (sortKey === 'totalPoints') {
-        diff = a.totalPoints.compareTo(b.totalPoints);
-      } else {
-        diff = a[sortKey] - b[sortKey];
-      }
-      if (diff !== 0) {
-        return resolvedDirection === 'asc' ? diff : -diff;
-      }
-      return a.registrationOrder - b.registrationOrder;
-    });
-
-    const hiddenSet = new Set(hiddenPlayerIds);
-    const hasGraphData = totalGames > 0;
-    const pointTrendSeries = hasGraphData
-      ? activeRows
-          .filter((row) => row.gamesPlayed > 0)
-          .map((row) => ({
-            playerId: row.playerId,
-            playerName: row.playerName,
-            colorIdx: row.colorIdx,
-            visible: !hiddenSet.has(row.playerId),
-            points: [
-              { step: 0, sessionId: null, gameId: null, point: new PointValue(0) },
-              ...trendPointsByPlayer.get(row.playerId),
-            ],
-          }))
-      : [];
-
-    const rankDistribution = hasGraphData
-      ? activeRows
-          .filter((row) => row.gamesPlayed >= 1)
-          .map((row) => {
-            const g = row.gamesPlayed;
-            const segments = row.ranks.map((count, idx) => {
-              const percentage = Math.round((count / g) * 1000) / 10;
-              return {
-                rank: idx + 1,
-                count,
-                percentage,
-                label: percentage >= 14 ? `${Math.round(percentage)}%` : null,
-              };
-            });
-            return {
-              playerId: row.playerId,
-              playerName: row.playerName,
-              colorIdx: row.colorIdx,
-              gamesPlayed: g,
-              averageRank: row.averageRank,
-              averageRankDisplay: row.averageRankDisplay,
-              segments,
-            };
-          })
-      : [];
-
-    return {
-      period,
-      sortKey,
-      sortDirection: resolvedDirection,
-      sessionCount: filtered.length,
-      totalGames,
-      isEmpty: activeRows.length === 0,
-      emptyMessage: activeRows.length === 0 ? '指定期間の集計対象実績が存在しない。' : null,
-      hasGraphData,
-      graphEmptyMessage: hasGraphData ? null : '集計対象の半荘が0件のためグラフを表示できない。',
-      ranking: activeRows,
-      pointTrendSeries,
-      rankDistribution,
-    };
+    return result;
   }
 
   /**

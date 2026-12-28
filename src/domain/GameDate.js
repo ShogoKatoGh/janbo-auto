@@ -1,10 +1,8 @@
 /**
- * 対局日や集計基準日を表す小粒クラスである。
- * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、年月日書式整形、年・年月一致判定、およびバックアップファイル名生成を担う。
+ * 対局日やバックアップ出力基準日を表す小粒クラスである。
+ * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、年月日書式整形、日付比較、およびバックアップファイル名生成を担う。
  */
 export class GameDate {
-  /** @type {number} */
-  #year;
   /** @type {number} */
   #month;
   /** @type {number} */
@@ -50,7 +48,6 @@ export class GameDate {
       throw new Error(`日付の入力形式が不正である: ${String(value)}`);
     }
 
-    this.#year = year;
     this.#month = month;
     this.#day = day;
     this.#isoString = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -91,59 +88,6 @@ export class GameDate {
    */
   toBackupFileName() {
     return `janbo-auto-backup-${this.#isoString}.json`;
-  }
-
-  /**
-   * 指定された基準日と西暦年が一致するかを判定する。
-   * 累計成績画面の `今年` 期間絞込に用いる。
-   * @param {GameDate} other 比較対象の日付オブジェクト
-   * @returns {boolean} 同じ年であれば `true`
-   */
-  isSameYear(other) {
-    if (!(other instanceof GameDate)) {
-      throw new Error('比較対象は GameDate インスタンスである必要がある');
-    }
-    return this.#year === other.year();
-  }
-
-  /**
-   * 指定された基準日と年月が一致するかを判定する。
-   * 累計成績画面の `今月` 期間絞込に用いる。
-   * @param {GameDate} other 比較対象の日付オブジェクト
-   * @returns {boolean} 同じ年月であれば `true`
-   */
-  isSameYearMonth(other) {
-    if (!(other instanceof GameDate)) {
-      throw new Error('比較対象は GameDate インスタンスである必要がある');
-    }
-    return this.#year === other.year() && this.#month === other.month();
-  }
-
-  /**
-   * 西暦年を返す。
-   * 年単位の比較に用いる。
-   * @returns {number} 西暦年
-   */
-  year() {
-    return this.#year;
-  }
-
-  /**
-   * 月（1〜12）を返す。
-   * 年月単位の比較に用いる。
-   * @returns {number} 月
-   */
-  month() {
-    return this.#month;
-  }
-
-  /**
-   * 日（1〜31）を返す。
-   * 日単位の参照に用いる。
-   * @returns {number} 日
-   */
-  day() {
-    return this.#day;
   }
 
   /**
