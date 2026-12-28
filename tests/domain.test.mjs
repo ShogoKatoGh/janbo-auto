@@ -1146,6 +1146,154 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     assert.throws(() => store.updateSessionChip('s-round', 'p1', 1.5), /1枚単位の整数/);
   });
 
+  it('RULE-00200-001: チップ自動計算（fillFocusedChipDraftSlot）と全メンバー一括更新（updateSessionChips）を検証する', () => {
+    let saveCount = 0;
+    const countingStorage = {
+      data: new Map(),
+      getItem(k) {
+        return this.data.has(k) ? this.data.get(k) : null;
+      },
+      setItem(k, v) {
+        saveCount += 1;
+        this.data.set(k, String(v));
+      },
+      removeItem(k) {
+        this.data.delete(k);
+      },
+    };
+    const store = new JanboStore({ storage: countingStorage });
+    store.initializeEmpty({ confirmed: true });
+    const session = store.createSession({
+      id: 's-chip-bulk',
+      title: 'チップ一括テスト',
+      date: '2026-04-15',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 0,
+      chipPrice: 200,
+    });
+
+    // 合計ズレ発生時に別メンバー欄へフォーカスすると -sum(others) を自動入力する
+    const filled1 = session.fillFocusedChipDraftSlot(
+      { p1: '5', p2: '-2', p3: '0', p4: '0' },
+      'p4',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(filled1.filled, true);
+    assert.equal(filled1.chips.p4, '-3');
+    assert.equal(filled1.value, -3);
+    assert.equal(filled1.chipSum, 0);
+    assert.equal(filled1.isBalanced, true);
+
+    // 対象が空欄で他メンバーが有効整数時も自動入力する
+    const filledEmpty = session.fillFocusedChipDraftSlot(
+      { p1: '5', p2: '-2', p3: '0', p4: '' },
+      'p4',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(filledEmpty.filled, true);
+    assert.equal(filledEmpty.chips.p4, '-3');
+    assert.equal(filledEmpty.chipSum, 0);
+
+    // 他メンバー合計が0で対象が非ゼロのとき -0 ではなく 0 を自動入力する
+    const filledZero = session.fillFocusedChipDraftSlot(
+      { p1: '2', p2: '-2', p3: '0', p4: '4' },
+      'p4',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(filledZero.filled, true);
+    assert.equal(filledZero.chips.p4, '0');
+    assert.equal(Object.is(filledZero.value, -0), false);
+
+    // 既に合計0のときは書き換えない
+    const noopBalanced = session.fillFocusedChipDraftSlot(
+      { p1: '5', p2: '-2', p3: '0', p4: '-3' },
+      'p3',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(noopBalanced.filled, false);
+    assert.equal(noopBalanced.chips.p3, '0');
+    assert.equal(noopBalanced.chipSum, 0);
+
+    // 直前編集欄自身は上書きしない
+    const noopLastEdited = session.fillFocusedChipDraftSlot(
+      { p1: '5', p2: '-2', p3: '0', p4: '0' },
+      'p1',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(noopLastEdited.filled, false);
+    assert.equal(noopLastEdited.chips.p1, '5');
+    assert.equal(noopLastEdited.chipSum, 3);
+
+    // `-` 入力途中の欄は上書きしない
+    const noopSignOnly = session.fillFocusedChipDraftSlot(
+      { p1: '5', p2: '-2', p3: '0', p4: '-' },
+      'p4',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(noopSignOnly.filled, false);
+    assert.equal(noopSignOnly.chips.p4, '-');
+    assert.equal(noopSignOnly.chipSum, null);
+
+    // 他メンバーに `-` または空欄が含まれる場合は上書きしない
+    const noopOtherIncomplete = session.fillFocusedChipDraftSlot(
+      { p1: '-', p2: '-2', p3: '0', p4: '0' },
+      'p4',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(noopOtherIncomplete.filled, false);
+    assert.equal(noopOtherIncomplete.chips.p4, '0');
+
+    // 不正プレイヤー・不正文字は拒否
+    assert.throws(
+      () => session.fillFocusedChipDraftSlot({ p1: '0', p2: '0', p3: '0', p4: '0' }, 'p9'),
+      /セッション外のプレイヤー/
+    );
+    assert.throws(
+      () => session.fillFocusedChipDraftSlot({ p1: 'abc', p2: '0', p3: '0', p4: '0' }, 'p4'),
+      /入力が不正/
+    );
+
+    // updateSessionChips: 1回の保存と精算完了状態同期で一括確定
+    const beforeSaves = saveCount;
+    store.updateSessionChips('s-chip-bulk', { p1: 5, p2: -2, p3: 0, p4: -3 });
+    assert.equal(saveCount, beforeSaves + 1);
+    assert.equal(session.chipOf('p1'), 5);
+    assert.equal(session.chipOf('p2'), -2);
+    assert.equal(session.chipOf('p3'), 0);
+    assert.equal(session.chipOf('p4'), -3);
+
+    const beforeTransfers = store.settleSession('s-chip-bulk');
+    const tr0 = beforeTransfers.transferAt(0); // p4 -> p1: 600円
+    const tr1 = beforeTransfers.transferAt(1); // p2 -> p1: 400円
+    store.toggleTransferSettled('s-chip-bulk', tr0.fromPlayerId(), tr0.toPlayerId());
+    store.toggleTransferSettled('s-chip-bulk', tr1.fromPlayerId(), tr1.toPlayerId());
+    assert.equal(store.settleSession('s-chip-bulk').transferAt(0).isSettled(), true);
+    assert.equal(store.settleSession('s-chip-bulk').transferAt(1).isSettled(), true);
+
+    // 一括更新で送金額が変わったペア（p2->p1: 400->200）のみ完了状態がクリアされ、同一金額ペア（p4->p1: 600）は維持される
+    store.updateSessionChips('s-chip-bulk', { p1: 4, p2: -1, p3: 0, p4: -3 });
+    const afterBulk = store.settleSession('s-chip-bulk');
+    assert.equal(afterBulk.findTransfer('p4', 'p1').isSettled(), true);
+    assert.equal(afterBulk.findTransfer('p2', 'p1').isSettled(), false);
+
+    // 欠落メンバー・セッション外メンバー・非整数は既存値を変更せず拒否する
+    assert.throws(
+      () => store.updateSessionChips('s-chip-bulk', { p1: 1, p2: -1, p3: 0 }),
+      /不足している/
+    );
+    assert.throws(
+      () => store.updateSessionChips('s-chip-bulk', { p1: 1, p2: -1, p3: 0, p4: 0, p9: 0 }),
+      /セッション外のプレイヤー/
+    );
+    assert.throws(
+      () => store.updateSessionChips('s-chip-bulk', { p1: 1, p2: 1.5, p3: 0, p4: 0 }),
+      /1枚単位の整数/
+    );
+    assert.equal(session.chipOf('p1'), 4);
+    assert.equal(session.chipOf('p2'), -1);
+  });
+
   it('RULE-00200-003 & 004: 立替場代5方式（均等割・参加半荘数按分・ラス払い・トップ払い・手動指定）を検証する', () => {
     const store = new JanboStore();
     store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 10) });
