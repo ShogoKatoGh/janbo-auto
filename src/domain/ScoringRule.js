@@ -276,26 +276,11 @@ export class ScoringRule {
 
   /**
    * 計算ルールの同点処理区分（`split`: 同点折半 / `seat`: 席順優先）を返す。
-   * 半荘の順位決定および席順指定欄の表示判定に用いる。
+   * 半荘の順位決定および同点優先選択欄の表示判定に用いる。
    * @returns {'split'|'seat'} 同点処理区分
    */
   tieRule() {
     return this.#tieRule;
-  }
-
-  /**
-   * 計算ルールの同点処理区分の日本語表示名を返す。
-   * ルール切替バー要約タグおよび計算ルール台帳一覧の条件要約表示に用いる。
-   * @returns {'同点折半'|'席順優先'} 同点処理表示名
-   */
-  tieRuleLabel() {
-    if (this.#tieRule === 'split') {
-      return '同点折半';
-    }
-    if (this.#tieRule === 'seat') {
-      return '席順優先';
-    }
-    throw new Error(`未定義の同点処理区分である: ${String(this.#tieRule)}`);
   }
 
   /**

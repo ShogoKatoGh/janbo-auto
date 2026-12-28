@@ -830,16 +830,14 @@ export class GameSession {
   }
 
   /**
-   * 対局セッションの設定（タイトル・日付・メモ・ルール・参加メンバー・単価）を検証のうえ更新する。
-   * 実績保持メンバーの除外禁止および半荘登録済みセッションでの持ち点変更禁止を検証し、更新後に完了状態を同期する。
+   * 対局セッションの設定（タイトル・日付・メモ・ルール・参加メンバー）を検証のうえ更新する。
+   * レート・チップ単価は現在の値を維持し、実績保持メンバーの除外禁止および半荘登録済みセッションでの持ち点変更禁止を検証した後に完了状態を同期する。
    * @param {{
    *   title?: string,
    *   date: string|Date|GameDate,
    *   memo?: string,
    *   ruleId: string,
-   *   playerIds: string[],
-   *   rate: number,
-   *   chipPrice: number
+   *   playerIds: string[]
    * }} params 更新パラメータ
    * @param {import('./ScoringRuleList.js').ScoringRuleList} ruleList 計算ルール台帳
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
@@ -872,8 +870,8 @@ export class GameSession {
       memo: params.memo ?? '',
       ruleId: params.ruleId,
       playerIds: params.playerIds,
-      rate: params.rate,
-      chipPrice: params.chipPrice,
+      rate: this.#rate,
+      chipPrice: this.#chipPrice,
       feeSplitMode: this.#feeSplitMode,
     });
 
@@ -881,8 +879,6 @@ export class GameSession {
     this.#date = validated.gameDate();
     this.#memo = validated.memo();
     this.#ruleId = validated.ruleId();
-    this.#rate = new YenAmount(validated.rate(), { nonNegative: true, label: 'レート' });
-    this.#chipPrice = new YenAmount(validated.chipPrice(), { nonNegative: true, label: 'チップ単価' });
 
     const nextChips = new Map();
     const nextFees = new Map();
@@ -897,24 +893,6 @@ export class GameSession {
     this.#feePayments = nextFees;
     this.#manualFeeShares = nextManual;
 
-    this.syncSettledTransfers(nextRule);
-  }
-
-  /**
-   * 対局セッションの適用計算ルールを切り替える。
-   * 半荘登録済みセッションで現在と持ち点が異なるルールへの切替を禁止し、切替後に精算完了状態を同期する。
-   * @param {string} newRuleId 切替先の計算ルールID
-   * @param {import('./ScoringRuleList.js').ScoringRuleList} ruleList 計算ルール台帳
-   */
-  changeRule(newRuleId, ruleList) {
-    const currentRule = ruleList.getById(this.#ruleId);
-    const nextRule = ruleList.getById(newRuleId);
-    if (this.#games.length > 0 && !currentRule.hasSameStartPoints(nextRule)) {
-      throw new Error(
-        `半荘登録済みセッションでは持ち点が異なる計算ルールへ切替できない: 現在=${currentRule.startPoints().value()}, 切替先=${nextRule.startPoints().value()}`
-      );
-    }
-    this.#ruleId = nextRule.id();
     this.syncSettledTransfers(nextRule);
   }
 

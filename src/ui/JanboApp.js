@@ -23,10 +23,6 @@ export class JanboApp {
   #store;
   /** @type {'00500'|'00100'|'00200'|'00400'} */
   #activeScreen;
-  /** @type {'00500'|'00100'|'00200'} */
-  #returnScreen;
-  /** @type {string|null} */
-  #returnSessionId;
   /** @type {number|null} */
   #lockedScrollY;
   /** @type {string|null} */
@@ -48,13 +44,13 @@ export class JanboApp {
   /** @type {string} */
   #playerLedgerQuery;
   /** @type {number} */
-  #newPlayerColorIdx;
+  #playerLedgerLimit;
   /** @type {number} */
   #idCounter;
 
   /**
    * 描画先DOM要素群とローカルストレージ接続を受け取りアプリケーションオブジェクトを生成する。
-   * 画面状態・遷移元状態・スクロール固定状態・インラインドラフト状態を初期化してイベント委譲を待機する。
+   * 画面状態・スクロール固定状態・プレイヤー台帳段階表示状態・インラインドラフト状態を初期化してイベント委譲を待機する。
    * @param {{
    *   root: HTMLElement,
    *   modalRoot: HTMLElement,
@@ -72,8 +68,6 @@ export class JanboApp {
     this.#storage = options.storage ?? null;
     this.#store = new JanboStore({ storage: this.#storage });
     this.#activeScreen = '00500';
-    this.#returnScreen = '00500';
-    this.#returnSessionId = null;
     this.#lockedScrollY = null;
     this.#bootError = null;
     this.#inlineBannerError = null;
@@ -84,7 +78,7 @@ export class JanboApp {
     this.#editingGameId = null;
     this.#inlineDraftSessionId = null;
     this.#playerLedgerQuery = '';
-    this.#newPlayerColorIdx = 0;
+    this.#playerLedgerLimit = 20;
     this.#idCounter = 1;
   }
 
@@ -272,6 +266,7 @@ export class JanboApp {
     const target = event.target;
     if (target?.dataset?.action === 'search-ledger-players') {
       this.#playerLedgerQuery = String(target.value ?? '');
+      this.#playerLedgerLimit = 20;
       this.syncLedgerPlayerListDom();
       return;
     }
@@ -668,27 +663,8 @@ export class JanboApp {
   }
 
   /**
-   * 設定画面（`00400`）からの戻り先画面IDと表示ラベルを解決する。
-   * 遷移元の対局セッションが初期化・復元・取込で存在しなくなった場合は対局一覧画面（`00500`）を返す。
-   * @returns {{ screenId: '00500'|'00100'|'00200', label: string }} 戻り先画面情報
-   */
-  resolveSettingsReturnTarget() {
-    const canReturnToSession =
-      (this.#returnScreen === '00100' || this.#returnScreen === '00200') &&
-      this.#returnSessionId !== null &&
-      this.#store.sessions().has(this.#returnSessionId);
-    if (!canReturnToSession) {
-      return { screenId: '00500', label: '← 対局一覧へ戻る' };
-    }
-    if (this.#returnScreen === '00200') {
-      return { screenId: '00200', label: '← 精算へ戻る' };
-    }
-    return { screenId: '00100', label: '← スコア帳へ戻る' };
-  }
-
-  /**
    * 現在の画面階層に応じた単一 `<h1>` を含む共通ヘッダーHTMLを組み立てる。
-   * 対局一覧画面（`00500`）は `＋ 新規対局`・`設定`、1日の対局画面（`00100`・`00200`）は左上 `← 対局一覧`・右上 `対局設定`・`設定` と2タブ、設定画面（`00400`）は遷移元へ戻るボタンのみを配置する。
+   * 対局一覧画面（`00500`）は `＋ 新規対局`・`設定`、1日の対局画面（`00100`・`00200`）は左上 `← 対局一覧`・右上 `対局設定` と現在ルール名・2タブ、設定画面（`00400`）は `← 対局一覧` のみを配置する。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
@@ -699,7 +675,7 @@ export class JanboApp {
             <h1 class="app-title">雀簿Auto</h1>
             <div class="header-actions">
               <button type="button" class="btn btn-primary" data-action="open-new-session">＋ 新規対局</button>
-              <button type="button" class="btn header-settings-btn" data-action="open-settings">設定</button>
+              <button type="button" class="btn" data-action="switch-screen" data-screen="00400">設定</button>
             </div>
           </div>
         </header>
@@ -707,11 +683,10 @@ export class JanboApp {
     }
 
     if (this.#activeScreen === '00400') {
-      const returnTarget = this.resolveSettingsReturnTarget();
       return `
         <header class="app-header">
           <div class="header-top">
-            <button type="button" class="btn" data-action="return-from-settings">${this.escapeHtml(returnTarget.label)}</button>
+            <button type="button" class="btn" data-action="switch-screen" data-screen="00500">← 対局一覧</button>
             <h1 class="app-title">設定・台帳管理</h1>
           </div>
         </header>
@@ -722,6 +697,7 @@ export class JanboApp {
     if (!session) {
       throw new Error('選択中の対局セッションが存在しない状態で1日の対局ヘッダーを描画できない');
     }
+    const rule = this.#store.rules().getById(session.ruleId());
 
     const navItems = [
       { id: '00100', label: 'スコア帳' },
@@ -734,12 +710,11 @@ export class JanboApp {
           <button type="button" class="btn" data-action="switch-screen" data-screen="00500">← 対局一覧</button>
           <div class="header-actions">
             <button type="button" class="btn" data-action="open-edit-session">対局設定</button>
-            <button type="button" class="btn header-settings-btn" data-action="open-settings">設定</button>
           </div>
         </div>
         <div class="session-header-info">
           <h1 class="app-title session-header-title">${this.escapeHtml(session.title())}</h1>
-          <span class="muted num session-header-sub">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘</span>
+          <span class="muted num session-header-sub">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘 / ${this.escapeHtml(rule.name())}</span>
         </div>
         <nav class="nav-tabs" aria-label="メインナビゲーション">
           ${navItems
@@ -755,7 +730,7 @@ export class JanboApp {
 
   /**
    * 対局一覧画面（`00500`）のHTMLを日付ごとの新しい日付順で組み立てる。
-   * 各対局カードを選択すると対象対局のスコア帳画面（`00100`）へ遷移する。
+   * 各対局行は水平区切り線ベースの2段構成（タイトル・半荘数と参加メンバー名1行省略）とし、選択でスコア帳画面（`00100`）へ遷移する。
    * @returns {string} 画面 `00500` HTML
    */
   renderSessionListScreen() {
@@ -764,39 +739,35 @@ export class JanboApp {
       return `
         <section class="empty-state">
           <h2 class="card-title">対局がありません</h2>
-          <p>「＋ 新規対局」ボタンから4〜6人の対局を作成してください。</p>
-          <button type="button" class="btn btn-primary" data-action="open-new-session">＋ 新規対局</button>
+          <p>「＋ 新規対局」から対局を作成してください。</p>
         </section>
       `;
     }
 
     return groups
       .map((group) => {
-        const cardsHtml = [...group.sessions]
+        const rowsHtml = [...group.sessions]
           .map((session) => {
-            const rule = this.#store.rules().getById(session.ruleId());
             const memberNames = [...session.participantIdsIterable()]
               .map((pid) => this.#store.players().getById(pid).name())
               .join('・');
             return `
-              <button type="button" class="session-list-card" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
-                <div class="session-list-card-head">
-                  <span class="session-list-card-title">${this.escapeHtml(session.title())}</span>
-                  <span class="session-list-card-games num">${session.gameCount()}半荘</span>
-                </div>
-                <div class="session-list-card-members ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</div>
-                <div class="session-list-card-meta muted num">
-                  <span class="ellipsis-text">${this.escapeHtml(rule.name())}</span>
-                  <span class="session-list-card-rate">${session.rate()}円/pt</span>
-                </div>
-              </button>
+              <div class="flat-row-wrap">
+                <button type="button" class="flat-session-row" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
+                  <div class="flat-session-head">
+                    <span class="flat-session-title ellipsis-text">${this.escapeHtml(session.title())}</span>
+                    <span class="flat-session-games num">${session.gameCount()}半荘</span>
+                  </div>
+                  <div class="flat-session-members muted ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</div>
+                </button>
+              </div>
             `;
           })
           .join('');
         return `
-          <section class="session-date-group" aria-label="${this.escapeHtml(group.date.toIsoString())}の対局一覧">
+          <section class="card session-date-card" aria-label="${this.escapeHtml(group.date.toIsoString())}の対局一覧">
             <h2 class="session-date-heading num">${this.escapeHtml(group.date.toIsoString())}</h2>
-            <div class="session-card-list">${cardsHtml}</div>
+            <div class="flat-list">${rowsHtml}</div>
           </section>
         `;
       })
@@ -805,7 +776,7 @@ export class JanboApp {
 
   /**
    * 対局スコア帳画面（`00100`）のHTMLを組み立てる。
-   * シンプルな1行ルール切替バーと、計算後ポイント＋素点の2項目のみを表示するスコア帳およびポップアップ起動導線を構成する。
+   * 重複見出しとルール切替バーを省き、操作バーと計算後ポイント・素点の2項目のみを表示するスコア帳を構成する。
    * @returns {string} 画面 `00100` HTML
    */
   renderScoreLedgerScreen() {
@@ -815,7 +786,7 @@ export class JanboApp {
         <section class="empty-state">
           <h2 class="card-title">表示対象の対局が選択されていません</h2>
           <p>対局一覧から対象の対局を選択してください。</p>
-          <button type="button" class="btn btn-primary" data-action="switch-screen" data-screen="00500">← 対局一覧へ戻る</button>
+          <button type="button" class="btn" data-action="switch-screen" data-screen="00500">← 対局一覧へ戻る</button>
         </section>
       `;
     }
@@ -823,12 +794,6 @@ export class JanboApp {
     const rule = this.#store.rules().getById(session.ruleId());
     const settlement = session.settle(rule);
     const participantIds = [...session.participantIdsIterable()];
-    const rulesOptions = [...this.#store.rules()]
-      .map(
-        (r) =>
-          `<option value="${this.escapeHtml(r.id())}" ${r.id() === rule.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
-      )
-      .join('');
 
     const headerCols = participantIds
       .map((pid) => {
@@ -901,25 +866,8 @@ export class JanboApp {
       .join('');
 
     return `
-      <section class="rule-bar" aria-label="適用計算ルール切替">
-        <div class="rule-bar-main">
-          <select id="active-rule-select" class="rule-bar-select" data-action="change-session-rule" aria-label="適用計算ルール">
-            ${rulesOptions}
-          </select>
-          <button type="button" class="btn rule-bar-btn" data-action="open-active-rule-modal">
-            ${rule.isPreset() ? '複製' : '設定'}
-          </button>
-        </div>
-        <div class="rule-bar-tags" aria-label="適用計算ルール設定要約">
-          <span class="rule-tag">同点処理: ${this.escapeHtml(rule.tieRuleLabel())}</span>
-          <span class="rule-tag">トビ: ${rule.tobiEnabled() ? 'ON' : 'OFF'}</span>
-          <span class="rule-tag">焼き鳥: ${rule.yakitoriEnabled() ? 'ON' : 'OFF'}</span>
-        </div>
-      </section>
-
       <section class="card score-card" aria-label="対局スコア帳">
-        <div class="score-card-head">
-          <h2 class="card-title">スコア帳</h2>
+        <div class="score-card-toolbar">
           <div class="score-card-actions">
             <button type="button" class="btn" data-action="open-chip-modal">チップ</button>
             <button type="button" class="btn btn-primary" data-action="open-new-game-modal">＋ 半荘追加</button>
@@ -1042,18 +990,12 @@ export class JanboApp {
     const draftChips = modal.draftChips ?? {};
     const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
 
-    const personSvg =
-      '<svg class="chip-person-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="currentColor" /><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" fill="currentColor" /></svg>';
-
     const memberCols = participantIds
       .map((pid) => {
         const name = this.#store.players().getById(pid).name();
         return `
           <th scope="col" class="chip-sheet-member-col" title="${this.escapeHtml(name)}">
-            <div class="chip-member-head">
-              ${personSvg}
-              <span class="chip-member-name">${this.escapeHtml(name)}</span>
-            </div>
+            <span class="chip-member-name">${this.escapeHtml(name)}</span>
           </th>
         `;
       })
@@ -1549,23 +1491,25 @@ export class JanboApp {
       transferCardBodyHtml = '<div class="empty-state"><p>送金はありません（全員の精算差額が0円です）。</p></div>';
     } else {
       transferCardBodyHtml = `
-        <div class="transfer-list">
+        <div class="flat-list">
           ${[...settlement]
             .map((item) => {
               const fromName = this.#store.players().getById(item.fromPlayerId()).name();
               const toName = this.#store.players().getById(item.toPlayerId()).name();
               return `
-                <button
-                  type="button"
-                  class="transfer-row ${item.isSettled() ? 'is-settled' : ''}"
-                  data-action="toggle-transfer-settled"
-                  data-from-id="${this.escapeHtml(item.fromPlayerId())}"
-                  data-to-id="${this.escapeHtml(item.toPlayerId())}"
-                  aria-pressed="${item.isSettled() ? 'true' : 'false'}"
-                >
-                  <span class="transfer-label">${item.isSettled() ? '☑' : '☐'} ${this.escapeHtml(fromName)} → ${this.escapeHtml(toName)}</span>
-                  <span class="transfer-amount num">${this.escapeHtml(item.yenAmount().format({ withUnit: true }))}</span>
-                </button>
+                <div class="flat-row-wrap">
+                  <button
+                    type="button"
+                    class="transfer-row ${item.isSettled() ? 'is-settled' : ''}"
+                    data-action="toggle-transfer-settled"
+                    data-from-id="${this.escapeHtml(item.fromPlayerId())}"
+                    data-to-id="${this.escapeHtml(item.toPlayerId())}"
+                    aria-pressed="${item.isSettled() ? 'true' : 'false'}"
+                  >
+                    <span class="transfer-label">${item.isSettled() ? '☑' : '☐'} ${this.escapeHtml(fromName)} → ${this.escapeHtml(toName)}</span>
+                    <span class="transfer-amount num">${this.escapeHtml(item.yenAmount().format({ withUnit: true }))}</span>
+                  </button>
+                </div>
               `;
             })
             .join('')}
@@ -1603,12 +1547,12 @@ export class JanboApp {
         const feeShare = new YenAmount(st.feeShare);
         const feePaid = new YenAmount(st.feePaid);
         return `
-          <article class="entity-card">
-            <div class="entity-card-head">
-              <span class="entity-card-name" title="${this.escapeHtml(name)}">${this.escapeHtml(name)} <span class="muted">(${st.gamesPlayed}戦)</span></span>
-              <span class="entity-card-metric num tone-${st.settlementNetAmount.displayTone('signed')}">精算 ${this.escapeHtml(st.settlementNetAmount.format({ signed: true, withUnit: true }))}</span>
+          <article class="flat-breakdown-row">
+            <div class="flat-breakdown-head">
+              <span class="flat-breakdown-name ellipsis-text" title="${this.escapeHtml(name)}">${this.escapeHtml(name)} <span class="muted">(${st.gamesPlayed}戦)</span></span>
+              <span class="flat-breakdown-metric num tone-${st.settlementNetAmount.displayTone('signed')}">精算 ${this.escapeHtml(st.settlementNetAmount.format({ signed: true, withUnit: true }))}</span>
             </div>
-            <div class="entity-card-grid">
+            <div class="flat-breakdown-grid">
               <div class="kv-pair"><span class="muted">合計pt</span><span class="num tone-${st.totalPoints.displayTone('signed')}">${this.escapeHtml(st.totalPoints.format({ signed: true }))}</span></div>
               <div class="kv-pair"><span class="muted">点棒+チップ</span><span class="num tone-${gameBal.displayTone('signed')}">${this.escapeHtml(gameBal.format({ signed: true, withUnit: true }))}</span></div>
               <div class="kv-pair"><span class="muted">場代負担</span><span class="num">${this.escapeHtml(feeShare.format({ withUnit: true }))}</span></div>
@@ -1700,14 +1644,14 @@ export class JanboApp {
             <tbody>${desktopBreakdownRows}</tbody>
           </table>
         </div>
-        <div class="mobile-cards">${mobileBreakdownCards}</div>
+        <div class="mobile-breakdown-list flat-list">${mobileBreakdownCards}</div>
       </section>
     `;
   }
 
   /**
-   * 設定・台帳管理画面（`00400`）のプレイヤー台帳一覧HTMLを現在の検索語で絞り込んで生成する。
-   * 検索語が空欄の場合は全登録メンバー、入力時は大文字小文字無視の部分一致結果を描画する。
+   * 設定・台帳管理画面（`00400`）のプレイヤー台帳一覧HTMLを現在の検索語と表示上限で絞り込んで生成する。
+   * 1人1行のフラット構成とし、初期上限20件を超過する分は `さらに表示` ボタンで20件ずつ追加表示する。
    * @returns {string} プレイヤー台帳一覧HTML
    */
   renderLedgerPlayerItems() {
@@ -1719,33 +1663,31 @@ export class JanboApp {
         </div>
       `;
     }
-    return [...filteredPlayers]
+    const visiblePlayers = filteredPlayers.takeFirst(this.#playerLedgerLimit);
+    const remainingCount = Math.max(0, filteredPlayers.count() - visiblePlayers.count());
+    const rowsHtml = [...visiblePlayers]
       .map((player) => {
         const referenced = this.#store.sessions().isPlayerReferenced(player.id());
-        const paletteSwatches = [0, 1, 2, 3, 4, 5]
-          .map(
-            (idx) =>
-              `<button type="button" class="color-choice" style="background: var(--chart-${idx});" data-action="change-player-color" data-player-id="${this.escapeHtml(player.id())}" data-color-idx="${idx}" aria-label="${this.escapeHtml(player.name())}の識別色${idx + 1}" aria-pressed="${player.colorIdx() === idx ? 'true' : 'false'}"></button>`
-          )
-          .join('');
         return `
-          <div class="ledger-item">
-            <div class="ledger-item-main">
-              <div class="ledger-player-head">
-                <span class="color-swatch" style="background: var(--chart-${player.colorIdx()});"></span>
-                <strong class="ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</strong>
-                ${referenced ? '<span class="muted ledger-ref-tag">（対局履歴あり）</span>' : ''}
-              </div>
-              <div class="color-picker-row">${paletteSwatches}</div>
-            </div>
-            <div class="ledger-item-actions">
-              <button type="button" class="btn" data-action="open-rename-player" data-player-id="${this.escapeHtml(player.id())}">改名</button>
-              <button type="button" class="btn btn-danger" data-action="confirm-delete-player" data-player-id="${this.escapeHtml(player.id())}" ${referenced ? 'title="対局履歴があるため削除不可"' : ''}>削除</button>
+          <div class="flat-row">
+            <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
+            <div class="flat-row-actions">
+              <button type="button" class="btn flat-row-btn" data-action="open-rename-player" data-player-id="${this.escapeHtml(player.id())}">改名</button>
+              ${
+                referenced
+                  ? ''
+                  : `<button type="button" class="btn btn-danger flat-row-btn" data-action="confirm-delete-player" data-player-id="${this.escapeHtml(player.id())}">削除</button>`
+              }
             </div>
           </div>
         `;
       })
       .join('');
+    const loadMoreHtml =
+      remainingCount > 0
+        ? `<div class="flat-list-footer"><button type="button" class="btn load-more-btn" data-action="load-more-ledger-players">さらに表示（残り ${remainingCount}人）</button></div>`
+        : '';
+    return `<div class="flat-list">${rowsHtml}</div>${loadMoreHtml}`;
   }
 
   /**
@@ -1784,40 +1726,28 @@ export class JanboApp {
 
   /**
    * 設定・台帳管理画面（`00400`）のHTMLを組み立てる。
-   * 上部のスコア帳へ戻る導線、名前検索付きプレイヤー台帳、計算ルール台帳、およびJSONバックアップ・初期化カードを構成する。
+   * 1人1行の段階表示付きプレイヤー台帳、ルール名のみの計算ルール台帳、およびJSONバックアップ・初期化セクションを構成する。
    * @returns {string} 画面 `00400` HTML
    */
   renderLedgerScreen() {
     const rulesHtml = [...this.#store.rules()]
       .map((r) => {
-        const umaText = [0, 1, 2, 3].map((i) => r.umaAt(i).format({ signed: true })).join('/');
-        const summary = `${r.startPoints().format()}持/${r.returnPoints().format()}返・ウマ ${umaText}・${r.roundingUnit()}点(${r.roundingMethod()})・同点処理:${r.tieRuleLabel()}・トビ${r.tobiEnabled() ? 'ON' : 'OFF'}・焼鳥${r.yakitoriEnabled() ? 'ON' : 'OFF'}`;
         return `
-          <div class="ledger-item">
-            <div class="ledger-item-main">
-              <strong class="ledger-item-title">${this.escapeHtml(r.name())} ${r.isPreset() ? '<span class="muted">[プリセット]</span>' : ''}</strong>
-              <span class="muted num ledger-item-summary">${this.escapeHtml(summary)}</span>
-            </div>
-            <div class="ledger-item-actions">
+          <div class="flat-row">
+            <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(r.name())}">${this.escapeHtml(r.name())}</span>
+            <div class="flat-row-actions">
               ${
                 r.isPreset()
-                  ? `<button type="button" class="btn" data-action="open-view-rule" data-rule-id="${this.escapeHtml(r.id())}">詳細</button>
-                     <button type="button" class="btn" data-action="open-duplicate-rule" data-rule-id="${this.escapeHtml(r.id())}">複製</button>`
-                  : `<button type="button" class="btn" data-action="open-edit-rule" data-rule-id="${this.escapeHtml(r.id())}">編集</button>
-                     <button type="button" class="btn" data-action="open-duplicate-rule" data-rule-id="${this.escapeHtml(r.id())}">複製</button>
-                     <button type="button" class="btn btn-danger" data-action="confirm-delete-rule" data-rule-id="${this.escapeHtml(r.id())}">削除</button>`
+                  ? `<button type="button" class="btn flat-row-btn" data-action="open-view-rule" data-rule-id="${this.escapeHtml(r.id())}">詳細</button>
+                     <button type="button" class="btn flat-row-btn" data-action="open-duplicate-rule" data-rule-id="${this.escapeHtml(r.id())}">複製</button>`
+                  : `<button type="button" class="btn flat-row-btn" data-action="open-edit-rule" data-rule-id="${this.escapeHtml(r.id())}">編集</button>
+                     <button type="button" class="btn flat-row-btn" data-action="open-duplicate-rule" data-rule-id="${this.escapeHtml(r.id())}">複製</button>
+                     <button type="button" class="btn btn-danger flat-row-btn" data-action="confirm-delete-rule" data-rule-id="${this.escapeHtml(r.id())}">削除</button>`
               }
             </div>
           </div>
         `;
       })
-      .join('');
-
-    const newColorChoices = [0, 1, 2, 3, 4, 5]
-      .map(
-        (idx) =>
-          `<button type="button" class="color-choice" style="background: var(--chart-${idx});" data-action="select-new-player-color" data-color-idx="${idx}" aria-label="新規メンバー識別色${idx + 1}" aria-pressed="${this.#newPlayerColorIdx === idx ? 'true' : 'false'}"></button>`
-      )
       .join('');
 
     return `
@@ -1828,14 +1758,11 @@ export class JanboApp {
         </div>
         <form data-form="add-player" class="form-grid">
           <div class="field">
-            <label for="new-player-name" class="field-label">新規メンバー名（1〜16文字・重複不可）</label>
+            <label for="new-player-name" class="field-label">新規メンバー名</label>
             <div class="preset-row">
               <input id="new-player-name" name="name" type="text" maxlength="16" placeholder="例: 山田" required />
-              <button type="submit" class="btn btn-primary" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>追加</button>
+              <button type="submit" class="btn" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>追加</button>
             </div>
-          </div>
-          <div class="color-picker-row" aria-label="新規メンバーの識別色選択">
-            ${newColorChoices}
           </div>
         </form>
         <div class="field">
@@ -1846,39 +1773,33 @@ export class JanboApp {
               type="search"
               data-action="search-ledger-players"
               value="${this.escapeHtml(this.#playerLedgerQuery)}"
-              placeholder="名前の一部で絞り込み（大文字小文字無視）"
+              placeholder="名前で検索"
               autocomplete="off"
             />
             <button type="button" class="btn" data-action="clear-ledger-player-search" ${this.#playerLedgerQuery.trim().length === 0 ? 'disabled' : ''}>クリア</button>
           </div>
         </div>
-        <div class="ledger-list" data-ledger-player-list>${this.renderLedgerPlayerItems()}</div>
+        <div data-ledger-player-list>${this.renderLedgerPlayerItems()}</div>
       </section>
 
       <section class="card">
         <div class="card-header">
           <h2 class="card-title">計算ルール台帳</h2>
-          <button type="button" class="btn btn-primary" data-action="open-new-rule">カスタムルール作成</button>
+          <button type="button" class="btn" data-action="open-new-rule">カスタムルール作成</button>
         </div>
-        <div class="ledger-list">${rulesHtml}</div>
+        <div class="flat-list">${rulesHtml}</div>
       </section>
 
       <section class="card">
         <h2 class="card-title">ローカル保存・JSONバックアップ</h2>
-        <div class="field">
-          <h3 class="section-subtitle">JSONバックアップ入出力</h3>
-          <div class="preset-row">
-            <button type="button" class="btn btn-primary" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>JSONエクスポート</button>
-            <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONインポート復元</label>
-            <input id="ledger-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
-          </div>
+        <div class="preset-row">
+          <button type="button" class="btn" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>JSONエクスポート</button>
+          <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONインポート復元</label>
+          <input id="ledger-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
         </div>
-        <div class="field">
-          <h3 class="section-subtitle">初期化・サンプル復元</h3>
-          <div class="preset-row">
-            <button type="button" class="btn" data-action="open-confirm-sample">サンプルデータ復元</button>
-            <button type="button" class="btn btn-danger" data-action="open-confirm-init">全データ初期化</button>
-          </div>
+        <div class="preset-row">
+          <button type="button" class="btn" data-action="open-confirm-sample">サンプルデータ復元</button>
+          <button type="button" class="btn btn-danger" data-action="open-confirm-init">全データ初期化</button>
         </div>
       </section>
     `;
@@ -1916,7 +1837,7 @@ export class JanboApp {
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
         <p class="muted">${this.escapeHtml(modal.description ?? '下のテキストを選択してコピーしてください。')}</p>
-        <textarea rows="10" readonly data-copy-textarea>${this.escapeHtml(modal.text)}</textarea>
+        <textarea rows="10" readonly data-copy-textarea aria-label="${this.escapeHtml(modal.title)}">${this.escapeHtml(modal.text)}</textarea>
         <div class="modal-footer">
           <button type="button" class="btn btn-primary" data-action="select-copy-textarea">全選択してコピー</button>
           <button type="button" class="btn" data-action="close-modal">閉じる</button>
@@ -1930,7 +1851,7 @@ export class JanboApp {
             <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
           </div>
           <div class="field">
-            <label for="rename-player-input" class="field-label">新しいプレイヤー名（1〜16文字）</label>
+            <label for="rename-player-input" class="field-label">新しいプレイヤー名</label>
             <input id="rename-player-input" name="name" type="text" maxlength="16" value="${this.escapeHtml(modal.currentName)}" required />
           </div>
           <div class="modal-footer">
@@ -1986,13 +1907,13 @@ export class JanboApp {
 
   /**
    * 対局設定モーダル内の選択済みメンバー固定表示エリアHTMLを生成する。
-   * 選択中の0〜6人を識別色付きで上部に表示し、タップで選択解除できるようにする。
+   * 選択中の0〜6人を上部に表示し、タップで選択解除できるようにする。
    * @param {object} modal セッションモーダル状態
    * @returns {string} 選択済みメンバーHTML
    */
   renderSessionSelectedMembersHtml(modal) {
     if (!modal.playerIds || modal.playerIds.length === 0) {
-      return '<p class="muted member-picker-empty">未選択です（下の候補または検索から4〜6人選択してください）</p>';
+      return '<p class="muted member-picker-empty">未選択です</p>';
     }
     return `
       <div class="preset-row">
@@ -2001,7 +1922,6 @@ export class JanboApp {
             const p = this.#store.players().getById(pid);
             return `
               <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="true" title="${this.escapeHtml(p.name())}を選択解除">
-                <span class="color-swatch" style="background: var(--chart-${p.colorIdx()});"></span>
                 <span class="ellipsis-text">${this.escapeHtml(p.name())}</span>
                 <span aria-hidden="true">×</span>
               </button>
@@ -2025,22 +1945,20 @@ export class JanboApp {
 
     let hintText = '';
     if (result.isQueryEmpty) {
-      const baseLabel = hasRecentHistory ? '直近の対局メンバー（上限8人）' : '登録メンバー（上限8人）';
+      const baseLabel = hasRecentHistory ? '直近の対局メンバー' : '登録メンバー';
       hintText =
-        result.remainingCount > 0
-          ? `${baseLabel}・他 ${result.remainingCount}人（検索で絞り込み）`
-          : baseLabel;
+        result.remainingCount > 0 ? `${baseLabel}（他 ${result.remainingCount}人）` : baseLabel;
     } else if (result.totalMatched === 0) {
-      hintText = `「${result.query}」に一致するメンバーは0人です`;
+      hintText = `「${result.query}」に一致なし`;
     } else if (result.remainingCount > 0) {
-      hintText = `一致 ${result.totalMatched}人（上位${result.limit}件を表示・残り ${result.remainingCount}件）`;
+      hintText = `一致 ${result.totalMatched}人（上位${result.limit}件を表示）`;
     } else {
       hintText = `一致 ${result.totalMatched}人`;
     }
 
     const candidatesHtml =
       result.players.count() === 0
-        ? '<p class="muted member-picker-empty">一致するメンバーがいません。下の入力欄から新規追加できます。</p>'
+        ? '<p class="muted member-picker-empty">一致するメンバーがいません。</p>'
         : `
           <div class="preset-row">
             ${[...result.players]
@@ -2048,7 +1966,6 @@ export class JanboApp {
                 const selected = selectedSet.has(p.id());
                 return `
                   <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="${selected ? 'true' : 'false'}" title="${this.escapeHtml(p.name())}">
-                    <span class="color-swatch" style="background: var(--chart-${p.colorIdx()});"></span>
                     <span class="ellipsis-text">${this.escapeHtml(p.name())}</span>
                   </button>
                 `;
@@ -2073,7 +1990,7 @@ export class JanboApp {
 
     const countEl = this.#modalRoot.querySelector('[data-session-selected-count]');
     if (countEl) {
-      countEl.textContent = `参加メンバー（4〜6人選択: 現在 ${modal.playerIds.length}人）`;
+      countEl.textContent = `参加メンバー（${modal.playerIds.length}人）`;
     }
     const selectedEl = this.#modalRoot.querySelector('[data-session-selected-list]');
     if (selectedEl) {
@@ -2087,15 +2004,11 @@ export class JanboApp {
     if (clearBtn) {
       clearBtn.disabled = String(modal.memberQuery ?? '').trim().length === 0;
     }
-    const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
-    if (searchInput) {
-      searchInput.placeholder = `メンバー名で検索（全${this.#store.players().count()}人）`;
-    }
   }
 
   /**
    * 対局セッション新規作成・設定編集モーダルの内部HTMLを組み立てる。
-   * 100人以上登録時に対応した選択済みメンバー固定表示・名前検索・直近候補表示・その場での新規追加、および設定編集時の対局削除を提供する。
+   * タイトル・日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、単価設定は精算画面（`00200`）へ集約する。
    * @param {object} modal セッションモーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -2113,12 +2026,12 @@ export class JanboApp {
     return `
       <form data-modal-form="session" class="form-grid">
         <div class="modal-header">
-          <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定を編集' : '新規対局セッション作成'}</h2>
+          <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定' : '新規対局'}</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
         <div class="field">
           <label for="session-title-input" class="field-label">対局タイトル</label>
-          <input id="session-title-input" name="title" type="text" value="${this.escapeHtml(modal.title)}" placeholder="空欄時は 無題の対局" />
+          <input id="session-title-input" name="title" type="text" value="${this.escapeHtml(modal.title)}" placeholder="例: 04/15 セット対局" />
         </div>
         <div class="form-grid form-grid-2">
           <div class="field">
@@ -2131,48 +2044,43 @@ export class JanboApp {
           </div>
         </div>
         <div class="field">
-          <span class="field-label" data-session-selected-count>参加メンバー（4〜6人選択: 現在 ${modal.playerIds.length}人）</span>
+          <span class="field-label" data-session-selected-count>参加メンバー（${modal.playerIds.length}人）</span>
           <div class="member-picker-selected" data-session-selected-list>
             ${this.renderSessionSelectedMembersHtml(modal)}
           </div>
-          <div class="member-picker-search-row">
-            <label for="session-member-search" class="sr-only">参加メンバーを名前で検索</label>
-            <input
-              id="session-member-search"
-              type="search"
-              data-session-member-search
-              value="${this.escapeHtml(memberQuery)}"
-              placeholder="メンバー名で検索（全${this.#store.players().count()}人）"
-              autocomplete="off"
-            />
-            <button type="button" class="btn" data-action="clear-session-member-search" ${memberQuery.trim().length === 0 ? 'disabled' : ''}>クリア</button>
+          <div class="field">
+            <label for="session-member-search" class="field-label">メンバー検索</label>
+            <div class="member-picker-search-row">
+              <input
+                id="session-member-search"
+                type="search"
+                data-session-member-search
+                value="${this.escapeHtml(memberQuery)}"
+                placeholder="名前で検索"
+                autocomplete="off"
+              />
+              <button type="button" class="btn" data-action="clear-session-member-search" ${memberQuery.trim().length === 0 ? 'disabled' : ''}>クリア</button>
+            </div>
           </div>
           <div class="member-picker-candidates" data-session-candidate-area>
             ${this.renderSessionCandidateAreaHtml(modal)}
           </div>
-          <div class="preset-row">
-            <input type="text" data-inline-new-member maxlength="16" placeholder="その場で新規メンバー追加" aria-label="新規メンバー名" />
-            <button type="button" class="btn" data-action="quick-add-member">追加</button>
-          </div>
-        </div>
-        <div class="form-grid form-grid-2">
           <div class="field">
-            <label for="session-rate-input" class="field-label">レート（円/pt）</label>
-            <input id="session-rate-input" name="rate" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${modal.rate}" required />
-          </div>
-          <div class="field">
-            <label for="session-chip-input" class="field-label">チップ単価（円/枚）</label>
-            <input id="session-chip-input" name="chipPrice" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${modal.chipPrice}" required />
+            <label for="session-quick-add-member" class="field-label">新規メンバー追加</label>
+            <div class="preset-row">
+              <input id="session-quick-add-member" type="text" data-inline-new-member maxlength="16" placeholder="例: 山田" />
+              <button type="button" class="btn" data-action="quick-add-member">追加</button>
+            </div>
           </div>
         </div>
         <div class="field">
-          <label for="session-memo-input" class="field-label">メモ（任意）</label>
+          <label for="session-memo-input" class="field-label">メモ</label>
           <textarea id="session-memo-input" name="memo" rows="2">${this.escapeHtml(modal.memo)}</textarea>
         </div>
         <div class="modal-footer">
           ${isEdit ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>対局を削除</button>` : ''}
           <button type="button" class="btn" data-action="close-modal">キャンセル</button>
-          <button type="submit" class="btn btn-primary" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>${isEdit ? '設定を保存' : '対局を作成'}</button>
+          <button type="submit" class="btn btn-primary" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>${isEdit ? '保存' : '作成'}</button>
         </div>
       </form>
     `;
@@ -2189,10 +2097,10 @@ export class JanboApp {
     const d = modal.data;
     const disabledAttr = readOnly ? 'disabled' : '';
     const titleMap = {
-      view: '計算ルール詳細（プリセット閲覧専用）',
+      view: '計算ルール詳細',
       create: 'カスタム計算ルール作成',
-      duplicate: 'プリセットを複製してカスタム作成',
-      edit: 'カスタム計算ルール編集',
+      duplicate: '計算ルール複製',
+      edit: '計算ルール編集',
     };
 
     return `
@@ -2207,16 +2115,16 @@ export class JanboApp {
         </div>
         <div class="form-grid form-grid-2">
           <div class="field">
-            <label for="rule-start-input" class="field-label">持ち点（1000点単位）</label>
+            <label for="rule-start-input" class="field-label">持ち点</label>
             <input id="rule-start-input" name="startPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.startPoints}" ${disabledAttr} required />
           </div>
           <div class="field">
-            <label for="rule-return-input" class="field-label">返し点（1000点単位・持ち点以上）</label>
+            <label for="rule-return-input" class="field-label">返し点</label>
             <input id="rule-return-input" name="returnPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.returnPoints}" ${disabledAttr} required />
           </div>
         </div>
         <div class="field">
-          <span class="field-label">ウマ（1位〜4位・降順かつ合計0）</span>
+          <span class="field-label">ウマ（1位〜4位）</span>
           <div class="form-grid form-grid-2">
             <input name="uma0" type="number" step="0.1" class="num" value="${d.uma[0]}" aria-label="1位ウマ" ${disabledAttr} required />
             <input name="uma1" type="number" step="0.1" class="num" value="${d.uma[1]}" aria-label="2位ウマ" ${disabledAttr} required />
@@ -2236,7 +2144,7 @@ export class JanboApp {
           <div class="field">
             <label for="rule-method-select" class="field-label">端数丸め方式</label>
             <select id="rule-method-select" name="roundingMethod" ${disabledAttr}>
-              <option value="none" ${d.roundingMethod === 'none' ? 'selected' : ''}>丸めなし（100点単位専用）</option>
+              <option value="none" ${d.roundingMethod === 'none' ? 'selected' : ''}>丸めなし</option>
               <option value="goshya" ${d.roundingMethod === 'goshya' ? 'selected' : ''}>五捨六入</option>
               <option value="round" ${d.roundingMethod === 'round' ? 'selected' : ''}>四捨五入</option>
               <option value="floor" ${d.roundingMethod === 'floor' ? 'selected' : ''}>切り捨て</option>
@@ -2447,21 +2355,9 @@ export class JanboApp {
         this.render();
       } else if (action === 'switch-screen') {
         this.#activeScreen = target.dataset.screen;
-        this.render();
-      } else if (action === 'open-settings') {
-        if (this.#activeScreen !== '00400') {
-          this.#returnScreen = this.#activeScreen;
-          this.#returnSessionId = this.#store.currentSessionId();
+        if (this.#activeScreen === '00400') {
+          this.#playerLedgerLimit = 20;
         }
-        this.#activeScreen = '00400';
-        this.render();
-      } else if (action === 'return-from-settings') {
-        const returnTarget = this.resolveSettingsReturnTarget();
-        if (returnTarget.screenId !== '00500' && this.#returnSessionId) {
-          this.#store.selectSession(this.#returnSessionId);
-          this.resetInlineDraftForCurrentSession();
-        }
-        this.#activeScreen = returnTarget.screenId;
         this.render();
       } else if (action === 'open-session') {
         this.#store.selectSession(target.dataset.sessionId);
@@ -2490,29 +2386,7 @@ export class JanboApp {
           memo: session.memo(),
           ruleId: session.ruleId(),
           playerIds: [...session.participantIdsIterable()],
-          rate: session.rate(),
-          chipPrice: session.chipPrice(),
         });
-      } else if (action === 'open-active-rule-modal') {
-        const session = this.#store.currentSession();
-        if (!session) return;
-        const rule = this.#store.rules().getById(session.ruleId());
-        if (rule.isPreset()) {
-          this.openModal({
-            type: 'rule',
-            mode: 'duplicate',
-            sourceRuleId: rule.id(),
-            applyToCurrentSession: true,
-            data: { ...rule.toRecord(), name: `${rule.name()}（カスタム）` },
-          });
-        } else {
-          this.openModal({
-            type: 'rule',
-            mode: 'edit',
-            ruleId: rule.id(),
-            data: rule.toRecord(),
-          });
-        }
       } else if (action === 'open-new-game-modal') {
         this.openNewHalfGameModal();
       } else if (action === 'open-chip-modal') {
@@ -2537,18 +2411,16 @@ export class JanboApp {
         this.copyTextWithFallback(text, '精算テキスト');
       } else if (action === 'clear-ledger-player-search') {
         this.#playerLedgerQuery = '';
+        this.#playerLedgerLimit = 20;
         const searchInput = this.#root.querySelector('#ledger-player-search');
         if (searchInput) {
           searchInput.value = '';
           searchInput.focus();
         }
         this.syncLedgerPlayerListDom();
-      } else if (action === 'select-new-player-color') {
-        this.#newPlayerColorIdx = Number(target.dataset.colorIdx);
-        this.render();
-      } else if (action === 'change-player-color') {
-        this.#store.changePlayerColor(target.dataset.playerId, Number(target.dataset.colorIdx));
-        this.render();
+      } else if (action === 'load-more-ledger-players') {
+        this.#playerLedgerLimit += 20;
+        this.syncLedgerPlayerListDom();
       } else if (action === 'open-rename-player') {
         const player = this.#store.players().getById(target.dataset.playerId);
         this.openModal({
@@ -2586,7 +2458,6 @@ export class JanboApp {
           type: 'rule',
           mode: 'duplicate',
           sourceRuleId: rule.id(),
-          applyToCurrentSession: false,
           data: { ...rule.toRecord(), name: `${rule.name()}（複製）` },
         });
       } else if (action === 'open-edit-rule') {
@@ -2635,6 +2506,7 @@ export class JanboApp {
             this.#store.resetToSample({ confirmed: true });
             this.#bootError = null;
             this.#playerLedgerQuery = '';
+            this.#playerLedgerLimit = 20;
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
               this.#activeScreen = '00500';
@@ -2655,6 +2527,7 @@ export class JanboApp {
             this.#store.initializeEmpty({ confirmed: true });
             this.#bootError = null;
             this.#playerLedgerQuery = '';
+            this.#playerLedgerLimit = 20;
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
               this.#activeScreen = '00500';
@@ -2686,11 +2559,7 @@ export class JanboApp {
       this.#inlineBannerError = null;
       const session = this.#store.currentSession();
 
-      if (action === 'change-session-rule') {
-        this.#store.changeSessionRule(session.id(), target.value);
-        this.showToast('適用計算ルールを切り替えました。');
-        this.render();
-      } else if (action === 'change-rate') {
+      if (action === 'change-rate') {
         const raw = String(target.value).trim();
         const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionRate(session.id(), num);
@@ -2737,6 +2606,7 @@ export class JanboApp {
                 this.#store.importJson(jsonText, { confirmed: true });
                 this.#bootError = null;
                 this.#playerLedgerQuery = '';
+                this.#playerLedgerLimit = 20;
                 this.resetInlineDraftForCurrentSession();
                 if (wasBootError) {
                   this.#activeScreen = '00500';
@@ -2779,9 +2649,7 @@ export class JanboApp {
       this.#store.addPlayer({
         id: this.generateId('p'),
         name,
-        colorIdx: this.#newPlayerColorIdx,
       });
-      this.#newPlayerColorIdx = (this.#newPlayerColorIdx + 1) % 6;
       this.showToast(`「${name.trim()}」を台帳へ追加しました。`);
       this.render();
     } catch (err) {
@@ -3072,7 +2940,6 @@ export class JanboApp {
         const added = this.#store.addPlayer({
           id: this.generateId('p'),
           name,
-          colorIdx: this.#store.players().count() % 6,
         });
         if (this.#activeModal.playerIds.length < 6) {
           this.#activeModal.playerIds.push(added.id());
@@ -3108,23 +2975,15 @@ export class JanboApp {
 
   /**
    * 対局設定モーダル内の現在入力値を再描画前にモーダル状態へ退避する。
-   * 空欄および `badInput` を `0` へ暗黙補完せず、生の入力状態および厳密数値として保持する。
+   * タイトル・日付・計算ルール・メモの入力状態を保持する。
    */
   syncSessionModalFieldsFromDom() {
     const form = this.#modalRoot.querySelector('form[data-modal-form="session"]');
     if (!form || !this.#activeModal || this.#activeModal.type !== 'session') return;
     const fd = new FormData(form);
-    const rateEl = form.elements.namedItem('rate');
-    const chipEl = form.elements.namedItem('chipPrice');
-    const rateRaw = String(fd.get('rate') ?? '').trim();
-    const chipRaw = String(fd.get('chipPrice') ?? '').trim();
     this.#activeModal.title = String(fd.get('title') ?? '');
     this.#activeModal.date = String(fd.get('date') ?? '');
     this.#activeModal.ruleId = String(fd.get('ruleId') ?? '');
-    this.#activeModal.rate = /^\d+$/.test(rateRaw) ? Number(rateRaw) : '';
-    this.#activeModal.chipPrice = /^\d+$/.test(chipRaw) ? Number(chipRaw) : '';
-    this.#activeModal.rateBadInput = Boolean(rateEl?.validity?.badInput) || (rateRaw !== '' && !/^\d+$/.test(rateRaw));
-    this.#activeModal.chipPriceBadInput = Boolean(chipEl?.validity?.badInput) || (chipRaw !== '' && !/^\d+$/.test(chipRaw));
     this.#activeModal.memo = String(fd.get('memo') ?? '');
   }
 
@@ -3217,26 +3076,27 @@ export class JanboApp {
       } else if (formType === 'session') {
         this.syncSessionModalFieldsFromDom();
         const modal = this.#activeModal;
-        const rateNum = modal.rateBadInput || modal.rate === '' ? NaN : Number(modal.rate);
-        const chipNum = modal.chipPriceBadInput || modal.chipPrice === '' ? NaN : Number(modal.chipPrice);
-        const payload = {
+        const basePayload = {
           title: modal.title,
           date: modal.date,
           memo: modal.memo,
           ruleId: modal.ruleId,
           playerIds: [...modal.playerIds],
-          rate: rateNum,
-          chipPrice: chipNum,
         };
         if (modal.mode === 'create') {
-          this.#store.createSession({ id: this.generateId('sess'), ...payload });
+          this.#store.createSession({
+            id: this.generateId('sess'),
+            ...basePayload,
+            rate: modal.rate,
+            chipPrice: modal.chipPrice,
+          });
           this.resetInlineDraftForCurrentSession();
           this.#activeScreen = '00100';
           this.closeModal();
           this.showToast('新しい対局セッションを作成しました。');
           this.render();
         } else {
-          this.#store.updateSessionSettings(modal.sessionId, payload);
+          this.#store.updateSessionSettings(modal.sessionId, basePayload);
           this.resetInlineDraftForCurrentSession();
           this.closeModal();
           this.showToast('対局設定を更新しました。');
@@ -3251,10 +3111,7 @@ export class JanboApp {
           this.showToast('カスタム計算ルールを作成しました。');
           this.render();
         } else if (modal.mode === 'duplicate') {
-          const created = this.#store.addRule({ id: this.generateId('rule'), ...params });
-          if (modal.applyToCurrentSession && this.#store.currentSessionId()) {
-            this.#store.changeSessionRule(this.#store.currentSessionId(), created.id());
-          }
+          this.#store.addRule({ id: this.generateId('rule'), ...params });
           this.closeModal();
           this.showToast('複製したカスタム計算ルールを保存しました。');
           this.render();

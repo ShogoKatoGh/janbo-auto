@@ -2,7 +2,7 @@ import { Player } from './Player.js';
 
 /**
  * プレイヤー台帳ストアのコレクションを封入する一覧クラスである。
- * プレイヤーの登録順維持、ID・名称の一意性保証、検索、改名、色変更、削除、および初期メンバー生成を担う。
+ * プレイヤーの登録順維持、ID・名称の一意性保証、検索、改名、削除、および初期メンバー生成を担う。
  */
 export class PlayerList {
   /** @type {Player[]} */
@@ -11,7 +11,7 @@ export class PlayerList {
   /**
    * プレイヤー一覧オブジェクトを生成する。
    * 初期要素が渡された場合は各要素を検証し、IDおよび名称の重複がないことを確認して登録する。
-   * @param {Array<Player|{ id: string, name: string, colorIdx: number }>} [initialPlayers] 初期プレイヤー一覧
+   * @param {Array<Player|{ id: string, name: string }>} [initialPlayers] 初期プレイヤー一覧
    */
   constructor(initialPlayers = []) {
     if (!Array.isArray(initialPlayers)) {
@@ -212,7 +212,7 @@ export class PlayerList {
   /**
    * プレイヤーを台帳へ新規追加する。
    * ID重複または既存プレイヤーとの同名重複がある場合は入力検証エラーを送出する。
-   * @param {Player|{ id: string, name: string, colorIdx: number }} candidate 追加するプレイヤー
+   * @param {Player|{ id: string, name: string }} candidate 追加するプレイヤー
    * @returns {Player} 追加されたプレイヤー
    */
   add(candidate) {
@@ -248,19 +248,6 @@ export class PlayerList {
   }
 
   /**
-   * 指定プレイヤーのメンバー選択識別用の識別色番号を変更する。
-   * 対象の存在と0〜5の整数制約を検証して更新する。
-   * @param {string} playerId 対象プレイヤーID
-   * @param {number} newColorIdx 新しい識別色番号
-   * @returns {Player} 更新後のプレイヤー
-   */
-  changeColor(playerId, newColorIdx) {
-    const target = this.getById(playerId);
-    target.changeColor(newColorIdx);
-    return target;
-  }
-
-  /**
    * 指定プレイヤーを台帳から削除する。
    * 対象が存在しない場合は対象不在エラーを送出する。参照整合性チェックは呼び出し元の統合ストアで事前に検証する。
    * @param {string} playerId 削除対象プレイヤーID
@@ -279,11 +266,11 @@ export class PlayerList {
    */
   loadSampleDefaults() {
     const defaults = [
-      new Player({ id: 'p1', name: '田中', colorIdx: 0 }),
-      new Player({ id: 'p2', name: '佐藤', colorIdx: 1 }),
-      new Player({ id: 'p3', name: '鈴木', colorIdx: 2 }),
-      new Player({ id: 'p4', name: '高橋', colorIdx: 3 }),
-      new Player({ id: 'p5', name: '渡辺', colorIdx: 4 }),
+      new Player({ id: 'p1', name: '田中' }),
+      new Player({ id: 'p2', name: '佐藤' }),
+      new Player({ id: 'p3', name: '鈴木' }),
+      new Player({ id: 'p4', name: '高橋' }),
+      new Player({ id: 'p5', name: '渡辺' }),
     ];
     this.#players = defaults;
   }
@@ -294,10 +281,10 @@ export class PlayerList {
    */
   loadEmptyDefaults() {
     const defaults = [
-      new Player({ id: 'p1', name: 'プレイヤー1', colorIdx: 0 }),
-      new Player({ id: 'p2', name: 'プレイヤー2', colorIdx: 1 }),
-      new Player({ id: 'p3', name: 'プレイヤー3', colorIdx: 2 }),
-      new Player({ id: 'p4', name: 'プレイヤー4', colorIdx: 3 }),
+      new Player({ id: 'p1', name: 'プレイヤー1' }),
+      new Player({ id: 'p2', name: 'プレイヤー2' }),
+      new Player({ id: 'p3', name: 'プレイヤー3' }),
+      new Player({ id: 'p4', name: 'プレイヤー4' }),
     ];
     this.#players = defaults;
   }
@@ -305,7 +292,7 @@ export class PlayerList {
   /**
    * 永続化およびJSON出力用のプレイヤーレコード配列へ変換する。
    * プレイヤー台帳ストアの境界電文配列を返す。
-   * @returns {Array<{ id: string, name: string, colorIdx: number }>} プレイヤーレコード配列
+   * @returns {Array<{ id: string, name: string }>} プレイヤーレコード配列
    */
   toRecords() {
     return this.#players.map((player) => player.toRecord());

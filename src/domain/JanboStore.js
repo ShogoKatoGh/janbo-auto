@@ -140,8 +140,8 @@ export class JanboStore {
 
   /**
    * プレイヤー台帳へ新規プレイヤーを追加し、即時保存する。
-   * 名称制約・識別色番号制約・重複禁止を検証する。
-   * @param {{ id: string, name: string, colorIdx: number }} params プレイヤー定義
+   * 名称制約および重複禁止を検証する。
+   * @param {{ id: string, name: string }} params プレイヤー定義
    * @returns {import('./Player.js').Player} 追加されたプレイヤー
    */
   addPlayer(params) {
@@ -161,19 +161,6 @@ export class JanboStore {
     const renamed = this.#players.rename(playerId, newName);
     this.save();
     return renamed;
-  }
-
-  /**
-   * 指定プレイヤーのメンバー選択識別用の識別色番号を変更し、即時保存する。
-   * 0〜5の整数制約を検証する。
-   * @param {string} playerId 対象プレイヤーID
-   * @param {number} newColorIdx 新しい識別色番号
-   * @returns {import('./Player.js').Player} 更新後のプレイヤー
-   */
-  changePlayerColor(playerId, newColorIdx) {
-    const updated = this.#players.changeColor(playerId, newColorIdx);
-    this.save();
-    return updated;
   }
 
   /**
@@ -332,20 +319,6 @@ export class JanboStore {
   updateSessionSettings(sessionId, params) {
     const session = this.#sessions.getById(sessionId);
     session.updateSettings(params, this.#rules, this.#players);
-    this.save();
-    return session;
-  }
-
-  /**
-   * 指定対局セッションの適用計算ルールを切り替え、即時保存する。
-   * 半荘登録済みセッションでの持ち点変更禁止と完了状態同期を適用する。
-   * @param {string} sessionId 対象セッションID
-   * @param {string} newRuleId 切替先計算ルールID
-   * @returns {GameSession} 更新後の対局セッション
-   */
-  changeSessionRule(sessionId, newRuleId) {
-    const session = this.#sessions.getById(sessionId);
-    session.changeRule(newRuleId, this.#rules);
     this.save();
     return session;
   }
