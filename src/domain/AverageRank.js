@@ -1,0 +1,116 @@
+/**
+ * 0.01単位の平均着順を表す小粒クラスである。
+ * 小数第3位四捨五入後の1.00〜4.00範囲検証、0.01単位での大小比較、符号なし小数第2位固定表記、および非損益文字色トーン判定を担う。
+ */
+export class AverageRank {
+  /** @type {number} */
+  #hundredths;
+
+  /**
+   * 0.01単位の平均着順数値または100倍整数値から平均着順オブジェクトを生成する。
+   * 単位に応じた数値精度および `1.00` 以上 `4.00` 以下の整合範囲を検証し、範囲外や不正形式の場合はエラーを送出する。
+   * @param {number} value 平均着順数値または0.01単位の整数
+   * @param {{ unit?: 'rank'|'hundredths' }} [options] 入力単位オプション
+   */
+  constructor(value, options = {}) {
+    if (options === null || typeof options !== 'object') {
+      throw new Error('平均着順の生成オプションはオブジェクトである必要がある');
+    }
+    const unit = options.unit ?? 'rank';
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new Error(`平均着順の値が不正である: ${String(value)}`);
+    }
+
+    let hundredths;
+    if (unit === 'hundredths') {
+      if (!Number.isSafeInteger(value)) {
+        throw new Error(`0.01単位の平均着順整数値が不正である: ${String(value)}`);
+      }
+      hundredths = Object.is(value, -0) ? 0 : value;
+    } else if (unit === 'rank') {
+      const scaled = value * 100;
+      const rounded = Math.round(scaled);
+      if (Math.abs(scaled - rounded) > 1e-9 || !Number.isSafeInteger(rounded)) {
+        throw new Error(`平均着順は0.01単位の数値である必要がある: ${String(value)}`);
+      }
+      hundredths = Object.is(rounded, -0) ? 0 : rounded;
+    } else {
+      throw new Error(`未定義の平均着順単位である: ${String(unit)}`);
+    }
+
+    if (hundredths < 100 || hundredths > 400) {
+      throw new Error(`平均着順が1.00〜4.00の許容範囲外である: ${(hundredths / 100).toFixed(2)}`);
+    }
+
+    this.#hundredths = hundredths;
+    Object.freeze(this);
+  }
+
+  /**
+   * 0.01単位の平均着順数値を返す。
+   * 数値比較や検算で0.01刻みの実数値を取得する用途に用いる。
+   * @returns {number} 平均着順数値
+   */
+  value() {
+    return this.#hundredths / 100;
+  }
+
+  /**
+   * 内部保持している0.01単位の整数値（100〜400）を返す。
+   * 浮動小数点誤差のない厳密な同値判定および昇順整列に用いる。
+   * @returns {number} 0.01単位の整数値
+   */
+  hundredths() {
+    return this.#hundredths;
+  }
+
+  /**
+   * 別の平均着順オブジェクトと0.01単位で大小比較する。
+   * 自身が小さければ負数、同値であれば `0`、大きければ正数を返し、平均着順昇順の整列に用いる。
+   * @param {AverageRank} other 比較対象の平均着順オブジェクト
+   * @returns {number} 比較結果
+   */
+  compareTo(other) {
+    if (!(other instanceof AverageRank)) {
+      throw new Error('比較対象は AverageRank インスタンスである必要がある');
+    }
+    return this.#hundredths - other.hundredths();
+  }
+
+  /**
+   * 別の平均着順オブジェクトと0.01単位で同値かを判定する。
+   * 通算平均着順の同値判定やテスト検証に用いる。
+   * @param {AverageRank} other 比較対象の平均着順オブジェクト
+   * @returns {boolean} 等しければ `true`
+   */
+  equals(other) {
+    return other instanceof AverageRank && this.#hundredths === other.hundredths();
+  }
+
+  /**
+   * 非損益項目の表示規則に従い、先頭符号なしの小数第2位固定文字列へ整形して返す。
+   * 対局精算画面の内訳一覧、精算コピー用テキスト、および対局一覧画面の通算平均着順表示で共用する。
+   * @returns {string} 小数第2位固定の平均着順文字列
+   */
+  format() {
+    const whole = Math.floor(this.#hundredths / 100);
+    const fraction = String(this.#hundredths % 100).padStart(2, '0');
+    return `${whole}.${fraction}`;
+  }
+
+  /**
+   * 非損益項目の表示区分値を検証し、標準文字色に対応する表示トーン区分を返す。
+   * 非損益区分 `unsigned` のみを受け付けて `positive` を返し、損益区分や未定義区分が指定された場合はエラーを送出する。
+   * @param {'unsigned'} [kind] 表示区分値
+   * @returns {'positive'} 標準文字色トーン区分
+   */
+  displayTone(kind = 'unsigned') {
+    if (kind === 'signed') {
+      throw new Error('平均着順は非損益項目のため signed 表示区分は指定できない');
+    }
+    if (kind !== 'unsigned') {
+      throw new Error(`未定義の表示区分値である: ${String(kind)}`);
+    }
+    return 'positive';
+  }
+}

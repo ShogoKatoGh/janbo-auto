@@ -8,7 +8,7 @@ import {
 
 /**
  * 雀簿Autoの2階層画面（対局一覧・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
- * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUIとフォーカス維持ポップアップ入力を提供する。
+ * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUIと固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
  */
 export class JanboApp {
   /** @type {HTMLElement} */
@@ -46,11 +46,17 @@ export class JanboApp {
   /** @type {number} */
   #playerLedgerLimit;
   /** @type {number} */
+  #averageRankLimit;
+  /** @type {string|null} */
+  #keypadActivePlayerId;
+  /** @type {boolean} */
+  #keypadOverwriteNext;
+  /** @type {number} */
   #idCounter;
 
   /**
    * 描画先DOM要素群とローカルストレージ接続を受け取りアプリケーションオブジェクトを生成する。
-   * 画面状態・スクロール固定状態・プレイヤー台帳段階表示状態・インラインドラフト状態を初期化してイベント委譲を待機する。
+   * 画面状態・スクロール固定状態・段階表示状態・アプリ内数値キーパッド状態・インラインドラフト状態を初期化してイベント委譲を待機する。
    * @param {{
    *   root: HTMLElement,
    *   modalRoot: HTMLElement,
@@ -79,6 +85,9 @@ export class JanboApp {
     this.#inlineDraftSessionId = null;
     this.#playerLedgerQuery = '';
     this.#playerLedgerLimit = 20;
+    this.#averageRankLimit = 10;
+    this.#keypadActivePlayerId = null;
+    this.#keypadOverwriteNext = false;
     this.#idCounter = 1;
   }
 
@@ -100,7 +109,7 @@ export class JanboApp {
 
   /**
    * ルート要素・モーダル要素・キーボードイベントへ操作ハンドラを登録する。
-   * イベント委譲によりタブ切替・入力文字サニタイズ・フォーカス自動入力・精算更新・モーダル操作を一元処理する。
+   * イベント委譲により画面遷移・入力文字制御・アプリ内数値キーパッド操作・精算更新・モーダル操作を一元処理する。
    */
   bindEvents() {
     this.#root.addEventListener('click', (event) => this.handleRootClick(event));
@@ -109,6 +118,7 @@ export class JanboApp {
     this.#root.addEventListener('change', (event) => this.handleRootChange(event));
     this.#root.addEventListener('submit', (event) => this.handleRootSubmit(event));
 
+    this.#modalRoot.addEventListener('mousedown', (event) => this.handleModalMouseDown(event));
     this.#modalRoot.addEventListener('click', (event) => this.handleModalClick(event));
     this.#modalRoot.addEventListener('keydown', (event) => this.handleNumericKeyDown(event));
     this.#modalRoot.addEventListener('focusin', (event) => this.handleModalFocusIn(event));
@@ -122,31 +132,17 @@ export class JanboApp {
         this.closeModal();
       }
     });
-
-    this.syncVisualViewportMetrics();
-    if (
-      typeof window !== 'undefined' &&
-      window.visualViewport &&
-      typeof window.visualViewport.addEventListener === 'function'
-    ) {
-      window.visualViewport.addEventListener('resize', () => this.syncVisualViewportMetrics());
-    }
   }
 
   /**
-   * `window.visualViewport` の可視領域高さをCSSカスタムプロパティへ反映する。
-   * モバイルのソフトキーボード展開時に入力ポップアップを可視領域内へ収容するために用い、スクロールごとの位置書き換えは行わない。
+   * モーダル内のアプリ内数値キーパッド押下時に、選択中の数値入力欄からフォーカスが外れることを防ぐ。
+   * キーパッドボタン押下による不要な `blur` と再フォーカス発火を抑止し、物理キーボード併用時の入力位置を維持する。
+   * @param {MouseEvent} event マウス押下イベント
    */
-  syncVisualViewportMetrics() {
-    const docEl = typeof document !== 'undefined' ? document.documentElement : null;
-    if (!docEl || !docEl.style || typeof docEl.style.setProperty !== 'function') return;
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    if (!vv || typeof vv.height !== 'number' || !Number.isFinite(vv.height) || vv.height <= 0) {
-      docEl.style.setProperty('--vv-height', '100dvh');
-      return;
+  handleModalMouseDown(event) {
+    if (event.target?.closest?.('[data-numeric-keypad]')) {
+      event.preventDefault();
     }
-    const height = Math.max(160, Math.round(vv.height));
-    docEl.style.setProperty('--vv-height', `${height}px`);
   }
 
   /**
@@ -216,8 +212,8 @@ export class JanboApp {
   }
 
   /**
-   * 整数入力欄での `keydown` イベントを検証し、許可外のキー入力を即時抑止する。
-   * 制御キー・ショートカット・半角数字（および符号付き欄の先頭 `-`）以外の文字入力を `preventDefault` で遮断する。
+   * 整数入力欄での `keydown` イベントを検証し、物理キーボード併用時の1打鍵目上書き・確定および許可外キー抑止を実行する。
+   * キーパッド対象の素点・チップ入力欄では選択直後の1打鍵目で既存値を上書きし、全数値欄で許可外の文字入力を `preventDefault` で遮断する。
    * @param {KeyboardEvent} event キー押下イベント
    */
   handleNumericKeyDown(event) {
@@ -226,6 +222,47 @@ export class JanboApp {
     if (!mode) return;
 
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    const keypadPlayerId = target?.dataset?.inlineScore || target?.dataset?.chipInput || null;
+    const isKeypadField =
+      keypadPlayerId !== null &&
+      (this.#activeModal?.type === 'halfGame' || this.#activeModal?.type === 'chip');
+
+    if (isKeypadField) {
+      if (this.#keypadActivePlayerId !== keypadPlayerId) {
+        this.activateKeypadField(keypadPlayerId, { triggerAutoFill: true, focusDom: false });
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.handleKeypadPress('submit');
+        return;
+      }
+      if (/^[0-9]$/.test(event.key) && this.#keypadOverwriteNext) {
+        event.preventDefault();
+        this.handleKeypadPress(event.key);
+        if (typeof target.setSelectionRange === 'function') {
+          const len = String(target.value ?? '').length;
+          target.setSelectionRange(len, len);
+        }
+        return;
+      }
+      if (mode === 'signed-int' && event.key === '-' && this.#keypadOverwriteNext) {
+        event.preventDefault();
+        this.#keypadOverwriteNext = false;
+        this.applyKeypadFieldValue(keypadPlayerId, '-');
+        if (typeof target.setSelectionRange === 'function') {
+          target.setSelectionRange(1, 1);
+        }
+        return;
+      }
+      if (
+        ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+      ) {
+        this.#keypadOverwriteNext = false;
+        return;
+      }
+    }
+
     const allowedControlKeys = [
       'Backspace',
       'Delete',
@@ -279,100 +316,291 @@ export class JanboApp {
   }
 
   /**
-   * 入力ポップアップ（半荘素点・チップ）内の入力欄へフォーカスが入った際の自動計算入力を処理する。
-   * 半荘ポップアップでは差分発生時に直前編集欄以外の欄へ残り素点を、チップポップアップでは自動計算ON時に合計0枚となる値を自動入力して全選択する。
+   * 現在開いているキーパッド対象ポップアップの入力欄プレイヤーID配列をスコア帳の列順で返す。
+   * 前後欄移動キー `◀` / `▶` の移動順序および初期選択欄の決定に用いる。
+   * @returns {string[]} 入力対象プレイヤーID配列
+   */
+  keypadFieldPlayerIds() {
+    if (this.#activeModal?.type === 'halfGame' && this.#inlineDraft) {
+      return [...this.#inlineDraft.participantIds];
+    }
+    if (this.#activeModal?.type === 'chip') {
+      const session = this.#store.currentSession();
+      return session ? [...session.participantIdsIterable()] : [];
+    }
+    return [];
+  }
+
+  /**
+   * キーパッド選択中の入力欄ラッパー要素へ寸法不変の選択ハイライトクラスを同期する。
+   * 線幅や余白を変えずに選択中の1枠のみを強調し、項目切替時のモーダル寸法変化を防ぐ。
+   */
+  syncKeypadHighlightDom() {
+    const activePid = this.#keypadActivePlayerId;
+    for (const el of this.#modalRoot.querySelectorAll('[data-inline-wrap]')) {
+      el.classList.toggle('is-keypad-active', el.dataset.inlineWrap === activePid);
+    }
+    for (const el of this.#modalRoot.querySelectorAll('[data-chip-wrap]')) {
+      el.classList.toggle('is-keypad-active', el.dataset.chipWrap === activePid);
+    }
+  }
+
+  /**
+   * 半荘またはチップポップアップ内の指定プレイヤー入力欄を選択状態にし、1打鍵上書き待機と自動計算を連動実行する。
+   * ネイティブ `select()` を呼ばずにフォーカスと選択ハイライトを更新し、差分発生時の欄移動では残り素点または合計0枚チップを自動入力する。
+   * @param {string} playerId 選択対象のプレイヤーID
+   * @param {{ triggerAutoFill?: boolean, focusDom?: boolean }} [options] 自動計算・DOMフォーカス制御オプション
+   */
+  activateKeypadField(playerId, options = {}) {
+    const { triggerAutoFill = true, focusDom = true } = options;
+    const fieldIds = this.keypadFieldPlayerIds();
+    if (!playerId || !fieldIds.includes(playerId)) return;
+
+    const previousPlayerId = this.#keypadActivePlayerId;
+    this.#keypadActivePlayerId = playerId;
+    this.#keypadOverwriteNext = true;
+    if (this.#inlineDraft && previousPlayerId !== playerId) {
+      this.#inlineDraft.activelyClearedPlayerId = null;
+    }
+    this.syncKeypadHighlightDom();
+
+    if (triggerAutoFill && this.#activeModal?.type === 'chip') {
+      const session = this.#store.currentSession();
+      if (
+        session &&
+        this.#activeModal.autoCalc &&
+        session.hasParticipant(playerId) &&
+        this.#activeModal.lastEditedPlayerId !== playerId
+      ) {
+        const draftChips = this.#activeModal.draftChips;
+        const targetText = String(draftChips[playerId] ?? '').trim();
+        let canAutoFill = targetText !== '-';
+        if (canAutoFill) {
+          for (const memberId of session.participantIdsIterable()) {
+            const text = String(draftChips[memberId] ?? '').trim();
+            if (memberId !== playerId && !/^-?\d+$/.test(text)) {
+              canAutoFill = false;
+              break;
+            }
+            if (memberId === playerId && text !== '' && !/^-?\d+$/.test(text)) {
+              canAutoFill = false;
+              break;
+            }
+          }
+        }
+        if (canAutoFill) {
+          const filledRes = session.fillFocusedChipDraftSlot(draftChips, playerId, {
+            lastEditedPlayerId: this.#activeModal.lastEditedPlayerId,
+          });
+          if (filledRes.filled) {
+            this.#activeModal.draftChips = filledRes.chips;
+            this.#activeModal.lastEditedPlayerId = null;
+            const inputEl = this.#modalRoot.querySelector(`#modal-chip-${CSS.escape(playerId)}`);
+            if (inputEl) {
+              inputEl.value = filledRes.chips[playerId];
+            }
+            this.syncChipModalDom();
+          }
+        }
+      }
+    }
+
+    if (triggerAutoFill && this.#activeModal?.type === 'halfGame' && this.#inlineDraft) {
+      const session = this.#store.currentSession();
+      const draft = this.#inlineDraft;
+      if (
+        session &&
+        draft.participantIds.length === 4 &&
+        draft.participantIds.includes(playerId) &&
+        draft.lastEditedPlayerId !== playerId
+      ) {
+        const targetEntry = draft.entriesByPlayer.get(playerId);
+        const targetText = targetEntry?.hundredsInput === null ? '' : String(targetEntry?.hundredsInput ?? '').trim();
+        if (targetEntry && targetText !== '-') {
+          const draftInputs = draft.participantIds.map((id) => {
+            const e = draft.entriesByPlayer.get(id);
+            const text = e.hundredsInput === null ? null : String(e.hundredsInput).trim();
+            return {
+              playerId: id,
+              hundredsInput: text === '' ? null : text,
+              autoFilled: e.autoFilled,
+              manuallyEdited: e.manuallyEdited,
+            };
+          });
+          const hasInvalidOther = draftInputs.some(
+            (item) =>
+              item.playerId !== playerId &&
+              (item.hundredsInput === null || item.hundredsInput === '-' || !/^-?\d+$/.test(item.hundredsInput))
+          );
+          if (!hasInvalidOther && (targetText === '' || /^-?\d+$/.test(targetText))) {
+            const rule = this.#store.rules().getById(session.ruleId());
+            const filledRes = session.fillFocusedDraftSlot(draftInputs, playerId, rule, {
+              lastEditedPlayerId: draft.lastEditedPlayerId,
+            });
+            if (filledRes.filled) {
+              const updatedTarget = filledRes.entries.find((item) => item.playerId === playerId);
+              if (updatedTarget) {
+                targetEntry.hundredsInput = updatedTarget.hundredsInput;
+                targetEntry.autoFilled = updatedTarget.autoFilled;
+                targetEntry.manuallyEdited = updatedTarget.manuallyEdited;
+                draft.lastEditedPlayerId = null;
+                const inputEl = this.#modalRoot.querySelector(`[data-inline-score="${CSS.escape(playerId)}"]`);
+                if (inputEl) {
+                  inputEl.value = updatedTarget.hundredsInput ?? '';
+                }
+                const wrapEl = this.#modalRoot.querySelector(`[data-inline-wrap="${CSS.escape(playerId)}"]`);
+                if (wrapEl) {
+                  wrapEl.classList.toggle('is-autofilled', updatedTarget.autoFilled && !updatedTarget.manuallyEdited);
+                }
+                this.syncInlineDraftDom();
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (focusDom) {
+      const selector =
+        this.#activeModal?.type === 'halfGame'
+          ? `[data-inline-score="${CSS.escape(playerId)}"]`
+          : `#modal-chip-${CSS.escape(playerId)}`;
+      const inputEl = this.#modalRoot.querySelector(selector);
+      if (inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
+        inputEl.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  /**
+   * アプリ内数値キーパッドまたは物理キーボード1打鍵目上書きによって算出した文字列を選択中ドラフトへ反映する。
+   * 許可文字サニタイズ後にDOM入力値と内部ドラフト状態を同期し、再描画を行わず差分更新する。
+   * @param {string} playerId 対象プレイヤーID
+   * @param {string} rawNextValue 反映する入力文字列
+   */
+  applyKeypadFieldValue(playerId, rawNextValue) {
+    const sanitized = this.sanitizeIntegerInput(rawNextValue, 'signed-int');
+    if (this.#activeModal?.type === 'halfGame' && this.#inlineDraft) {
+      const entry = this.#inlineDraft.entriesByPlayer.get(playerId);
+      if (!entry) return;
+      const inputEl = this.#modalRoot.querySelector(`[data-inline-score="${CSS.escape(playerId)}"]`);
+      if (inputEl) {
+        inputEl.value = sanitized;
+      }
+      if (sanitized === '') {
+        entry.hundredsInput = null;
+        entry.autoFilled = false;
+        entry.manuallyEdited = false;
+        this.#inlineDraft.lastEditedPlayerId = null;
+        this.#inlineDraft.activelyClearedPlayerId = playerId;
+      } else {
+        entry.hundredsInput = sanitized;
+        entry.manuallyEdited = true;
+        this.#inlineDraft.lastEditedPlayerId = playerId;
+        this.#inlineDraft.activelyClearedPlayerId = null;
+      }
+      this.syncInlineDraftDom();
+      return;
+    }
+
+    if (this.#activeModal?.type === 'chip') {
+      const inputEl = this.#modalRoot.querySelector(`#modal-chip-${CSS.escape(playerId)}`);
+      if (inputEl) {
+        inputEl.value = sanitized;
+      }
+      this.#activeModal.draftChips[playerId] = sanitized;
+      this.#activeModal.lastEditedPlayerId = playerId;
+      this.syncChipModalDom();
+    }
+  }
+
+  /**
+   * アプリ内数値キーパッドの各キー（数字・符号切替・1文字削除・欄クリア・前後移動・確定）押下を処理する。
+   * 選択直後の1打鍵目数字入力で既存値を上書きし、2打鍵目以降は末尾へ桁を追加する。
+   * @param {string} key 押下されたキー識別子
+   */
+  handleKeypadPress(key) {
+    if (!this.#activeModal) return;
+    if (key === 'submit') {
+      if (this.#activeModal.type === 'halfGame') {
+        this.submitInlineGame();
+      } else if (this.#activeModal.type === 'chip') {
+        this.submitChipModal();
+      }
+      return;
+    }
+
+    const fieldIds = this.keypadFieldPlayerIds();
+    if (fieldIds.length === 0) return;
+    if (!this.#keypadActivePlayerId || !fieldIds.includes(this.#keypadActivePlayerId)) {
+      this.#keypadActivePlayerId = fieldIds[0];
+      this.#keypadOverwriteNext = true;
+      this.syncKeypadHighlightDom();
+    }
+
+    if (key === 'prev' || key === 'next') {
+      const currentIdx = fieldIds.indexOf(this.#keypadActivePlayerId);
+      const delta = key === 'next' ? 1 : -1;
+      const nextIdx = (currentIdx + delta + fieldIds.length) % fieldIds.length;
+      this.activateKeypadField(fieldIds[nextIdx], { triggerAutoFill: true, focusDom: true });
+      return;
+    }
+
+    const pid = this.#keypadActivePlayerId;
+    const current =
+      this.#activeModal.type === 'halfGame'
+        ? String(this.#inlineDraft?.entriesByPlayer.get(pid)?.hundredsInput ?? '').trim()
+        : String(this.#activeModal.draftChips?.[pid] ?? '').trim();
+
+    let nextVal = current;
+    if (/^[0-9]$/.test(key)) {
+      if (this.#keypadOverwriteNext) {
+        nextVal = key;
+        this.#keypadOverwriteNext = false;
+      } else if (current === '' || current === '0') {
+        nextVal = key;
+      } else if (current === '-' || current === '-0') {
+        nextVal = key === '0' ? '-0' : `-${key}`;
+      } else {
+        nextVal = `${current}${key}`;
+      }
+    } else if (key === 'sign') {
+      this.#keypadOverwriteNext = false;
+      if (current === '' || current === '0') {
+        nextVal = '-';
+      } else if (current === '-' || current === '-0') {
+        nextVal = '';
+      } else if (current.startsWith('-')) {
+        nextVal = current.slice(1);
+      } else {
+        nextVal = `-${current}`;
+      }
+    } else if (key === 'backspace') {
+      this.#keypadOverwriteNext = false;
+      nextVal = current.length > 0 ? current.slice(0, -1) : '';
+    } else if (key === 'clear') {
+      this.#keypadOverwriteNext = false;
+      nextVal = '';
+    } else {
+      throw new Error(`未定義のキーパッドキーである: ${String(key)}`);
+    }
+
+    this.applyKeypadFieldValue(pid, nextVal);
+  }
+
+  /**
+   * 入力ポップアップ（半荘素点・チップ）内の入力欄へフォーカスが入った際の欄選択と自動計算連動を処理する。
+   * 別メンバー欄へフォーカスが移った時点で選択ハイライト・1打鍵上書き待機・自動計算補完を一括適用する。
    * @param {FocusEvent} event フォーカスインイベント
    */
   handleModalFocusIn(event) {
     const target = event.target;
-    if (this.#activeModal?.type === 'chip') {
-      const pid = target?.dataset?.chipInput;
-      if (!pid || !this.#activeModal.autoCalc) return;
-      const session = this.#store.currentSession();
-      if (!session || !session.hasParticipant(pid)) return;
-      if (this.#activeModal.lastEditedPlayerId === pid) return;
-
-      const draftChips = this.#activeModal.draftChips;
-      const targetText = String(draftChips[pid] ?? '').trim();
-      if (targetText === '-') return;
-      for (const memberId of session.participantIdsIterable()) {
-        const text = String(draftChips[memberId] ?? '').trim();
-        if (memberId !== pid && !/^-?\d+$/.test(text)) return;
-        if (memberId === pid && text !== '' && !/^-?\d+$/.test(text)) return;
-      }
-
-      const filledRes = session.fillFocusedChipDraftSlot(draftChips, pid, {
-        lastEditedPlayerId: this.#activeModal.lastEditedPlayerId,
-      });
-      if (!filledRes.filled) return;
-
-      this.#activeModal.draftChips = filledRes.chips;
-      this.#activeModal.lastEditedPlayerId = null;
-      target.value = filledRes.chips[pid];
-      if (typeof target.select === 'function') {
-        target.select();
-      }
-      this.syncChipModalDom();
-      return;
-    }
-
-    if (this.#activeModal?.type !== 'halfGame' || !this.#inlineDraft) return;
-    const pid = target?.dataset?.inlineScore;
+    const pid = target?.dataset?.inlineScore || target?.dataset?.chipInput || null;
     if (!pid) return;
-
-    const session = this.#store.currentSession();
-    const draft = this.#inlineDraft;
-    if (!session || draft.participantIds.length !== 4) return;
-    if (!draft.participantIds.includes(pid)) return;
-    if (draft.lastEditedPlayerId === pid) return;
-
-    const targetEntry = draft.entriesByPlayer.get(pid);
-    if (!targetEntry) return;
-    const targetText = targetEntry.hundredsInput === null ? '' : String(targetEntry.hundredsInput).trim();
-    if (targetText === '-') return;
-
-    const draftInputs = draft.participantIds.map((id) => {
-      const e = draft.entriesByPlayer.get(id);
-      const text = e.hundredsInput === null ? null : String(e.hundredsInput).trim();
-      return {
-        playerId: id,
-        hundredsInput: text === '' ? null : text,
-        autoFilled: e.autoFilled,
-        manuallyEdited: e.manuallyEdited,
-      };
-    });
-
-    const hasInvalidOther = draftInputs.some(
-      (item) =>
-        item.playerId !== pid &&
-        (item.hundredsInput === null || item.hundredsInput === '-' || !/^-?\d+$/.test(item.hundredsInput))
-    );
-    if (hasInvalidOther) return;
-    if (targetText !== '' && !/^-?\d+$/.test(targetText)) return;
-
-    const rule = this.#store.rules().getById(session.ruleId());
-    const filledRes = session.fillFocusedDraftSlot(draftInputs, pid, rule, {
-      lastEditedPlayerId: draft.lastEditedPlayerId,
-    });
-    if (!filledRes.filled) return;
-
-    const updatedTarget = filledRes.entries.find((item) => item.playerId === pid);
-    if (!updatedTarget) return;
-
-    targetEntry.hundredsInput = updatedTarget.hundredsInput;
-    targetEntry.autoFilled = updatedTarget.autoFilled;
-    targetEntry.manuallyEdited = updatedTarget.manuallyEdited;
-    draft.lastEditedPlayerId = null;
-
-    target.value = updatedTarget.hundredsInput ?? '';
-    const wrapEl = this.#modalRoot.querySelector(`[data-inline-wrap="${CSS.escape(pid)}"]`);
-    if (wrapEl) {
-      wrapEl.classList.toggle('is-autofilled', updatedTarget.autoFilled && !updatedTarget.manuallyEdited);
+    if (this.#activeModal?.type !== 'halfGame' && this.#activeModal?.type !== 'chip') return;
+    if (this.#keypadActivePlayerId !== pid) {
+      this.activateKeypadField(pid, { triggerAutoFill: true, focusDom: false });
     }
-    if (typeof target.select === 'function') {
-      target.select();
-    }
-    this.syncInlineDraftDom();
   }
 
   /**
@@ -427,18 +655,17 @@ export class JanboApp {
   openModal(modalState) {
     this.#activeModal = modalState;
     this.lockBodyScroll();
-    if (modalState?.type === 'halfGame' || modalState?.type === 'chip') {
-      this.syncVisualViewportMetrics();
-    }
     this.renderModal();
   }
 
   /**
-   * 現在開いている共通モーダルを閉じ、背面ページのスクロール固定を解除する。
+   * 現在開いている共通モーダルを閉じ、キーパッド選択状態と背面ページのスクロール固定を解除する。
    * キャンセル操作や `Escape` キー押下時に用いる。
    */
   closeModal() {
     this.#activeModal = null;
+    this.#keypadActivePlayerId = null;
+    this.#keypadOverwriteNext = false;
     this.#modalRoot.innerHTML = '';
     this.#editingGameId = null;
     this.unlockBodyScroll();
@@ -477,13 +704,14 @@ export class JanboApp {
       seatOrderIds: [...participantIds],
       entriesByPlayer,
       lastEditedPlayerId: null,
+      activelyClearedPlayerId: null,
       lastAuxSignature: '',
       lastTieGroups: [],
     };
   }
 
   /**
-   * 既存の半荘データを編集ドラフトへ読み込み、半荘編集ポップアップを開く。
+   * 既存の半荘データを編集ドラフトへ読み込み、先頭参加者をキーパッド初期選択として半荘編集ポップアップを開く。
    * 素点入力4枠の並び順はスコア帳の列順で固定し、保存済みの同点優先順は `seatOrderIds` へ別保持する。
    * @param {string} gameId 編集対象の半荘ID
    */
@@ -520,9 +748,12 @@ export class JanboApp {
       seatOrderIds,
       entriesByPlayer,
       lastEditedPlayerId: null,
+      activelyClearedPlayerId: null,
       lastAuxSignature: '',
       lastTieGroups: [],
     };
+    this.#keypadActivePlayerId = participantIds[0] ?? null;
+    this.#keypadOverwriteNext = true;
     this.openModal({
       type: 'halfGame',
       mode: 'edit',
@@ -533,12 +764,14 @@ export class JanboApp {
 
   /**
    * 新規半荘の半荘追加ポップアップを開く。
-   * 参加4人初期選択と空欄ドラフトを用意してモーダル表示する。
+   * 参加4人初期選択と空欄ドラフトを用意し、先頭参加者をキーパッド選択状態としてモーダル表示する。
    */
   openNewHalfGameModal() {
     const session = this.#store.currentSession();
     if (!session) return;
     this.resetInlineDraftForCurrentSession();
+    this.#keypadActivePlayerId = this.#inlineDraft?.participantIds[0] ?? null;
+    this.#keypadOverwriteNext = true;
     this.openModal({
       type: 'halfGame',
       mode: 'create',
@@ -549,24 +782,44 @@ export class JanboApp {
 
   /**
    * チップ増減を表形式で一括入力するポップアップを開く。
-   * 現在の保存済み枚数をドラフトへ複写し、自動計算を初期ONとしてモーダルを表示する。
-   * @param {string|null} [focusPlayerId] 初期フォーカス対象のプレイヤーID
+   * 現在の保存済み枚数をドラフトへ複写し、指定メンバーまたは先頭参加者をキーパッド選択状態にしてモーダルを表示する。
+   * @param {string|null} [focusPlayerId] 初期選択対象のプレイヤーID
    */
   openChipModal(focusPlayerId = null) {
     const session = this.#store.currentSession();
     if (!session) return;
     /** @type {Record<string, string>} */
     const draftChips = {};
-    for (const pid of session.participantIdsIterable()) {
+    const participantIds = [...session.participantIdsIterable()];
+    for (const pid of participantIds) {
       draftChips[pid] = String(session.chipOf(pid));
     }
+    this.#keypadActivePlayerId =
+      focusPlayerId && session.hasParticipant(focusPlayerId) ? focusPlayerId : participantIds[0] ?? null;
+    this.#keypadOverwriteNext = true;
     this.openModal({
       type: 'chip',
-      focusPlayerId,
       autoCalc: true,
       draftChips,
       lastEditedPlayerId: null,
     });
+  }
+
+  /**
+   * 表示対象の画面IDを切り替え、遷移先画面の段階表示上限を初期値へ一元リセットする。
+   * 対局一覧画面（`00500`）遷移時は通算平均着順上限を `10` 人へ、設定画面（`00400`）遷移時は台帳表示上限を `20` 件へ初期化する。
+   * @param {'00500'|'00100'|'00200'|'00400'} screenId 遷移先の画面ID
+   */
+  setActiveScreen(screenId) {
+    if (!['00500', '00100', '00200', '00400'].includes(screenId)) {
+      throw new Error(`未定義の画面IDである: ${String(screenId)}`);
+    }
+    this.#activeScreen = screenId;
+    if (screenId === '00500') {
+      this.#averageRankLimit = 10;
+    } else if (screenId === '00400') {
+      this.#playerLedgerLimit = 20;
+    }
   }
 
   /**
@@ -591,7 +844,7 @@ export class JanboApp {
       this.#inlineDraft = null;
       this.#inlineDraftSessionId = null;
       if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
-        this.#activeScreen = '00500';
+        this.setActiveScreen('00500');
       }
     }
 
@@ -729,22 +982,24 @@ export class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）のHTMLを日付ごとの新しい日付順で組み立てる。
-   * 各対局行は水平区切り線ベースの2段構成（タイトル・半荘数と参加メンバー名1行省略）とし、選択でスコア帳画面（`00100`）へ遷移する。
+   * 対局一覧画面（`00500`）のHTMLを日付別対局一覧とプレイヤー別通算平均着順一覧で組み立てる。
+   * 各対局行は水平区切り線ベースの2段構成とし、1戦以上の実績保持者が存在する場合のみ通算平均着順セクションを表示する。
    * @returns {string} 画面 `00500` HTML
    */
   renderSessionListScreen() {
     const groups = this.#store.sessions().groupByDateDesc();
+    const rankingSectionHtml = this.renderPlayerAverageRankSection();
     if (groups.length === 0) {
       return `
         <section class="empty-state">
           <h2 class="card-title">対局がありません</h2>
           <p>「＋ 新規対局」から対局を作成してください。</p>
         </section>
+        ${rankingSectionHtml}
       `;
     }
 
-    return groups
+    const sessionsHtml = groups
       .map((group) => {
         const rowsHtml = [...group.sessions]
           .map((session) => {
@@ -772,6 +1027,70 @@ export class JanboApp {
         `;
       })
       .join('');
+
+    return `${sessionsHtml}${rankingSectionHtml}`;
+  }
+
+  /**
+   * 対局一覧画面（`00500`）のプレイヤー別通算平均着順一覧セクションHTMLを生成する。
+   * 通算参加半荘数が1戦以上のプレイヤーが0人の場合は空文字を返してセクション全体を非表示とする。
+   * @returns {string} 通算平均着順セクションHTMLまたは空文字
+   */
+  renderPlayerAverageRankSection() {
+    const ranking = this.#store.playerAverageRanks();
+    if (ranking.isEmpty()) {
+      return '';
+    }
+    return `
+      <section class="card avg-rank-card" aria-label="プレイヤー別通算平均着順一覧" data-average-rank-section>
+        <div class="card-header">
+          <h2 class="card-title">プレイヤー別通算平均着順</h2>
+        </div>
+        <div class="avg-rank-list-head" aria-hidden="true">
+          <span class="avg-rank-col-name">プレイヤー</span>
+          <span class="avg-rank-col-avg">平均着順</span>
+          <span class="avg-rank-col-games">参加半荘</span>
+        </div>
+        <div data-average-rank-body>${this.renderPlayerAverageRankItems(ranking)}</div>
+      </section>
+    `;
+  }
+
+  /**
+   * プレイヤー別通算平均着順一覧の1人1行フラット行リストと `さらに表示` フッターHTMLを生成する。
+   * 初期上限10人および10人単位の段階表示規則に従い、平均着順と参加半荘数を標準文字色・符号なし・等幅数字で右揃え描画する。
+   * @param {import('../domain/PlayerAverageRankList.js').PlayerAverageRankList} [ranking] 通算平均着順一覧
+   * @returns {string} 行リストと段階表示ボタンのHTML
+   */
+  renderPlayerAverageRankItems(ranking = this.#store.playerAverageRanks()) {
+    const page = ranking.paginate(this.#averageRankLimit);
+    const rowsHtml = [...page.items]
+      .map((item) => {
+        const tone = item.displayTone('unsigned');
+        return `
+          <div class="flat-row avg-rank-row" data-average-rank-row="${this.escapeHtml(item.playerId())}">
+            <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(item.playerName())}">${this.escapeHtml(item.playerName())}</span>
+            <span class="avg-rank-col-avg num tone-${tone}" data-average-rank-value>${this.escapeHtml(item.formattedAverageRank())}</span>
+            <span class="avg-rank-col-games num tone-positive" data-average-rank-games>${item.gamesPlayed()}戦</span>
+          </div>
+        `;
+      })
+      .join('');
+    const loadMoreHtml = page.hasMore
+      ? `<div class="flat-list-footer"><button type="button" class="btn load-more-btn" data-action="load-more-average-ranks">さらに表示（残り ${page.remainingCount}人）</button></div>`
+      : '';
+    return `<div class="flat-list">${rowsHtml}</div>${loadMoreHtml}`;
+  }
+
+  /**
+   * 対局一覧画面のプレイヤー別通算平均着順一覧ボディのみをDOM差分更新する。
+   * `さらに表示` 操作時に画面全体のスクロール位置を維持したまま10人ずつ追加描画する。
+   */
+  syncAverageRankListDom() {
+    const bodyEl = this.#root.querySelector('[data-average-rank-body]');
+    if (bodyEl) {
+      bodyEl.innerHTML = this.renderPlayerAverageRankItems();
+    }
   }
 
   /**
@@ -908,7 +1227,7 @@ export class JanboApp {
 
   /**
    * 半荘素点入力・編集ポップアップの内部HTMLを組み立てる。
-   * 参加4人を横スクロール不要の2列×2行グリッドへ配置し、文字入力時は `syncInlineDraftDom` による差分更新のみを行ってフォーカスを維持する。
+   * OSソフトキーボードを起動しない `inputmode="none"` の2列×2行グリッドと固定高さ差分行で構成し、主操作は下部固定キーパッドの `確定` 1箇所へ集約する。
    * @param {object} modal 半荘モーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -924,25 +1243,26 @@ export class JanboApp {
         const entry = draft.entriesByPlayer.get(pid);
         const val = entry?.hundredsInput ?? '';
         const autoClass = entry?.autoFilled && !entry?.manuallyEdited ? 'is-autofilled' : '';
+        const activeClass = this.#keypadActivePlayerId === pid ? 'is-keypad-active' : '';
         return `
           <div class="inline-score-card">
             <label class="inline-score-name" for="inline-score-${this.escapeHtml(pid)}" title="${this.escapeHtml(playerName)}">${this.escapeHtml(playerName)}</label>
-            <div class="inline-score-box">
-              <button type="button" class="sign-btn" data-action="toggle-sign" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(playerName)}の符号切替">±</button>
-              <div class="hundreds-wrap ${autoClass}" data-inline-wrap="${this.escapeHtml(pid)}">
-                <input
-                  id="inline-score-${this.escapeHtml(pid)}"
-                  type="text"
-                  inputmode="numeric"
-                  data-numeric-mode="signed-int"
-                  class="hundreds-input num"
-                  data-inline-score="${this.escapeHtml(pid)}"
-                  aria-label="${this.escapeHtml(playerName)}の素点（百点単位）"
-                  value="${this.escapeHtml(val)}"
-                  placeholder="250"
-                />
-                <span class="hundreds-suffix">00</span>
-              </div>
+            <div class="hundreds-wrap ${autoClass} ${activeClass}" data-inline-wrap="${this.escapeHtml(pid)}" data-action="select-keypad-field" data-player-id="${this.escapeHtml(pid)}">
+              <input
+                id="inline-score-${this.escapeHtml(pid)}"
+                type="text"
+                inputmode="none"
+                autocomplete="off"
+                autocorrect="off"
+                spellcheck="false"
+                data-numeric-mode="signed-int"
+                class="hundreds-input num"
+                data-inline-score="${this.escapeHtml(pid)}"
+                aria-label="${this.escapeHtml(playerName)}の素点（百点単位）"
+                value="${this.escapeHtml(val)}"
+                placeholder="250"
+              />
+              <span class="hundreds-suffix">00</span>
             </div>
           </div>
         `;
@@ -952,34 +1272,28 @@ export class JanboApp {
     return `
       <div class="modal-header">
         <h2 id="janbo-modal-title" class="modal-title">${this.escapeHtml(modal.title)}</h2>
-        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+        <div class="modal-header-actions">
+          ${
+            isEditing
+              ? `<button type="button" class="btn btn-danger flat-row-btn" data-action="confirm-delete-game" data-game-id="${this.escapeHtml(modal.gameId)}">削除</button>`
+              : ''
+          }
+          <button type="button" class="btn flat-row-btn" data-action="close-modal">キャンセル</button>
+        </div>
       </div>
       <div class="inline-popup-body">
         <div class="inline-score-grid">
           ${scoreItems}
         </div>
-        <div class="inline-aux-stack" data-inline-aux-stack>
-          <div data-inline-aux></div>
-          <span class="inline-diff-status num" data-inline-diff></span>
-        </div>
-      </div>
-      <div class="modal-footer">
-        ${
-          isEditing
-            ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-game" data-game-id="${this.escapeHtml(modal.gameId)}">削除</button>
-               <button type="button" class="btn" data-action="close-modal">キャンセル</button>`
-            : `<button type="button" class="btn" data-action="clear-inline-draft">クリア</button>`
-        }
-        <button type="button" class="btn btn-primary" data-action="submit-inline-game" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>
-          ${isEditing ? '保存' : '記録'}
-        </button>
+        <div class="inline-aux-container" data-inline-aux></div>
+        <div class="inline-diff-status num" data-inline-diff role="status" aria-live="polite"></div>
       </div>
     `;
   }
 
   /**
    * チップ増減入力ポップアップの内部HTMLを表形式で組み立てる。
-   * ヘッダー（タイトル＋自動計算切替）、全参加メンバー横1列の現在・変更後表、合計ズレ行、およびキャンセル・確定2等分フッターのみで構成する。
+   * ヘッダー（タイトル・自動計算切替・キャンセル）、全参加メンバー横1列の現在・変更後表（`inputmode="none"`）、および固定高さの合計ズレ行で構成する。
    * @param {object} modal チップモーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -988,7 +1302,6 @@ export class JanboApp {
     if (!session) return '';
     const participantIds = [...session.participantIdsIterable()];
     const draftChips = modal.draftChips ?? {};
-    const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
 
     const memberCols = participantIds
       .map((pid) => {
@@ -1006,7 +1319,7 @@ export class JanboApp {
         const saved = session.chipOf(pid);
         const tone = this.chipToneClass(saved);
         const text = saved > 0 ? `+${saved}` : String(saved);
-        return `<td class="chip-sheet-current num ${tone}">${this.escapeHtml(text)}<span class="chip-sheet-unit">枚</span></td>`;
+        return `<td class="chip-sheet-current num ${tone}">${this.escapeHtml(text)}</td>`;
       })
       .join('');
 
@@ -1015,20 +1328,23 @@ export class JanboApp {
         const name = this.#store.players().getById(pid).name();
         const raw = draftChips[pid] ?? String(session.chipOf(pid));
         const tone = this.chipToneClass(raw);
+        const activeClass = this.#keypadActivePlayerId === pid ? 'is-keypad-active' : '';
         return `
           <td class="chip-sheet-edit-cell">
-            <div class="chip-sheet-input-wrap">
+            <div class="chip-sheet-input-wrap ${activeClass}" data-chip-wrap="${this.escapeHtml(pid)}" data-action="select-keypad-field" data-player-id="${this.escapeHtml(pid)}">
               <input
                 id="modal-chip-${this.escapeHtml(pid)}"
                 type="text"
-                inputmode="numeric"
+                inputmode="none"
+                autocomplete="off"
+                autocorrect="off"
+                spellcheck="false"
                 data-numeric-mode="signed-int"
                 data-chip-input="${this.escapeHtml(pid)}"
                 class="chip-sheet-input num ${tone}"
                 aria-label="${this.escapeHtml(name)}の変更後チップ枚数"
                 value="${this.escapeHtml(raw)}"
               />
-              <span class="chip-sheet-unit">枚</span>
             </div>
           </td>
         `;
@@ -1038,10 +1354,13 @@ export class JanboApp {
     return `
       <div class="modal-header chip-sheet-header">
         <h2 id="janbo-modal-title" class="modal-title">チップ</h2>
-        <label class="chip-auto-toggle">
-          <input type="checkbox" data-action="toggle-chip-autocalc" ${modal.autoCalc ? 'checked' : ''} />
-          <span>自動計算</span>
-        </label>
+        <div class="modal-header-actions">
+          <label class="chip-auto-toggle">
+            <input type="checkbox" data-action="toggle-chip-autocalc" ${modal.autoCalc ? 'checked' : ''} />
+            <span>自動計算</span>
+          </label>
+          <button type="button" class="btn flat-row-btn" data-action="close-modal">キャンセル</button>
+        </div>
       </div>
       <table class="chip-sheet-table">
         <thead>
@@ -1062,9 +1381,36 @@ export class JanboApp {
         </tbody>
       </table>
       <div class="chip-sum-line num tone-negative" data-chip-sum-status role="status" aria-live="polite"></div>
-      <div class="modal-footer chip-sheet-footer">
-        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
-        <button type="button" class="btn btn-primary" data-action="submit-chip-modal" ${submitBusyAttr}>確定</button>
+    `;
+  }
+
+  /**
+   * 画面下部に固定高さで常時表示するポップアップ専用アプリ内数値キーパッドHTMLを生成する。
+   * 数字 `0`〜`9`、符号切替 `±`、1文字削除、欄クリア、前後欄移動 `◀` / `▶`、およびモーダル内唯一の主操作ボタン `確定` を4列×4行で配置する。
+   * @returns {string} アプリ内数値キーパッドHTML
+   */
+  renderNumericKeypadHtml() {
+    const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    return `
+      <div class="numeric-keypad-dock" data-numeric-keypad role="group" aria-label="数値入力キーパッド">
+        <div class="numeric-keypad-grid">
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="7" aria-label="7">7</button>
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="8" aria-label="8">8</button>
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="9" aria-label="9">9</button>
+          <button type="button" class="keypad-btn keypad-btn-sub" data-action="keypad-press" data-keypad-key="backspace" aria-label="1文字削除">⌫</button>
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="4" aria-label="4">4</button>
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="5" aria-label="5">5</button>
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="6" aria-label="6">6</button>
+          <button type="button" class="keypad-btn keypad-btn-sub" data-action="keypad-press" data-keypad-key="clear" aria-label="欄クリア">クリア</button>
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="1" aria-label="1">1</button>
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="2" aria-label="2">2</button>
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="3" aria-label="3">3</button>
+          <button type="button" class="keypad-btn keypad-btn-sub" data-action="keypad-press" data-keypad-key="sign" aria-label="符号切替">±</button>
+          <button type="button" class="keypad-btn num" data-action="keypad-press" data-keypad-key="0" aria-label="0">0</button>
+          <button type="button" class="keypad-btn keypad-btn-sub" data-action="keypad-press" data-keypad-key="prev" aria-label="前の入力欄へ移動">◀</button>
+          <button type="button" class="keypad-btn keypad-btn-sub" data-action="keypad-press" data-keypad-key="next" aria-label="次の入力欄へ移動">▶</button>
+          <button type="button" class="keypad-btn btn-primary" data-action="keypad-press" data-keypad-key="submit" ${submitBusyAttr}>確定</button>
+        </div>
       </div>
     `;
   }
@@ -1111,8 +1457,8 @@ export class JanboApp {
   }
 
   /**
-   * 半荘入力ポップアップ内の計算結果・自動計算値・差分表示・条件付き補助入力領域をDOM差分更新する。
-   * ポップアップ全体の再描画を避け、入力中のフォーカスとモバイルキーボード表示を維持する。
+   * 半荘入力ポップアップ内の計算結果・自動計算値・固定高さ差分表示・条件付き補助入力領域をDOM差分更新する。
+   * ポップアップ全体の再描画を避け、選択ハイライトおよびモーダル表示位置と縦サイズを維持する。
    * @param {{ forceAuxRender?: boolean }} [options] 補助領域強制再描画オプション
    */
   syncInlineDraftDom(options = {}) {
@@ -1124,9 +1470,9 @@ export class JanboApp {
     const rule = this.#store.rules().getById(session.ruleId());
     const container = this.#modalRoot;
     const diffEl = container.querySelector('[data-inline-diff]');
-    const submitBtn = container.querySelector('[data-action="submit-inline-game"]');
+    const submitBtn = container.querySelector('[data-keypad-key="submit"]');
     const auxEl = container.querySelector('[data-inline-aux]');
-    if (!diffEl || !submitBtn || !auxEl) return;
+    if (!diffEl || !auxEl) return;
 
     const selectedIds = draft.participantIds;
     let draftResult = null;
@@ -1169,6 +1515,29 @@ export class JanboApp {
             const inputEl = container.querySelector(`[data-inline-score="${CSS.escape(item.playerId)}"]`);
             const wrapEl = container.querySelector(`[data-inline-wrap="${CSS.escape(item.playerId)}"]`);
 
+            if (
+              draft.activelyClearedPlayerId === item.playerId &&
+              item.autoFilled &&
+              !item.manuallyEdited
+            ) {
+              stateEntry.hundredsInput = null;
+              stateEntry.autoFilled = false;
+              stateEntry.manuallyEdited = false;
+              if (inputEl) {
+                inputEl.value = '';
+              }
+              if (wrapEl) {
+                wrapEl.classList.remove('is-autofilled');
+              }
+              draftResult = {
+                ...draftResult,
+                rawSum: null,
+                diff: null,
+                isReady: false,
+              };
+              continue;
+            }
+
             stateEntry.hundredsInput = item.hundredsInput;
             stateEntry.autoFilled = item.autoFilled;
             stateEntry.manuallyEdited = item.manuallyEdited;
@@ -1185,35 +1554,33 @@ export class JanboApp {
       }
     }
 
-    // 差分ステータスおよび確定ボタン更新（通常時の説明文言は表示せず、異常・不一致のみ表示する）
+    // 固定高さの差分ステータスおよび二重送信抑止状態を更新する
     if (inputErrorText) {
       diffEl.textContent = inputErrorText;
       diffEl.className = 'inline-diff-status num tone-negative';
-      submitBtn.disabled = true;
     } else if (waitingSignNumber) {
       diffEl.textContent = '数値を入力してください';
       diffEl.className = 'inline-diff-status num tone-zero';
-      submitBtn.disabled = true;
     } else if (draftResult && draftResult.rawSum !== null) {
       if (draftResult.diff === 0) {
         diffEl.textContent = '';
         diffEl.className = 'inline-diff-status num';
-        submitBtn.disabled = this.#isSubmitting;
       } else {
         const sign = draftResult.diff > 0 ? `+${draftResult.diff.toLocaleString('en-US')}` : draftResult.diff.toLocaleString('en-US');
         diffEl.textContent = `合計差 ${sign}点`;
         diffEl.className = 'inline-diff-status num tone-negative';
-        submitBtn.disabled = true;
       }
     } else {
       diffEl.textContent = '';
       diffEl.className = 'inline-diff-status num';
-      submitBtn.disabled = true;
     }
-    if (this.#isSubmitting) {
-      submitBtn.setAttribute('aria-busy', 'true');
-    } else {
-      submitBtn.removeAttribute('aria-busy');
+    if (submitBtn) {
+      submitBtn.disabled = this.#isSubmitting;
+      if (this.#isSubmitting) {
+        submitBtn.setAttribute('aria-busy', 'true');
+      } else {
+        submitBtn.removeAttribute('aria-busy');
+      }
     }
 
     // トビ・同点・焼き鳥・5〜6人参加切替の条件判定および無効な飛ばし相手指定の正規化
@@ -1222,7 +1589,8 @@ export class JanboApp {
     const scoreByPlayer = new Map();
     if (draftResult) {
       for (const item of draftResult.entries) {
-        if (item.rawScore !== null) {
+        const stateEntry = draft.entriesByPlayer.get(item.playerId);
+        if (item.rawScore !== null && stateEntry?.hundredsInput !== null) {
           scoreByPlayer.set(item.playerId, item.rawScore);
           if (rule.showsTobiInput() && item.rawScore.isNegative()) {
             bustedIds.push(item.playerId);
@@ -1275,12 +1643,7 @@ export class JanboApp {
       draft.lastAuxSignature = auxSignature;
       auxEl.innerHTML = this.renderInlineAuxControls(session, rule, bustedIds, nonBustedIds, tieGroups);
     }
-
-    const auxStackEl = container.querySelector('[data-inline-aux-stack]');
-    if (auxStackEl) {
-      const isEmptyStack = auxEl.innerHTML.trim() === '' && diffEl.textContent.trim() === '';
-      auxStackEl.classList.toggle('is-empty', isEmptyStack);
-    }
+    this.syncKeypadHighlightDom();
   }
 
   /**
@@ -1521,6 +1884,7 @@ export class JanboApp {
       .map((pid) => {
         const name = this.#store.players().getById(pid).name();
         const st = settlement.memberStat(pid);
+        const avgRankTone = st.averageRank ? `tone-${st.averageRank.displayTone('unsigned')}` : 'tone-zero';
         const gameBal = new YenAmount(st.gameBalance);
         const feeShare = new YenAmount(st.feeShare);
         const feePaid = new YenAmount(st.feePaid);
@@ -1528,6 +1892,7 @@ export class JanboApp {
           <tr>
             <th scope="row" class="sticky-col" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</th>
             <td class="num">${st.gamesPlayed}戦</td>
+            <td class="num ${avgRankTone}" data-settlement-avg-rank="${this.escapeHtml(pid)}">${this.escapeHtml(st.averageRankText)}</td>
             <td class="num tone-${st.totalPoints.displayTone('signed')}">${this.escapeHtml(st.totalPoints.format({ signed: true }))}</td>
             <td class="num tone-${gameBal.displayTone('signed')}">${this.escapeHtml(gameBal.format({ signed: true, withUnit: true }))}</td>
             <td class="num">${this.escapeHtml(feeShare.format({ withUnit: true }))}</td>
@@ -1543,6 +1908,7 @@ export class JanboApp {
       .map((pid) => {
         const name = this.#store.players().getById(pid).name();
         const st = settlement.memberStat(pid);
+        const avgRankTone = st.averageRank ? `tone-${st.averageRank.displayTone('unsigned')}` : 'tone-zero';
         const gameBal = new YenAmount(st.gameBalance);
         const feeShare = new YenAmount(st.feeShare);
         const feePaid = new YenAmount(st.feePaid);
@@ -1553,6 +1919,7 @@ export class JanboApp {
               <span class="flat-breakdown-metric num tone-${st.settlementNetAmount.displayTone('signed')}">精算 ${this.escapeHtml(st.settlementNetAmount.format({ signed: true, withUnit: true }))}</span>
             </div>
             <div class="flat-breakdown-grid">
+              <div class="kv-pair"><span class="muted">平均着順</span><span class="num ${avgRankTone}" data-mobile-avg-rank="${this.escapeHtml(pid)}">${this.escapeHtml(st.averageRankText)}</span></div>
               <div class="kv-pair"><span class="muted">合計pt</span><span class="num tone-${st.totalPoints.displayTone('signed')}">${this.escapeHtml(st.totalPoints.format({ signed: true }))}</span></div>
               <div class="kv-pair"><span class="muted">点棒+チップ</span><span class="num tone-${gameBal.displayTone('signed')}">${this.escapeHtml(gameBal.format({ signed: true, withUnit: true }))}</span></div>
               <div class="kv-pair"><span class="muted">場代負担</span><span class="num">${this.escapeHtml(feeShare.format({ withUnit: true }))}</span></div>
@@ -1633,6 +2000,7 @@ export class JanboApp {
               <tr>
                 <th scope="col" class="sticky-col">プレイヤー</th>
                 <th scope="col">参加半荘</th>
+                <th scope="col">平均着順</th>
                 <th scope="col">合計pt</th>
                 <th scope="col">点棒+チップ</th>
                 <th scope="col">場代負担</th>
@@ -1871,7 +2239,6 @@ export class JanboApp {
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
-    const backdropClass = isInputModal ? 'modal-backdrop modal-backdrop-input' : 'modal-backdrop';
     const panelClass = [
       'modal-panel',
       isInputModal ? 'modal-panel-input' : '',
@@ -1880,27 +2247,38 @@ export class JanboApp {
     ]
       .filter(Boolean)
       .join(' ');
-    this.#modalRoot.innerHTML = `
-      <div class="${backdropClass}" data-action="modal-backdrop">
-        <div class="${panelClass}" role="dialog" aria-modal="true" aria-labelledby="janbo-modal-title">
-          ${innerHtml}
+    if (isInputModal) {
+      this.#modalRoot.innerHTML = `
+        <div class="modal-backdrop modal-backdrop-keypad" data-action="modal-backdrop">
+          <div class="modal-keypad-dialog" role="dialog" aria-modal="true" aria-labelledby="janbo-modal-title" data-action="modal-backdrop">
+            <div class="${panelClass}" data-modal-card>
+              ${innerHtml}
+            </div>
+            ${this.renderNumericKeypadHtml()}
+          </div>
         </div>
-      </div>
-    `;
+      `;
+    } else {
+      this.#modalRoot.innerHTML = `
+        <div class="modal-backdrop" data-action="modal-backdrop">
+          <div class="${panelClass}" role="dialog" aria-modal="true" aria-labelledby="janbo-modal-title">
+            ${innerHtml}
+          </div>
+        </div>
+      `;
+    }
 
     if (modal.type === 'rule') {
       this.updateRuleModalPreview();
     } else if (modal.type === 'halfGame') {
       this.syncInlineDraftDom({ forceAuxRender: true });
+      if (this.#keypadActivePlayerId) {
+        this.activateKeypadField(this.#keypadActivePlayerId, { triggerAutoFill: false, focusDom: true });
+      }
     } else if (modal.type === 'chip') {
       this.syncChipModalDom();
-      if (modal.focusPlayerId) {
-        const targetInput = this.#modalRoot.querySelector(`#modal-chip-${CSS.escape(modal.focusPlayerId)}`);
-        if (targetInput) {
-          targetInput.focus();
-          targetInput.select();
-        }
-        modal.focusPlayerId = null;
+      if (this.#keypadActivePlayerId) {
+        this.activateKeypadField(this.#keypadActivePlayerId, { triggerAutoFill: false, focusDom: true });
       }
     }
   }
@@ -2354,15 +2732,15 @@ export class JanboApp {
       if (action === 'clear-error') {
         this.render();
       } else if (action === 'switch-screen') {
-        this.#activeScreen = target.dataset.screen;
-        if (this.#activeScreen === '00400') {
-          this.#playerLedgerLimit = 20;
-        }
+        this.setActiveScreen(target.dataset.screen);
         this.render();
+      } else if (action === 'load-more-average-ranks') {
+        this.#averageRankLimit += 10;
+        this.syncAverageRankListDom();
       } else if (action === 'open-session') {
         this.#store.selectSession(target.dataset.sessionId);
         this.resetInlineDraftForCurrentSession();
-        this.#activeScreen = '00100';
+        this.setActiveScreen('00100');
         this.render();
       } else if (action === 'open-new-session') {
         const draft = this.#store.createDefaultSessionDraft();
@@ -2507,9 +2885,10 @@ export class JanboApp {
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.#playerLedgerLimit = 20;
+            this.#averageRankLimit = 10;
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
-              this.#activeScreen = '00500';
+              this.setActiveScreen('00500');
             }
             this.showToast('サンプルデータを復元しました。');
             this.render();
@@ -2528,9 +2907,10 @@ export class JanboApp {
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.#playerLedgerLimit = 20;
+            this.#averageRankLimit = 10;
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
-              this.#activeScreen = '00500';
+              this.setActiveScreen('00500');
             }
             this.showToast('全データを初期化しました。');
             this.render();
@@ -2607,9 +2987,10 @@ export class JanboApp {
                 this.#bootError = null;
                 this.#playerLedgerQuery = '';
                 this.#playerLedgerLimit = 20;
+                this.#averageRankLimit = 10;
                 this.resetInlineDraftForCurrentSession();
                 if (wasBootError) {
-                  this.#activeScreen = '00500';
+                  this.setActiveScreen('00500');
                 }
                 this.showToast('JSONバックアップを復元しました。');
                 this.render();
@@ -2663,41 +3044,6 @@ export class JanboApp {
   }
 
   /**
-   * インライン素点入力欄の `±` 符号切替ボタン押下を処理する。
-   * 入力中の素点符号を反転し、全体再描画せずDOM差分更新で4人目自動計算へ連動させる。
-   * @param {string} playerId 対象プレイヤーID
-   */
-  handleInlineSignToggle(playerId) {
-    const draft = this.#inlineDraft;
-    if (!draft) return;
-    const entry = draft.entriesByPlayer.get(playerId);
-    const inputEl = this.#modalRoot.querySelector(`[data-inline-score="${CSS.escape(playerId)}"]`);
-    if (!entry || !inputEl) return;
-
-    const current = (entry.hundredsInput ?? '').trim();
-    if (current === '' || current === '0') {
-      entry.hundredsInput = '-';
-      entry.manuallyEdited = true;
-      draft.lastEditedPlayerId = playerId;
-      inputEl.value = '-';
-      inputEl.focus();
-    } else if (current === '-') {
-      entry.hundredsInput = null;
-      entry.autoFilled = false;
-      entry.manuallyEdited = false;
-      draft.lastEditedPlayerId = null;
-      inputEl.value = '';
-    } else if (/^-?\d+$/.test(current)) {
-      const negated = new RawScore(current, { unit: 'hundreds' }).negate().toHundredsString();
-      entry.hundredsInput = negated;
-      entry.manuallyEdited = true;
-      draft.lastEditedPlayerId = playerId;
-      inputEl.value = negated;
-    }
-    this.syncInlineDraftDom();
-  }
-
-  /**
    * 5〜6人対局時のインライン参加4人トグル操作を処理する。
    * 入力枠の並び順および既定の同点優先順はいずれも常にスコア帳の列順で揃え、5人目を追加しようとした場合は人数超過エラーを通知して拒否する。
    * @param {string} playerId 切替対象のプレイヤーID
@@ -2725,12 +3071,17 @@ export class JanboApp {
     draft.participantIds = [...session.participantIdsIterable()].filter((pid) => selectedSet.has(pid));
     draft.seatOrderIds = [...draft.participantIds];
     draft.lastEditedPlayerId = null;
+    draft.activelyClearedPlayerId = null;
+    if (!draft.participantIds.includes(this.#keypadActivePlayerId)) {
+      this.#keypadActivePlayerId = draft.participantIds[0] ?? null;
+      this.#keypadOverwriteNext = true;
+    }
     this.renderModal();
   }
 
   /**
    * 半荘追加・編集ポップアップの半荘データを検証して新規登録または既存更新を実行する。
-   * 二重送信を抑止し、確定時は同点優先順（`seatOrderIds`）で席順を付与してモーダルを閉じてスコア帳を再描画する。
+   * 二重送信を抑止し、検証エラー時はモーダルを維持したままエラーを通知し、確定成功時は同点優先順（`seatOrderIds`）で保存してスコア帳を再描画する。
    */
   submitInlineGame() {
     if (this.#isSubmitting) return;
@@ -2738,11 +3089,18 @@ export class JanboApp {
     const draft = this.#inlineDraft;
     if (!session || !draft) return;
     if (draft.participantIds.length !== 4 || draft.seatOrderIds.length !== 4) {
-      this.showToast('参加メンバーを4人選択してください。', { isError: true });
+      const msg = '参加メンバーを4人選択してください。';
+      const diffEl = this.#modalRoot.querySelector('[data-inline-diff]');
+      if (diffEl) {
+        diffEl.textContent = msg;
+        diffEl.className = 'inline-diff-status num tone-negative';
+      }
+      this.showToast(msg, { isError: true });
       return;
     }
 
     this.#isSubmitting = true;
+    this.syncInlineDraftDom();
     try {
       const rule = this.#store.rules().getById(session.ruleId());
       const entries = draft.seatOrderIds.map((pid, seatOrder) => {
@@ -2779,9 +3137,63 @@ export class JanboApp {
     } catch (err) {
       this.#isSubmitting = false;
       const msg = err instanceof Error ? err.message : String(err);
-      this.#inlineBannerError = msg;
+      const diffEl = this.#modalRoot.querySelector('[data-inline-diff]');
+      if (diffEl) {
+        diffEl.textContent = msg;
+        diffEl.className = 'inline-diff-status num tone-negative';
+      }
+      const submitBtn = this.#modalRoot.querySelector('[data-keypad-key="submit"]');
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.removeAttribute('aria-busy');
+      }
       this.showToast(msg, { isError: true });
+    } finally {
+      this.#isSubmitting = false;
+    }
+  }
+
+  /**
+   * チップ入力ポップアップの変更後チップ枚数一式を検証して一括保存を実行する。
+   * 二重送信を抑止し、未入力や不正形式がある場合はモーダルを維持したままエラーを表示して確定を拒否する。
+   */
+  submitChipModal() {
+    if (this.#isSubmitting) return;
+    const session = this.#store.currentSession();
+    if (!session || this.#activeModal?.type !== 'chip') return;
+    this.#isSubmitting = true;
+    const submitBtn = this.#modalRoot.querySelector('[data-keypad-key="submit"]');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.setAttribute('aria-busy', 'true');
+    }
+    try {
+      /** @type {Record<string, number>} */
+      const chipMap = {};
+      for (const pid of session.participantIdsIterable()) {
+        const raw = String(this.#activeModal.draftChips[pid] ?? '').trim();
+        if (!/^-?\d+$/.test(raw)) {
+          throw new Error('全メンバーのチップ枚数を整数で入力してください。');
+        }
+        chipMap[pid] = Number(raw);
+      }
+      this.#store.updateSessionChips(session.id(), chipMap);
+      this.#isSubmitting = false;
+      this.closeModal();
+      this.showToast('チップを更新しました。');
       this.render();
+    } catch (err) {
+      this.#isSubmitting = false;
+      const msg = err instanceof Error ? err.message : String(err);
+      const sumEl = this.#modalRoot.querySelector('[data-chip-sum-status]');
+      if (sumEl) {
+        sumEl.textContent = msg;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.removeAttribute('aria-busy');
+      }
+      this.showToast(msg, { isError: true });
     } finally {
       this.#isSubmitting = false;
     }
@@ -2789,7 +3201,7 @@ export class JanboApp {
 
   /**
    * 共通モーダル内のクリックイベントを処理する。
-   * 確認実行、背景クリック・閉じるボタン、対局モーダルのメンバー切替・即時追加、およびテキスト全選択コピーを担う。
+   * 確認実行、背景クリック・閉じるボタン、アプリ内数値キーパッド操作、対局モーダルのメンバー切替・即時追加、およびテキスト全選択コピーを担う。
    * @param {MouseEvent} event クリックイベント
    */
   handleModalClick(event) {
@@ -2824,8 +3236,19 @@ export class JanboApp {
             this.showToast('テキストを選択しました。端末のコピー操作を実行してください。');
           }
         }
-      } else if (action === 'toggle-sign' && this.#activeModal.type === 'halfGame') {
-        this.handleInlineSignToggle(target.dataset.playerId);
+      } else if (
+        action === 'select-keypad-field' &&
+        (this.#activeModal.type === 'halfGame' || this.#activeModal.type === 'chip')
+      ) {
+        const pid = target.dataset.playerId;
+        if (pid && this.#keypadActivePlayerId !== pid) {
+          this.activateKeypadField(pid, { triggerAutoFill: true, focusDom: true });
+        }
+      } else if (
+        action === 'keypad-press' &&
+        (this.#activeModal.type === 'halfGame' || this.#activeModal.type === 'chip')
+      ) {
+        this.handleKeypadPress(target.dataset.keypadKey);
       } else if (action === 'toggle-inline-participant' && this.#activeModal.type === 'halfGame') {
         this.handleInlineParticipantToggle(target.dataset.playerId);
       } else if (action === 'set-tie-winner' && this.#activeModal.type === 'halfGame') {
@@ -2869,11 +3292,6 @@ export class JanboApp {
         const entry = this.#inlineDraft.entriesByPlayer.get(pid);
         entry.yakitori = !entry.yakitori;
         this.syncInlineDraftDom({ forceAuxRender: true });
-      } else if (action === 'clear-inline-draft' && this.#activeModal.type === 'halfGame') {
-        this.resetInlineDraftForCurrentSession();
-        this.renderModal();
-      } else if (action === 'submit-inline-game' && this.#activeModal.type === 'halfGame') {
-        this.submitInlineGame();
       } else if (action === 'confirm-delete-game' && this.#activeModal.type === 'halfGame') {
         const gameId = target.dataset.gameId;
         this.openModal({
@@ -2890,29 +3308,6 @@ export class JanboApp {
             this.render();
           },
         });
-      } else if (action === 'submit-chip-modal' && this.#activeModal.type === 'chip') {
-        if (this.#isSubmitting) return;
-        const session = this.#store.currentSession();
-        if (!session) return;
-        this.#isSubmitting = true;
-        try {
-          /** @type {Record<string, number>} */
-          const chipMap = {};
-          for (const pid of session.participantIdsIterable()) {
-            const raw = String(this.#activeModal.draftChips[pid] ?? '').trim();
-            if (!/^-?\d+$/.test(raw)) {
-              throw new Error('全メンバーのチップ枚数を整数で入力してください。');
-            }
-            chipMap[pid] = Number(raw);
-          }
-          this.#store.updateSessionChips(session.id(), chipMap);
-          this.#isSubmitting = false;
-          this.closeModal();
-          this.showToast('チップを更新しました。');
-          this.render();
-        } finally {
-          this.#isSubmitting = false;
-        }
       } else if (action === 'clear-session-member-search' && this.#activeModal.type === 'session') {
         this.#activeModal.memberQuery = '';
         const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
@@ -2961,7 +3356,7 @@ export class JanboApp {
           onConfirm: () => {
             this.#store.removeSession(sessionId);
             this.resetInlineDraftForCurrentSession();
-            this.#activeScreen = '00500';
+            this.setActiveScreen('00500');
             this.showToast('対局セッションを削除しました。');
             this.render();
           },
@@ -3015,16 +3410,20 @@ export class JanboApp {
       if (pid && this.#inlineDraft) {
         const entry = this.#inlineDraft.entriesByPlayer.get(pid);
         if (!entry) return;
+        this.#keypadActivePlayerId = pid;
+        this.#keypadOverwriteNext = false;
         const val = target.value.trim();
         if (val === '') {
           entry.hundredsInput = null;
           entry.autoFilled = false;
           entry.manuallyEdited = false;
           this.#inlineDraft.lastEditedPlayerId = null;
+          this.#inlineDraft.activelyClearedPlayerId = pid;
         } else {
           entry.hundredsInput = val;
           entry.manuallyEdited = true;
           this.#inlineDraft.lastEditedPlayerId = pid;
+          this.#inlineDraft.activelyClearedPlayerId = null;
         }
         this.syncInlineDraftDom();
         return;
@@ -3046,6 +3445,8 @@ export class JanboApp {
       }
       const pid = target?.dataset?.chipInput;
       if (pid) {
+        this.#keypadActivePlayerId = pid;
+        this.#keypadOverwriteNext = false;
         this.#activeModal.draftChips[pid] = String(target.value).trim();
         this.#activeModal.lastEditedPlayerId = pid;
         this.syncChipModalDom();
@@ -3091,7 +3492,7 @@ export class JanboApp {
             chipPrice: modal.chipPrice,
           });
           this.resetInlineDraftForCurrentSession();
-          this.#activeScreen = '00100';
+          this.setActiveScreen('00100');
           this.closeModal();
           this.showToast('新しい対局セッションを作成しました。');
           this.render();

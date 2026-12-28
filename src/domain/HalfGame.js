@@ -1,3 +1,4 @@
+import { EffectiveRank } from './EffectiveRank.js';
 import { HalfGameEntry } from './HalfGameEntry.js';
 import { PointValue } from './PointValue.js';
 import { RawScore } from './RawScore.js';
@@ -159,6 +160,7 @@ export class HalfGame {
    *   rawSum: RawScore,
    *   expectedSum: RawScore,
    *   pointSum: PointValue,
+   *   effectiveRankSum: EffectiveRank,
    *   entryResultFor: (playerId: string) => object|null,
    *   [Symbol.iterator]: () => Iterator<object>
    * }} 半荘計算結果
@@ -219,6 +221,8 @@ export class HalfGame {
 
     /** @type {Map<string, number>} */
     const rankMap = new Map();
+    /** @type {Map<string, EffectiveRank>} */
+    const effectiveRankMap = new Map();
     /** @type {Map<string, PointValue>} */
     const umaMap = new Map();
 
@@ -232,15 +236,19 @@ export class HalfGame {
         }
         const groupCount = j - i + 1;
         const groupUmaSum = rule.umaSumInRange(i, j);
+        const groupEffectiveRank = new EffectiveRank({ startRank: i + 1, endRank: j + 1 });
         for (let k = i; k <= j; k += 1) {
           rankMap.set(sorted[k].playerId(), i + 1);
+          effectiveRankMap.set(sorted[k].playerId(), groupEffectiveRank);
           umaMap.set(sorted[k].playerId(), groupUmaSum.distributeShareAt(groupCount, k - i));
         }
         i = j + 1;
       }
     } else {
       for (let idx = 0; idx < sorted.length; idx += 1) {
-        rankMap.set(sorted[idx].playerId(), idx + 1);
+        const rank = idx + 1;
+        rankMap.set(sorted[idx].playerId(), rank);
+        effectiveRankMap.set(sorted[idx].playerId(), new EffectiveRank({ startRank: rank, endRank: rank }));
         umaMap.set(sorted[idx].playerId(), rule.umaAt(idx));
       }
     }
@@ -321,18 +329,21 @@ export class HalfGame {
       }
     }
 
-    // 最終ポイント合算とゼロサム検証（RULE-00100-013）
+    // 実効着順合計・最終ポイント合算とゼロサム検証（RULE-00100-008, RULE-00100-013）
     const entryResults = [];
     const entryResultIndex = new Map();
     let pointSum = new PointValue(0);
+    let effectiveRankSum = new EffectiveRank(0);
     for (const entry of this.#entries) {
       const pid = entry.playerId();
+      const effectiveRank = effectiveRankMap.get(pid);
       const basePoint = basePointMap.get(pid);
       const umaPoint = umaMap.get(pid);
       const tobiPoint = tobiPointMap.get(pid);
       const yakitoriPoint = yakitoriPointMap.get(pid);
       const totalPoint = basePoint.add(umaPoint).add(tobiPoint).add(yakitoriPoint);
       pointSum = pointSum.add(totalPoint);
+      effectiveRankSum = effectiveRankSum.add(effectiveRank);
       const item = Object.freeze({
         playerId: pid,
         seatOrder: entry.seatOrder(),
@@ -340,6 +351,7 @@ export class HalfGame {
         effectiveRawScore: effectiveScoreMap.get(pid),
         roundedRawScore: roundedScoreMap.get(pid),
         rank: rankMap.get(pid),
+        effectiveRank,
         basePoint,
         umaPoint,
         tobiPoint,
@@ -353,6 +365,8 @@ export class HalfGame {
       entryResultIndex.set(pid, item);
     }
 
+    effectiveRankSum.validateHalfGameTotal();
+
     if (!pointSum.isZero()) {
       throw new Error(`半荘最終ポイントの4人合計が0.0ptと一致しない: 合計=${pointSum.value()}`);
     }
@@ -363,6 +377,7 @@ export class HalfGame {
       rawSum,
       expectedSum,
       pointSum,
+      effectiveRankSum,
       entryResultFor(playerId) {
         return entryResultIndex.get(playerId) ?? null;
       },

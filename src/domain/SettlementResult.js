@@ -1,3 +1,4 @@
+import { EffectiveRank } from './EffectiveRank.js';
 import { PointValue } from './PointValue.js';
 import { ScoringRule } from './ScoringRule.js';
 import { TransferItem } from './TransferItem.js';
@@ -106,6 +107,9 @@ export class SettlementResult {
         playerId: pid,
         orderIndex: idx,
         gamesPlayed: 0,
+        effectiveRankSum: new EffectiveRank(0),
+        averageRank: null,
+        averageRankText: '—',
         totalPoints: new PointValue(0),
         chips: chipsByPlayerId.get(pid) ?? 0,
         pointMoney: new YenAmount(0),
@@ -118,7 +122,7 @@ export class SettlementResult {
       });
     }
 
-    // 全半荘のポイント計算と集計
+    // 全半荘のポイント計算・実効着順集計とメンバー別平均着順算出（RULE-00100-008, RULE-00200-007）
     for (const game of games) {
       const calc = game.calculate(rule);
       this.#calculatedGames.set(game.id(), calc);
@@ -128,7 +132,16 @@ export class SettlementResult {
           throw new Error(`半荘明細のプレイヤーがセッション参加者に存在しない: ${entryResult.playerId}`);
         }
         stat.gamesPlayed += 1;
+        stat.effectiveRankSum = stat.effectiveRankSum.add(entryResult.effectiveRank);
         stat.totalPoints = stat.totalPoints.add(entryResult.totalPoint);
+      }
+    }
+
+    for (const pid of this.#playerIds) {
+      const stat = this.#memberStats.get(pid);
+      if (stat.gamesPlayed >= 1) {
+        stat.averageRank = stat.effectiveRankSum.toAverageRank(stat.gamesPlayed);
+        stat.averageRankText = stat.averageRank.format();
       }
     }
 
@@ -546,10 +559,13 @@ export class SettlementResult {
     if (!stat) {
       throw new Error(`指定プレイヤーの精算内訳が存在しない: ${String(playerId)}`);
     }
-    return {
+    return Object.freeze({
       playerId: stat.playerId,
       orderIndex: stat.orderIndex,
       gamesPlayed: stat.gamesPlayed,
+      effectiveRankSum: stat.effectiveRankSum,
+      averageRank: stat.averageRank,
+      averageRankText: stat.averageRankText,
       totalPoints: stat.totalPoints,
       chips: stat.chips,
       pointMoney: stat.pointMoney.value(),
@@ -561,7 +577,7 @@ export class SettlementResult {
       settlementNet: stat.settlementNet.value(),
       netProfitAmount: stat.netProfit,
       settlementNetAmount: stat.settlementNet,
-    };
+    });
   }
 
   /**
@@ -603,7 +619,7 @@ export class SettlementResult {
       const name = playerList.getById(pid).name();
       const st = this.#memberStats.get(pid);
       lines.push(
-        `・${name}: ${st.totalPoints.format()}pt / 実質 ${st.netProfit.format({ signed: true, withUnit: true })}`
+        `・${name}: 平均着順 ${st.averageRankText} / ${st.totalPoints.format()}pt / 実質 ${st.netProfit.format({ signed: true, withUnit: true })}`
       );
     }
     return lines.join('\n');

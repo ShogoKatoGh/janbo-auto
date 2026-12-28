@@ -3,6 +3,7 @@ import { GameSession } from './GameSession.js';
 import { GameSessionList } from './GameSessionList.js';
 import { HalfGame } from './HalfGame.js';
 import { HalfGameEntry } from './HalfGameEntry.js';
+import { PlayerAverageRankList } from './PlayerAverageRankList.js';
 import { PlayerList } from './PlayerList.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
@@ -508,6 +509,19 @@ export class JanboStore {
   }
 
   /**
+   * 保存済み全対局を通算したプレイヤー別平均着順一覧を算出して返す。
+   * 5ストア間の参照整合性と実効着順を検証し、通算1戦以上のプレイヤーを0.01単位平均着順昇順・参加半荘数降順・台帳登録順で整列した一覧を生成する。
+   * @returns {PlayerAverageRankList} プレイヤー別通算平均着順一覧
+   */
+  playerAverageRanks() {
+    return new PlayerAverageRankList({
+      players: this.#players,
+      sessions: this.#sessions,
+      rules: this.#rules,
+    });
+  }
+
+  /**
    * バックアップファイル名と7論理データストア一式のUTF-8 JSON文字列をまとめて生成して返す。
    * JSONエクスポート実行時のファイル出力に用いる。
    * @param {Date|GameDate|string} [referenceDate] 出力基準日
@@ -778,6 +792,11 @@ export class JanboStore {
       session.settle(rule);
       nextSessions.add(session);
     }
+    new PlayerAverageRankList({
+      players: nextPlayers,
+      sessions: nextSessions,
+      rules: nextRules,
+    });
 
     let nextCurrentSessionId = parsed.currentSessionId ?? null;
     if (nextCurrentSessionId !== null) {

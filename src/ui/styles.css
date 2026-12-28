@@ -294,10 +294,56 @@ button:focus-visible,
   width: 100%;
 }
 
-/* 00500: 対局一覧画面（日付別フラット2段構成） */
-.session-date-card {
+/* 00500: 対局一覧画面（日付別フラット2段構成・プレイヤー別通算平均着順一覧） */
+.session-date-card,
+.avg-rank-card {
   gap: 4px;
   padding: 12px 14px;
+}
+
+.avg-rank-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.avg-rank-row {
+  min-height: 44px;
+  padding: 6px 0;
+}
+
+.avg-rank-col-name {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: left;
+}
+
+.avg-rank-col-avg {
+  min-width: 64px;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.avg-rank-list-head .avg-rank-col-avg,
+.avg-rank-list-head .avg-rank-col-games {
+  font-size: 12px;
+}
+
+.avg-rank-col-games {
+  min-width: 64px;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .session-date-heading {
@@ -619,12 +665,19 @@ button:focus-visible,
   cursor: pointer;
 }
 
-/* ポップアップ内の素点入力・表形式チップ入力（幅360px・キーボード展開時も見切れず収容） */
+/* ポップアップ内の素点入力・表形式チップ入力（幅360px・下部固定キーパッド併用時も見切れず収容） */
 .inline-popup-body {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+
+.modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .chip-sheet-header {
@@ -636,6 +689,7 @@ button:focus-visible,
   align-items: center;
   gap: 6px;
   min-height: 44px;
+  min-width: 44px;
   padding: 0 4px;
   font-size: 13px;
   font-weight: 600;
@@ -663,18 +717,18 @@ button:focus-visible,
 
 .chip-sheet-label-col,
 .chip-sheet-row-label {
-  width: 42px;
+  width: 36px;
   text-align: left;
   font-size: 11px;
   font-weight: 700;
   color: var(--muted);
-  padding: 4px 2px;
+  padding: 4px 2px 4px 0;
   white-space: nowrap;
   vertical-align: middle;
 }
 
 .chip-sheet-member-col {
-  padding: 4px 2px;
+  padding: 4px 4px;
   text-align: center;
   vertical-align: bottom;
   overflow: hidden;
@@ -693,8 +747,8 @@ button:focus-visible,
 }
 
 .chip-sheet-current {
-  text-align: center;
-  padding: 4px 2px;
+  text-align: right;
+  padding: 4px 6px;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
@@ -703,25 +757,27 @@ button:focus-visible,
 }
 
 .chip-sheet-edit-cell {
-  padding: 2px 2px;
+  padding: 2px 4px;
   vertical-align: middle;
 }
 
 .chip-sheet-input-wrap {
+  box-sizing: border-box;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: center;
-  gap: 1px;
   width: 100%;
-  min-width: 0;
-  border-bottom: 2px solid var(--border-strong);
+  min-width: 44px;
+  min-height: 44px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 
+.chip-sheet-input-wrap.is-keypad-active,
 .chip-sheet-input-wrap:focus-within {
-  border-bottom-color: var(--primary);
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-  border-radius: 2px;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 .chip-sheet-input {
@@ -729,31 +785,24 @@ button:focus-visible,
   border-radius: 0;
   background: transparent;
   min-height: 44px;
-  width: 100%;
   min-width: 0;
-  padding: 6px 0;
+  width: 100%;
+  padding: 6px 2px;
   font-size: 16px;
   font-weight: 700;
-  text-align: center;
+  text-align: right;
 }
 
 .chip-sheet-input:focus-visible {
   outline: none;
 }
 
-.chip-sheet-unit {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--muted);
-  margin-left: 1px;
-  flex-shrink: 0;
-  user-select: none;
-}
-
 .chip-sum-line {
-  min-height: 20px;
   height: 20px;
+  min-height: 20px;
+  max-height: 20px;
   line-height: 20px;
+  flex-shrink: 0;
   font-size: 12px;
   font-weight: 700;
   text-align: center;
@@ -763,18 +812,12 @@ button:focus-visible,
   text-overflow: ellipsis;
 }
 
-.chip-sheet-footer {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  padding-top: 8px;
-}
-
 @media (min-width: 480px) {
   .chip-sheet-label-col,
   .chip-sheet-row-label {
-    width: 52px;
+    width: 48px;
     font-size: 12px;
+    padding: 4px 4px 4px 0;
   }
 
   .chip-member-name {
@@ -904,11 +947,11 @@ button:focus-visible,
   border-top: 2px solid var(--border-strong);
 }
 
-/* 半荘ポップアップ内の素点入力グリッド（横スクロール不要の2列×2行・キーボード表示時も見切れない圧縮配置） */
+/* 半荘ポップアップ内の素点入力グリッド（横スクロール不要の2列×2行・下部固定キーパッド表示時も収容） */
 .inline-score-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 8px;
+  gap: 8px;
 }
 
 .inline-score-card {
@@ -933,43 +976,27 @@ button:focus-visible,
   text-overflow: ellipsis;
 }
 
-.inline-score-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.sign-btn {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  font-size: 16px;
-  font-weight: 700;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.sign-btn:hover {
-  background: var(--surface-hover);
-}
-
 .hundreds-wrap {
   display: flex;
   align-items: center;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding-right: 4px;
-  flex: 1 1 0;
-  min-width: 0;
+  padding-right: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  width: 100%;
+  cursor: pointer;
 }
 
 .hundreds-wrap.is-autofilled {
   border-color: var(--primary);
+}
+
+.hundreds-wrap.is-keypad-active,
+.hundreds-wrap:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 .hundreds-input {
@@ -978,7 +1005,7 @@ button:focus-visible,
   min-height: 44px;
   width: 100%;
   min-width: 0;
-  padding: 6px 2px 6px 4px;
+  padding: 6px 2px 6px 6px;
   text-align: right;
   font-size: 16px;
   font-weight: 600;
@@ -988,11 +1015,6 @@ button:focus-visible,
   outline: none;
 }
 
-.hundreds-wrap:focus-within {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-
 .hundreds-suffix {
   font-size: 12px;
   color: var(--muted);
@@ -1000,22 +1022,14 @@ button:focus-visible,
   flex-shrink: 0;
 }
 
-.inline-aux-stack {
+.inline-aux-container {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
 }
 
-.inline-aux-stack [data-inline-aux] {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.inline-aux-stack.is-empty,
-.inline-aux-stack > :empty {
+.inline-aux-container:empty {
   display: none;
 }
 
@@ -1173,8 +1187,18 @@ button:focus-visible,
 }
 
 .inline-diff-status {
-  font-size: 13px;
+  height: 20px;
+  min-height: 20px;
+  max-height: 20px;
+  line-height: 20px;
+  flex-shrink: 0;
+  font-size: 12px;
   font-weight: 700;
+  text-align: center;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .toggle-pill {
@@ -1336,7 +1360,7 @@ button:focus-visible,
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  min-width: 680px;
+  min-width: 740px;
 }
 
 .data-table th,
@@ -1454,7 +1478,7 @@ button:focus-visible,
   overflow-wrap: anywhere;
 }
 
-/* 共通モーダル・トースト */
+/* 共通モーダル・下部固定アプリ内数値キーパッド・トースト */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1467,14 +1491,22 @@ button:focus-visible,
   overscroll-behavior: contain;
 }
 
-.modal-backdrop-input {
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: auto;
-  height: var(--vv-height, 100dvh);
-  align-items: flex-start;
-  padding: 4px 6px;
+.modal-backdrop-keypad {
+  align-items: stretch;
+  justify-content: center;
+  padding: 6px 2px 0;
+}
+
+.modal-keypad-dialog {
+  width: 100%;
+  max-width: min(560px, 100%);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
 }
 
 .modal-panel {
@@ -1495,7 +1527,9 @@ button:focus-visible,
 }
 
 .modal-panel-input {
-  max-height: calc(var(--vv-height, 100dvh) - 8px);
+  max-height: calc(100vh - 234px);
+  max-height: calc(100dvh - 234px - env(safe-area-inset-bottom, 0px));
+  flex-shrink: 1;
 }
 
 .modal-panel-halfgame {
@@ -1507,16 +1541,106 @@ button:focus-visible,
   font-size: 15px;
 }
 
-.modal-panel-halfgame .modal-footer {
-  padding-top: 6px;
-}
-
 .modal-panel-chip {
-  padding: 8px;
+  padding: 8px 3px;
   gap: 8px;
 }
 
+.numeric-keypad-dock {
+  width: 100%;
+  height: calc(220px + env(safe-area-inset-bottom, 0px));
+  min-height: calc(220px + env(safe-area-inset-bottom, 0px));
+  max-height: calc(220px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 8px calc(10px + env(safe-area-inset-bottom, 0px));
+  flex-shrink: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: var(--shadow-lg);
+}
+
+.numeric-keypad-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(4, 44px);
+  gap: 8px;
+  width: 100%;
+  height: 200px;
+}
+
+.keypad-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  width: 100%;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--fg);
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.keypad-btn-sub {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.keypad-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.keypad-btn:active:not(:disabled) {
+  opacity: 0.82;
+}
+
+.keypad-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.keypad-btn.btn-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
+  font-size: 15px;
+}
+
+.keypad-btn.btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.keypad-btn[aria-busy="true"]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
 @media (min-width: 480px) {
+  .modal-backdrop-keypad {
+    padding: 16px 12px 0;
+  }
+
+  .modal-panel-input {
+    max-height: calc(100vh - 244px);
+    max-height: calc(100dvh - 244px - env(safe-area-inset-bottom, 0px));
+  }
+
   .modal-panel-halfgame {
     padding: 12px;
     gap: 8px;
