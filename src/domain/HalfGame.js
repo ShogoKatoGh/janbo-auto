@@ -1,0 +1,419 @@
+import { HalfGameEntry } from './HalfGameEntry.js';
+import { PointValue } from './PointValue.js';
+import { RawScore } from './RawScore.js';
+import { ScoringRule } from './ScoringRule.js';
+
+/**
+ * 1半荘の対局記録とポイント計算を担う結果クラスである。
+ * 参加4人の半荘明細を保持し、素点合計一致検証、トビ・箱下清算、順位・同点処理、端数丸め、焼き鳥、および内訳別0.1pt端数調整を実行する。
+ */
+export class HalfGame {
+  /** @type {string} */
+  #id;
+  /** @type {number} */
+  #gameNumber;
+  /** @type {'split'|'seat'|null} */
+  #tieRuleOverride;
+  /** @type {HalfGameEntry[]} */
+  #entries;
+
+  /**
+   * 半荘情報と参加4人の明細を検証して半荘オブジェクトを生成する。
+   * 参加人数が厳密に4人であること、プレイヤーID重複がないこと、および席順0〜3が過不足なく揃うことを検証する。
+   * @param {{
+   *   id: string,
+   *   gameNumber: number,
+   *   tieRuleOverride?: 'split'|'seat'|null,
+   *   entries: Array<HalfGameEntry|object>
+   * }} params 半荘定義
+   */
+  constructor(params) {
+    if (!params || typeof params !== 'object') {
+      throw new Error('半荘定義オブジェクトが必須である');
+    }
+    const { id, gameNumber, tieRuleOverride = null, entries } = params;
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      throw new Error('半荘IDは非空文字列である必要がある');
+    }
+    if (typeof gameNumber !== 'number' || !Number.isSafeInteger(gameNumber) || gameNumber < 1) {
+      throw new Error(`半荘順番号は1以上の整数である必要がある: ${String(gameNumber)}`);
+    }
+    if (tieRuleOverride !== null && tieRuleOverride !== 'split' && tieRuleOverride !== 'seat') {
+      throw new Error(`未定義の同点処理上書き区分である: ${String(tieRuleOverride)}`);
+    }
+    if (!Array.isArray(entries) || entries.length !== 4) {
+      throw new Error(`半荘の参加明細は厳密に4人分である必要がある: 件数=${Array.isArray(entries) ? entries.length : '不正'}`);
+    }
+
+    const parsedEntries = entries.map((item) => (item instanceof HalfGameEntry ? item : new HalfGameEntry(item)));
+    const seenPlayers = new Set();
+    const seenSeats = new Set();
+    for (const entry of parsedEntries) {
+      if (seenPlayers.has(entry.playerId())) {
+        throw new Error(`半荘内の参加プレイヤーが重複している: ${entry.playerId()}`);
+      }
+      if (seenSeats.has(entry.seatOrder())) {
+        throw new Error(`半荘内の席順が重複している: ${entry.seatOrder()}`);
+      }
+      seenPlayers.add(entry.playerId());
+      seenSeats.add(entry.seatOrder());
+    }
+    for (let seat = 0; seat < 4; seat += 1) {
+      if (!seenSeats.has(seat)) {
+        throw new Error(`席順0〜3が揃っていない: 欠落席順=${seat}`);
+      }
+    }
+
+    parsedEntries.sort((a, b) => a.seatOrder() - b.seatOrder());
+    this.#id = id.trim();
+    this.#gameNumber = gameNumber;
+    this.#tieRuleOverride = tieRuleOverride;
+    this.#entries = parsedEntries;
+  }
+
+  /**
+   * 席順（東→南→西→北）で半荘明細4件を走査する反復子を返す。
+   * 描画や集計での安全な反復アクセスに用いる。
+   * @returns {Iterator<HalfGameEntry>} 半荘明細反復子
+   */
+  [Symbol.iterator]() {
+    return this.#entries[Symbol.iterator]();
+  }
+
+  /**
+   * 半荘識別子を返す。
+   * 半荘の編集・削除および半荘明細の親キーとして用いる。
+   * @returns {string} 半荘ID
+   */
+  id() {
+    return this.#id;
+  }
+
+  /**
+   * セッション内の半荘順番号（1始まり）を返す。
+   * スコア帳の局番号表示および削除後の連番管理に用いる。
+   * @returns {number} 半荘順番号
+   */
+  gameNumber() {
+    return this.#gameNumber;
+  }
+
+  /**
+   * 半荘個別の同点処理上書き指定を返す。
+   * 未指定の場合は `null` を返す。
+   * @returns {'split'|'seat'|null} 同点処理上書き指定
+   */
+  tieRuleOverride() {
+    return this.#tieRuleOverride;
+  }
+
+  /**
+   * 半荘順番号を新しい1以上の整数へ再採番する。
+   * 半荘削除後の昇順連番再採番に用いる。
+   * @param {number} newGameNumber 新しい半荘順番号
+   */
+  renumber(newGameNumber) {
+    if (typeof newGameNumber !== 'number' || !Number.isSafeInteger(newGameNumber) || newGameNumber < 1) {
+      throw new Error(`再採番する半荘順番号は1以上の整数である必要がある: ${String(newGameNumber)}`);
+    }
+    this.#gameNumber = newGameNumber;
+  }
+
+  /**
+   * 指定プレイヤーが当該半荘に参加しているかを判定する。
+   * 抜け番判定および実績保持メンバー削除保護に用いる。
+   * @param {string} playerId プレイヤーID
+   * @returns {boolean} 参加していれば `true`
+   */
+  hasPlayer(playerId) {
+    return this.#entries.some((entry) => entry.playerId() === playerId);
+  }
+
+  /**
+   * 指定プレイヤーの半荘明細を取得する。
+   * 抜け番（不参加）の場合は `null` を返す。
+   * @param {string} playerId プレイヤーID
+   * @returns {HalfGameEntry|null} 該当明細または `null`
+   */
+  entryFor(playerId) {
+    return this.#entries.find((entry) => entry.playerId() === playerId) ?? null;
+  }
+
+  /**
+   * 適用計算ルールに対して半荘の入力制約（素点合計一致および飛ばし相手指定）を検証する。
+   * 素点合計不一致（差分点数付き）および不正な飛ばし相手指定をエラーで拒否する。
+   * @param {ScoringRule} rule 適用計算ルール
+   */
+  validate(rule) {
+    if (!(rule instanceof ScoringRule)) {
+      throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
+    }
+    let rawSum = new RawScore(0);
+    for (const entry of this.#entries) {
+      rawSum = rawSum.add(entry.rawScore());
+    }
+    const expectedSum = rule.expectedTotalScore();
+    if (!rawSum.equals(expectedSum)) {
+      const diff = rawSum.subtract(expectedSum).value();
+      throw new Error(
+        `素点合計が持ち点×4と一致しない: 合計=${rawSum.value()}, 期待=${expectedSum.value()}, 差分=${diff > 0 ? `+${diff}` : String(diff)}`
+      );
+    }
+    for (const entry of this.#entries) {
+      const targetEntry = entry.bustedBy() !== null ? this.entryFor(entry.bustedBy()) : null;
+      entry.validateBustedTarget(rule, targetEntry);
+    }
+  }
+
+  /**
+   * 適用計算ルールに基づき半荘の全参加者ポイントと順位・内訳を算出する。
+   * 入力検証を実行した上で、箱下清算、順位・同点処理、端数丸め、1位逆算、トビ賞、焼き鳥、および内訳別0.1pt端数調整を行う。
+   * @param {ScoringRule} rule 適用計算ルール
+   * @returns {{
+   *   gameId: string,
+   *   gameNumber: number,
+   *   rawSum: RawScore,
+   *   expectedSum: RawScore,
+   *   pointSum: PointValue,
+   *   entryResultFor: (playerId: string) => object|null,
+   *   [Symbol.iterator]: () => Iterator<object>
+   * }} 半荘計算結果
+   */
+  calculate(rule) {
+    this.validate(rule);
+
+    const expectedSum = rule.expectedTotalScore();
+    let rawSum = new RawScore(0);
+    for (const entry of this.#entries) {
+      rawSum = rawSum.add(entry.rawScore());
+    }
+
+    // 箱下清算による計算用素点算出（RULE-00100-007）
+    /** @type {Map<string, RawScore>} */
+    const effectiveScoreMap = new Map();
+    for (const entry of this.#entries) {
+      effectiveScoreMap.set(entry.playerId(), entry.rawScore());
+    }
+    if (rule.tobiEnabled() && !rule.hakoshita()) {
+      const sortedByRaw = [...this.#entries].sort((a, b) => {
+        const diff = b.rawScore().compareTo(a.rawScore());
+        return diff !== 0 ? diff : a.seatOrder() - b.seatOrder();
+      });
+      const highestEntry = sortedByRaw[0];
+      for (const entry of this.#entries) {
+        if (entry.rawScore().isNegative()) {
+          const excess = entry.rawScore();
+          effectiveScoreMap.set(entry.playerId(), new RawScore(0));
+          const targetId = entry.bustedBy() ?? highestEntry.playerId();
+          const currentTargetScore = effectiveScoreMap.get(targetId);
+          if (!currentTargetScore) {
+            throw new Error(`箱下超過分の加算先が存在しない: ${String(targetId)}`);
+          }
+          effectiveScoreMap.set(targetId, currentTargetScore.add(excess));
+        }
+      }
+      let effectiveSum = new RawScore(0);
+      for (const score of effectiveScoreMap.values()) {
+        effectiveSum = effectiveSum.add(score);
+      }
+      if (!effectiveSum.equals(expectedSum)) {
+        throw new Error(
+          `箱下清算後の計算用素点合計が持ち点×4と一致しない: 合計=${effectiveSum.value()}, 期待=${expectedSum.value()}`
+        );
+      }
+    }
+
+    // 順位決定と同点処理（RULE-00100-008, RULE-00100-013）
+    const effectiveTieRule = rule.resolveTieRule(this.#tieRuleOverride);
+    const sorted = [...this.#entries].sort((a, b) => {
+      const diff = effectiveScoreMap.get(b.playerId()).compareTo(effectiveScoreMap.get(a.playerId()));
+      return diff !== 0 ? diff : a.seatOrder() - b.seatOrder();
+    });
+
+    /** @type {Map<string, number>} */
+    const rankMap = new Map();
+    /** @type {Map<string, PointValue>} */
+    const umaMap = new Map();
+
+    if (effectiveTieRule === 'split') {
+      let i = 0;
+      while (i < sorted.length) {
+        const baseScore = effectiveScoreMap.get(sorted[i].playerId());
+        let j = i;
+        while (j + 1 < sorted.length && effectiveScoreMap.get(sorted[j + 1].playerId()).equals(baseScore)) {
+          j += 1;
+        }
+        const groupCount = j - i + 1;
+        const groupUmaSum = rule.umaSumInRange(i, j);
+        for (let k = i; k <= j; k += 1) {
+          rankMap.set(sorted[k].playerId(), i + 1);
+          umaMap.set(sorted[k].playerId(), groupUmaSum.distributeShareAt(groupCount, k - i));
+        }
+        i = j + 1;
+      }
+    } else {
+      for (let idx = 0; idx < sorted.length; idx += 1) {
+        rankMap.set(sorted[idx].playerId(), idx + 1);
+        umaMap.set(sorted[idx].playerId(), rule.umaAt(idx));
+      }
+    }
+
+    // 端数丸めと素点換算pt・1位逆算集約（RULE-00100-009, RULE-00100-010, RULE-00100-013）
+    /** @type {Map<string, RawScore>} */
+    const roundedScoreMap = new Map();
+    /** @type {Map<string, PointValue>} */
+    const basePointMap = new Map();
+
+    const firstGroup = sorted.filter((entry) => rankMap.get(entry.playerId()) === 1);
+    const nonFirstGroup = sorted.filter((entry) => rankMap.get(entry.playerId()) !== 1);
+
+    let nonFirstBaseSum = new PointValue(0);
+    for (const entry of nonFirstGroup) {
+      const eff = effectiveScoreMap.get(entry.playerId());
+      const rounded = rule.roundScore(eff);
+      roundedScoreMap.set(entry.playerId(), rounded);
+      const basePoint = rule.toBasePoint(rounded);
+      basePointMap.set(entry.playerId(), basePoint);
+      nonFirstBaseSum = nonFirstBaseSum.add(basePoint);
+    }
+    const firstPool = nonFirstBaseSum.negate();
+    for (let idx = 0; idx < firstGroup.length; idx += 1) {
+      const entry = firstGroup[idx];
+      const eff = effectiveScoreMap.get(entry.playerId());
+      roundedScoreMap.set(entry.playerId(), rule.roundScore(eff));
+      basePointMap.set(entry.playerId(), firstPool.distributeShareAt(firstGroup.length, idx));
+    }
+
+    // トビ賞ポイントの加減算（RULE-00100-011）
+    /** @type {Map<string, PointValue>} */
+    const tobiPointMap = new Map();
+    /** @type {Map<string, number>} */
+    const bustedOthersCountMap = new Map();
+    for (const entry of this.#entries) {
+      tobiPointMap.set(entry.playerId(), new PointValue(0));
+      bustedOthersCountMap.set(entry.playerId(), 0);
+    }
+    if (rule.tobiEnabled() && !rule.tobiBonus().isZero()) {
+      const bonus = rule.tobiBonus();
+      for (const entry of this.#entries) {
+        if (entry.rawScore().isNegative() && entry.bustedBy() !== null) {
+          const targetId = entry.bustedBy();
+          tobiPointMap.set(entry.playerId(), tobiPointMap.get(entry.playerId()).subtract(bonus));
+          tobiPointMap.set(targetId, tobiPointMap.get(targetId).add(bonus));
+          bustedOthersCountMap.set(targetId, bustedOthersCountMap.get(targetId) + 1);
+        }
+      }
+    }
+    let tobiSum = new PointValue(0);
+    for (const pt of tobiPointMap.values()) {
+      tobiSum = tobiSum.add(pt);
+    }
+    if (!tobiSum.isZero()) {
+      throw new Error(`トビ賞ポイントの4人合計が0ptと一致しない: 合計=${tobiSum.value()}`);
+    }
+
+    // 焼き鳥ペナルティの加減算と分配（RULE-00100-012, RULE-00100-013）
+    /** @type {Map<string, PointValue>} */
+    const yakitoriPointMap = new Map();
+    for (const entry of this.#entries) {
+      yakitoriPointMap.set(entry.playerId(), new PointValue(0));
+    }
+    if (rule.yakitoriEnabled() && !rule.yakitoriPenalty().isZero()) {
+      const penalty = rule.yakitoriPenalty();
+      const yakiEntries = this.#entries.filter((entry) => entry.yakitori());
+      const nonYakiEntries = this.#entries.filter((entry) => !entry.yakitori());
+      if (yakiEntries.length >= 1 && yakiEntries.length <= 3) {
+        let totalPenalty = new PointValue(0);
+        for (const entry of yakiEntries) {
+          yakitoriPointMap.set(entry.playerId(), yakitoriPointMap.get(entry.playerId()).subtract(penalty));
+          totalPenalty = totalPenalty.add(penalty);
+        }
+        const mode = rule.yakitoriMode();
+        const recipients = mode === 'top' ? firstGroup : nonYakiEntries;
+        for (let idx = 0; idx < recipients.length; idx += 1) {
+          const recipient = recipients[idx];
+          const share = totalPenalty.distributeShareAt(recipients.length, idx);
+          yakitoriPointMap.set(recipient.playerId(), yakitoriPointMap.get(recipient.playerId()).add(share));
+        }
+      }
+    }
+
+    // 最終ポイント合算とゼロサム検証（RULE-00100-013）
+    const entryResults = [];
+    const entryResultIndex = new Map();
+    let pointSum = new PointValue(0);
+    for (const entry of this.#entries) {
+      const pid = entry.playerId();
+      const basePoint = basePointMap.get(pid);
+      const umaPoint = umaMap.get(pid);
+      const tobiPoint = tobiPointMap.get(pid);
+      const yakitoriPoint = yakitoriPointMap.get(pid);
+      const totalPoint = basePoint.add(umaPoint).add(tobiPoint).add(yakitoriPoint);
+      pointSum = pointSum.add(totalPoint);
+      const item = Object.freeze({
+        playerId: pid,
+        seatOrder: entry.seatOrder(),
+        rawScore: entry.rawScore(),
+        effectiveRawScore: effectiveScoreMap.get(pid),
+        roundedRawScore: roundedScoreMap.get(pid),
+        rank: rankMap.get(pid),
+        basePoint,
+        umaPoint,
+        tobiPoint,
+        yakitoriPoint,
+        totalPoint,
+        isBusted: entry.isBusted(rule),
+        bustedBy: entry.isBusted(rule) ? entry.bustedBy() : null,
+        bustedOthersCount: bustedOthersCountMap.get(pid),
+        yakitori: rule.yakitoriEnabled() && entry.yakitori(),
+      });
+      entryResults.push(item);
+      entryResultIndex.set(pid, item);
+    }
+
+    if (!pointSum.isZero()) {
+      throw new Error(`半荘最終ポイントの4人合計が0.0ptと一致しない: 合計=${pointSum.value()}`);
+    }
+
+    return Object.freeze({
+      gameId: this.#id,
+      gameNumber: this.#gameNumber,
+      rawSum,
+      expectedSum,
+      pointSum,
+      entryResultFor(playerId) {
+        return entryResultIndex.get(playerId) ?? null;
+      },
+      [Symbol.iterator]() {
+        return entryResults[Symbol.iterator]();
+      },
+    });
+  }
+
+  /**
+   * 永続化およびJSON出力用の半荘ストアレコードへ変換する。
+   * 半荘ストアの1レコード構造を返す。
+   * @param {string} sessionId 親対局セッションID
+   * @returns {{ id: string, sessionId: string, gameNumber: number, tieRuleOverride: 'split'|'seat'|null }} 半荘レコード
+   */
+  toGameRecord(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      throw new Error('対局セッションIDは非空文字列である必要がある');
+    }
+    return {
+      id: this.#id,
+      sessionId: sessionId.trim(),
+      gameNumber: this.#gameNumber,
+      tieRuleOverride: this.#tieRuleOverride,
+    };
+  }
+
+  /**
+   * 永続化およびJSON出力用の半荘明細ストアレコード4件配列へ変換する。
+   * 半荘明細ストアの境界電文配列を返す。
+   * @returns {Array<{ halfGameId: string, playerId: string, seatOrder: number, rawScore: number, bustedBy: string|null, yakitori: boolean }>} 半荘明細レコード配列
+   */
+  toEntryRecords() {
+    return this.#entries.map((entry) => entry.toRecord(this.#id));
+  }
+}

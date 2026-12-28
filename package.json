@@ -1,0 +1,11 @@
+{
+  "name": "janbo-auto",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "麻雀スコア・精算Webアプリ 雀簿Auto",
+  "scripts": {
+    "test": "node --test tests/domain.test.mjs",
+    "build": "node scripts/build-index.mjs"
+  }
+}
