@@ -713,163 +713,222 @@ function mountTestApp(seedFn) {
   return { app, storage, doc, root, modalRoot, toastRoot, pressPhysicalKey };
 }
 
-describe('UI検証: 対局一覧画面 (00500) のプレイヤー別通算平均着順一覧', () => {
-  it('実績保持者0人（対局0件および半荘0件対局のみ）のときは通算平均着順セクションを非表示とする', () => {
+describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対局一覧画面 (00500) の参加対局別自分成績表示', () => {
+  it('初回起動時は田中が「自分」に初期設定され、00400プレイヤー台帳1箇所での切替・解除・未対局自分削除連動解除が動作する', () => {
+    const { root, modalRoot } = mountTestApp();
+
+    // 旧「全対局通算平均着順」セクションが存在せず、初回サンプル対局（田中参加）に自分成績が表示されること
+    assert.equal(root.querySelector('[data-average-rank-section]'), null);
+    assert.equal(root.querySelector('[data-self-unset-guide]'), null);
+    assert.equal(root.querySelectorAll('[data-action="toggle-self-player"]').length, 0);
+    const sampleSelfRow = root.querySelector('[data-action="open-session"][data-session-id="sess-sample-1"] [data-session-self]');
+    assert.ok(sampleSelfRow);
+
+    // 00500 上のプライマリボタンは「＋ 新規対局」1箇所のみ
+    assert.equal(root.querySelectorAll('.btn-primary').length, 1);
+
+    // 新規対局モーダル・00100・00200 には「自分」指定コントロールが存在しない（00400 の単一箇所集約）
+    root.querySelector('[data-action="open-new-session"]').click();
+    assert.equal(modalRoot.querySelector('[data-action="toggle-self-player"]'), null);
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    root.querySelector('[data-action="open-session"][data-session-id="sess-sample-1"]').click();
+    assert.equal(root.querySelector('[data-action="toggle-self-player"]'), null);
+    root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    assert.equal(root.querySelector('[data-action="toggle-self-player"]'), null);
+    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+
+    // 00400 設定画面を開き、田中(p1)のみ aria-pressed="true" であることを確認
+    root.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
+    assert.equal(root.querySelector('[data-numeric-keypad]'), null);
+    const selfBtnOf = (pid) => root.querySelector(`[data-action="toggle-self-player"][data-player-id="${pid}"]`);
+    assert.equal(selfBtnOf('p1').getAttribute('aria-pressed'), 'true');
+    assert.equal(selfBtnOf('p2').getAttribute('aria-pressed'), 'false');
+
+    // 佐藤(p2)の「自分」を押すと p2 のみ選択状態へ切り替わる
+    selfBtnOf('p2').click();
+    assert.equal(selfBtnOf('p1').getAttribute('aria-pressed'), 'false');
+    assert.equal(selfBtnOf('p2').getAttribute('aria-pressed'), 'true');
+
+    // 再度 佐藤(p2)の「自分」を押すと未設定(null)へ解除され、00500へ戻ると単一案内導線が表示される
+    selfBtnOf('p2').click();
+    assert.equal(selfBtnOf('p2').getAttribute('aria-pressed'), 'false');
+    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    const guide = root.querySelector('[data-self-unset-guide]');
+    assert.ok(guide);
+    assert.equal(root.querySelectorAll('[data-session-self]').length, 0);
+    assert.equal(root.querySelectorAll('.btn-primary').length, 1);
+
+    // 案内導線ボタンから 00400 設定画面へ遷移し、未対局メンバーを追加して「自分」に設定後に削除すると連動解除される
+    guide.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
+    const addInput = root.querySelector('#new-player-name');
+    addInput.value = '未対局メンバー';
+    root.querySelector('form[data-form="add-player"]').dispatchEvent(new FakeEvent('submit', { bubbles: true, cancelable: true }));
+
+    const allSelfBtns = root.querySelectorAll('[data-action="toggle-self-player"]');
+    const addedPlayerId = allSelfBtns[allSelfBtns.length - 1].dataset.playerId;
+    selfBtnOf(addedPlayerId).click();
+    assert.equal(selfBtnOf(addedPlayerId).getAttribute('aria-pressed'), 'true');
+
+    root.querySelector(`[data-action="confirm-delete-player"][data-player-id="${addedPlayerId}"]`).click();
+    modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    assert.equal(
+      root.querySelectorAll('[data-action="toggle-self-player"]').every((btn) => btn.getAttribute('aria-pressed') === 'false'),
+      true
+    );
+
+    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    assert.ok(root.querySelector('[data-self-unset-guide]'));
+  });
+
+  it('00500で自分未設定案内・参加対局別の平均着順(1戦以上/0戦)・実質収支符号色分け・1着〜4着回数・不参加非表示・破損データ停止を検証する', () => {
+    // 1. 全データ初期化状態（対局0件・自分未設定）でも単一案内導線が表示されること
     const emptyEnv = mountTestApp((store) => {
       store.initializeEmpty({ confirmed: true });
     });
-    assert.equal(emptyEnv.root.querySelector('[data-average-rank-section]'), null);
+    assert.ok(emptyEnv.root.querySelector('[data-self-unset-guide]'));
+    assert.equal(emptyEnv.root.querySelectorAll('.btn-primary').length, 1);
 
-    const noGameEnv = mountTestApp((store) => {
+    // 2. 複数対局（1戦以上プラス収支・1戦以上マイナス収支・参加メンバーだが0戦・自分不参加）の表示検証
+    const { root } = mountTestApp((store) => {
       store.initializeEmpty({ confirmed: true });
+      store.addPlayer({ id: 'p5', name: 'プレイヤー5' });
+      store.setSelfPlayer('p1');
+
+      // s-win: p1 参加・2戦（同点折半トップ1.5位=1着、単独3位=3着 -> 平均 2.25、実質収支 +150円）
       store.createSession({
-        id: 's-no-halfgame',
-        title: '半荘0件の対局',
-        date: '2026-05-01',
+        id: 's-win',
+        title: '参加プラス対局',
+        date: '2026-05-10',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+        rate: 50,
+        chipPrice: 200,
+      });
+      store.addHalfGame('s-win', {
+        id: 'gw-1',
+        entries: [
+          { playerId: 'p1', seatOrder: 0, rawScore: 35000 },
+          { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+          { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+        ],
+      });
+      store.addHalfGame('s-win', {
+        id: 'gw-2',
+        entries: [
+          { playerId: 'p2', seatOrder: 0, rawScore: 40000 },
+          { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
+          { playerId: 'p1', seatOrder: 2, rawScore: 20000 },
+          { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+        ],
+      });
+      store.updateSessionChips('s-win', { p1: 2, p2: -2, p3: 0, p4: 0, p5: 0 });
+      store.updateSessionFeePayment('s-win', 'p2', 4000);
+
+      // s-bench: p1 参加メンバーだが0戦（全員均等割り場代8,000円 -> 平均着順「—」補助色、実質収支 -2,000円 赤字、1〜4着すべて0回補助色）
+      store.createSession({
+        id: 's-bench',
+        title: '参加0戦マイナス対局',
+        date: '2026-05-11',
         ruleId: 'rule-one-three',
         playerIds: ['p1', 'p2', 'p3', 'p4'],
         rate: 50,
         chipPrice: 200,
       });
-    });
-    assert.ok(noGameEnv.root.querySelector('[data-action="open-session"]'));
-    assert.equal(noGameEnv.root.querySelector('[data-average-rank-section]'), null);
-  });
+      store.updateSessionFeePayment('s-bench', 'p2', 8000);
 
-  it('1戦以上プレイヤーの3段階整列・小数第2位固定・標準文字色・符号なし・初期10人上限と10人単位の段階表示を検証する', () => {
-    const { root, modalRoot } = mountTestApp((store) => {
-      store.initializeEmpty({ confirmed: true });
-      for (let i = 5; i <= 26; i += 1) {
-        store.addPlayer({ id: `p${i}`, name: `メンバー${String(i).padStart(2, '0')}` });
-      }
-      // p26 は未参加0戦のまま残し、p1〜p25 の25人に実績を作る
-      const groups = [
-        ['s1', 'rule-one-three', ['p4', 'p3', 'p2', 'p1']],
-        ['s2', 'rule-gotto', ['p5', 'p6', 'p7', 'p8']],
-        ['s3', 'rule-gotto', ['p9', 'p10', 'p11', 'p12']],
-        ['s4', 'rule-gotto', ['p13', 'p14', 'p15', 'p16']],
-        ['s5', 'rule-gotto', ['p17', 'p18', 'p19', 'p20']],
-        ['s6', 'rule-gotto', ['p21', 'p22', 'p23', 'p24']],
-        ['s7', 'rule-gotto', ['p1', 'p25', 'p2', 'p3']],
-      ];
-      for (const [sid, ruleId, pids] of groups) {
-        store.createSession({
-          id: sid,
-          title: sid,
-          date: '2026-05-10',
-          ruleId,
-          playerIds: pids,
-          rate: 50,
-          chipPrice: 0,
-        });
-        if (sid === 's1') {
-          // 同点折半: p2, p1 同点トップ(1.5位), p4(3位), p3(4位)
-          store.addHalfGame(sid, {
-            id: `g-${sid}`,
-            entries: [
-              { playerId: 'p2', seatOrder: 0, rawScore: 35000 },
-              { playerId: 'p1', seatOrder: 1, rawScore: 35000 },
-              { playerId: 'p4', seatOrder: 2, rawScore: 20000 },
-              { playerId: 'p3', seatOrder: 3, rawScore: 10000 },
-            ],
-          });
-        } else {
-          store.addHalfGame(sid, {
-            id: `g-${sid}`,
-            entries: [
-              { playerId: pids[0], seatOrder: 0, rawScore: 40000 },
-              { playerId: pids[1], seatOrder: 1, rawScore: 30000 },
-              { playerId: pids[2], seatOrder: 2, rawScore: 20000 },
-              { playerId: pids[3], seatOrder: 3, rawScore: 10000 },
-            ],
-          });
-        }
-      }
+      // s-absent: p1 不参加（p2, p3, p4, p5）-> 自分成績欄を表示しない
+      store.createSession({
+        id: 's-absent',
+        title: '自分不参加対局',
+        date: '2026-05-12',
+        ruleId: 'rule-gotto',
+        playerIds: ['p2', 'p3', 'p4', 'p5'],
+        rate: 50,
+        chipPrice: 200,
+      });
+      store.addHalfGame('s-absent', {
+        id: 'ga-1',
+        entries: [
+          { playerId: 'p2', seatOrder: 0, rawScore: 40000 },
+          { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
+          { playerId: 'p4', seatOrder: 2, rawScore: 20000 },
+          { playerId: 'p5', seatOrder: 3, rawScore: 10000 },
+        ],
+      });
     });
 
-    const section = root.querySelector('[data-average-rank-section]');
-    assert.ok(section);
+    assert.equal(root.querySelector('[data-self-unset-guide]'), null);
 
-    // 初期表示は上限10人、残り15人
-    let rows = section.querySelectorAll('[data-average-rank-row]');
-    assert.equal(rows.length, 10);
-    let loadMoreBtn = section.querySelector('[data-action="load-more-average-ranks"]');
-    assert.ok(loadMoreBtn);
-    assert.equal(loadMoreBtn.textContent, 'さらに表示（残り 15人）');
+    // s-absent: 自分不参加の対局枠には成績欄を表示しない
+    const absentCard = root.querySelector('[data-action="open-session"][data-session-id="s-absent"]');
+    assert.ok(absentCard);
+    assert.equal(absentCard.querySelector('[data-session-self]'), null);
 
-    // 先頭行の書式・クラス検証（p5: 1.00 / 1戦、標準文字色 tone-positive、tabular-nums .num、先頭符号なし）
-    const firstRow = rows[0];
-    assert.equal(firstRow.dataset.averageRankRow, 'p5');
-    const valEl = firstRow.querySelector('[data-average-rank-value]');
-    const gamesEl = firstRow.querySelector('[data-average-rank-games]');
-    assert.equal(valEl.textContent, '1.00');
-    assert.equal(valEl.classList.contains('num'), true);
-    assert.equal(valEl.classList.contains('tone-positive'), true);
-    assert.equal(gamesEl.textContent, '1戦');
-    assert.equal(gamesEl.classList.contains('num'), true);
-    assert.equal(gamesEl.classList.contains('tone-positive'), true);
+    // s-win: 平均着順 2.25（標準色・符号なし）、実質収支 +150円（標準色・+符号）、1着1回・2着0回・3着1回・4着0回
+    const winCard = root.querySelector('[data-action="open-session"][data-session-id="s-win"]');
+    const winSelf = winCard.querySelector('[data-session-self]');
+    assert.ok(winSelf);
+    const winAvg = winSelf.querySelector('[data-session-self-avg]');
+    const winProfit = winSelf.querySelector('[data-session-self-profit]');
+    assert.equal(winAvg.textContent, '2.25');
+    assert.equal(winAvg.classList.contains('num'), true);
+    assert.equal(winAvg.classList.contains('tone-positive'), true);
+    assert.equal(winProfit.textContent, '+150円');
+    assert.equal(winProfit.classList.contains('tone-positive'), true);
+    assert.equal(winSelf.querySelector('[data-session-self-rank="1"]').textContent, '1回');
+    assert.equal(winSelf.querySelector('[data-session-self-rank="1"]').classList.contains('tone-positive'), true);
+    assert.equal(winSelf.querySelector('[data-session-self-rank="2"]').textContent, '0回');
+    assert.equal(winSelf.querySelector('[data-session-self-rank="2"]').classList.contains('tone-zero'), true);
+    assert.equal(winSelf.querySelector('[data-session-self-rank="3"]').textContent, '1回');
+    assert.equal(winSelf.querySelector('[data-session-self-rank="3"]').classList.contains('tone-positive'), true);
+    assert.equal(winSelf.querySelector('[data-session-self-rank="4"]').textContent, '0回');
+    assert.equal(winSelf.querySelector('[data-session-self-rank="4"]').classList.contains('tone-zero'), true);
 
-    // p1: (1.5 + 1) / 2 = 1.25（2戦）が7番目（1.00の5人 p5,p9,p13,p17,p21 の次）に入ること
-    assert.equal(rows[5].dataset.averageRankRow, 'p1');
-    assert.equal(rows[5].querySelector('[data-average-rank-value]').textContent, '1.25');
-    assert.equal(rows[5].querySelector('[data-average-rank-games]').textContent, '2戦');
+    // s-bench: 0戦時の平均着順「—」（補助色 tone-zero）、実質収支 -2,000円（赤字 tone-negative）、1〜4着すべて 0回（補助色 tone-zero）
+    const benchCard = root.querySelector('[data-action="open-session"][data-session-id="s-bench"]');
+    const benchSelf = benchCard.querySelector('[data-session-self]');
+    assert.ok(benchSelf);
+    const benchAvg = benchSelf.querySelector('[data-session-self-avg]');
+    const benchProfit = benchSelf.querySelector('[data-session-self-profit]');
+    assert.equal(benchAvg.textContent, '—');
+    assert.equal(benchAvg.classList.contains('tone-zero'), true);
+    assert.equal(benchProfit.textContent, '-2,000円');
+    assert.equal(benchProfit.classList.contains('tone-negative'), true);
+    for (const r of ['1', '2', '3', '4']) {
+      const rankEl = benchSelf.querySelector(`[data-session-self-rank="${r}"]`);
+      assert.equal(rankEl.textContent, '0回');
+      assert.equal(rankEl.classList.contains('tone-zero'), true);
+    }
 
-    // 1回目の「さらに表示」で20人表示・残り5人
-    loadMoreBtn.click();
-    rows = section.querySelectorAll('[data-average-rank-row]');
-    assert.equal(rows.length, 20);
-    loadMoreBtn = section.querySelector('[data-action="load-more-average-ranks"]');
-    assert.ok(loadMoreBtn);
-    assert.equal(loadMoreBtn.textContent, 'さらに表示（残り 5人）');
+    // 自分成績付きの対局枠をクリックすると当該対局の 00100 スコア帳画面へ遷移する
+    winCard.click();
+    assert.equal(root.querySelector('.session-header-title').textContent, '参加プラス対局');
 
-    // 2回目の「さらに表示」で25人全件表示・ボタン消滅・未参加p26非表示
-    loadMoreBtn.click();
-    rows = section.querySelectorAll('[data-average-rank-row]');
-    assert.equal(rows.length, 25);
-    assert.equal(section.querySelector('[data-action="load-more-average-ranks"]'), null);
-    assert.equal(rows.some((r) => r.dataset.averageRankRow === 'p26'), false);
-
-    // 設定画面へ遷移して戻ると初期上限10人にリセットされる
-    root.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
-    // 設定画面およびルール作成モーダルにはアプリ内数値キーパッドを適用しない（省略境界）
-    assert.equal(root.querySelector('[data-numeric-keypad]'), null);
-    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
-    assert.equal(root.querySelectorAll('[data-average-rank-row]').length, 10);
-
-    // 「さらに表示」で20人に展開したあと、対局を開いて対局削除で 00500 へ遷移した際も上限10人へリセットされる
-    root.querySelector('[data-action="load-more-average-ranks"]').click();
-    assert.equal(root.querySelectorAll('[data-average-rank-row]').length, 20);
-    root.querySelector('[data-action="open-session"][data-session-id="s7"]').click();
-    root.querySelector('[data-action="open-edit-session"]').click();
-    modalRoot.querySelector('[data-action="confirm-delete-session"]').click();
-    modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
-    assert.equal(root.querySelectorAll('[data-average-rank-row]').length, 10);
-    assert.equal(
-      root.querySelector('[data-action="load-more-average-ranks"]').textContent,
-      'さらに表示（残り 14人）'
-    );
-
-    // 10人ちょうどのときは「さらに表示」ボタンを表示しない
-    const exact10Env = mountTestApp((store) => {
-      store.initializeEmpty({ confirmed: true });
-      for (let i = 5; i <= 10; i += 1) {
-        store.addPlayer({ id: `p${i}`, name: `十人検証${i}` });
-      }
-      for (const [sid, pids] of [
-        ['sx1', ['p1', 'p2', 'p3', 'p4']],
-        ['sx2', ['p5', 'p6', 'p7', 'p8']],
-        ['sx3', ['p9', 'p10', 'p1', 'p2']],
-      ]) {
-        store.createSession({ id: sid, title: sid, date: '2026-05-11', ruleId: 'rule-gotto', playerIds: pids, rate: 50, chipPrice: 0 });
-        store.addHalfGame(sid, {
-          id: `g-${sid}`,
-          entries: pids.map((pid, idx) => ({ playerId: pid, seatOrder: idx, rawScore: 40000 - idx * 10000 })),
-        });
-      }
+    // 3. 存在しない自分プレイヤーIDが保存されている破損状態では暗黙上書きせずデータ整合性エラー画面で停止する
+    const brokenEnv = mountTestApp((store) => {
+      store.resetToSample({ confirmed: true });
     });
-    const exact10Sec = exact10Env.root.querySelector('[data-average-rank-section]');
-    assert.equal(exact10Sec.querySelectorAll('[data-average-rank-row]').length, 10);
-    assert.equal(exact10Sec.querySelector('[data-action="load-more-average-ranks"]'), null);
+    const rawSaved = brokenEnv.storage.getItem('janbo_auto_state_v1');
+    const tampered = JSON.parse(rawSaved);
+    tampered.selfPlayerId = 'missing-self-id';
+    const tamperedText = JSON.stringify(tampered);
+    brokenEnv.storage.setItem('janbo_auto_state_v1', tamperedText);
+
+    const brokenDoc = new FakeDocument();
+    const bRoot = brokenDoc.createElement('div');
+    const bModal = brokenDoc.createElement('div');
+    const bToast = brokenDoc.createElement('div');
+    brokenDoc.body.appendChild(bRoot);
+    brokenDoc.body.appendChild(bModal);
+    brokenDoc.body.appendChild(bToast);
+    globalThis.document = brokenDoc;
+    const brokenApp = new JanboApp({ root: bRoot, modalRoot: bModal, toastRoot: bToast, storage: brokenEnv.storage });
+    brokenApp.mount();
+    assert.match(bRoot.textContent, /データ整合性エラー/);
+    assert.match(bRoot.textContent, /自分プレイヤーに指定されたプレイヤーが存在しない/);
+    assert.equal(brokenEnv.storage.getItem('janbo_auto_state_v1'), tamperedText);
   });
 });
 
@@ -1209,6 +1268,30 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     assert.equal(jsSource.includes('--vv-height'), false);
     assert.equal(jsSource.includes('visualViewport'), false);
     assert.equal(cssSource.includes('--vv-height'), false);
+
+    // 旧「全対局通算平均着順」関連のコード・スタイルが完全に撤去されていること
+    assert.equal(jsSource.includes('playerAverageRanks'), false);
+    assert.equal(jsSource.includes('averageRankLimit'), false);
+    assert.equal(cssSource.includes('.avg-rank-'), false);
+
+    // 00500 参加対局別自分成績行が多重枠を持たないフラット構成であり、00400 プレイヤー台帳3ボタン行が幅360px・44x44px・8px間隔を満たすこと
+    const sessionSelfBlock = cssSource.match(/\.flat-session-self\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.ok(sessionSelfBlock.length > 0);
+    assert.equal(/border\s*:/.test(sessionSelfBlock), false);
+
+    const rowActionsBlock = cssSource.match(/\.flat-row-actions\s*\{([^}]*)\}/)?.[1] ?? '';
+    const btnBlock = cssSource.match(/\.btn\s*\{([^}]*)\}/)?.[1] ?? '';
+    const flatRowBtnBlock = cssSource.match(/\.btn\.flat-row-btn\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(rowActionsBlock, /gap:\s*8px;/);
+    assert.match(btnBlock, /min-height:\s*44px;/);
+    assert.match(btnBlock, /min-width:\s*44px;/);
+    const rowBtnPadX = Number(flatRowBtnBlock.match(/padding:\s*\d+px\s+(\d+)px/)?.[1]);
+    const rowBtnFont = Number(flatRowBtnBlock.match(/font-size:\s*(\d+)px/)?.[1]);
+    const ledgerInnerWidth360 = 360 - 12 * 2 - 1 * 2 - 14 * 2;
+    const singleTwoCharBtnWidth = Math.max(44, rowBtnFont * 2 + rowBtnPadX * 2 + 2);
+    const threeBtnsWidth = singleTwoCharBtnWidth * 3 + 8 * 2;
+    const remainingNameWidth = ledgerInnerWidth360 - 8 - threeBtnsWidth;
+    assert.ok(remainingNameWidth >= 120, '幅360pxで自分・改名・削除の3ボタン配置時も名前領域が120px以上確保される');
 
     // キーパッドボタン最小タップ領域 44x44px 以上・グリッド間隔 8px 以上・固定高さドック・寸法不変ハイライトの確認
     assert.match(cssSource, /\.numeric-keypad-grid\s*\{[^}]*gap:\s*8px;/);
