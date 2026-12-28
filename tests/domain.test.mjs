@@ -1830,3 +1830,251 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.equal(targetStore.currentSession().date(), '2026-04-20');
   });
 });
+
+describe('対局一覧・入力順固定・同点優先選択ルール (RULE-00500-001, RULE-00100-003/007/008)', () => {
+  it('RULE-00500-001: 対局一覧を日付降順・同日新しい登録順で日付ごとにグループ化できることを検証する', () => {
+    const emptyList = new GameSessionList();
+    assert.deepEqual(emptyList.groupByDateDesc(), []);
+
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+
+    store.createSession({
+      id: 's-old',
+      title: '4月1日対局',
+      date: '2026-04-01',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    store.createSession({
+      id: 's-day2-first',
+      title: '4月10日昼',
+      date: '2026-04-10',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    store.createSession({
+      id: 's-day2-second',
+      title: '4月10日夜',
+      date: '2026-04-10',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    store.createSession({
+      id: 's-latest',
+      title: '4月20日対局',
+      date: '2026-04-20',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+
+    const groups = store.sessions().groupByDateDesc();
+    assert.deepEqual(
+      groups.map((g) => ({
+        date: g.date.toIsoString(),
+        sessionIds: [...g.sessions].map((s) => s.id()),
+      })),
+      [
+        { date: '2026-04-20', sessionIds: ['s-latest'] },
+        { date: '2026-04-10', sessionIds: ['s-day2-second', 's-day2-first'] },
+        { date: '2026-04-01', sessionIds: ['s-old'] },
+      ]
+    );
+  });
+
+  it('RULE-00100-003 & 008: 直前半荘で同点優先順を変更しても次半荘の初期参加4人がスコア帳列順で維持されることを検証する', () => {
+    const store = new JanboStore();
+    store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 15) });
+    const session = store.createSession({
+      id: 's-order',
+      title: '列順固定検証',
+      date: '2026-04-15',
+      ruleId: 'rule-gotto',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+      rate: 50,
+      chipPrice: 200,
+    });
+
+    // p5 を seatOrder: 0 にした半荘を記録しても、次半荘の初期参加4人はセッション登録順（p2, p3, p4, p5）となる
+    store.addHalfGame('s-order', {
+      id: 'g-custom-seat',
+      entries: [
+        { playerId: 'p5', seatOrder: 0, rawScore: 30000 },
+        { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p4', seatOrder: 2, rawScore: 25000 },
+        { playerId: 'p2', seatOrder: 3, rawScore: 15000 },
+      ],
+    });
+    assert.deepEqual(
+      [...session.defaultNextParticipants(store.players())].map((p) => p.id()),
+      ['p2', 'p3', 'p4', 'p5']
+    );
+  });
+
+  it('RULE-00100-007 & 008: 席順優先ルールの同点グループ抽出（2人・2組・3人以上・箱下なし）と同点優先順更新を検証する', () => {
+    const rules = new ScoringRuleList();
+    rules.loadPresets();
+    const splitRule = rules.getById('rule-one-three');
+    const seatRule = rules.getById('rule-gotto');
+    const hakoshitaOffSeatRule = new ScoringRule({
+      id: 'rule-seat-nohako',
+      name: '席順優先・箱下なし',
+      startPoints: 25000,
+      returnPoints: 30000,
+      uma: [20, 10, -10, -20],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'seat',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: false,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+
+    const session = new GameSession({
+      id: 's-tie-groups',
+      title: '同点グループ検証',
+      date: '2026-04-15',
+      ruleId: 'rule-gotto',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+
+    // 同点折半ルールでは同点があっても同点グループは空配列を返す
+    const splitGroups = session.detectTieGroups(
+      [
+        { playerId: 'p1', rawScore: new RawScore(30000) },
+        { playerId: 'p2', rawScore: new RawScore(30000) },
+        { playerId: 'p3', rawScore: new RawScore(25000) },
+        { playerId: 'p4', rawScore: new RawScore(15000) },
+      ],
+      splitRule
+    );
+    assert.deepEqual(splitGroups, []);
+
+    // 席順優先ルールでも同点なし時は空配列を返す
+    const noTieGroups = session.detectTieGroups(
+      [
+        { playerId: 'p1', rawScore: new RawScore(40000) },
+        { playerId: 'p2', rawScore: new RawScore(30000) },
+        { playerId: 'p3', rawScore: new RawScore(20000) },
+        { playerId: 'p4', rawScore: new RawScore(10000) },
+      ],
+      seatRule
+    );
+    assert.deepEqual(noTieGroups, []);
+
+    // 2人同点 × 2組（35000点と15000点）: 片方の上下入替でも他方の順序が崩れない
+    const twoPairs = session.detectTieGroups(
+      [
+        { playerId: 'p1', rawScore: new RawScore(35000) },
+        { playerId: 'p2', rawScore: new RawScore(15000) },
+        { playerId: 'p3', rawScore: new RawScore(35000) },
+        { playerId: 'p4', rawScore: new RawScore(15000) },
+      ],
+      seatRule
+    );
+    assert.equal(twoPairs.length, 2);
+    assert.equal(twoPairs[0].score.value(), 35000);
+    assert.deepEqual(twoPairs[0].playerIds, ['p1', 'p3']);
+    assert.equal(twoPairs[1].score.value(), 15000);
+    assert.deepEqual(twoPairs[1].playerIds, ['p2', 'p4']);
+
+    const afterPairSwap = session.applyTieGroupOrder(['p1', 'p2', 'p3', 'p4'], ['p2', 'p4'], ['p4', 'p2']);
+    assert.deepEqual(afterPairSwap, ['p1', 'p4', 'p3', 'p2']);
+
+    // 3人同点の順位調整（↑ / ↓ 相当の隣接入替）と半荘計算への反映
+    const threeWay = session.detectTieGroups(
+      [
+        { playerId: 'p1', rawScore: new RawScore(30000) },
+        { playerId: 'p2', rawScore: new RawScore(30000) },
+        { playerId: 'p3', rawScore: new RawScore(30000) },
+        { playerId: 'p4', rawScore: new RawScore(10000) },
+      ],
+      seatRule
+    );
+    assert.equal(threeWay.length, 1);
+    assert.deepEqual(threeWay[0].playerIds, ['p1', 'p2', 'p3']);
+    const movedThree = session.applyTieGroupOrder(['p1', 'p2', 'p3', 'p4'], ['p1', 'p2', 'p3'], ['p3', 'p1', 'p2']);
+    assert.deepEqual(movedThree, ['p3', 'p1', 'p2', 'p4']);
+
+    const calc3 = new HalfGame({
+      id: 'g-3tie',
+      gameNumber: 1,
+      entries: [
+        { playerId: movedThree[0], seatOrder: 0, rawScore: 30000 },
+        { playerId: movedThree[1], seatOrder: 1, rawScore: 30000 },
+        { playerId: movedThree[2], seatOrder: 2, rawScore: 30000 },
+        { playerId: movedThree[3], seatOrder: 3, rawScore: 10000 },
+      ],
+    }).calculate(seatRule);
+    assert.equal(calc3.entryResultFor('p3').rank, 1);
+    assert.equal(calc3.entryResultFor('p1').rank, 2);
+    assert.equal(calc3.entryResultFor('p2').rank, 3);
+    assert.equal(calc3.entryResultFor('p4').rank, 4);
+
+    // 箱下なし（0点止め）で複数トビが0点同点になるケース
+    const bustedZeroTie = session.detectTieGroups(
+      [
+        { playerId: 'p1', rawScore: new RawScore(65000) },
+        { playerId: 'p2', rawScore: new RawScore(40000) },
+        { playerId: 'p3', rawScore: new RawScore(-2000), bustedBy: 'p1' },
+        { playerId: 'p4', rawScore: new RawScore(-3000), bustedBy: 'p1' },
+      ],
+      hakoshitaOffSeatRule
+    );
+    assert.equal(bustedZeroTie.length, 1);
+    assert.equal(bustedZeroTie[0].score.value(), 0);
+    assert.deepEqual(bustedZeroTie[0].playerIds, ['p3', 'p4']);
+
+    // 箱下なし＋飛ばし相手未指定でトップ2人が素点同点のケース（超過分吸収者を同点優先で選択可能）
+    const unassignedTopTie = session.detectTieGroups(
+      [
+        { playerId: 'p1', rawScore: new RawScore(35000) },
+        { playerId: 'p2', rawScore: new RawScore(35000) },
+        { playerId: 'p3', rawScore: new RawScore(32000) },
+        { playerId: 'p4', rawScore: new RawScore(-2000), bustedBy: null },
+      ],
+      hakoshitaOffSeatRule
+    );
+    assert.equal(unassignedTopTie.length, 1);
+    assert.equal(unassignedTopTie[0].score.value(), 35000);
+    assert.deepEqual(unassignedTopTie[0].playerIds, ['p1', 'p2']);
+
+    // 箱下なし＋飛ばし相手未指定でトップ3人が素点同点のケース（同一35000点の部分集合[p2, p3]が重複返却されない）
+    const unassignedTop3Tie = session.detectTieGroups(
+      [
+        { playerId: 'p1', rawScore: new RawScore(35000) },
+        { playerId: 'p2', rawScore: new RawScore(35000) },
+        { playerId: 'p3', rawScore: new RawScore(35000) },
+        { playerId: 'p4', rawScore: new RawScore(-5000), bustedBy: null },
+      ],
+      hakoshitaOffSeatRule
+    );
+    assert.equal(unassignedTop3Tie.length, 1);
+    assert.equal(unassignedTop3Tie[0].score.value(), 35000);
+    assert.deepEqual(unassignedTop3Tie[0].playerIds, ['p1', 'p2', 'p3']);
+
+    // 異常系: 非参加者・重複・不一致グループ順の拒否
+    assert.throws(() => session.detectTieGroups([], seatRule), /4人分/);
+    assert.throws(
+      () => session.applyTieGroupOrder(['p1', 'p2', 'p3', 'p4'], ['p1', 'p2'], ['p1', 'p3']),
+      /メンバー構成と一致/
+    );
+    assert.throws(
+      () => session.applyTieGroupOrder(['p1', 'p2', 'p3'], ['p1', 'p2'], ['p2', 'p1']),
+      /4人分/
+    );
+  });
+});
