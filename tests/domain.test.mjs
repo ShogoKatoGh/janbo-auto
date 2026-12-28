@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  AverageRank,
+  EffectiveRank,
   GameDate,
   GameSession,
   GameSessionList,
@@ -8,6 +10,8 @@ import {
   HalfGameEntry,
   JanboStore,
   Player,
+  PlayerAverageRank,
+  PlayerAverageRankList,
   PlayerList,
   PointValue,
   RawScore,
@@ -2094,5 +2098,639 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
       () => session.applyTieGroupOrder(['p1', 'p2', 'p3'], ['p1', 'p2'], ['p2', 'p1']),
       /4人分/
     );
+  });
+});
+
+describe('実効着順・平均着順・通算平均着順一覧ルール (RULE-CMN-002/003, RULE-00100-008, RULE-00200-007, RULE-00500-002)', () => {
+  it('RULE-CMN-002 & 003: AverageRank・EffectiveRank の0.01単位/0.5単位精度・小数第2位固定表記・標準文字色・範囲整合検証を検証する', () => {
+    const minRank = new AverageRank(1);
+    const midRank = new AverageRank(2.5);
+    const centRank = new AverageRank(203, { unit: 'hundredths' });
+    const maxRank = new AverageRank(4);
+
+    assert.equal(minRank.value(), 1);
+    assert.equal(minRank.hundredths(), 100);
+    assert.equal(minRank.format(), '1.00');
+    assert.equal(midRank.format(), '2.50');
+    assert.equal(centRank.format(), '2.03');
+    assert.equal(maxRank.format(), '4.00');
+    assert.equal(midRank.displayTone(), 'positive');
+    assert.equal(midRank.displayTone('unsigned'), 'positive');
+    assert.ok(minRank.compareTo(midRank) < 0);
+    assert.ok(maxRank.compareTo(midRank) > 0);
+    assert.equal(midRank.equals(new AverageRank(250, { unit: 'hundredths' })), true);
+
+    // 非損益項目のため符号付き区分および未知区分値を拒否し、1.00〜4.00外および0.01単位外を拒否する
+    assert.throws(() => midRank.displayTone('signed'), /非損益項目/);
+    assert.throws(() => midRank.displayTone('unknown'), /未定義の表示区分値/);
+    assert.throws(() => new AverageRank(0.99), /1\.00〜4\.00/);
+    assert.throws(() => new AverageRank(4.01), /1\.00〜4\.00/);
+    assert.throws(() => new AverageRank(99, { unit: 'hundredths' }), /1\.00〜4\.00/);
+    assert.throws(() => new AverageRank(401, { unit: 'hundredths' }), /1\.00〜4\.00/);
+    assert.throws(() => new AverageRank(2.345), /0\.01単位/);
+    assert.throws(() => new AverageRank(NaN), /不正/);
+    assert.throws(() => new AverageRank(2.0, { unit: 'invalid' }), /未定義の平均着順単位/);
+    assert.throws(() => midRank.compareTo(2.5), /AverageRank インスタンス/);
+
+    // EffectiveRank: 順位枠生成・0.5単位加算・半荘4人合計10検証・浮動小数点誤差のない小数第3位四捨五入
+    const rSolo1 = new EffectiveRank({ startRank: 1, endRank: 1 });
+    const rTie12 = new EffectiveRank({ startRank: 1, endRank: 2 });
+    const rTie13 = new EffectiveRank({ startRank: 1, endRank: 3 });
+    const rTie14 = new EffectiveRank({ startRank: 1, endRank: 4 });
+    assert.equal(rSolo1.value(), 1);
+    assert.equal(rTie12.value(), 1.5);
+    assert.equal(rTie13.value(), 2);
+    assert.equal(rTie14.value(), 2.5);
+
+    const validGameTotal = rTie12
+      .add(rTie12)
+      .add(new EffectiveRank({ startRank: 3, endRank: 3 }))
+      .add(new EffectiveRank({ startRank: 4, endRank: 4 }));
+    assert.equal(validGameTotal.value(), 10);
+    assert.doesNotThrow(() => validGameTotal.validateHalfGameTotal());
+    assert.throws(() => new EffectiveRank(9.5).validateHalfGameTotal(), /実効着順合計が10と一致しない/);
+    assert.throws(() => new EffectiveRank(10.5).validateHalfGameTotal(), /実効着順合計が10と一致しない/);
+
+    // 小数第3位四捨五入の境界検算（IEEE754で 1.005 * 100 = 100.49999999999999 となる 100.5 / 100 も厳密に 1.01 になる）
+    assert.equal(new EffectiveRank(100.5).toAverageRank(100).format(), '1.01');
+    assert.equal(new EffectiveRank(7.5).toAverageRank(4).format(), '1.88');
+    assert.equal(new EffectiveRank(5.5).toAverageRank(3).format(), '1.83');
+    assert.equal(new EffectiveRank(8.0).toAverageRank(3).format(), '2.67');
+
+    // EffectiveRank の異常系
+    assert.throws(() => new EffectiveRank({ startRank: 0, endRank: 1 }), /順位枠が不正/);
+    assert.throws(() => new EffectiveRank({ startRank: 1, endRank: 5 }), /順位枠が不正/);
+    assert.throws(() => new EffectiveRank({ startRank: 3, endRank: 2 }), /順位枠が不正/);
+    assert.throws(() => new EffectiveRank(-0.5), /0以上の0\.5単位/);
+    assert.throws(() => new EffectiveRank(1.25), /0以上の0\.5単位/);
+    assert.throws(() => new EffectiveRank(2).toAverageRank(0), /1以上の整数/);
+    assert.throws(() => new EffectiveRank(0.5).toAverageRank(1), /1\.00〜4\.00/);
+    assert.throws(() => new EffectiveRank(4.5).toAverageRank(1), /1\.00〜4\.00/);
+  });
+
+  it('RULE-00100-008: 席順優先および同点折半の全同点パターンで半荘の実効着順と4人合計10が正しく算出されることを検証する', () => {
+    const rules = new ScoringRuleList();
+    rules.loadPresets();
+    const splitRule = rules.getById('rule-one-three');
+    const seatRule = rules.getById('rule-gotto');
+
+    // 1. 席順優先（2組同点があっても同点優先順どおり 1, 2, 3, 4）
+    const seatTieGame = new HalfGame({
+      id: 'g-eff-seat',
+      gameNumber: 1,
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 35000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 15000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 15000 },
+      ],
+    });
+    const seatCalc = seatTieGame.calculate(seatRule);
+    assert.equal(seatCalc.entryResultFor('p1').effectiveRank.value(), 1);
+    assert.equal(seatCalc.entryResultFor('p2').effectiveRank.value(), 2);
+    assert.equal(seatCalc.entryResultFor('p3').effectiveRank.value(), 3);
+    assert.equal(seatCalc.entryResultFor('p4').effectiveRank.value(), 4);
+    assert.equal(seatCalc.effectiveRankSum.value(), 10);
+
+    // 2. 同点折半: 1〜2位同点 & 3〜4位同点 -> 1.5, 1.5, 3.5, 3.5
+    const splitTwoPairsCalc = seatTieGame.calculate(splitRule);
+    assert.equal(splitTwoPairsCalc.entryResultFor('p1').rank, 1);
+    assert.equal(splitTwoPairsCalc.entryResultFor('p2').rank, 1);
+    assert.equal(splitTwoPairsCalc.entryResultFor('p1').effectiveRank.value(), 1.5);
+    assert.equal(splitTwoPairsCalc.entryResultFor('p2').effectiveRank.value(), 1.5);
+    assert.equal(splitTwoPairsCalc.entryResultFor('p3').rank, 3);
+    assert.equal(splitTwoPairsCalc.entryResultFor('p4').rank, 3);
+    assert.equal(splitTwoPairsCalc.entryResultFor('p3').effectiveRank.value(), 3.5);
+    assert.equal(splitTwoPairsCalc.entryResultFor('p4').effectiveRank.value(), 3.5);
+    assert.equal(splitTwoPairsCalc.effectiveRankSum.value(), 10);
+
+    // 3. 同点折半: 2〜3位同点 -> 1, 2.5, 2.5, 4
+    const splitMidTieCalc = new HalfGame({
+      id: 'g-eff-mid',
+      gameNumber: 2,
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 25000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 25000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    }).calculate(splitRule);
+    assert.equal(splitMidTieCalc.entryResultFor('p1').effectiveRank.value(), 1);
+    assert.equal(splitMidTieCalc.entryResultFor('p2').effectiveRank.value(), 2.5);
+    assert.equal(splitMidTieCalc.entryResultFor('p3').effectiveRank.value(), 2.5);
+    assert.equal(splitMidTieCalc.entryResultFor('p4').effectiveRank.value(), 4);
+    assert.equal(splitMidTieCalc.effectiveRankSum.value(), 10);
+
+    // 4. 同点折半: 1〜3位の3人同点 -> 2, 2, 2, 4 および 2〜4位の3人同点 -> 1, 3, 3, 3
+    const splitTop3Calc = new HalfGame({
+      id: 'g-eff-top3',
+      gameNumber: 3,
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 30000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 30000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    }).calculate(splitRule);
+    assert.equal(splitTop3Calc.entryResultFor('p1').effectiveRank.value(), 2);
+    assert.equal(splitTop3Calc.entryResultFor('p2').effectiveRank.value(), 2);
+    assert.equal(splitTop3Calc.entryResultFor('p3').effectiveRank.value(), 2);
+    assert.equal(splitTop3Calc.entryResultFor('p4').effectiveRank.value(), 4);
+    assert.equal(splitTop3Calc.effectiveRankSum.value(), 10);
+
+    const splitBottom3Calc = new HalfGame({
+      id: 'g-eff-bot3',
+      gameNumber: 4,
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 20000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 20000 },
+      ],
+    }).calculate(splitRule);
+    assert.equal(splitBottom3Calc.entryResultFor('p1').effectiveRank.value(), 1);
+    assert.equal(splitBottom3Calc.entryResultFor('p2').effectiveRank.value(), 3);
+    assert.equal(splitBottom3Calc.entryResultFor('p3').effectiveRank.value(), 3);
+    assert.equal(splitBottom3Calc.entryResultFor('p4').effectiveRank.value(), 3);
+    assert.equal(splitBottom3Calc.effectiveRankSum.value(), 10);
+
+    // 5. 同点折半: 4人全員同点 -> 全員 2.5
+    const splitAll4Calc = new HalfGame({
+      id: 'g-eff-all4',
+      gameNumber: 5,
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 25000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 25000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 25000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 25000 },
+      ],
+    }).calculate(splitRule);
+    for (const pid of ['p1', 'p2', 'p3', 'p4']) {
+      assert.equal(splitAll4Calc.entryResultFor(pid).effectiveRank.value(), 2.5);
+    }
+    assert.equal(splitAll4Calc.effectiveRankSum.value(), 10);
+  });
+
+  it('RULE-00200-007: 対局精算結果のメンバー別平均着順（1戦以上0.01単位・0戦抜け番「—」・精算テキスト出力・範囲外停止）を検証する', () => {
+    const store = new JanboStore();
+    store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 15) });
+    store.addPlayer({ id: 'p6', name: '伊藤' });
+
+    // 6人参加（p6は全半荘抜け番0戦）かつ同点折半ルールで3半荘記録する
+    store.createSession({
+      id: 's-avg-settle',
+      title: '平均着順精算検証',
+      date: '2026-04-15',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'],
+      rate: 50,
+      chipPrice: 200,
+    });
+
+    // 第1戦: p1, p2 が35000点同点トップ(1.5位), p3=20000(3位), p4=10000(4位)
+    store.addHalfGame('s-avg-settle', {
+      id: 'g1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 35000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+    // 第2戦: p1=40000(1位), p3=30000(2位), p5=20000(3位), p2=10000(4位)
+    store.addHalfGame('s-avg-settle', {
+      id: 'g2',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p5', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p2', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+    // 第3戦: p1=25000(3位), p2=40000(1位), p3=26000(2位), p4=9000(4位)
+    store.addHalfGame('s-avg-settle', {
+      id: 'g3',
+      entries: [
+        { playerId: 'p2', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p3', seatOrder: 1, rawScore: 26000 },
+        { playerId: 'p1', seatOrder: 2, rawScore: 25000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 9000 },
+      ],
+    });
+
+    // 期待値検算:
+    // p1: 3戦 (1.5 + 1 + 3 = 5.5) -> 5.5 / 3 = 1.833... -> "1.83"
+    // p2: 3戦 (1.5 + 4 + 1 = 6.5) -> 6.5 / 3 = 2.166... -> "2.17"
+    // p3: 3戦 (3 + 2 + 2 = 7.0) -> 7.0 / 3 = 2.333... -> "2.33"
+    // p4: 2戦 (4 + 4 = 8.0) -> 8.0 / 2 = 4.0 -> "4.00"
+    // p5: 1戦 (3 = 3.0) -> 3.0 / 1 = 3.0 -> "3.00"
+    // p6: 0戦 -> averageRank: null, averageRankText: "—"
+    const settled = store.settleSession('s-avg-settle');
+    assert.equal(settled.memberStat('p1').gamesPlayed, 3);
+    assert.equal(settled.memberStat('p1').averageRank.format(), '1.83');
+    assert.equal(settled.memberStat('p1').averageRankText, '1.83');
+    assert.equal(settled.memberStat('p1').averageRank.displayTone(), 'positive');
+
+    assert.equal(settled.memberStat('p2').averageRankText, '2.17');
+    assert.equal(settled.memberStat('p3').averageRankText, '2.33');
+    assert.equal(settled.memberStat('p4').averageRankText, '4.00');
+    assert.equal(settled.memberStat('p5').averageRankText, '3.00');
+
+    assert.equal(settled.memberStat('p6').gamesPlayed, 0);
+    assert.equal(settled.memberStat('p6').averageRank, null);
+    assert.equal(settled.memberStat('p6').averageRankText, '—');
+
+    // 精算コピー用テキストにも小数第2位固定・符号なし、および0戦の「—」が出力されること
+    const shareText = settled.formatShareText(store.players());
+    assert.ok(shareText.includes('・田中: 平均着順 1.83 / '));
+    assert.ok(shareText.includes('・佐藤: 平均着順 2.17 / '));
+    assert.ok(shareText.includes('・鈴木: 平均着順 2.33 / '));
+    assert.ok(shareText.includes('・高橋: 平均着順 4.00 / '));
+    assert.ok(shareText.includes('・渡辺: 平均着順 3.00 / '));
+    assert.ok(shareText.includes('・伊藤: 平均着順 — / 0pt / 実質 0円'));
+
+    // 範囲外異常系: 1.00未満または4.00超過となる不正な実効着順が渡された場合は計算整合性エラーで停止する
+    const rule = store.rules().getById('rule-one-three');
+    const brokenLowGame = {
+      id() {
+        return 'g-broken-low';
+      },
+      calculate() {
+        const entries = [
+          { playerId: 'p1', effectiveRank: new EffectiveRank(0.5), totalPoint: new PointValue(0) },
+        ];
+        return {
+          [Symbol.iterator]() {
+            return entries[Symbol.iterator]();
+          },
+        };
+      },
+    };
+    assert.throws(
+      () =>
+        new SettlementResult({
+          sessionId: 's-bad',
+          sessionTitle: '異常検証',
+          sessionDate: '2026-04-15',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: new YenAmount(50),
+          chipPrice: new YenAmount(0),
+          chipsByPlayerId: new Map(),
+          feePaymentsByPlayerId: new Map(),
+          feeSplitMode: 'equal',
+          manualFeeSharesByPlayerId: new Map(),
+          games: [brokenLowGame],
+          settledTransfers: [],
+          rule,
+        }),
+      /1\.00〜4\.00/
+    );
+  });
+
+  it('RULE-00500-002: 全対局通算のプレイヤー別平均着順一覧（1戦以上抽出・複数ルール横断・3段階整列・0人空判定）を検証する', () => {
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+    store.addPlayer({ id: 'p5', name: 'プレイヤー5' });
+    store.addPlayer({ id: 'p6', name: 'プレイヤー6' });
+
+    // 対局0件のときは実績保持者0人で空一覧
+    assert.equal(store.playerAverageRanks().isEmpty(), true);
+    assert.equal(store.playerAverageRanks().count(), 0);
+
+    // 半荘0件の対局セッションが存在しても実績保持者0人で空一覧
+    store.createSession({
+      id: 's-empty-games',
+      title: '半荘未登録対局',
+      date: '2026-04-10',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    assert.equal(store.playerAverageRanks().isEmpty(), true);
+
+    // セッション1: 同点折半ルール（参加順を台帳逆順 p4, p3, p2, p1, p5 にしても台帳登録順タイブレークが効くことを確認）
+    store.createSession({
+      id: 's-split',
+      title: '同点折半セッション',
+      date: '2026-04-11',
+      ruleId: 'rule-one-three',
+      playerIds: ['p4', 'p3', 'p2', 'p1', 'p5'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    // p1, p2 同点トップ(1.5位), p3, p4 同点3位(3.5位), p5 抜け番(0戦)
+    store.addHalfGame('s-split', {
+      id: 'gs-1',
+      entries: [
+        { playerId: 'p2', seatOrder: 0, rawScore: 35000 },
+        { playerId: 'p1', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p4', seatOrder: 2, rawScore: 15000 },
+        { playerId: 'p3', seatOrder: 3, rawScore: 15000 },
+      ],
+    });
+
+    // セッション2: 席順優先ルール（同点でも seatOrder 昇順で個別順位 1, 2, 3, 4 になる）
+    store.createSession({
+      id: 's-seat',
+      title: '席順優先セッション',
+      date: '2026-04-12',
+      ruleId: 'rule-gotto',
+      playerIds: ['p4', 'p3', 'p2', 'p1', 'p5'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    // p5=35000(seat0 -> 1位), p2=35000(seat1 -> 2位), p1=20000(seat2 -> 3位), p3=10000(seat3 -> 4位)
+    store.addHalfGame('s-seat', {
+      id: 'gt-1',
+      entries: [
+        { playerId: 'p5', seatOrder: 0, rawScore: 35000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p1', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p3', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+    // もう1戦追加して p1 と p2 の通算平均着順・戦数を同値にし、p5 を同平均着順・少ない戦数にする:
+    // 現在: p1(2戦, 1.5+3=4.5), p2(2戦, 1.5+2=3.5), p3(2戦, 3.5+4=7.5), p4(1戦, 3.5), p5(1戦, 1.0)
+    // 第2戦(席順優先): p1=40000(1位), p2=30000(2位), p5=20000(3位), p4=10000(4位)
+    // -> p1: 3戦 合計5.5 -> 1.83, p2: 3戦 合計5.5 -> 1.83, p5: 2戦 合計4.0 -> 2.00, p3: 2戦 合計7.5 -> 3.75, p4: 2戦 合計7.5 -> 3.75, p6: 0戦(除外)
+    store.addHalfGame('s-seat', {
+      id: 'gt-2',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p5', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+
+    const ranking = store.playerAverageRanks();
+    assert.equal(ranking.isEmpty(), false);
+    assert.equal(ranking.count(), 5);
+    assert.equal(ranking.has('p6'), false);
+    assert.throws(() => ranking.getById('p6'), /存在しない/);
+
+    // p1 と p2 は共に 1.83・3戦で同値 → 台帳登録順 p1(index 0) → p2(index 1)
+    // p5 は 2.00・2戦
+    // p3 と p4 は共に 3.75・2戦で同値 → 台帳登録順 p3(index 2) → p4(index 3)
+    assert.deepEqual(
+      [...ranking].map((item) => ({
+        id: item.playerId(),
+        name: item.playerName(),
+        avg: item.formattedAverageRank(),
+        games: item.gamesPlayed(),
+        tone: item.displayTone(),
+      })),
+      [
+        { id: 'p1', name: 'プレイヤー1', avg: '1.83', games: 3, tone: 'positive' },
+        { id: 'p2', name: 'プレイヤー2', avg: '1.83', games: 3, tone: 'positive' },
+        { id: 'p5', name: 'プレイヤー5', avg: '2.00', games: 2, tone: 'positive' },
+        { id: 'p3', name: 'プレイヤー3', avg: '3.75', games: 2, tone: 'positive' },
+        { id: 'p4', name: 'プレイヤー4', avg: '3.75', games: 2, tone: 'positive' },
+      ]
+    );
+
+    // 丸め前の実数は異なる（20/11=1.8181... vs 31/17=1.8235...）が、丸め後の0.01単位平均着順が同じ 1.82 になるとき、
+    // 丸め後0.01単位同値として第2キー（通算参加半荘数の降順: 17戦 → 11戦）で整列されることを検証する
+    const item11Games = new PlayerAverageRank({
+      player: new Player({ id: 'pa', name: '11戦メンバー' }),
+      ledgerIndex: 0,
+      gamesPlayed: 11,
+      effectiveRankSum: new EffectiveRank(20),
+    });
+    const item17Games = new PlayerAverageRank({
+      player: new Player({ id: 'pb', name: '17戦メンバー' }),
+      ledgerIndex: 5,
+      gamesPlayed: 17,
+      effectiveRankSum: new EffectiveRank(31),
+    });
+    assert.equal(item11Games.formattedAverageRank(), '1.82');
+    assert.equal(item17Games.formattedAverageRank(), '1.82');
+    const roundedTieList = new PlayerAverageRankList([item11Games, item17Games]);
+    assert.deepEqual(
+      [...roundedTieList].map((item) => item.playerId()),
+      ['pb', 'pa']
+    );
+  });
+
+  it('RULE-00500-002: 通算平均着順一覧の初期10人上限・10人単位の段階取得（10人/11人/25人境界）および参照不整合・範囲外エラーを検証する', () => {
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+    for (let i = 5; i <= 26; i += 1) {
+      store.addPlayer({ id: `p${i}`, name: `メンバー${i}` });
+    }
+
+    // まず10人ちょうど実績がある状態（p1〜p8で2半荘 + p9,p10,p1,p2で1半荘 = 計10人が1戦以上）
+    store.createSession({
+      id: 's-1',
+      title: 'グループ1',
+      date: '2026-04-01',
+      ruleId: 'rule-gotto',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 0,
+    });
+    store.addHalfGame('s-1', {
+      id: 'g-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+    store.createSession({
+      id: 's-2',
+      title: 'グループ2',
+      date: '2026-04-02',
+      ruleId: 'rule-gotto',
+      playerIds: ['p5', 'p6', 'p7', 'p8'],
+      rate: 50,
+      chipPrice: 0,
+    });
+    store.addHalfGame('s-2', {
+      id: 'g-2',
+      entries: [
+        { playerId: 'p5', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p6', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p7', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p8', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+    store.createSession({
+      id: 's-3',
+      title: 'グループ3（10人ちょうど）',
+      date: '2026-04-03',
+      ruleId: 'rule-gotto',
+      playerIds: ['p9', 'p10', 'p1', 'p2', 'p11'],
+      rate: 50,
+      chipPrice: 0,
+    });
+    store.addHalfGame('s-3', {
+      id: 'g-3',
+      entries: [
+        { playerId: 'p9', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p10', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p1', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p2', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+
+    const exact10 = store.playerAverageRanks();
+    assert.equal(exact10.count(), 10);
+    const pageExact10 = exact10.paginate();
+    assert.equal(pageExact10.items instanceof PlayerAverageRankList, true);
+    assert.equal(pageExact10.visibleCount, 10);
+    assert.equal(pageExact10.remainingCount, 0);
+    assert.equal(pageExact10.hasMore, false);
+
+    // 11人目（p11）が1戦参加すると hasMore: true, remainingCount: 1 になる
+    store.addHalfGame('s-3', {
+      id: 'g-4',
+      entries: [
+        { playerId: 'p11', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p9', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p10', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p1', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+    const exact11 = store.playerAverageRanks();
+    assert.equal(exact11.count(), 11);
+    const page11First = exact11.paginate();
+    assert.equal(page11First.visibleCount, 10);
+    assert.equal(page11First.remainingCount, 1);
+    assert.equal(page11First.hasMore, true);
+    assert.equal(page11First.nextLimit, 20);
+    const page11More = exact11.paginate(page11First.nextLimit);
+    assert.equal(page11More.visibleCount, 11);
+    assert.equal(page11More.remainingCount, 0);
+    assert.equal(page11More.hasMore, false);
+
+    // 合計25人が1戦以上になるよう p12〜p25 を追加参戦（p26 は未参加0戦のまま）
+    for (const [sid, pids] of [
+      ['s-4', ['p12', 'p13', 'p14', 'p15']],
+      ['s-5', ['p16', 'p17', 'p18', 'p19']],
+      ['s-6', ['p20', 'p21', 'p22', 'p23']],
+      ['s-7', ['p24', 'p25', 'p1', 'p2']],
+    ]) {
+      store.createSession({
+        id: sid,
+        title: sid,
+        date: '2026-04-05',
+        ruleId: 'rule-one-three',
+        playerIds: pids,
+        rate: 50,
+        chipPrice: 0,
+      });
+      store.addHalfGame(sid, {
+        id: `g-${sid}`,
+        entries: [
+          { playerId: pids[0], seatOrder: 0, rawScore: 40000 },
+          { playerId: pids[1], seatOrder: 1, rawScore: 30000 },
+          { playerId: pids[2], seatOrder: 2, rawScore: 20000 },
+          { playerId: pids[3], seatOrder: 3, rawScore: 10000 },
+        ],
+      });
+    }
+
+    const list25 = store.playerAverageRanks();
+    assert.equal(list25.count(), 25);
+    assert.equal(list25.has('p26'), false);
+
+    const step1 = list25.paginate();
+    assert.equal(step1.visibleCount, 10);
+    assert.equal(step1.remainingCount, 15);
+    assert.equal(step1.hasMore, true);
+    assert.equal(step1.nextLimit, 20);
+
+    const step2 = list25.paginate(step1.nextLimit);
+    assert.equal(step2.visibleCount, 20);
+    assert.equal(step2.remainingCount, 5);
+    assert.equal(step2.hasMore, true);
+    assert.equal(step2.nextLimit, 30);
+
+    const step3 = list25.paginate(step2.nextLimit);
+    assert.equal(step3.visibleCount, 25);
+    assert.equal(step3.remainingCount, 0);
+    assert.equal(step3.hasMore, false);
+    assert.equal(step3.nextLimit, 40);
+
+    // 異常系1: 5ストア間の参照不整合（存在しない計算ルール参照・存在しない参加者参照）は即エラー停止
+    const orphanRuleSessions = new GameSessionList([
+      new GameSession({
+        id: 's-orphan-rule',
+        date: '2026-04-10',
+        ruleId: 'missing-rule-id',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 50,
+        chipPrice: 0,
+      }),
+    ]);
+    assert.throws(
+      () =>
+        new PlayerAverageRankList({
+          players: store.players(),
+          sessions: orphanRuleSessions,
+          rules: store.rules(),
+        }),
+      /計算ルールが存在しない/
+    );
+
+    const smallPlayers = new PlayerList([
+      { id: 'p1', name: 'A' },
+      { id: 'p2', name: 'B' },
+      { id: 'p3', name: 'C' },
+    ]);
+    const orphanPlayerSessions = new GameSessionList([
+      new GameSession({
+        id: 's-orphan-player',
+        date: '2026-04-10',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p999'],
+        rate: 50,
+        chipPrice: 0,
+      }),
+    ]);
+    assert.throws(
+      () =>
+        new PlayerAverageRankList({
+          players: smallPlayers,
+          sessions: orphanPlayerSessions,
+          rules: store.rules(),
+        }),
+      /プレイヤー台帳に存在しない/
+    );
+
+    // 異常系2: 0戦、算出範囲外（1.00未満・4.00超過）、不整合な明示平均着順、重複プレイヤーID、範囲外インデックス
+    const pA = new Player({ id: 'pa', name: '検証A' });
+    assert.throws(
+      () => new PlayerAverageRank({ player: pA, ledgerIndex: 0, gamesPlayed: 0, effectiveRankSum: 0 }),
+      /1戦以上/
+    );
+    assert.throws(
+      () => new PlayerAverageRank({ player: pA, ledgerIndex: 0, gamesPlayed: 2, effectiveRankSum: 1.5 }),
+      /1\.00〜4\.00/
+    );
+    assert.throws(
+      () => new PlayerAverageRank({ player: pA, ledgerIndex: 0, gamesPlayed: 2, effectiveRankSum: 8.5 }),
+      /1\.00〜4\.00/
+    );
+    assert.throws(
+      () =>
+        new PlayerAverageRank({
+          player: pA,
+          ledgerIndex: 0,
+          gamesPlayed: 2,
+          effectiveRankSum: 4,
+          averageRank: 2.5,
+        }),
+      /算出値と一致しない/
+    );
+    const validItem = new PlayerAverageRank({ player: pA, ledgerIndex: 0, gamesPlayed: 2, effectiveRankSum: 4 });
+    assert.throws(() => new PlayerAverageRankList([validItem, validItem]), /重複/);
+    assert.throws(() => list25.at(-1), /範囲外/);
+    assert.throws(() => list25.at(25), /範囲外/);
+    assert.throws(() => list25.takeFirst(-1), /不正/);
+    assert.throws(() => list25.paginate(0), /1以上の整数/);
   });
 });

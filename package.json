@@ -5,7 +5,7 @@
   "type": "module",
   "description": "麻雀スコア・精算Webアプリ 雀簿Auto",
   "scripts": {
-    "test": "node --test tests/domain.test.mjs",
+    "test": "node --test tests/domain.test.mjs tests/ui.test.mjs",
     "build": "node scripts/build-index.mjs"
   }
 }
