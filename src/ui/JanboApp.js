@@ -121,7 +121,6 @@ export class JanboApp {
   bindEvents() {
     this.#root.addEventListener('click', (event) => this.handleRootClick(event));
     this.#root.addEventListener('change', (event) => this.handleRootChange(event));
-    this.#root.addEventListener('input', (event) => this.handleRootInput(event));
     this.#root.addEventListener('submit', (event) => this.handleRootSubmit(event));
 
     this.#modalRoot.addEventListener('click', (event) => this.handleModalClick(event));
@@ -198,6 +197,7 @@ export class JanboApp {
   closeModal() {
     this.#activeModal = null;
     this.#modalRoot.innerHTML = '';
+    this.#editingGameId = null;
   }
 
   /**
@@ -274,7 +274,41 @@ export class JanboApp {
       tieRuleOverride: game.tieRuleOverride(),
       lastAuxSignature: '',
     };
-    this.render();
+    this.openModal({
+      type: 'halfGame',
+      mode: 'edit',
+      gameId: game.id(),
+      title: `#${game.gameNumber()} 編集`,
+    });
+  }
+
+  /**
+   * 新規半荘の点数入力ポップアップを開く。
+   * 参加4人初期選択と空欄ドラフトを用意してモーダル表示する。
+   */
+  openNewHalfGameModal() {
+    const session = this.#store.currentSession();
+    if (!session) return;
+    this.resetInlineDraftForCurrentSession();
+    this.openModal({
+      type: 'halfGame',
+      mode: 'create',
+      gameId: null,
+      title: `#${session.gameCount() + 1} 点数入力`,
+    });
+  }
+
+  /**
+   * チップ増減をスコア帳画面上から直接入力するポップアップを開く。
+   * @param {string|null} [focusPlayerId] 初期フォーカス対象のプレイヤーID
+   */
+  openChipModal(focusPlayerId = null) {
+    const session = this.#store.currentSession();
+    if (!session) return;
+    this.openModal({
+      type: 'chip',
+      focusPlayerId,
+    });
   }
 
   /**
@@ -323,9 +357,6 @@ export class JanboApp {
       </div>
     `;
 
-    if (this.#activeScreen === '00100' && session && this.#inlineDraft) {
-      this.syncInlineDraftDom({ forceAuxRender: true });
-    }
     this.renderModal();
   }
 
@@ -453,7 +484,6 @@ export class JanboApp {
 
     const gameRowsHtml = [...session.gamesIterable()]
       .map((game) => {
-        const isEditingRow = this.#editingGameId === game.id();
         const calc = settlement.gameCalculation(game.id());
         const cellsHtml = participantIds
           .map((pid) => {
@@ -471,7 +501,7 @@ export class JanboApp {
           })
           .join('');
         return `
-          <tr class="game-row ${isEditingRow ? 'is-editing' : ''}" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}">
+          <tr class="game-row" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}">
             <th scope="row" class="sticky-col">
               <button type="button" class="game-row-trigger" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}" aria-label="${game.gameNumber()}戦目を編集">
                 #${game.gameNumber()}
@@ -483,24 +513,19 @@ export class JanboApp {
       })
       .join('');
 
-    const editingGame = this.#editingGameId !== null ? session.gameById(this.#editingGameId) : null;
-    const inlineLabel = editingGame ? `#${editingGame.gameNumber()} 編集中` : `#${session.gameCount() + 1} 入力`;
-    const inlinePanelHtml = this.renderInlineInputPanel(session, rule, inlineLabel);
-
-    const footerPtCells = participantIds
-      .map((pid) => {
-        const stat = settlement.memberStat(pid);
-        const tone = stat.totalPoints.displayTone('signed');
-        return `<td class="num tone-${tone}">${this.escapeHtml(stat.totalPoints.format({ signed: true }))}</td>`;
-      })
-      .join('');
-
     const footerChipCells = participantIds
       .map((pid) => {
         const chips = settlement.memberStat(pid).chips;
         const tone = chips > 0 ? 'positive' : chips < 0 ? 'negative' : 'zero';
         const text = chips > 0 ? `+${chips}` : String(chips);
-        return `<td class="num tone-${tone}">${this.escapeHtml(text)}</td>`;
+        const name = this.#store.players().getById(pid).name();
+        return `
+          <td class="num tone-${tone} chip-cell-interactive">
+            <button type="button" class="chip-cell-btn num tone-${tone}" data-action="open-chip-modal" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(name)}のチップを入力">
+              ${this.escapeHtml(text)}
+            </button>
+          </td>
+        `;
       })
       .join('');
 
@@ -523,9 +548,15 @@ export class JanboApp {
       </section>
 
       <section class="card score-card" aria-label="対局スコア帳">
-        <div class="card-header">
-          <h2 class="card-title">${this.escapeHtml(session.title())}</h2>
-          <span class="muted num">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘</span>
+        <div class="score-card-head">
+          <div class="score-card-meta">
+            <h2 class="card-title">${this.escapeHtml(session.title())}</h2>
+            <span class="muted num score-card-sub">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘</span>
+          </div>
+          <div class="score-card-actions">
+            <button type="button" class="btn" data-action="open-chip-modal">チップ</button>
+            <button type="button" class="btn btn-primary" data-action="open-new-game-modal">＋ 点数入力</button>
+          </div>
         </div>
         <div class="score-table-wrap">
           <table class="score-table">
@@ -536,15 +567,17 @@ export class JanboApp {
               </tr>
             </thead>
             <tbody>
-              ${gameRowsHtml}
+              ${gameRowsHtml || `<tr><td colspan="${participantIds.length + 1}" class="score-empty-row muted">「＋ 点数入力」から記録してください</td></tr>`}
             </tbody>
             <tfoot>
               <tr>
                 <th scope="row" class="sticky-col">合計</th>
                 ${footerPtCells}
               </tr>
-              <tr>
-                <th scope="row" class="sticky-col">チップ</th>
+              <tr class="chip-row">
+                <th scope="row" class="sticky-col">
+                  <button type="button" class="chip-row-trigger" data-action="open-chip-modal" aria-label="チップを入力">チップ</button>
+                </th>
                 ${footerChipCells}
               </tr>
               <tr>
@@ -554,22 +587,21 @@ export class JanboApp {
             </tfoot>
           </table>
         </div>
-        ${inlinePanelHtml}
       </section>
     `;
   }
 
   /**
-   * スコア帳テーブル直下の横スクロール不要インライン素点入力パネルのHTMLを組み立てる。
-   * 参加4人を2列×2行グリッドへ配置し、文字入力時は `syncInlineDraftDom` による差分更新のみを行ってフォーカスを維持する。
-   * @param {import('../domain/GameSession.js').GameSession} session 対象対局セッション
-   * @param {ScoringRule} rule 適用計算ルール
-   * @param {string} panelLabel 入力パネル見出しラベル
-   * @returns {string} インライン入力パネルHTML
+   * 半荘素点入力・編集ポップアップの内部HTMLを組み立てる。
+   * 参加4人を横スクロール不要の2列×2行グリッドへ配置し、文字入力時は `syncInlineDraftDom` による差分更新のみを行ってフォーカスを維持する。
+   * @param {object} modal 半荘モーダル状態
+   * @returns {string} モーダル内部HTML
    */
-  renderInlineInputPanel(session, rule, panelLabel) {
+  renderHalfGameModalContent(modal) {
+    const session = this.#store.currentSession();
     const draft = this.#inlineDraft;
-    const isEditing = this.#editingGameId !== null;
+    if (!session || !draft) return '';
+    const isEditing = modal.mode === 'edit';
 
     const scoreItems = draft.participantIds
       .map((pid) => {
@@ -602,30 +634,95 @@ export class JanboApp {
       .join('');
 
     return `
-      <div class="inline-input-panel" aria-label="半荘素点インライン入力">
-        <div class="inline-panel-head">
-          <span class="inline-panel-title">${this.escapeHtml(panelLabel)}</span>
-          <span class="inline-diff-status num" data-inline-diff></span>
-        </div>
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">${this.escapeHtml(modal.title)}</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="inline-popup-body">
         <div class="inline-score-grid">
           ${scoreItems}
         </div>
         <div class="inline-aux-stack">
           <div data-inline-aux></div>
-          <div class="inline-actions-bar">
-            <div class="preset-row inline-actions-buttons">
+          <span class="inline-diff-status num" data-inline-diff></span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        ${
+          isEditing
+            ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-game" data-game-id="${this.escapeHtml(modal.gameId)}">削除</button>
+               <button type="button" class="btn" data-action="close-modal">キャンセル</button>`
+            : `<button type="button" class="btn" data-action="clear-inline-draft">クリア</button>`
+        }
+        <button type="button" class="btn btn-primary" data-action="submit-inline-game" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>
+          ${isEditing ? '保存' : '記録'}
+        </button>
+      </div>
+    `;
+  }
+
+  /**
+   * チップ増減入力ポップアップの内部HTMLを組み立てる。
+   * マイナス枚数を含む直接入力、`−`/`＋` ボタン操作、および不一致時の合計0枚自動調整ボタンを提供する。
+   * @returns {string} モーダル内部HTML
+   */
+  renderChipModalContent() {
+    const session = this.#store.currentSession();
+    if (!session) return '';
+    const rule = this.#store.rules().getById(session.ruleId());
+    const settlement = session.settle(rule);
+    const chipSum = settlement.chipSum();
+
+    const rows = [...session.participantIdsIterable()]
+      .map((pid) => {
+        const name = this.#store.players().getById(pid).name();
+        const count = session.chipOf(pid);
+        return `
+          <div class="chip-modal-row">
+            <div class="chip-modal-head">
+              <label class="chip-modal-name" for="modal-chip-${this.escapeHtml(pid)}">${this.escapeHtml(name)}</label>
               ${
-                isEditing
-                  ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-game" data-game-id="${this.escapeHtml(this.#editingGameId)}">削除</button>
-                     <button type="button" class="btn" data-action="cancel-inline-edit">キャンセル</button>`
-                  : `<button type="button" class="btn" data-action="clear-inline-draft">クリア</button>`
+                chipSum !== 0
+                  ? `<button type="button" class="btn chip-adjust-btn" data-action="modal-adjust-chip" data-player-id="${this.escapeHtml(pid)}">0調整</button>`
+                  : ''
               }
-              <button type="button" class="btn btn-primary" data-action="submit-inline-game" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>
-                ${isEditing ? '保存' : '記録'}
-              </button>
+            </div>
+            <div class="chip-modal-controls">
+              <button type="button" class="btn chip-step-btn" data-action="modal-toggle-chip-sign" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(name)}のチップ符号を反転">±</button>
+              <button type="button" class="btn chip-step-btn" data-action="modal-step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="-1" aria-label="${this.escapeHtml(name)}のチップを1枚減らす">−</button>
+              <input
+                id="modal-chip-${this.escapeHtml(pid)}"
+                type="text"
+                inputmode="numeric"
+                class="chip-modal-input num"
+                data-action="modal-change-chip"
+                data-player-id="${this.escapeHtml(pid)}"
+                aria-label="${this.escapeHtml(name)}のチップ枚数"
+                value="${count}"
+              />
+              <button type="button" class="btn chip-step-btn" data-action="modal-step-chip" data-player-id="${this.escapeHtml(pid)}" data-delta="1" aria-label="${this.escapeHtml(name)}のチップを1枚増やす">＋</button>
             </div>
           </div>
-        </div>
+        `;
+      })
+      .join('');
+
+    const sumStatus =
+      chipSum === 0
+        ? ''
+        : `<span class="inline-diff-status num tone-negative">合計ズレ ${chipSum > 0 ? `+${chipSum}` : chipSum}枚</span>`;
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">チップ入力</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="chip-modal-list">
+        ${rows}
+      </div>
+      ${sumStatus}
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-action="close-modal">完了</button>
       </div>
     `;
   }
@@ -642,9 +739,10 @@ export class JanboApp {
     if (!session || !draft) return;
 
     const rule = this.#store.rules().getById(session.ruleId());
-    const diffEl = this.#root.querySelector('[data-inline-diff]');
-    const submitBtn = this.#root.querySelector('[data-action="submit-inline-game"]');
-    const auxEl = this.#root.querySelector('[data-inline-aux]');
+    const container = this.#modalRoot;
+    const diffEl = container.querySelector('[data-inline-diff]');
+    const submitBtn = container.querySelector('[data-action="submit-inline-game"]');
+    const auxEl = container.querySelector('[data-inline-aux]');
     if (!diffEl || !submitBtn || !auxEl) return;
 
     const selectedIds = draft.participantIds;
@@ -685,8 +783,8 @@ export class JanboApp {
           draftResult = session.recalculateInlineDraft(draftInputs, rule);
           for (const item of draftResult.entries) {
             const stateEntry = draft.entriesByPlayer.get(item.playerId);
-            const inputEl = this.#root.querySelector(`[data-inline-score="${CSS.escape(item.playerId)}"]`);
-            const wrapEl = this.#root.querySelector(`[data-inline-wrap="${CSS.escape(item.playerId)}"]`);
+            const inputEl = container.querySelector(`[data-inline-score="${CSS.escape(item.playerId)}"]`);
+            const wrapEl = container.querySelector(`[data-inline-wrap="${CSS.escape(item.playerId)}"]`);
 
             stateEntry.hundredsInput = item.hundredsInput;
             stateEntry.autoFilled = item.autoFilled;
@@ -1606,6 +1704,10 @@ export class JanboApp {
       innerHtml = this.renderSessionModalContent(modal);
     } else if (modal.type === 'rule') {
       innerHtml = this.renderRuleModalContent(modal);
+    } else if (modal.type === 'halfGame') {
+      innerHtml = this.renderHalfGameModalContent(modal);
+    } else if (modal.type === 'chip') {
+      innerHtml = this.renderChipModalContent();
     }
 
     this.#modalRoot.innerHTML = `
@@ -1618,6 +1720,15 @@ export class JanboApp {
 
     if (modal.type === 'rule') {
       this.updateRuleModalPreview();
+    } else if (modal.type === 'halfGame') {
+      this.syncInlineDraftDom({ forceAuxRender: true });
+    } else if (modal.type === 'chip' && modal.focusPlayerId) {
+      const targetInput = this.#modalRoot.querySelector(`#modal-chip-${CSS.escape(modal.focusPlayerId)}`);
+      if (targetInput) {
+        targetInput.focus();
+        targetInput.select();
+      }
+      modal.focusPlayerId = null;
     }
   }
 
@@ -2050,50 +2161,12 @@ export class JanboApp {
             data: rule.toRecord(),
           });
         }
+      } else if (action === 'open-new-game-modal') {
+        this.openNewHalfGameModal();
+      } else if (action === 'open-chip-modal') {
+        this.openChipModal(target.dataset.playerId || null);
       } else if (action === 'edit-game') {
         this.startInlineEditGame(target.dataset.gameId);
-      } else if (action === 'cancel-inline-edit' || action === 'clear-inline-draft') {
-        this.resetInlineDraftForCurrentSession();
-        this.render();
-      } else if (action === 'toggle-sign') {
-        this.handleInlineSignToggle(target.dataset.playerId);
-      } else if (action === 'toggle-inline-participant') {
-        this.handleInlineParticipantToggle(target.dataset.playerId);
-      } else if (action === 'set-inline-tie') {
-        this.#inlineDraft.tieRuleOverride = target.dataset.tie;
-        this.syncInlineDraftDom({ forceAuxRender: true });
-      } else if (action === 'rotate-seat') {
-        const idx = Number(target.dataset.seatIndex);
-        const ids = this.#inlineDraft.participantIds;
-        if (idx > 0 && idx < ids.length) {
-          const temp = ids[idx - 1];
-          ids[idx - 1] = ids[idx];
-          ids[idx] = temp;
-          this.syncInlineDraftDom({ forceAuxRender: true });
-        }
-      } else if (action === 'toggle-inline-yakitori') {
-        const pid = target.dataset.playerId;
-        const entry = this.#inlineDraft.entriesByPlayer.get(pid);
-        entry.yakitori = !entry.yakitori;
-        this.syncInlineDraftDom({ forceAuxRender: true });
-      } else if (action === 'submit-inline-game') {
-        this.submitInlineGame();
-      } else if (action === 'confirm-delete-game') {
-        const gameId = target.dataset.gameId;
-        this.openModal({
-          type: 'confirm',
-          title: '半荘を削除',
-          message: 'この半荘を削除し、残りの半荘番号を1から再採番します。よろしいですか？',
-          confirmLabel: '削除する',
-          danger: true,
-          onConfirm: () => {
-            const session = this.#store.currentSession();
-            this.#store.removeHalfGame(session.id(), gameId);
-            this.resetInlineDraftForCurrentSession();
-            this.showToast('半荘を削除しました。');
-            this.render();
-          },
-        });
       } else if (action === 'set-rate-preset') {
         const session = this.#store.currentSession();
         this.#store.updateSessionRate(session.id(), Number(target.dataset.value));
@@ -2315,9 +2388,6 @@ export class JanboApp {
         this.#store.changeSessionRule(session.id(), target.value);
         this.showToast('適用計算ルールを切り替えました。');
         this.render();
-      } else if (action === 'change-busted-by') {
-        const pid = target.dataset.playerId;
-        this.#inlineDraft.entriesByPlayer.get(pid).bustedBy = target.value || null;
       } else if (action === 'change-rate') {
         const num = target.validity?.badInput || String(target.value).trim() === '' ? NaN : Number(target.value);
         this.#store.updateSessionRate(session.id(), num);
@@ -2391,30 +2461,6 @@ export class JanboApp {
   }
 
   /**
-   * メイン画面領域の `input` イベント（インライン百点単位素点入力）をフォーカス維持のまま差分処理する。
-   * テーブル全体の再描画を行わず、対象値と4人目自動計算値・差分・補助領域のみ更新する。
-   * @param {Event} event 入力イベント
-   */
-  handleRootInput(event) {
-    const inputEl = event.target;
-    const pid = inputEl?.dataset?.inlineScore;
-    if (!pid || !this.#inlineDraft) return;
-
-    const entry = this.#inlineDraft.entriesByPlayer.get(pid);
-    if (!entry) return;
-    const val = inputEl.value.trim();
-    if (val === '') {
-      entry.hundredsInput = null;
-      entry.autoFilled = false;
-      entry.manuallyEdited = false;
-    } else {
-      entry.hundredsInput = val;
-      entry.manuallyEdited = true;
-    }
-    this.syncInlineDraftDom();
-  }
-
-  /**
    * メイン画面領域のフォーム送信イベント（プレイヤー新規追加）を処理する。
    * 処理中フラグで二重送信を抑止しながらドメインへ登録する。
    * @param {SubmitEvent} event フォーム送信イベント
@@ -2455,7 +2501,7 @@ export class JanboApp {
     const draft = this.#inlineDraft;
     if (!draft) return;
     const entry = draft.entriesByPlayer.get(playerId);
-    const inputEl = this.#root.querySelector(`[data-inline-score="${CSS.escape(playerId)}"]`);
+    const inputEl = this.#modalRoot.querySelector(`[data-inline-score="${CSS.escape(playerId)}"]`);
     if (!entry || !inputEl) return;
 
     const current = (entry.hundredsInput ?? '').trim();
@@ -2502,7 +2548,11 @@ export class JanboApp {
       }
       draft.participantIds.push(playerId);
     }
-    this.render();
+    if (this.#activeModal?.type === 'halfGame') {
+      this.renderModal();
+    } else {
+      this.render();
+    }
   }
 
   /**
@@ -2552,6 +2602,7 @@ export class JanboApp {
         this.showToast('半荘スコアを記録しました。');
       }
       this.resetInlineDraftForCurrentSession();
+      this.closeModal();
       this.render();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -2600,6 +2651,66 @@ export class JanboApp {
             this.showToast('テキストを選択しました。端末のコピー操作を実行してください。');
           }
         }
+      } else if (action === 'toggle-sign' && this.#activeModal.type === 'halfGame') {
+        this.handleInlineSignToggle(target.dataset.playerId);
+      } else if (action === 'toggle-inline-participant' && this.#activeModal.type === 'halfGame') {
+        this.handleInlineParticipantToggle(target.dataset.playerId);
+      } else if (action === 'set-inline-tie' && this.#activeModal.type === 'halfGame') {
+        this.#inlineDraft.tieRuleOverride = target.dataset.tie;
+        this.syncInlineDraftDom({ forceAuxRender: true });
+      } else if (action === 'rotate-seat' && this.#activeModal.type === 'halfGame') {
+        const idx = Number(target.dataset.seatIndex);
+        const ids = this.#inlineDraft.participantIds;
+        if (idx > 0 && idx < ids.length) {
+          const temp = ids[idx - 1];
+          ids[idx - 1] = ids[idx];
+          ids[idx] = temp;
+          this.renderModal();
+        }
+      } else if (action === 'toggle-inline-yakitori' && this.#activeModal.type === 'halfGame') {
+        const pid = target.dataset.playerId;
+        const entry = this.#inlineDraft.entriesByPlayer.get(pid);
+        entry.yakitori = !entry.yakitori;
+        this.syncInlineDraftDom({ forceAuxRender: true });
+      } else if (action === 'clear-inline-draft' && this.#activeModal.type === 'halfGame') {
+        this.resetInlineDraftForCurrentSession();
+        this.renderModal();
+      } else if (action === 'submit-inline-game' && this.#activeModal.type === 'halfGame') {
+        this.submitInlineGame();
+      } else if (action === 'confirm-delete-game' && this.#activeModal.type === 'halfGame') {
+        const gameId = target.dataset.gameId;
+        this.openModal({
+          type: 'confirm',
+          title: '半荘を削除',
+          message: 'この半荘を削除し、残りの半荘番号を1から再採番します。よろしいですか？',
+          confirmLabel: '削除する',
+          danger: true,
+          onConfirm: () => {
+            const session = this.#store.currentSession();
+            this.#store.removeHalfGame(session.id(), gameId);
+            this.resetInlineDraftForCurrentSession();
+            this.showToast('半荘を削除しました。');
+            this.render();
+          },
+        });
+      } else if (action === 'modal-toggle-chip-sign' && this.#activeModal.type === 'chip') {
+        const session = this.#store.currentSession();
+        const pid = target.dataset.playerId;
+        const currentVal = session.chipOf(pid);
+        this.#store.updateSessionChip(session.id(), pid, currentVal === 0 ? -1 : -currentVal);
+        this.render();
+      } else if (action === 'modal-step-chip' && this.#activeModal.type === 'chip') {
+        const session = this.#store.currentSession();
+        const pid = target.dataset.playerId;
+        const nextVal = session.chipOf(pid) + Number(target.dataset.delta);
+        this.#store.updateSessionChip(session.id(), pid, nextVal);
+        this.render();
+      } else if (action === 'modal-adjust-chip' && this.#activeModal.type === 'chip') {
+        const session = this.#store.currentSession();
+        const pid = target.dataset.playerId;
+        this.#store.adjustSessionChipToZero(session.id(), pid);
+        this.showToast('チップ合計を0枚に調整しました。');
+        this.render();
       } else if (action === 'toggle-modal-player' && this.#activeModal.type === 'session') {
         const pid = target.dataset.playerId;
         const idx = this.#activeModal.playerIds.indexOf(pid);
@@ -2679,8 +2790,53 @@ export class JanboApp {
    * @param {Event} event 入力イベント
    */
   handleModalInput(event) {
-    if (this.#activeModal?.type === 'rule' && event.target.closest('form[data-modal-form="rule"]')) {
+    const target = event.target;
+    if (this.#activeModal?.type === 'rule' && target.closest('form[data-modal-form="rule"]')) {
       this.updateRuleModalPreview();
+      return;
+    }
+    if (this.#activeModal?.type === 'halfGame') {
+      const pid = target?.dataset?.inlineScore;
+      if (pid && this.#inlineDraft) {
+        const entry = this.#inlineDraft.entriesByPlayer.get(pid);
+        if (!entry) return;
+        const val = target.value.trim();
+        if (val === '') {
+          entry.hundredsInput = null;
+          entry.autoFilled = false;
+          entry.manuallyEdited = false;
+        } else {
+          entry.hundredsInput = val;
+          entry.manuallyEdited = true;
+        }
+        this.syncInlineDraftDom();
+        return;
+      }
+      if (target?.dataset?.action === 'change-busted-by' && this.#inlineDraft) {
+        const bustedPid = target.dataset.playerId;
+        const entry = this.#inlineDraft.entriesByPlayer.get(bustedPid);
+        if (entry) {
+          entry.bustedBy = target.value || null;
+          this.syncInlineDraftDom();
+        }
+        return;
+      }
+    }
+    if (this.#activeModal?.type === 'chip' && event.type === 'change' && target?.dataset?.action === 'modal-change-chip') {
+      const session = this.#store.currentSession();
+      if (!session) return;
+      const raw = String(target.value).trim();
+      try {
+        if (!/^-?\d+$/.test(raw)) {
+          throw new Error('チップ枚数は整数で入力してください。');
+        }
+        this.#store.updateSessionChip(session.id(), target.dataset.playerId, Number(raw));
+        this.render();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.showToast(msg, { isError: true });
+        this.render();
+      }
     }
   }
 

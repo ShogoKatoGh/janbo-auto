@@ -432,6 +432,146 @@ button:focus-visible,
   padding: 12px;
 }
 
+.score-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.score-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.score-card-sub {
+  font-size: 12px;
+}
+
+.score-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.score-empty-row {
+  text-align: center !important;
+  padding: 20px 8px !important;
+  font-size: 13px;
+}
+
+.chip-row {
+  cursor: pointer;
+}
+
+.chip-row:hover td,
+.chip-row:hover th {
+  background: var(--surface-hover) !important;
+}
+
+.chip-row-trigger {
+  min-height: 44px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 2px;
+}
+
+.chip-cell-interactive {
+  padding: 0 !important;
+}
+
+.chip-cell-btn {
+  min-height: 44px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: right;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+/* ポップアップ内の素点入力・チップ入力 */
+.inline-popup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chip-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chip-modal-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.chip-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chip-modal-name {
+  font-size: 14px;
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-adjust-btn {
+  flex-shrink: 0;
+}
+
+.chip-modal-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.chip-step-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 18px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.chip-modal-input {
+  flex: 1 1 0;
+  min-width: 60px;
+  min-height: 44px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 700;
+  padding: 6px 4px;
+}
+
 .score-table-wrap {
   width: 100%;
   max-width: 100%;
@@ -524,11 +664,6 @@ button:focus-visible,
   background: var(--surface-subtle);
 }
 
-.game-row.is-editing td,
-.game-row.is-editing .sticky-col {
-  background: var(--warning-bg);
-}
-
 .game-row-trigger {
   min-height: 44px;
   min-width: 44px;
@@ -555,32 +690,7 @@ button:focus-visible,
   border-top: 2px solid var(--border-strong);
 }
 
-/* スコア帳直下のインライン入力パネル（横スクロール不要の2列×2行グリッド） */
-.inline-input-panel {
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.inline-panel-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.inline-panel-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--fg);
-}
-
+/* 半荘ポップアップ内の素点入力グリッド（横スクロール不要の2列×2行） */
 .inline-score-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -693,19 +803,6 @@ button:focus-visible,
   color: var(--muted);
 }
 
-.inline-actions-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.inline-actions-buttons {
-  width: 100%;
-  justify-content: flex-end;
-}
-
 @media (min-width: 768px) {
   .score-table th,
   .score-table td {
@@ -723,14 +820,6 @@ button:focus-visible,
 
   .score-cell-raw {
     font-size: 12px;
-  }
-
-  .inline-score-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .inline-actions-buttons {
-    width: auto;
   }
 }
 
