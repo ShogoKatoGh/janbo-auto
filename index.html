@@ -6862,7 +6862,7 @@ class JanboStore {
 // --- src/ui/JanboApp.js ---
 /**
  * 雀簿Autoの4画面・共通モーダル・トースト・オフラインHTML出力を統括する単独完結UIクラスである。
- * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUIとフォーカス維持インライン入力を提供する。
+ * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUIとフォーカス維持ポップアップ入力を提供する。
  */
 class JanboApp {
   /** @type {HTMLElement} */
@@ -7089,8 +7089,8 @@ class JanboApp {
   }
 
   /**
-   * 既存の半荘データをインライン編集ドラフトへ読み込み、テーブル内で編集モードへ切り替える。
-   * 画面切替なしで素点・参加4人・席順・同点処理・飛ばし相手・焼き鳥を修正できるようにする。
+   * 既存の半荘データを編集ドラフトへ読み込み、半荘編集ポップアップを開く。
+   * 画面遷移なしで素点・参加4人・席順・同点処理・飛ばし相手・焼き鳥を修正できるようにする。
    * @param {string} gameId 編集対象の半荘ID
    */
   startInlineEditGame(gameId) {
@@ -7166,11 +7166,15 @@ class JanboApp {
   /**
    * 画面全体を描画する。
    * 起動時データ破損エラーがある場合は暗黙上書きを行わず専用エラー画面を描画し、正常時は共通ヘッダーと現在画面を描画する。
+   * @param {{ skipModal?: boolean }} [options] モーダル再描画省略オプション
    */
-  render() {
+  render(options = {}) {
+    const skipModal = Boolean(options?.skipModal);
     if (this.#bootError !== null) {
       this.#root.innerHTML = this.renderBootErrorScreen();
-      this.renderModal();
+      if (!skipModal) {
+        this.renderModal();
+      }
       return;
     }
 
@@ -7209,7 +7213,9 @@ class JanboApp {
       </div>
     `;
 
-    this.renderModal();
+    if (!skipModal) {
+      this.renderModal();
+    }
   }
 
   /**
@@ -7302,7 +7308,7 @@ class JanboApp {
 
   /**
    * 対局スコア帳画面（`00100`）のHTMLを組み立てる。
-   * シンプルな1行ルール切替バーと、計算後ポイント＋素点の2項目のみを表示する左端列固定スコア帳およびインライン入力行を構成する。
+   * シンプルな1行ルール切替バーと、計算後ポイント＋素点の2項目のみを表示するスコア帳およびポップアップ起動導線を構成する。
    * @returns {string} 画面 `00100` HTML
    */
   renderScoreLedgerScreen() {
@@ -7362,6 +7368,14 @@ class JanboApp {
             ${cellsHtml}
           </tr>
         `;
+      })
+      .join('');
+
+    const footerPtCells = participantIds
+      .map((pid) => {
+        const stat = settlement.memberStat(pid);
+        const tone = stat.totalPoints.displayTone('signed');
+        return `<td class="num tone-${tone}">${this.escapeHtml(stat.totalPoints.format({ signed: true }))}</td>`;
       })
       .join('');
 
@@ -7515,7 +7529,7 @@ class JanboApp {
 
   /**
    * チップ増減入力ポップアップの内部HTMLを組み立てる。
-   * マイナス枚数を含む直接入力、`−`/`＋` ボタン操作、および不一致時の合計0枚自動調整ボタンを提供する。
+   * マイナス枚数を含む直接入力、`±`/`−`/`＋` ボタン操作、および不一致時の合計0枚自動調整ボタンを提供する。
    * @returns {string} モーダル内部HTML
    */
   renderChipModalContent() {
@@ -7533,11 +7547,11 @@ class JanboApp {
           <div class="chip-modal-row">
             <div class="chip-modal-head">
               <label class="chip-modal-name" for="modal-chip-${this.escapeHtml(pid)}">${this.escapeHtml(name)}</label>
-              ${
+              <span data-chip-adjust-slot="${this.escapeHtml(pid)}">${
                 chipSum !== 0
                   ? `<button type="button" class="btn chip-adjust-btn" data-action="modal-adjust-chip" data-player-id="${this.escapeHtml(pid)}">0調整</button>`
                   : ''
-              }
+              }</span>
             </div>
             <div class="chip-modal-controls">
               <button type="button" class="btn chip-step-btn" data-action="modal-toggle-chip-sign" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(name)}のチップ符号を反転">±</button>
@@ -7559,10 +7573,7 @@ class JanboApp {
       })
       .join('');
 
-    const sumStatus =
-      chipSum === 0
-        ? ''
-        : `<span class="inline-diff-status num tone-negative">合計ズレ ${chipSum > 0 ? `+${chipSum}` : chipSum}枚</span>`;
+    const sumStatus = chipSum === 0 ? '' : `合計ズレ ${chipSum > 0 ? `+${chipSum}` : chipSum}枚`;
 
     return `
       <div class="modal-header">
@@ -7572,7 +7583,7 @@ class JanboApp {
       <div class="chip-modal-list">
         ${rows}
       </div>
-      ${sumStatus}
+      <span class="inline-diff-status num tone-negative" data-chip-sum-status>${this.escapeHtml(sumStatus)}</span>
       <div class="modal-footer">
         <button type="button" class="btn btn-primary" data-action="close-modal">完了</button>
       </div>
@@ -7580,8 +7591,40 @@ class JanboApp {
   }
 
   /**
-   * インライン入力行の計算結果・自動計算値・差分表示・条件付き補助入力領域をDOM差分更新する。
-   * テーブル全体の再描画を避け、入力中のフォーカスとモバイルキーボード表示を維持する。
+   * チップ入力ポップアップ内の各枚数入力欄・0調整ボタン・合計ズレ表示のみをDOM差分更新する。
+   * モーダル全体の再描画を避け、連続入力やボタン操作時のフォーカスとクリックイベントを維持する。
+   */
+  syncChipModalDom() {
+    const session = this.#store.currentSession();
+    if (!session || this.#activeModal?.type !== 'chip') return;
+    const rule = this.#store.rules().getById(session.ruleId());
+    const settlement = session.settle(rule);
+    const chipSum = settlement.chipSum();
+
+    for (const pid of session.participantIdsIterable()) {
+      const count = session.chipOf(pid);
+      const inputEl = this.#modalRoot.querySelector(`#modal-chip-${CSS.escape(pid)}`);
+      if (inputEl && document.activeElement !== inputEl) {
+        inputEl.value = String(count);
+      }
+      const adjustSlot = this.#modalRoot.querySelector(`[data-chip-adjust-slot="${CSS.escape(pid)}"]`);
+      if (adjustSlot) {
+        adjustSlot.innerHTML =
+          chipSum !== 0
+            ? `<button type="button" class="btn chip-adjust-btn" data-action="modal-adjust-chip" data-player-id="${this.escapeHtml(pid)}">0調整</button>`
+            : '';
+      }
+    }
+
+    const sumEl = this.#modalRoot.querySelector('[data-chip-sum-status]');
+    if (sumEl) {
+      sumEl.textContent = chipSum === 0 ? '' : `合計ズレ ${chipSum > 0 ? `+${chipSum}` : chipSum}枚`;
+    }
+  }
+
+  /**
+   * 半荘入力ポップアップ内の計算結果・自動計算値・差分表示・条件付き補助入力領域をDOM差分更新する。
+   * ポップアップ全体の再描画を避け、入力中のフォーカスとモバイルキーボード表示を維持する。
    * @param {{ forceAuxRender?: boolean }} [options] 補助領域強制再描画オプション
    */
   syncInlineDraftDom(options = {}) {
@@ -7678,6 +7721,11 @@ class JanboApp {
       diffEl.textContent = '';
       diffEl.className = 'inline-diff-status num';
       submitBtn.disabled = true;
+    }
+    if (this.#isSubmitting) {
+      submitBtn.setAttribute('aria-busy', 'true');
+    } else {
+      submitBtn.removeAttribute('aria-busy');
     }
 
     // トビ・同点・焼き鳥・5〜6人参加切替の条件判定および無効な飛ばし相手指定の正規化
@@ -9400,16 +9448,12 @@ class JanboApp {
       }
       draft.participantIds.push(playerId);
     }
-    if (this.#activeModal?.type === 'halfGame') {
-      this.renderModal();
-    } else {
-      this.render();
-    }
+    this.renderModal();
   }
 
   /**
-   * インライン入力行の半荘データを検証して新規登録または既存更新を実行する。
-   * 二重送信を抑止し、確定後はスコア帳を再描画して新規入力行を初期化する。
+   * 半荘入力ポップアップの半荘データを検証して新規登録または既存更新を実行する。
+   * 二重送信を抑止し、確定後はモーダルを閉じてスコア帳を再描画する。
    */
   submitInlineGame() {
     if (this.#isSubmitting) return;
@@ -9453,10 +9497,12 @@ class JanboApp {
         });
         this.showToast('半荘スコアを記録しました。');
       }
+      this.#isSubmitting = false;
       this.resetInlineDraftForCurrentSession();
       this.closeModal();
       this.render();
     } catch (err) {
+      this.#isSubmitting = false;
       const msg = err instanceof Error ? err.message : String(err);
       this.#inlineBannerError = msg;
       this.showToast(msg, { isError: true });
@@ -9550,19 +9596,22 @@ class JanboApp {
         const pid = target.dataset.playerId;
         const currentVal = session.chipOf(pid);
         this.#store.updateSessionChip(session.id(), pid, currentVal === 0 ? -1 : -currentVal);
-        this.render();
+        this.render({ skipModal: true });
+        this.syncChipModalDom();
       } else if (action === 'modal-step-chip' && this.#activeModal.type === 'chip') {
         const session = this.#store.currentSession();
         const pid = target.dataset.playerId;
         const nextVal = session.chipOf(pid) + Number(target.dataset.delta);
         this.#store.updateSessionChip(session.id(), pid, nextVal);
-        this.render();
+        this.render({ skipModal: true });
+        this.syncChipModalDom();
       } else if (action === 'modal-adjust-chip' && this.#activeModal.type === 'chip') {
         const session = this.#store.currentSession();
         const pid = target.dataset.playerId;
         this.#store.adjustSessionChipToZero(session.id(), pid);
         this.showToast('チップ合計を0枚に調整しました。');
-        this.render();
+        this.render({ skipModal: true });
+        this.syncChipModalDom();
       } else if (action === 'toggle-modal-player' && this.#activeModal.type === 'session') {
         const pid = target.dataset.playerId;
         const idx = this.#activeModal.playerIds.indexOf(pid);
@@ -9683,11 +9732,14 @@ class JanboApp {
           throw new Error('チップ枚数は整数で入力してください。');
         }
         this.#store.updateSessionChip(session.id(), target.dataset.playerId, Number(raw));
-        this.render();
+        this.render({ skipModal: true });
+        this.syncChipModalDom();
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         this.showToast(msg, { isError: true });
-        this.render();
+        const restored = session.chipOf(target.dataset.playerId);
+        target.value = String(restored);
+        this.syncChipModalDom();
       }
     }
   }
