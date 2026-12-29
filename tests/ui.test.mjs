@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { SingleFileHtmlBuilder } from '../scripts/build-index.mjs';
 import { JanboStore } from '../src/domain/index.js';
 import { JanboApp } from '../src/ui/JanboApp.js';
 
@@ -2015,5 +2017,479 @@ describe('UI検証: プレイヤー通算詳細画面(00700)のサマリー・SV
       .querySelectorAll('.flat-breakdown-grid .kv-pair .muted')
       .map((el) => el.textContent.trim());
     assert.deepEqual(mobileKvLabels, ['同卓時平均着順', '同卓時合計pt', '先着回数', '先着率']);
+  });
+});
+
+/**
+ * `sw.js` をサブパス配備相当の隔離コンテキスト上で評価・実行するテストハーネスを構築する。
+ * `install`・`activate`・`fetch` イベントの発火、プリキャッシュ状態の検証、およびキャッシュ障害注入に対応する。
+ * @param {{
+ *   swUrl?: string,
+ *   failAddAll?: boolean,
+ *   failOpenOnFetch?: boolean,
+ *   networkFetch?: (request: object) => Promise<object>
+ * }} [options] ハーネス設定オプション
+ * @returns {{
+ *   cachesMap: Map<string, Map<string, object>>,
+ *   postedMessages: Array<object>,
+ *   state: { skipWaitingCount: number, claimCount: number },
+ *   dispatchInstall: () => Promise<void>,
+ *   dispatchActivate: () => Promise<void>,
+ *   dispatchFetch: (request: { url: string, method?: string, mode?: string }) => Promise<object|undefined>
+ * }} Service Worker テストハーネス
+ */
+function createServiceWorkerHarness(options = {}) {
+  const {
+    swUrl = 'https://example.local/janbo-subpath/sw.js',
+    failAddAll = false,
+    failOpenOnFetch = false,
+    networkFetch = async (req) => ({
+      ok: true,
+      status: 200,
+      url: req.url,
+      body: `network:${req.url}`,
+      clone() {
+        return { ...this };
+      },
+    }),
+  } = options;
+
+  const swLocation = new URL(swUrl);
+  /** @type {Map<string, Map<string, object>>} */
+  const cachesMap = new Map();
+  /** @type {Array<object>} */
+  const postedMessages = [];
+  const listeners = new Map();
+  const state = {
+    skipWaitingCount: 0,
+    claimCount: 0,
+    inFetchPhase: false,
+  };
+
+  const resolveAssetKey = (reqOrUrl, matchOptions = {}) => {
+    const rawUrl = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+    const u = new URL(rawUrl, swLocation.href);
+    if (matchOptions.ignoreSearch) {
+      u.search = '';
+    }
+    return u.href;
+  };
+
+  const cachesApi = {
+    async open(cacheName) {
+      if (state.inFetchPhase && failOpenOnFetch) {
+        throw new Error('CacheStorage open failed during fetch');
+      }
+      if (!cachesMap.has(cacheName)) {
+        cachesMap.set(cacheName, new Map());
+      }
+      const store = cachesMap.get(cacheName);
+      return {
+        async addAll(urls) {
+          if (failAddAll) {
+            throw new Error('プリキャッシュ対象資産の取得に失敗しました');
+          }
+          for (const rel of urls) {
+            const key = resolveAssetKey(rel);
+            store.set(key, {
+              ok: true,
+              status: 200,
+              url: key,
+              asset: rel,
+              body: `precached:${rel}`,
+              clone() {
+                return { ...this };
+              },
+            });
+          }
+        },
+        async match(reqOrUrl, matchOptions = {}) {
+          const key = resolveAssetKey(reqOrUrl, matchOptions);
+          return store.get(key) ?? undefined;
+        },
+        async put(reqOrUrl, response) {
+          const key = resolveAssetKey(reqOrUrl);
+          store.set(key, response);
+        },
+      };
+    },
+    async keys() {
+      return [...cachesMap.keys()];
+    },
+    async delete(cacheName) {
+      return cachesMap.delete(cacheName);
+    },
+  };
+
+  const selfObj = {
+    location: {
+      href: swLocation.href,
+      origin: swLocation.origin,
+      pathname: swLocation.pathname,
+    },
+    clients: {
+      async matchAll() {
+        return [
+          {
+            postMessage(payload) {
+              postedMessages.push(payload);
+            },
+          },
+        ];
+      },
+      async claim() {
+        state.claimCount += 1;
+      },
+    },
+    async skipWaiting() {
+      state.skipWaitingCount += 1;
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+  };
+
+  const swSource = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  const context = vm.createContext({
+    self: selfObj,
+    caches: cachesApi,
+    fetch: (req) => networkFetch(req),
+    URL,
+  });
+  new vm.Script(swSource, { filename: 'sw.js' }).runInContext(context);
+
+  return {
+    cachesMap,
+    postedMessages,
+    state,
+    async dispatchInstall() {
+      let waitPromise = Promise.resolve();
+      listeners.get('install')({
+        waitUntil(p) {
+          waitPromise = p;
+        },
+      });
+      await waitPromise;
+    },
+    async dispatchActivate() {
+      let waitPromise = Promise.resolve();
+      listeners.get('activate')({
+        waitUntil(p) {
+          waitPromise = p;
+        },
+      });
+      await waitPromise;
+    },
+    async dispatchFetch(requestInit) {
+      const request = {
+        method: requestInit.method ?? 'GET',
+        mode: requestInit.mode ?? 'cors',
+        url: new URL(requestInit.url, swLocation.href).href,
+      };
+      let responsePromise;
+      state.inFetchPhase = true;
+      try {
+        listeners.get('fetch')({
+          request,
+          respondWith(p) {
+            responsePromise = p;
+          },
+        });
+        return responsePromise ? await responsePromise : undefined;
+      } finally {
+        state.inFetchPhase = false;
+      }
+    },
+  };
+}
+
+describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ・異常時明示通知・file://単一HTML起動互換 (RULE-CMN-004 / SCN-MJA-012)', () => {
+  it('http:/https: 配信時は相対パス ./sw.js (scope: "./") を登録し、登録失敗やキャッシュ失敗時はエラーバナーとトーストの双方で明示通知する', async () => {
+    // 1. https: および http: プロトコルでの正常登録検証
+    for (const protocol of ['https:', 'http:']) {
+      const calls = [];
+      const messageListeners = [];
+      const fakeNavigator = {
+        serviceWorker: {
+          addEventListener(type, fn) {
+            if (type === 'message') messageListeners.push(fn);
+          },
+          async register(scriptUrl, options) {
+            calls.push({ scriptUrl, options });
+            return { scope: 'https://example.local/janbo-subpath/' };
+          },
+        },
+      };
+
+      const { app, root, toastRoot } = mountTestApp(undefined, {
+        location: { protocol },
+        navigator: fakeNavigator,
+      });
+      const regRes = await app.pwaRegistrationResult();
+      assert.equal(regRes.status, 'registered');
+      assert.deepEqual(calls, [{ scriptUrl: './sw.js', options: { scope: './' } }]);
+      assert.equal(root.querySelector('.banner-error'), null);
+      assert.equal(toastRoot.querySelector('.toast-box.is-error'), null);
+
+      // 2. Service Worker からキャッシュ失敗メッセージが届いた際、バナーとトースト双方で明示通知されること
+      assert.equal(messageListeners.length, 1);
+      messageListeners[0]({
+        data: {
+          type: 'JANBO_SW_CACHE_ERROR',
+          phase: 'install',
+          message: 'QuotaExceededError',
+        },
+      });
+      const cacheErrBanner = root.querySelector('.banner-error[role="alert"]');
+      const cacheErrToast = toastRoot.querySelector('.toast-box.is-error[role="alert"]');
+      assert.ok(cacheErrBanner);
+      assert.ok(cacheErrToast);
+      assert.match(cacheErrBanner.textContent, /オフラインキャッシュエラー: QuotaExceededError/);
+      assert.match(cacheErrToast.textContent, /オフラインキャッシュエラー: QuotaExceededError/);
+    }
+
+    // 3. http:/https: で Service Worker 登録自体が失敗した際、例外を握り潰さずバナーとトーストで明示通知すること
+    const failingNavigator = {
+      serviceWorker: {
+        addEventListener() {},
+        async register() {
+          throw new Error('SecurityError: Failed to register a ServiceWorker');
+        },
+      },
+    };
+    const failEnv = mountTestApp(undefined, {
+      location: { protocol: 'https:' },
+      navigator: failingNavigator,
+    });
+    const failRes = await failEnv.app.pwaRegistrationResult();
+    assert.equal(failRes.status, 'failed');
+    const regErrBanner = failEnv.root.querySelector('.banner-error[role="alert"]');
+    const regErrToast = failEnv.toastRoot.querySelector('.toast-box.is-error[role="alert"]');
+    assert.ok(regErrBanner);
+    assert.ok(regErrToast);
+    assert.match(regErrBanner.textContent, /Service Worker の登録に失敗しました/);
+    assert.match(regErrToast.textContent, /Service Worker の登録に失敗しました/);
+
+    // 4. register 解決後に installing ワーカーが redundant（初回インストール失敗）へ遷移した際もバナーとトーストで通知されること
+    const installingListeners = [];
+    const installingWorker = {
+      state: 'installing',
+      addEventListener(type, fn) {
+        if (type === 'statechange') installingListeners.push(fn);
+      },
+    };
+    const redundantReg = {
+      installing: installingWorker,
+      waiting: null,
+      active: null,
+    };
+    const redundantEnv = mountTestApp(undefined, {
+      location: { protocol: 'https:' },
+      navigator: {
+        serviceWorker: {
+          addEventListener() {},
+          async register() {
+            return redundantReg;
+          },
+        },
+      },
+    });
+    await redundantEnv.app.pwaRegistrationResult();
+    installingWorker.state = 'redundant';
+    for (const fn of installingListeners) {
+      fn();
+    }
+    assert.match(
+      redundantEnv.root.querySelector('.banner-error[role="alert"]').textContent,
+      /オフラインキャッシュの初期構築に失敗/
+    );
+    assert.match(
+      redundantEnv.toastRoot.querySelector('.toast-box.is-error[role="alert"]').textContent,
+      /オフラインキャッシュの初期構築に失敗/
+    );
+  });
+
+  it('file: プロトコル直接実行時は Service Worker 非登録と判定してエラー停止せず、全画面操作とローカルストレージ保存が単一HTMLで動作する', async () => {
+    let registerCallCount = 0;
+    const fakeNavigator = {
+      serviceWorker: {
+        addEventListener() {},
+        async register() {
+          registerCallCount += 1;
+          throw new Error('file: プロトコルでは呼ばれてはならない');
+        },
+      },
+    };
+
+    const { app, storage, root, modalRoot, toastRoot } = mountTestApp(undefined, {
+      location: { protocol: 'file:' },
+      navigator: fakeNavigator,
+      referenceDate: '2026-05-15',
+    });
+
+    const pwaRes = await app.pwaRegistrationResult();
+    assert.deepEqual(pwaRes, { status: 'skipped-protocol' });
+    assert.equal(registerCallCount, 0);
+    assert.equal(root.querySelector('.banner-error'), null);
+    assert.equal(toastRoot.querySelector('.toast-box.is-error'), null);
+
+    // file: 環境での新規対局作成・半荘記録・精算(00200)・通算成績(00600)・通算詳細(00700)・設定(00400)およびローカルストレージ永続化の検証
+    root.querySelector('[data-action="open-new-session"]').click();
+    const createForm = modalRoot.querySelector('form[data-modal-form="session"]');
+    createForm.querySelector('#session-title-input').value = 'ローカルHTML直接実行対局';
+    createForm.dispatchEvent(new FakeEvent('submit', { bubbles: true, cancelable: true }));
+    assert.equal(root.querySelector('.session-header-title').textContent, 'ローカルHTML直接実行対局');
+
+    // 半荘1戦をキーパッドで記録 (400 / 300 / 200 -> 4人目100自動計算 -> 確定)
+    root.querySelector('[data-action="open-new-game-modal"]').click();
+    const pressKey = (k) => modalRoot.querySelector(`[data-keypad-key="${k}"]`).click();
+    pressKey('4');
+    pressKey('0');
+    pressKey('0');
+    pressKey('next');
+    pressKey('3');
+    pressKey('0');
+    pressKey('0');
+    pressKey('next');
+    pressKey('2');
+    pressKey('0');
+    pressKey('0');
+    pressKey('submit');
+    assert.equal(root.querySelectorAll('.game-row').length, 1);
+
+    // 精算画面 (00200) -> 対局一覧 (00500) -> 通算成績 (00600) -> 通算詳細 (00700) -> 設定 (00400) の全画面遷移が動作する
+    root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    assert.ok(root.querySelector('#rate-input'));
+    root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
+    root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+    assert.ok(root.querySelector('[data-ranking-desktop-table]'));
+    root.querySelector('[data-ranking-desktop-table] [data-action="open-player-detail"][data-player-id="p1"]').click();
+    assert.ok(root.querySelector('svg[data-rank-dist-svg]'));
+    root.querySelector('header [data-action="switch-screen"][data-screen="00600"]').click();
+    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    assert.equal(root.querySelector('h1').textContent, '設定・台帳管理');
+
+    // ローカルストレージに作成した対局と半荘が確実に永続化されていること
+    const savedRaw = storage.getItem('janbo_auto_state_v1');
+    assert.ok(savedRaw);
+    const savedPayload = JSON.parse(savedRaw);
+    assert.equal(
+      savedPayload.sessions.some((s) => s.title === 'ローカルHTML直接実行対局'),
+      true
+    );
+  });
+
+  it('sw.js のサブパス相対プリキャッシュ・旧キャッシュ削除・オフライン応答・空catch不在とキャッシュ障害時の通知再送出を検証する', async () => {
+    const swSource = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+    // 空 catch による異常隠蔽が存在しないことを検証
+    assert.equal(/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(swSource), false);
+
+    // 1. サブパス環境で install -> activate -> オフライン fetch を検証
+    let networkOnline = false;
+    const sw = createServiceWorkerHarness({
+      swUrl: 'https://example.local/janbo-subpath/sw.js',
+      networkFetch: async (req) => {
+        if (!networkOnline) {
+          throw new Error('Offline network error');
+        }
+        return {
+          ok: true,
+          status: 200,
+          url: req.url,
+          body: `online:${req.url}`,
+          clone() {
+            return { ...this };
+          },
+        };
+      },
+    });
+
+    sw.cachesMap.set('janbo-auto-shell-legacy', new Map([['old', {}]]));
+    await sw.dispatchInstall();
+    assert.equal(sw.state.skipWaitingCount, 1);
+
+    const activeCache = sw.cachesMap.get('janbo-auto-shell-v1');
+    assert.ok(activeCache);
+    assert.deepEqual(
+      [...activeCache.keys()],
+      [
+        'https://example.local/janbo-subpath/',
+        'https://example.local/janbo-subpath/index.html',
+        'https://example.local/janbo-subpath/manifest.webmanifest',
+        'https://example.local/janbo-subpath/icon.svg',
+      ]
+    );
+
+    await sw.dispatchActivate();
+    assert.equal(sw.cachesMap.has('janbo-auto-shell-legacy'), false);
+    assert.equal(sw.cachesMap.has('janbo-auto-shell-v1'), true);
+    assert.equal(sw.state.claimCount, 1);
+
+    // オフライン状態でもプリキャッシュ資産一式とクエリ付きスタンドアロン起動ナビゲーションがキャッシュから応答される
+    const iconRes = await sw.dispatchFetch({ url: './icon.svg' });
+    assert.equal(iconRes.body, 'precached:./icon.svg');
+
+    const manifestRes = await sw.dispatchFetch({ url: './manifest.webmanifest' });
+    assert.equal(manifestRes.body, 'precached:./manifest.webmanifest');
+
+    const navRes = await sw.dispatchFetch({
+      url: 'https://example.local/janbo-subpath/?source=pwa',
+      mode: 'navigate',
+    });
+    assert.equal(navRes.body, 'precached:./');
+
+    // POST リクエスト・外部オリジン・sw.js 自身はインターセプトしない (undefined)
+    assert.equal(await sw.dispatchFetch({ url: './index.html', method: 'POST' }), undefined);
+    assert.equal(await sw.dispatchFetch({ url: 'https://other.origin.example/data.json' }), undefined);
+    assert.equal(await sw.dispatchFetch({ url: './sw.js' }), undefined);
+
+    // 2. install でのプリキャッシュ失敗時はクライアントへ JANBO_SW_CACHE_ERROR を通知した上で reject する
+    const brokenInstallSw = createServiceWorkerHarness({ failAddAll: true });
+    await assert.rejects(() => brokenInstallSw.dispatchInstall(), /プリキャッシュ対象資産の取得に失敗/);
+    assert.equal(brokenInstallSw.postedMessages.length, 1);
+    assert.equal(brokenInstallSw.postedMessages[0].type, 'JANBO_SW_CACHE_ERROR');
+    assert.equal(brokenInstallSw.postedMessages[0].phase, 'install');
+
+    // 3. fetch でのキャッシュ読取障害時もクライアントへ JANBO_SW_CACHE_ERROR を通知した上で reject する
+    const brokenFetchSw = createServiceWorkerHarness({ failOpenOnFetch: true });
+    await assert.rejects(
+      () => brokenFetchSw.dispatchFetch({ url: './index.html' }),
+      /CacheStorage open failed/
+    );
+    assert.equal(brokenFetchSw.postedMessages.length, 1);
+    assert.equal(brokenFetchSw.postedMessages[0].type, 'JANBO_SW_CACHE_ERROR');
+    assert.equal(brokenFetchSw.postedMessages[0].phase, 'fetch');
+  });
+
+  it('manifest.webmanifest・icon.svg・ビルド出力HTMLの相対パス構成と外部スクリプト非依存を検証する', () => {
+    const manifestPath = resolve(rootDir, 'manifest.webmanifest');
+    const iconPath = resolve(rootDir, 'icon.svg');
+    const swPath = resolve(rootDir, 'sw.js');
+    assert.equal(existsSync(manifestPath), true);
+    assert.equal(existsSync(iconPath), true);
+    assert.equal(existsSync(swPath), true);
+
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    assert.equal(manifest.display, 'standalone');
+    assert.equal(manifest.start_url, './');
+    assert.equal(manifest.scope, './');
+    assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0);
+    for (const icon of manifest.icons) {
+      assert.equal(icon.src.startsWith('./'), true, 'アイコンパスはサブパス対応の相対パス ./ で始まる');
+      assert.equal(existsSync(resolve(rootDir, icon.src)), true);
+    }
+
+    const iconSvg = readFileSync(iconPath, 'utf8');
+    assert.match(iconSvg, /^<svg[\s>]/);
+    assert.equal(/https?:\/\/(?!www\.w3\.org\/2000\/svg)/i.test(iconSvg), false, 'アイコンSVGに外部通信URLを含まない');
+
+    const builtHtml = new SingleFileHtmlBuilder(rootDir).buildHtmlString();
+    assert.equal(/<script[^>]+src\s*=/i.test(builtHtml), false, '外部 script src を含まない');
+    assert.match(builtHtml, /<link\s+rel="manifest"\s+href="\.\/manifest\.webmanifest"\s*\/>/);
+    assert.match(builtHtml, /<link\s+rel="icon"\s+href="\.\/icon\.svg"\s+type="image\/svg\+xml"\s*\/>/);
+    assert.match(builtHtml, /<link\s+rel="apple-touch-icon"\s+href="\.\/icon\.svg"\s*\/>/);
+    assert.match(builtHtml, /<meta\s+name="theme-color"/);
+    assert.match(builtHtml, /location:\s*window\.location/);
+    assert.match(builtHtml, /navigator:\s*window\.navigator/);
   });
 });
