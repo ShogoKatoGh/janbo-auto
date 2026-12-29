@@ -299,7 +299,8 @@ export class JanboStore {
 
   /**
    * 新規対局セッション作成モーダル用の初期値ドラフトを生成する。
-   * 登録プレイヤーが4人未満（0人を含む）でも生成でき、「自分」設定時は「自分」を先頭に含め登録順で最大4人、未設定時は登録順で最大4人を初期選択する。
+   * 登録プレイヤーが4人未満でも生成でき、計算ルールは直近対局の適用ルール（0件時は台帳先頭ルール）を引き継ぐ。
+   * 参加メンバーは「自分」設定時は「自分」を先頭に含め登録順で最大4人、未設定時は登録順で最大4人を初期選択する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
    *   date: string,
@@ -313,7 +314,9 @@ export class JanboStore {
    */
   createDefaultSessionDraft(referenceDate = new Date()) {
     const today = new GameDate(referenceDate);
-    const firstRule = this.#rules.first();
+    const recentRuleId = this.#sessions.latestRuleIdOrNull();
+    const ruleId =
+      recentRuleId !== null ? this.#rules.getById(recentRuleId).id() : this.#rules.first().id();
     const playerIds = [];
     for (const player of this.#players.defaultSessionParticipants(4)) {
       playerIds.push(player.id());
@@ -321,7 +324,7 @@ export class JanboStore {
     return {
       date: today.toIsoString(),
       memo: '',
-      ruleId: firstRule.id(),
+      ruleId,
       playerIds,
       rate: 50,
       chipPrice: 200,

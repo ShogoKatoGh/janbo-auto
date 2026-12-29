@@ -2736,7 +2736,8 @@ export class JanboApp {
 
   /**
    * 対局スコア帳画面（`00100`）のHTMLを組み立てる。
-   * スコア帳テーブル上部にレート・チップ単価設定セクションを集約配置し、ツールバー操作は `＋ 半荘追加` の1箇所、チップ入力ポップアップ起動は表フッターの `チップ` 行の1箇所へ限定し、フッター `収支` 行には場代を含まない `収支` を表示する。
+   * スコア帳テーブル上部に多重枠のない常時横並び2列のレート・チップ単価設定欄を集約配置する。
+   * ツールバー操作は `＋ 半荘追加` の1箇所、チップ入力起動は表フッターの `チップ` 行の1箇所へ限定し、フッター `収支` 行には場代を含まない `収支` を表示する。
    * @returns {string} 画面 `00100` HTML
    */
   renderScoreLedgerScreen() {
@@ -2754,8 +2755,6 @@ export class JanboApp {
     const rule = this.#store.rules().getById(session.ruleId());
     const settlement = session.settle(rule);
     const participantIds = [...session.participantIdsIterable()];
-    const ratePresets = [0, 20, 30, 50, 100];
-    const chipPresets = [0, 100, 200, 500];
 
     const headerCols = participantIds
       .map((pid) => {
@@ -2828,33 +2827,16 @@ export class JanboApp {
       .join('');
 
     return `
-      <section class="card" aria-label="レート・チップ単価設定" data-unit-price-card>
-        <h2 class="card-title">レート・チップ単価設定</h2>
-        <div class="form-grid form-grid-2">
-          <div class="field">
-            <label for="rate-input" class="field-label">レート（円 / 1pt）</label>
-            <input id="rate-input" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" data-action="change-rate" value="${session.rate()}" />
-            <div class="preset-row">
-              ${ratePresets
-                .map(
-                  (val) =>
-                    `<button type="button" class="toggle-pill num" data-action="set-rate-preset" data-value="${val}" aria-pressed="${session.rate() === val ? 'true' : 'false'}">${val}円</button>`
-                )
-                .join('')}
-            </div>
-          </div>
-          <div class="field">
-            <label for="chip-price-input" class="field-label">チップ単価（円 / 1枚）</label>
-            <input id="chip-price-input" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" data-action="change-chip-price" value="${session.chipPrice()}" />
-            <div class="preset-row">
-              ${chipPresets
-                .map(
-                  (val) =>
-                    `<button type="button" class="toggle-pill num" data-action="set-chip-price-preset" data-value="${val}" aria-pressed="${session.chipPrice() === val ? 'true' : 'false'}">${val}円</button>`
-                )
-                .join('')}
-            </div>
-          </div>
+      <section class="unit-price-row" aria-label="レート・チップ単価設定" data-unit-price-card>
+        <div class="unit-price-box" data-unit-price-box="rate">
+          <label for="rate-input" class="unit-price-label">レート</label>
+          <input id="rate-input" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="unit-price-input num" data-action="change-rate" aria-describedby="rate-unit" value="${session.rate()}" />
+          <span id="rate-unit" class="unit-price-unit">円/pt</span>
+        </div>
+        <div class="unit-price-box" data-unit-price-box="chip-price">
+          <label for="chip-price-input" class="unit-price-label">チップ単価</label>
+          <input id="chip-price-input" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="unit-price-input num" data-action="change-chip-price" aria-describedby="chip-price-unit" value="${session.chipPrice()}" />
+          <span id="chip-price-unit" class="unit-price-unit">円/枚</span>
         </div>
       </section>
       <section class="card score-card" aria-label="対局スコア帳">
@@ -5387,10 +5369,19 @@ export class JanboApp {
 
   /**
    * メイン画面領域のクリックイベントをアクション別に処理する。
-   * タブ切替・ポップアップ起動・精算操作・台帳保守・バックアップ操作を委譲する。
+   * 単価枠クリック時の入力欄フォーカス移動、タブ切替、ポップアップ起動、精算操作、台帳保守、およびバックアップ操作を委譲する。
    * @param {MouseEvent} event クリックイベント
    */
   handleRootClick(event) {
+    const unitPriceBox = event.target?.closest?.('[data-unit-price-box]');
+    if (unitPriceBox) {
+      const inputEl = unitPriceBox.querySelector('input');
+      if (inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
+        inputEl.focus();
+      }
+      return;
+    }
+
     const target = event.target.closest('[data-action]');
     if (!target) return;
     const action = target.dataset.action;
@@ -5505,14 +5496,6 @@ export class JanboApp {
         this.scrollToTop();
       } else if (action === 'edit-game') {
         this.startInlineEditGame(target.dataset.gameId);
-      } else if (action === 'set-rate-preset') {
-        const session = this.#store.currentSession();
-        this.#store.updateSessionRate(session.id(), Number(target.dataset.value));
-        this.render();
-      } else if (action === 'set-chip-price-preset') {
-        const session = this.#store.currentSession();
-        this.#store.updateSessionChipPrice(session.id(), Number(target.dataset.value));
-        this.render();
       } else if (action === 'toggle-transfer-settled') {
         const session = this.#store.currentSession();
         this.#store.toggleTransferSettled(

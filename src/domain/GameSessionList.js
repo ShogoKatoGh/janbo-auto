@@ -4,8 +4,8 @@ import { PlayerList } from './PlayerList.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
 
 /**
- * 対局セッション一覧を封入し、共通絞り込み抽出・参照整合性判定・直近参加メンバー抽出を担う一覧クラスである。
- * セッションの追加・検索・削除、期間・計算ルール・同卓参加メンバーによる絞り込み、ルール更新時の精算完了状態同期、および対局履歴からの参加順抽出を一元管理する。
+ * 対局セッション一覧を封入し、共通絞り込み抽出・参照整合性判定・直近対局ルールおよび直近参加メンバー抽出を担う一覧クラスである。
+ * セッションの追加・検索・削除、期間・計算ルール・同卓参加メンバーによる絞り込み、ルール更新時の精算完了状態同期、および対局履歴からの直近ルール・参加順抽出を一元管理する。
  */
 export class GameSessionList {
   /** @type {GameSession[]} */
@@ -151,7 +151,7 @@ export class GameSessionList {
 
   /**
    * 対局セッションを対局日の新しい日付順・同日は新しい登録順で整列した新しい対局セッション一覧を返す。
-   * 対局一覧画面（`00500`）の1対局1独立カード一覧描画および直近参加メンバー抽出の共通基準として用いる。
+   * 対局一覧画面（`00500`）の1対局1独立カード一覧描画、直近対局の適用計算ルール引き継ぎ、および直近参加メンバー抽出の共通基準として用いる。
    * @returns {GameSessionList} 日付降順・同日新登録順の対局セッション一覧
    */
   sortByDateDesc() {
@@ -163,6 +163,16 @@ export class GameSessionList {
       })
       .map((item) => item.session);
     return new GameSessionList(ordered);
+  }
+
+  /**
+   * 対局日の新しい日付順・同日は新しい登録順の先頭である直近対局の適用計算ルールIDを返す。
+   * 新規対局作成時の計算ルール初期値引き継ぎに用い、対局セッションが0件のときは `null` を返す。
+   * @returns {string|null} 直近対局の計算ルールIDまたは `null`
+   */
+  latestRuleIdOrNull() {
+    const latest = this.sortByDateDesc().firstOrNull();
+    return latest !== null ? latest.ruleId() : null;
   }
 
   /**
