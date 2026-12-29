@@ -137,8 +137,8 @@ export class GameSessionList {
   }
 
   /**
-   * 指定計算ルールを適用している全セッションの精算完了状態を最新送金明細と同期する。
-   * カスタム計算ルールの更新に伴う送金変化時の完了状態クリアに用いる。
+   * 指定計算ルールを適用している全セッションの単一送金精算完了状態を最新送金明細と同期する。
+   * カスタム計算ルールの更新に伴う送金ペア・送金額変化または不一致抑止時の完了状態クリアに用いる。
    * @param {import('./ScoringRule.js').ScoringRule} rule 更新後の計算ルール
    */
   syncSettledTransfersForRule(rule) {

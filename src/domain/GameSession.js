@@ -2,7 +2,6 @@ import { GameDate } from './GameDate.js';
 import { HalfGame } from './HalfGame.js';
 import { RawScore } from './RawScore.js';
 import { ScoringRule } from './ScoringRule.js';
-import { SettlementCategory } from './SettlementCategory.js';
 import { SettlementResult } from './SettlementResult.js';
 import { TransferItem } from './TransferItem.js';
 import { YenAmount } from './YenAmount.js';
@@ -181,25 +180,15 @@ export class GameSession {
     if (!Array.isArray(settledTransfers)) {
       throw new Error('送金精算完了状態一覧は配列である必要がある');
     }
-    const seenPairKeys = new Set();
-    this.#settledTransfers = settledTransfers.map((item) => {
-      const transfer =
-        item instanceof TransferItem
-          ? item.withSettled(true)
-          : new TransferItem({
-              ...item,
-              category: SettlementCategory.fromSettledRecord(item),
-              settled: true,
-            });
-      if (!seenPlayers.has(transfer.fromPlayerId()) || !seenPlayers.has(transfer.toPlayerId())) {
-        throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
-      }
-      if (seenPairKeys.has(transfer.pairKey())) {
-        throw new Error(`送金精算完了状態の送金ペアが重複している: ${transfer.pairKey()}`);
-      }
-      seenPairKeys.add(transfer.pairKey());
-      return transfer;
-    });
+    this.#settledTransfers = [];
+    const stage1Transfers = [];
+    for (const item of settledTransfers) {
+      stage1Transfers.push(this.validateSettledTransferRecord(item));
+    }
+    const activeTransfers = stage1Transfers
+      .filter((entry) => entry.keep)
+      .map((entry) => entry.transfer);
+    this.restoreSettledTransfers(activeTransfers);
   }
 
   /**
@@ -1184,8 +1173,103 @@ export class GameSession {
   }
 
   /**
-   * 最新の3区分精算送金明細と照合し、各精算区分において送金ペア・金額が変化または不一致抑止となった精算完了状態を消去する。
-   * 同一精算区分かつ同一送金ペア・同一送金金額が維持されている完了明細のみ保持する。
+   * 送金精算ストアの1レコードまたは送金明細インスタンスの第1段階整合性を本セッションに対して検証する。
+   * 必須構造、旧 `category` 項目存在時の許容値（`total` / `score` / `fee`）、台帳存在、正整数送金額、および本セッション参加者所属を検証し、第2段階の保持可否を返す。
+   * @param {TransferItem|{
+   *   sessionId?: string,
+   *   category?: 'total'|'score'|'fee',
+   *   fromPlayerId: string,
+   *   toPlayerId: string,
+   *   amount: number|YenAmount
+   * }} record 検証対象の送金精算レコードまたは送金明細
+   * @param {import('./PlayerList.js').PlayerList|null} [playerList=null] 台帳存在検証用のプレイヤー一覧
+   * @returns {{ keep: boolean, transfer: TransferItem }} 第2段階保持フラグと検証済み送金明細
+   */
+  validateSettledTransferRecord(record, playerList = null) {
+    if (record instanceof TransferItem) {
+      const transfer = record.withSettled(true);
+      if (playerList !== null && (!playerList.has(transfer.fromPlayerId()) || !playerList.has(transfer.toPlayerId()))) {
+        throw new Error('送金精算が参照するプレイヤーが存在しない');
+      }
+      if (!this.hasParticipant(transfer.fromPlayerId()) || !this.hasParticipant(transfer.toPlayerId())) {
+        throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
+      }
+      return { keep: true, transfer };
+    }
+
+    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+      throw new Error('送金精算レコードが不正である');
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(record, 'sessionId') &&
+      record.sessionId !== undefined &&
+      (typeof record.sessionId !== 'string' || record.sessionId.trim() !== this.#id)
+    ) {
+      throw new Error(`送金精算レコードのセッションIDが一致しない: ${String(record.sessionId)}`);
+    }
+
+    let keep = true;
+    if (Object.prototype.hasOwnProperty.call(record, 'category')) {
+      if (record.category !== 'total' && record.category !== 'score' && record.category !== 'fee') {
+        throw new Error(`未定義の精算区分値である: ${String(record.category)}`);
+      }
+      keep = record.category === 'total';
+    }
+
+    if (playerList !== null) {
+      if (
+        typeof record.fromPlayerId !== 'string' ||
+        typeof record.toPlayerId !== 'string' ||
+        !playerList.has(record.fromPlayerId.trim()) ||
+        !playerList.has(record.toPlayerId.trim())
+      ) {
+        throw new Error('送金精算が参照するプレイヤーが存在しない');
+      }
+    }
+
+    const transfer = new TransferItem({
+      fromPlayerId: record.fromPlayerId,
+      toPlayerId: record.toPlayerId,
+      amount: record.amount,
+      settled: true,
+    });
+    if (!this.hasParticipant(transfer.fromPlayerId()) || !this.hasParticipant(transfer.toPlayerId())) {
+      throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
+    }
+    return { keep, transfer };
+  }
+
+  /**
+   * 廃止区分除外後の完了送金明細一覧について同一セッション内の送金ペア一意性を検証し、本セッションへ反映する。
+   * セッション外プレイヤーや同一送金ペアの重複を検知した場合は既存状態を変更せず整合性エラーを送出して停止する。
+   * @param {TransferItem[]} transfers 反映対象の完了送金明細配列
+   */
+  restoreSettledTransfers(transfers) {
+    if (!Array.isArray(transfers)) {
+      throw new Error('送金精算完了状態一覧は配列である必要がある');
+    }
+    const seenPairKeys = new Set();
+    const nextList = [];
+    for (const item of transfers) {
+      if (!(item instanceof TransferItem)) {
+        throw new Error('完了済み送金明細は TransferItem インスタンスである必要がある');
+      }
+      const transfer = item.withSettled(true);
+      if (!this.hasParticipant(transfer.fromPlayerId()) || !this.hasParticipant(transfer.toPlayerId())) {
+        throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
+      }
+      if (seenPairKeys.has(transfer.pairKey())) {
+        throw new Error(`送金精算完了状態の送金ペアが重複している: ${transfer.pairKey()}`);
+      }
+      seenPairKeys.add(transfer.pairKey());
+      nextList.push(transfer);
+    }
+    this.#settledTransfers = nextList;
+  }
+
+  /**
+   * 最新の単一送金精算明細と照合し、送金ペア・送金額が変化または不一致抑止となった精算完了状態を消去する。
+   * 同一送金ペアかつ同一送金金額が維持されている完了明細のみ保持する。
    * @param {ScoringRule} rule 適用計算ルール
    */
   syncSettledTransfers(rule) {
@@ -1194,31 +1278,29 @@ export class GameSession {
   }
 
   /**
-   * 指定された精算区分における送金ペアの精算完了チェック状態を切り替える。
-   * 未定義の精算区分値、当該区分の送金抑止中、または現在の送金明細に存在しないペアが指定された場合はエラーを送出して停止する。
-   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
+   * 指定された送金ペアの精算完了チェック状態を切り替える。
+   * 不一致による送金抑止中、または現在の最終精算送金リストに存在しないペアが指定された場合はエラーを送出して停止する。
    * @param {string} fromPlayerId 支払者ID
    * @param {string} toPlayerId 受取者ID
    * @param {ScoringRule} rule 適用計算ルール
    * @returns {boolean} 切替後の完了状態（完了なら `true`）
    */
-  toggleTransferSettled(category, fromPlayerId, toPlayerId, rule) {
-    const parsedCategory = SettlementCategory.of(category);
+  toggleTransferSettled(fromPlayerId, toPlayerId, rule) {
     const result = this.settle(rule);
-    const categoryResult = result.categorySettlement(parsedCategory);
-    if (categoryResult.isSuppressed()) {
-      throw new Error(`不一致が未解消のため完了チェックを更新できない: ${categoryResult.warningMessage()}`);
+    if (result.isTransferSuppressed()) {
+      throw new Error(`不一致が未解消のため完了チェックを更新できない: ${result.warningMessage()}`);
     }
-    const current = categoryResult.findTransfer(fromPlayerId, toPlayerId);
+    const current = result.findTransfer(fromPlayerId, toPlayerId);
     if (!current) {
-      throw new Error(
-        `対象の送金明細が存在しない: ${parsedCategory.code()}:${String(fromPlayerId)}->${String(toPlayerId)}`
-      );
+      throw new Error(`対象の送金明細が存在しない: ${String(fromPlayerId)}->${String(toPlayerId)}`);
     }
     const existingIndex = this.#settledTransfers.findIndex((saved) => saved.matches(current));
     if (existingIndex !== -1) {
       this.#settledTransfers.splice(existingIndex, 1);
       return false;
+    }
+    if (this.#settledTransfers.some((saved) => saved.pairKey() === current.pairKey())) {
+      throw new Error(`送金精算完了状態の送金ペアが重複している: ${current.pairKey()}`);
     }
     this.#settledTransfers.push(current.withSettled(true));
     return true;

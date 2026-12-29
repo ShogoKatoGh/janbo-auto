@@ -7,8 +7,6 @@ import { PlayerList } from './PlayerList.js';
 import { PlayerCareerDetail } from './PlayerCareerDetail.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
-import { SettlementCategory } from './SettlementCategory.js';
-import { TransferItem } from './TransferItem.js';
 
 /**
  * 雀簿Autoの7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
@@ -521,18 +519,17 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッション・指定精算区分の送金明細完了チェックを切り替え、即時保存する。
-   * 参照先セッション不在、未定義の精算区分値、または該当区分の送金抑止時はエラーを送出して停止する。
+   * 指定対局セッションにおける単一送金精算の送金明細完了チェックを切り替え、即時保存する。
+   * 参照先セッション不在、不一致による送金抑止中、または対象送金ペア不在時はエラーを送出して停止する。
    * @param {string} sessionId 対象セッションID
-   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
    * @param {string} fromPlayerId 支払者ID
    * @param {string} toPlayerId 受取者ID
    * @returns {boolean} 切替後の完了状態
    */
-  toggleTransferSettled(sessionId, category, fromPlayerId, toPlayerId) {
+  toggleTransferSettled(sessionId, fromPlayerId, toPlayerId) {
     const session = this.#sessions.getById(sessionId);
     const rule = this.#rules.getById(session.ruleId());
-    const settled = session.toggleTransferSettled(category, fromPlayerId, toPlayerId, rule);
+    const settled = session.toggleTransferSettled(fromPlayerId, toPlayerId, rule);
     this.save();
     return settled;
   }
@@ -685,7 +682,7 @@ export class JanboStore {
   }
 
   /**
-   * JSON文字列を構文・7論理データストア構造・区分値・参照整合性・全半荘素点合計一致まで一括検証し、確認承認時のみ一括上書き復元する。
+   * JSON文字列を2段階検証（第1段階: 構文・7論理データストア構造・区分値・参照整合性・半荘素点合計一致、第2段階: 廃止区分除外後の同一セッション内送金ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
    * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
    * @param {string} jsonText 取込対象のJSON文字列
    * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
@@ -844,33 +841,6 @@ export class JanboStore {
       );
     }
 
-    /** @type {Map<string, Array<TransferItem>>} */
-    const settledBySession = new Map();
-    for (const sid of sessionIdSet) {
-      settledBySession.set(sid, []);
-    }
-    for (const trRec of parsed.settledTransfers) {
-      if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
-        throw new Error('送金精算レコードが不正である');
-      }
-      if (!sessionIdSet.has(trRec.sessionId)) {
-        throw new Error(`送金精算が参照するセッションが存在しない: ${String(trRec.sessionId)}`);
-      }
-      const parsedCategory = SettlementCategory.fromSettledRecord(trRec);
-      if (!nextPlayers.has(trRec.fromPlayerId) || !nextPlayers.has(trRec.toPlayerId)) {
-        throw new Error('送金精算が参照するプレイヤーが存在しない');
-      }
-      settledBySession.get(trRec.sessionId).push(
-        new TransferItem({
-          category: parsedCategory,
-          fromPlayerId: trRec.fromPlayerId,
-          toPlayerId: trRec.toPlayerId,
-          amount: trRec.amount,
-          settled: true,
-        })
-      );
-    }
-
     const nextSessions = new GameSessionList();
     for (const sessionRec of parsed.sessions) {
       const sid = sessionRec.id.trim();
@@ -915,14 +885,40 @@ export class JanboStore {
         feeSplitMode: sessionRec.feeSplitMode,
         manualFeeShares,
         games,
-        settledTransfers: settledBySession.get(sid),
+        settledTransfers: [],
       });
 
       for (const game of session.gamesIterable()) {
         game.calculate(rule);
       }
-      session.settle(rule);
       nextSessions.add(session);
+    }
+
+    // 第1段階: 送金精算ストア全レコードの必須構造・参照先セッションID/プレイヤーID存在・旧category許容値・正整数送金額を一括検証する
+    /** @type {Map<string, Array<import('./TransferItem.js').TransferItem>>} */
+    const activeSettledBySession = new Map();
+    for (const sid of sessionIdSet) {
+      activeSettledBySession.set(sid, []);
+    }
+    for (const trRec of parsed.settledTransfers) {
+      if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
+        throw new Error('送金精算レコードが不正である');
+      }
+      if (typeof trRec.sessionId !== 'string' || !sessionIdSet.has(trRec.sessionId)) {
+        throw new Error(`送金精算が参照するセッションが存在しない: ${String(trRec.sessionId)}`);
+      }
+      const targetSession = nextSessions.getById(trRec.sessionId);
+      const validated = targetSession.validateSettledTransferRecord(trRec, nextPlayers);
+      if (validated.keep) {
+        activeSettledBySession.get(trRec.sessionId).push(validated.transfer);
+      }
+    }
+
+    // 第2段階: 廃止区分 score / fee 除外後の完了レコードに対して同一セッション内の送金ペア一意性を検証し精算結果を検算する
+    for (const session of nextSessions) {
+      const rule = nextRules.getById(session.ruleId());
+      session.restoreSettledTransfers(activeSettledBySession.get(session.id()));
+      session.settle(rule);
     }
 
     let nextCurrentSessionId = parsed.currentSessionId ?? null;
