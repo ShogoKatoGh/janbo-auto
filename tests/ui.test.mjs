@@ -622,6 +622,7 @@ class FakeDocument {
  * `JanboApp` をマウントした独立テストハーネス環境を構築して返す。
  * グローバル `window`・`document`・`CSS.escape`・`FormData` を差し替え、初期ストア状態の投入に対応する。
  * @param {(store: JanboStore) => void} [seedFn] マウント前の初期データ投入コールバック
+ * @param {{ referenceDate?: Date|string|(() => Date|string) }} [appOptions] JanboApp追加オプション
  * @returns {{
  *   app: JanboApp,
  *   storage: MemoryStorage,
@@ -632,7 +633,7 @@ class FakeDocument {
  *   pressPhysicalKey: (inputEl: FakeElement, key: string) => FakeEvent
  * }} UIテストハーネス一式
  */
-function mountTestApp(seedFn) {
+function mountTestApp(seedFn, appOptions = {}) {
   const storage = new MemoryStorage();
   if (typeof seedFn === 'function') {
     const seedStore = new JanboStore({ storage });
@@ -678,7 +679,13 @@ function mountTestApp(seedFn) {
     }
   };
 
-  const app = new JanboApp({ root, modalRoot, toastRoot, storage });
+  const app = new JanboApp({
+    root,
+    modalRoot,
+    toastRoot,
+    storage,
+    ...appOptions,
+  });
   app.mount();
 
   /**
@@ -1343,5 +1350,670 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     assert.equal(perMemberColWidth, 52);
     assert.equal(adjacentTapGap, 8);
     assert.equal(wrapOuterWidth, 44);
+  });
+});
+
+/**
+ * 通算成績・ランキング画面（`00600`）およびプレイヤー通算詳細画面（`00700`）検証用の複数対局データを投入する。
+ * 前年・先月・今月の3期間、複数計算ルール（トビON/OFF、同点折半/席順優先）、5人回し抜け番、チップ・立替場代網羅データを作成する。
+ * @param {JanboStore} store 初期データ投入先ストア
+ */
+function seedMultiSessionStatsData(store) {
+  store.initializeEmpty({ confirmed: true });
+  store.renamePlayer('p1', '田中');
+  store.renamePlayer('p2', '佐藤');
+  store.renamePlayer('p3', '鈴木');
+  store.renamePlayer('p4', '渡辺');
+  store.addPlayer({ id: 'p5', name: '高橋' });
+  store.addPlayer({ id: 'p6', name: '伊藤' });
+  store.setSelfPlayer('p1');
+
+  // 1. 2025-12-20（前年 / 定番ワンスリー: 同点折半・トビON 10pt）
+  store.createSession({
+    id: 's-2025',
+    title: '年末セット',
+    date: '2025-12-20',
+    ruleId: 'rule-one-three',
+    playerIds: ['p1', 'p2', 'p3', 'p4'],
+    rate: 50,
+    chipPrice: 200,
+  });
+  store.addHalfGame('s-2025', {
+    id: 'g-2025-1',
+    entries: [
+      { playerId: 'p1', seatOrder: 0, rawScore: 45000 },
+      { playerId: 'p2', seatOrder: 1, rawScore: 25000 },
+      { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+      { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+    ],
+  });
+
+  // 2. 2026-04-10（先月 / Mリーグルール: 同点折半・トビOFF / 5人回し p5抜け番0戦）
+  store.createSession({
+    id: 's-2026-04',
+    title: '4月5人回し',
+    date: '2026-04-10',
+    ruleId: 'rule-mleague',
+    playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+    rate: 50,
+    chipPrice: 200,
+  });
+  store.addHalfGame('s-2026-04', {
+    id: 'g-2026-04-1',
+    entries: [
+      { playerId: 'p1', seatOrder: 0, rawScore: 35000 },
+      { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+      { playerId: 'p3', seatOrder: 2, rawScore: 32000 },
+      { playerId: 'p4', seatOrder: 3, rawScore: -2000 },
+    ],
+  });
+  store.updateSessionChips('s-2026-04', { p1: 3, p2: -1, p3: -2, p4: 0, p5: 0 });
+  store.updateSessionFeePayment('s-2026-04', 'p1', 4000);
+
+  // 3. 2026-05-08（今月 / 定番ゴットー: 席順優先・トビON 10pt / p1, p2, p3, p5参加・p4不参加）
+  store.createSession({
+    id: 's-2026-05',
+    title: '5月ゴットー対局',
+    date: '2026-05-08',
+    ruleId: 'rule-gotto',
+    playerIds: ['p1', 'p2', 'p3', 'p5'],
+    rate: 50,
+    chipPrice: 200,
+  });
+  store.addHalfGame('s-2026-05', {
+    id: 'g-2026-05-1',
+    entries: [
+      { playerId: 'p2', seatOrder: 0, rawScore: 38000 },
+      { playerId: 'p1', seatOrder: 1, rawScore: 38000 },
+      { playerId: 'p3', seatOrder: 2, rawScore: 26000 },
+      { playerId: 'p5', seatOrder: 3, rawScore: -2000, bustedBy: 'p2' },
+    ],
+  });
+}
+
+describe('UI検証: 第1階層共通ヘッダー切替・単一h1・設定画面(00400)戻り先連動・導線集約 (SCN-MJA-008)', () => {
+  it('00500と00600の共通ヘッダー切替、00400の直前第1階層画面への戻り連動、第2階層での設定ボタン非配置、および全画面単一h1を検証する', () => {
+    const { root } = mountTestApp(seedMultiSessionStatsData, { referenceDate: '2026-05-15' });
+
+    // 1. 00500（対局一覧）初期表示: 単一h1、第1階層タブ、＋新規対局(.btn-primary 1個)、設定ボタン
+    assert.equal(root.querySelectorAll('h1').length, 1);
+    assert.equal(root.querySelectorAll('.btn-primary').length, 1);
+    const tab00500 = root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00500"]');
+    const tab00600 = root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]');
+    assert.ok(tab00500);
+    assert.ok(tab00600);
+    assert.equal(tab00500.getAttribute('aria-current'), 'page');
+    assert.equal(tab00600.getAttribute('aria-current'), null);
+
+    // 2. 00500 から 00400（設定）を開くと戻りボタンが「← 対局一覧」(00500) になる
+    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    assert.equal(root.querySelectorAll('h1').length, 1);
+    assert.equal(root.querySelector('h1').textContent, '設定・台帳管理');
+    const backTo00500 = root.querySelector('header [data-action="switch-screen"]');
+    assert.equal(backTo00500.dataset.screen, '00500');
+    assert.equal(backTo00500.textContent.trim(), '← 対局一覧');
+    backTo00500.click();
+    assert.ok(root.querySelector('[data-action="open-new-session"]'));
+
+    // 3. 第1階層タブで 00600（通算成績）へ切替: 単一h1、＋新規対局なし、.btn-primary 0個、設定ボタンあり
+    root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+    assert.equal(root.querySelectorAll('h1').length, 1);
+    assert.equal(root.querySelectorAll('.btn-primary').length, 0);
+    assert.equal(root.querySelector('[data-action="open-new-session"]'), null);
+    assert.equal(
+      root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').getAttribute('aria-current'),
+      'page'
+    );
+    assert.ok(root.querySelector('[data-ranking-list-card]'));
+
+    // 4. 00600 から 00400（設定）を開くと戻りボタンが「← 通算成績」(00600) に連動し、クリックで 00600 に復帰する
+    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    assert.equal(root.querySelectorAll('h1').length, 1);
+    const backTo00600 = root.querySelector('header [data-action="switch-screen"]');
+    assert.equal(backTo00600.dataset.screen, '00600');
+    assert.equal(backTo00600.textContent.trim(), '← 通算成績');
+    backTo00600.click();
+    assert.ok(root.querySelector('[data-ranking-list-card]'));
+
+    // 5. 00600 から 00700（プレイヤー通算詳細）へ遷移: 単一h1、設定ボタン非配置、← 通算成績で 00600 へ戻る
+    root.querySelector('[data-ranking-desktop-table] [data-action="open-player-detail"][data-player-id="p2"]').click();
+    assert.equal(root.querySelectorAll('h1').length, 1);
+    assert.equal(root.querySelectorAll('.btn-primary').length, 0);
+    assert.equal(root.querySelector('[data-detail-player-heading]').textContent, '佐藤');
+    assert.equal(root.querySelector('header [data-screen="00400"]'), null);
+    const backFromDetail = root.querySelector('header [data-action="switch-screen"][data-screen="00600"]');
+    assert.ok(backFromDetail);
+    assert.equal(backFromDetail.textContent.trim(), '← 通算成績');
+    backFromDetail.click();
+    assert.ok(root.querySelector('[data-ranking-list-card]'));
+  });
+});
+
+describe('UI検証: 通算成績・ランキング画面(00600)の絞り込み・規定半荘数・7指標切替・タイブレーク・逆転エラー抑止 (SCN-MJA-010)', () => {
+  it('初期実質収支ランキング・自分識別併記・7指標すべてへの切替と同値タイブレーク整列を検証する', () => {
+    const { root } = mountTestApp(seedMultiSessionStatsData, { referenceDate: '2026-05-15' });
+    root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+
+    assert.equal(root.querySelector('[data-ranking-meta]').textContent, '対象 3対局 / 5人');
+
+    const getDesktopRows = () => root.querySelectorAll('[data-ranking-desktop-table] tbody tr');
+    const snapshotRanking = () =>
+      getDesktopRows().map((tr) => ({
+        playerId: tr.dataset.rankingRow,
+        rank: tr.querySelector('[data-ranking-rank]').textContent.trim(),
+        label: tr.querySelector('.player-label-wrap').textContent.trim(),
+        netProfit: tr.querySelector('[data-ranking-cell="netProfit"]').textContent.trim(),
+        totalPoints: tr.querySelector('[data-ranking-cell="totalPoints"]').textContent.trim(),
+        averageRank: tr.querySelector('[data-ranking-cell="averageRank"]').textContent.trim(),
+        topRate: tr.querySelector('[data-ranking-cell="topRate"]').textContent.trim(),
+        rentaiRate: tr.querySelector('[data-ranking-cell="rentaiRate"]').textContent.trim(),
+        lastAvoidanceRate: tr.querySelector('[data-ranking-cell="lastAvoidanceRate"]').textContent.trim(),
+        gamesPlayed: tr.querySelector('[data-ranking-cell="gamesPlayed"]').textContent.trim(),
+      }));
+
+    // 初期指標: 実質収支（降順）、未参加の伊藤(p6)は0戦のため規定1戦以上で除外される
+    assert.deepEqual(snapshotRanking(), [
+      {
+        playerId: 'p1',
+        rank: '1位',
+        label: '田中（自分）',
+        netProfit: '+5,250円',
+        totalPoints: '+113pt',
+        averageRank: '1.50',
+        topRate: '66.7%',
+        rentaiRate: '100.0%',
+        lastAvoidanceRate: '100.0%',
+        gamesPlayed: '3戦',
+      },
+      {
+        playerId: 'p2',
+        rank: '2位',
+        label: '佐藤',
+        netProfit: '+3,200円',
+        totalPoints: '+88pt',
+        averageRank: '1.50',
+        topRate: '66.7%',
+        rentaiRate: '100.0%',
+        lastAvoidanceRate: '100.0%',
+        gamesPlayed: '3戦',
+      },
+      {
+        playerId: 'p5',
+        rank: '3位',
+        label: '高橋',
+        netProfit: '-2,600円',
+        totalPoints: '-52pt',
+        averageRank: '4.00',
+        topRate: '0.0%',
+        rentaiRate: '0.0%',
+        lastAvoidanceRate: '0.0%',
+        gamesPlayed: '1戦',
+      },
+      {
+        playerId: 'p3',
+        rank: '4位',
+        label: '鈴木',
+        netProfit: '-3,250円',
+        totalPoints: '-37pt',
+        averageRank: '3.00',
+        topRate: '0.0%',
+        rentaiRate: '0.0%',
+        lastAvoidanceRate: '100.0%',
+        gamesPlayed: '3戦',
+      },
+      {
+        playerId: 'p4',
+        rank: '5位',
+        label: '渡辺',
+        netProfit: '-6,600円',
+        totalPoints: '-112pt',
+        averageRank: '4.00',
+        topRate: '0.0%',
+        rentaiRate: '0.0%',
+        lastAvoidanceRate: '0.0%',
+        gamesPlayed: '2戦',
+      },
+    ]);
+
+    // トーンクラス検証: 損益正数は tone-positive、負数は tone-negative、0.0% の百分率は非損益1戦以上のため tone-positive
+    const p5Row = root.querySelector('[data-ranking-row="p5"]');
+    assert.equal(p5Row.querySelector('[data-ranking-cell="netProfit"]').classList.contains('tone-negative'), true);
+    assert.equal(p5Row.querySelector('[data-ranking-cell="topRate"]').classList.contains('tone-positive'), true);
+    const p1Row = root.querySelector('[data-ranking-row="p1"]');
+    assert.equal(p1Row.querySelector('[data-ranking-cell="netProfit"]').classList.contains('tone-positive'), true);
+
+    // モバイルカードリスト側にも同順位・主指標値が表示されていること
+    const mobileCards = root.querySelectorAll('[data-ranking-mobile-list] [data-ranking-card]');
+    assert.equal(mobileCards.length, 5);
+    assert.equal(mobileCards[0].querySelector('[data-ranking-primary-value]').textContent, '実質収支 +5,250円');
+
+    // 7指標すべての切替と決定論的同値タイブレークの検証
+    // 合計pt: p3(-37pt) が p5(-52pt) より上位の3位へ入れ替わる
+    root.querySelector('[data-action="select-ranking-metric"][data-metric="totalPoints"]').click();
+    assert.deepEqual(
+      snapshotRanking().map((r) => `${r.rank}:${r.playerId}`),
+      ['1位:p1', '2位:p2', '3位:p3', '4位:p5', '5位:p4']
+    );
+
+    // 平均着順（昇順）: p1(1.50) と p2(1.50) が同値1位（合計pt +113 > +88 で p1→p2）、p5(4.00, -52pt) と p4(4.00, -112pt) が同値4位（合計pt -52 > -112 で p5→p4）
+    root.querySelector('[data-action="select-ranking-metric"][data-metric="averageRank"]').click();
+    assert.deepEqual(
+      snapshotRanking().map((r) => `${r.rank}:${r.playerId}`),
+      ['1位:p1', '1位:p2', '3位:p3', '4位:p5', '4位:p4']
+    );
+
+    // トップ率: p1(66.7%)・p2(66.7%) 同値1位、p3・p5・p4 が全員 0.0% 同値3位（合計pt -37 > -52 > -112 で p3→p5→p4）
+    root.querySelector('[data-action="select-ranking-metric"][data-metric="topRate"]').click();
+    assert.deepEqual(
+      snapshotRanking().map((r) => `${r.rank}:${r.playerId}`),
+      ['1位:p1', '1位:p2', '3位:p3', '3位:p5', '3位:p4']
+    );
+
+    // 連対率: p1(100.0%)・p2(100.0%) 同値1位、p3・p5・p4(0.0%) 同値3位
+    root.querySelector('[data-action="select-ranking-metric"][data-metric="rentaiRate"]').click();
+    assert.deepEqual(
+      snapshotRanking().map((r) => `${r.rank}:${r.playerId}`),
+      ['1位:p1', '1位:p2', '3位:p3', '3位:p5', '3位:p4']
+    );
+
+    // ラス回避率: p1・p2・p3 が 100.0% 同値1位（合計pt +113 > +88 > -37）、p5・p4 が 0.0% 同値4位（合計pt -52 > -112）
+    root.querySelector('[data-action="select-ranking-metric"][data-metric="lastAvoidanceRate"]').click();
+    assert.deepEqual(
+      snapshotRanking().map((r) => `${r.rank}:${r.playerId}`),
+      ['1位:p1', '1位:p2', '1位:p3', '4位:p5', '4位:p4']
+    );
+
+    // 参加半荘数: p1・p2・p3 が 3戦 同値1位、p4 が 2戦 4位、p5 が 1戦 5位
+    root.querySelector('[data-action="select-ranking-metric"][data-metric="gamesPlayed"]').click();
+    assert.deepEqual(
+      snapshotRanking().map((r) => `${r.rank}:${r.playerId}`),
+      ['1位:p1', '1位:p2', '1位:p3', '4位:p4', '5位:p5']
+    );
+  });
+
+  it('期間5種・計算ルール・100人規模同卓メンバー検索・規定半荘数0人案内・期間指定逆転エラー時の集計描画抑止を検証する', () => {
+    const { root, doc } = mountTestApp(
+      (store) => {
+        seedMultiSessionStatsData(store);
+        for (let i = 7; i <= 110; i += 1) {
+          store.addPlayer({ id: `p${i}`, name: `テスト会員${i}` });
+        }
+      },
+      { referenceDate: '2026-05-15' }
+    );
+    root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+
+    const changeSelect = (selector, val) => {
+      const el = root.querySelector(selector);
+      el.value = val;
+      el.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    };
+
+    // 1. 期間「今月」(2026-05): s-2026-05 のみ抽出（対象 1対局 / 4人: p2, p1, p3, p5）
+    changeSelect('#stats-filter-period', 'thisMonth');
+    assert.equal(root.querySelector('[data-ranking-meta]').textContent, '対象 1対局 / 4人');
+    assert.deepEqual(
+      root.querySelectorAll('[data-ranking-desktop-table] tbody tr').map((tr) => tr.dataset.rankingRow),
+      ['p2', 'p1', 'p3', 'p5']
+    );
+
+    // 2. 期間「先月」(2026-04): s-2026-04 のみ抽出（p5は抜け番0戦のため除外され 4人: p1, p2, p3, p4）
+    changeSelect('#stats-filter-period', 'lastMonth');
+    assert.equal(root.querySelector('[data-ranking-meta]').textContent, '対象 1対局 / 4人');
+    assert.deepEqual(
+      root.querySelectorAll('[data-ranking-desktop-table] tbody tr').map((tr) => tr.dataset.rankingRow),
+      ['p1', 'p2', 'p3', 'p4']
+    );
+
+    // 3. 期間「今年」(2026): s-2026-04 と s-2026-05 の 2対局 / 5人
+    changeSelect('#stats-filter-period', 'thisYear');
+    assert.equal(root.querySelector('[data-ranking-meta]').textContent, '対象 2対局 / 5人');
+
+    // 4. 計算ルール絞り込み: Mリーグルール指定で 1対局 / 4人
+    changeSelect('#stats-filter-rule', 'rule-mleague');
+    assert.equal(root.querySelector('[data-ranking-meta]').textContent, '対象 1対局 / 4人');
+    changeSelect('#stats-filter-rule', '');
+
+    // 5. 100人以上登録時の同卓メンバー検索（空欄時は直近対局優先上限8人、検索時はフォーカス維持で部分一致上限12件）
+    const candidateBtnsInitial = root.querySelectorAll('[data-stats-candidate-area] [data-action="toggle-stats-participant"]');
+    assert.equal(candidateBtnsInitial.length, 8);
+
+    const searchInput = root.querySelector('#stats-member-search');
+    searchInput.focus();
+    searchInput.value = 'テスト会員10';
+    searchInput.dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    assert.equal(doc.activeElement, searchInput, '検索入力中もフォーカスが維持される');
+    const searchedCandidates = root.querySelectorAll('[data-stats-candidate-area] [data-action="toggle-stats-participant"]');
+    assert.ok(searchedCandidates.length > 0 && searchedCandidates.length <= 12);
+
+    root.querySelector('[data-action="clear-stats-member-search"]').click();
+    assert.equal(searchInput.value, '');
+
+    // 同卓参加メンバーに p4 と p5 の両方を指定（今年の対局のうち両方参加しているのは s-2026-04 のみ）
+    root.querySelector('[data-stats-candidate-area] [data-action="toggle-stats-participant"][data-player-id="p4"]').click();
+    root.querySelector('[data-stats-candidate-area] [data-action="toggle-stats-participant"][data-player-id="p5"]').click();
+    assert.equal(root.querySelector('[data-ranking-meta]').textContent, '対象 1対局 / 4人');
+
+    // 6. 規定半荘数を「5戦以上」へ変更すると該当0人となり、空状態案内が表示される
+    changeSelect('#stats-filter-min-games', '5');
+    assert.ok(root.querySelector('[data-ranking-empty]'));
+    assert.equal(root.querySelector('[data-ranking-desktop-table]'), null);
+
+    // 「条件をリセット」で全条件と規定半荘数が初期値へ戻る
+    root.querySelector('[data-action="reset-stats-filter"]').click();
+    assert.equal(root.querySelector('[data-ranking-meta]').textContent, '対象 3対局 / 5人');
+
+    // 7. 期間指定で開始日 > 終了日の逆転時は検証エラーを表示してランキング描画を抑止する
+    changeSelect('#stats-filter-period', 'custom');
+    const startInput = root.querySelector('#stats-filter-start-date');
+    const endInput = root.querySelector('#stats-filter-end-date');
+    assert.ok(startInput && endInput);
+
+    startInput.value = '2026-05-20';
+    startInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    root.querySelector('#stats-filter-end-date').value = '2026-05-01';
+    root.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+
+    const errorBanner = root.querySelector('[data-stats-filter-error]');
+    assert.ok(errorBanner);
+    assert.equal(errorBanner.getAttribute('role'), 'alert');
+    assert.match(errorBanner.textContent, /開始日が終了日より後/);
+    assert.equal(root.querySelector('[data-ranking-list-card]'), null, '逆転エラー時は集計一覧の描画を抑止する');
+
+    // 終了日を 2026-05-31 に修正するとエラーが解消して集計一覧が再描画される
+    root.querySelector('#stats-filter-end-date').value = '2026-05-31';
+    root.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    assert.equal(root.querySelector('[data-stats-filter-error]'), null);
+    assert.equal(root.querySelector('[data-ranking-meta]').textContent, '対象 0対局 / 0人');
+    assert.ok(root.querySelector('[data-ranking-empty]'));
+  });
+});
+
+describe('UI検証: プレイヤー通算詳細画面(00700)のサマリー・SVGグラフ2種・月別集計・相手別同卓成績・相手切替 (SCN-MJA-011)', () => {
+  it('サマリー全項目・SVG着順分布/累積推移切替・月別0戦月「—」表示・抜け番除外の相手別同卓成績と相手切替・0件空状態・逆転エラー抑止を検証する', () => {
+    const { root } = mountTestApp(seedMultiSessionStatsData, { referenceDate: '2026-05-15' });
+    root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+
+    // 1. 自分プレイヤー 田中(p1) の詳細画面へ遷移して全サマリー項目・トーンを突合
+    root.querySelector('[data-ranking-desktop-table] [data-action="open-player-detail"][data-player-id="p1"]').click();
+    assert.equal(root.querySelector('[data-detail-player-heading]').textContent, '田中（自分）');
+    assert.equal(root.querySelector('#stats-filter-min-games'), null, '00700には規定半荘数フィルタを表示しない');
+
+    const fieldText = (key) => root.querySelector(`[data-summary-field="${key}"]`).textContent.trim();
+    const fieldHasTone = (key, tone) =>
+      root.querySelector(`[data-summary-field="${key}"]`).classList.contains(`tone-${tone}`);
+
+    assert.equal(fieldText('sessionsPlayed'), '3対局');
+    assert.equal(fieldHasTone('sessionsPlayed', 'positive'), true);
+    assert.equal(fieldText('gamesPlayed'), '3戦');
+    assert.equal(fieldHasTone('gamesPlayed', 'positive'), true);
+    assert.equal(fieldText('netProfit'), '+5,250円');
+    assert.equal(fieldHasTone('netProfit', 'positive'), true);
+    assert.equal(fieldText('totalPoints'), '+113pt');
+    assert.equal(fieldHasTone('totalPoints', 'positive'), true);
+    assert.equal(fieldText('pointMoney'), '+5,650円');
+    assert.equal(fieldText('chipMoney'), '+600円');
+    assert.equal(fieldText('feeShare'), '1,000円');
+    assert.equal(fieldHasTone('feeShare', 'positive'), true);
+    assert.equal(fieldText('totalChips'), '+3枚');
+    assert.equal(fieldText('averageRank'), '1.50');
+    assert.equal(fieldHasTone('averageRank', 'positive'), true);
+    assert.equal(fieldText('topRate'), '66.7%');
+    assert.equal(fieldText('rentaiRate'), '100.0%');
+    assert.equal(fieldText('lastAvoidanceRate'), '100.0%');
+    assert.equal(fieldText('tobiCount'), '0回');
+    assert.equal(fieldHasTone('tobiCount', 'zero'), true);
+    assert.equal(fieldText('tobiRate'), '0.0%');
+    assert.equal(fieldHasTone('tobiRate', 'positive'), true);
+    assert.equal(fieldText('highestRawScore'), '45,000');
+    assert.equal(fieldHasTone('highestRawScore', 'positive'), true);
+
+    assert.equal(root.querySelector('[data-summary-rank-count="1"]').textContent, '2回');
+    assert.equal(root.querySelector('[data-summary-rank-share="1"]').textContent, '(66.7%)');
+    assert.equal(root.querySelector('[data-summary-rank-count="2"]').textContent, '1回');
+    assert.equal(root.querySelector('[data-summary-rank-share="2"]').textContent, '(33.3%)');
+    assert.equal(root.querySelector('[data-summary-rank-count="3"]').textContent, '0回');
+    assert.equal(root.querySelector('[data-summary-rank-count="3"]').classList.contains('tone-zero'), true);
+    assert.equal(root.querySelector('[data-summary-rank-share="3"]').textContent, '(0.0%)');
+    assert.equal(root.querySelector('[data-summary-rank-share="3"]').classList.contains('tone-positive'), true);
+
+    // 2. 外部依存ゼロのSVG着順分布グラフとSVG累積推移切替折れ線グラフの検証
+    const rankSvg = root.querySelector('svg[data-rank-dist-svg]');
+    assert.ok(rankSvg);
+    assert.ok(rankSvg.querySelector('[data-rank-bar="1"]'));
+    assert.ok(rankSvg.querySelector('[data-rank-bar="2"]'));
+    assert.equal(rankSvg.querySelector('[data-rank-bar="3"]'), null);
+    assert.equal(rankSvg.querySelector('[data-rank-chart-value="1"]').textContent, '2回 (66.7%)');
+    assert.equal(rankSvg.querySelector('[data-rank-chart-value="3"]').textContent, '0回 (0.0%)');
+
+    const trendSvgProfit = root.querySelector('svg[data-trend-line-svg]');
+    assert.ok(trendSvgProfit);
+    assert.equal(root.querySelector('[data-trend-point-count]').textContent, '対象 3対局');
+    assert.equal(root.querySelector('[data-trend-current-value]').textContent, '+5,250円');
+    assert.equal(trendSvgProfit.querySelectorAll('circle[data-trend-dot]').length, 3);
+    assert.ok(trendSvgProfit.querySelector('polyline[data-trend-polyline]'));
+
+    // 累積合計ptへ切替えるとSVG折れ線と現在値が +113pt に切り替わる
+    root.querySelector('[data-action="select-trend-metric"][data-metric="totalPoints"]').click();
+    assert.equal(root.querySelector('[data-trend-current-value]').textContent, '+113pt');
+    assert.equal(root.querySelector('svg[data-trend-line-svg]').querySelectorAll('circle[data-trend-dot]').length, 3);
+
+    // 3. 月別集計一覧（新しい年月順: 2026-05 -> 2026-04 -> 2025-12）の検証
+    const monthlyRows = root.querySelectorAll('[data-monthly-desktop-table] tbody tr');
+    assert.deepEqual(
+      monthlyRows.map((tr) => tr.dataset.monthlyRow),
+      ['2026-05', '2026-04', '2025-12']
+    );
+
+    // 4. 対戦相手別同卓成績一覧（同卓半荘数降順 -> 直接pt差降順: p3[3戦,+150pt] -> p2[3戦,+25pt] -> p4[2戦] -> p5[1戦]）
+    const oppRows = root.querySelectorAll('[data-opponent-desktop-table] tbody tr');
+    assert.deepEqual(
+      oppRows.map((tr) => tr.dataset.opponentRow),
+      ['p3', 'p2', 'p4', 'p5']
+    );
+    // p2との同卓: 3戦、同点折半の同着(g-2026-04-1)は先着に含めず先着1回 (33.3%)、直接pt差 +25pt
+    const p2OppRow = root.querySelector('[data-opponent-row="p2"]');
+    assert.equal(p2OppRow.querySelector('[data-opp-games]').textContent, '3戦');
+    assert.equal(p2OppRow.querySelector('[data-opp-avg]').textContent, '1.50');
+    assert.equal(p2OppRow.querySelector('[data-opp-points]').textContent, '+113pt');
+    assert.equal(p2OppRow.querySelector('[data-opp-diff]').textContent, '+25pt');
+    assert.equal(p2OppRow.querySelector('[data-opp-ahead-count]').textContent, '1回');
+    assert.equal(p2OppRow.querySelector('[data-opp-ahead-rate]').textContent, '33.3%');
+    // p5との同卓: s-2026-04(抜け番)が除外され 1戦のみ計上
+    assert.equal(root.querySelector('[data-opponent-row="p5"] [data-opp-games]').textContent, '1戦');
+
+    // 5. 相手行クリックによる表示対象プレイヤー切替: p4(渡辺: トビOFFでのマイナス素点はトビ0回) → p5(高橋: トビONでのマイナス素点でトビ1回、2026-04抜け番0戦月「—」、抜け番p4との同卓除外)
+    root.querySelector('[data-opponent-desktop-table] [data-action="switch-detail-player"][data-player-id="p4"]').click();
+    assert.equal(root.querySelector('[data-detail-player-heading]').textContent, '渡辺');
+    assert.equal(fieldText('tobiCount'), '0回');
+    assert.equal(fieldText('tobiRate'), '0.0%');
+    // 渡辺から見た田中には「（自分）」テキスト識別が併記される
+    assert.equal(root.querySelector('[data-opponent-row="p1"] .player-label-wrap').textContent.trim(), '田中（自分）');
+
+    // 続けて田中へ戻し、高橋(p5)へ相手切替
+    root.querySelector('[data-opponent-mobile-list] [data-action="switch-detail-player"][data-player-id="p1"]').click();
+    root.querySelector('[data-opponent-desktop-table] [data-action="switch-detail-player"][data-player-id="p5"]').click();
+    assert.equal(root.querySelector('[data-detail-player-heading]').textContent, '高橋');
+    assert.equal(fieldText('sessionsPlayed'), '2対局');
+    assert.equal(fieldText('gamesPlayed'), '1戦');
+    assert.equal(fieldText('tobiCount'), '1回');
+    assert.equal(fieldHasTone('tobiCount', 'positive'), true);
+    assert.equal(fieldText('tobiRate'), '100.0%');
+    assert.equal(fieldText('highestRawScore'), '-2,000');
+    assert.equal(fieldHasTone('highestRawScore', 'negative'), true);
+
+    // 高橋(p5)の月別集計: 2026-04 は参加1対局・0戦のため平均着順が「—」かつ補助文字色 tone-zero
+    const p5AprilRow = root.querySelector('[data-monthly-row="2026-04"]');
+    assert.equal(p5AprilRow.querySelector('[data-monthly-sessions]').textContent, '1対局');
+    assert.equal(p5AprilRow.querySelector('[data-monthly-games]').textContent, '0戦');
+    assert.equal(p5AprilRow.querySelector('[data-monthly-games]').classList.contains('tone-zero'), true);
+    assert.equal(p5AprilRow.querySelector('[data-monthly-avg]').textContent, '—');
+    assert.equal(p5AprilRow.querySelector('[data-monthly-avg]').classList.contains('tone-zero'), true);
+
+    // 高橋(p5)の対戦相手一覧には、s-2026-04で抜け番すれ違いだった渡辺(p4)が含まれず、直接pt差降順 (-43pt > -65pt > -100pt) で p3 -> p1 -> p2 と整列される
+    assert.equal(root.querySelector('[data-opponent-row="p4"]'), null);
+    assert.deepEqual(
+      root.querySelectorAll('[data-opponent-desktop-table] tbody tr').map((tr) => tr.dataset.opponentRow),
+      ['p3', 'p1', 'p2']
+    );
+    assert.equal(root.querySelector('[data-opponent-row="p3"] [data-opp-diff]').textContent, '-43pt');
+    assert.equal(root.querySelector('[data-opponent-row="p1"] [data-opp-diff]').textContent, '-65pt');
+    assert.equal(root.querySelector('[data-opponent-row="p2"] [data-opp-diff]').textContent, '-100pt');
+
+    // 6. 00700上で期間を「先月」(2026-04) に変更すると、高橋(p5)は参加1対局・0戦となり着順グラフ・相手別が空案内、サマリー平均着順・率・最高素点が「—」(tone-zero)になる
+    const periodSelect = root.querySelector('#stats-filter-period');
+    periodSelect.value = 'lastMonth';
+    periodSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    assert.equal(fieldText('sessionsPlayed'), '1対局');
+    assert.equal(fieldText('gamesPlayed'), '0戦');
+    assert.equal(fieldHasTone('gamesPlayed', 'zero'), true);
+    assert.equal(fieldText('averageRank'), '—');
+    assert.equal(fieldHasTone('averageRank', 'zero'), true);
+    assert.equal(fieldText('topRate'), '—');
+    assert.equal(fieldHasTone('topRate', 'zero'), true);
+    assert.equal(fieldText('tobiRate'), '—');
+    assert.equal(fieldHasTone('tobiRate', 'zero'), true);
+    assert.equal(fieldText('highestRawScore'), '—');
+    assert.equal(fieldHasTone('highestRawScore', 'zero'), true);
+    assert.ok(root.querySelector('[data-rank-chart-empty]'));
+    assert.ok(root.querySelector('[data-opponent-empty]'));
+    // 1対局のデータ点での折れ線グラフ（単一点プロット）
+    assert.equal(root.querySelectorAll('svg[data-trend-line-svg] circle[data-trend-dot]').length, 1);
+
+    // さらに 00700 上で計算ルールを「定番ワンスリー」（2026-04には0件）にすると 0対局・0戦となり全4領域すべてが空状態案内になる
+    const ruleSelect = root.querySelector('#stats-filter-rule');
+    ruleSelect.value = 'rule-one-three';
+    ruleSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    assert.equal(fieldText('sessionsPlayed'), '0対局');
+    assert.ok(root.querySelector('[data-rank-chart-empty]'));
+    assert.ok(root.querySelector('[data-trend-chart-empty]'));
+    assert.ok(root.querySelector('[data-monthly-empty]'));
+    assert.ok(root.querySelector('[data-opponent-empty]'));
+
+    // 7. 00700 上での期間指定逆転エラー時も全集計・グラフカードの描画を抑止する
+    root.querySelector('#stats-filter-period').value = 'custom';
+    root.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    root.querySelector('#stats-filter-start-date').value = '2026-06-10';
+    root.querySelector('#stats-filter-start-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    root.querySelector('#stats-filter-end-date').value = '2026-06-01';
+    root.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    assert.ok(root.querySelector('[data-stats-filter-error]'));
+    assert.equal(root.querySelector('[data-career-summary-card]'), null);
+    assert.equal(root.querySelector('[data-rank-chart-card]'), null);
+    assert.equal(root.querySelector('[data-trend-chart-card]'), null);
+    assert.equal(root.querySelector('[data-monthly-stats-card]'), null);
+    assert.equal(root.querySelector('[data-opponent-stats-card]'), null);
+
+    // 00700 上で期間を「今月」に変更して「← 通算成績」で 00600 へ戻ると、変更後の条件が 00600 に引き継がれている
+    root.querySelector('#stats-filter-rule').value = '';
+    root.querySelector('#stats-filter-rule').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    root.querySelector('#stats-filter-period').value = 'thisMonth';
+    root.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    root.querySelector('header [data-action="switch-screen"][data-screen="00600"]').click();
+    assert.equal(root.querySelector('#stats-filter-period').value, 'thisMonth');
+    assert.equal(root.querySelector('[data-ranking-meta]').textContent, '対象 1対局 / 4人');
+  });
+
+  it('00600・00700のレスポンシブ一覧・タップ領域44x44px・間隔8px以上・入力16px以上・tabular-nums・prefers-reduced-motionを検証する', () => {
+    const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+
+    // 入力要素 16px 以上・44px 以上
+    const inputRule = cssSource.match(/(?:\r?\n){2}input,\s*select,\s*textarea\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(inputRule, /font-size:\s*16px;/);
+    assert.match(inputRule, /min-height:\s*44px;/);
+
+    // 数値 tabular-nums と prefers-reduced-motion
+    assert.match(cssSource, /\.num\s*\{[^}]*font-variant-numeric:\s*tabular-nums;/);
+    assert.match(cssSource, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+
+    // < 768px カードリストと >= 768px 左端固定テーブル (.sticky-col) のレスポンシブ切替
+    assert.match(cssSource, /\.desktop-table-wrap\s*\{\s*display:\s*none;\s*\}/);
+    assert.match(cssSource, /\.mobile-breakdown-list\s*\{\s*display:\s*flex;\s*\}/);
+    assert.match(cssSource, /@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*?\.desktop-table-wrap\s*\{\s*display:\s*block;/);
+    assert.match(cssSource, /\.sticky-col\s*\{[^}]*position:\s*sticky;[^}]*left:\s*0;/s);
+
+    // ランキング・相手別テーブルの行リンクボタンとモバイルカードボタンの 44x44px 以上 & 上下隣接間隔 8px 以上 (4px + 1px border + 4px = 9px)
+    const tableLinkBlock = cssSource.match(/\.table-row-link-btn\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(tableLinkBlock, /min-height:\s*44px;/);
+    assert.match(tableLinkBlock, /min-width:\s*44px;/);
+    const stickyActionBlock = cssSource.match(/\.data-table\s+th\.sticky-action-cell\s*\{([^}]*)\}/)?.[1] ?? '';
+    const cellPadY = Number(stickyActionBlock.match(/padding:\s*(\d+)px/)?.[1]);
+    assert.ok(cellPadY * 2 + 1 >= 8, 'テーブル行ボタン間の上下間隔が8px以上確保されている');
+
+    const cardBtnBlock = cssSource.match(/\.flat-card-row-btn\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(cardBtnBlock, /min-height:\s*52px;/);
+    assert.match(cardBtnBlock, /min-width:\s*44px;/);
+    const flatRowWrapBlock = cssSource.match(/(?:\r?\n){2}\.flat-row-wrap\s*\{([^}]*)\}/)?.[1] ?? '';
+    const wrapPadY = Number(flatRowWrapBlock.match(/padding:\s*(\d+)px/)?.[1]);
+    assert.ok(wrapPadY * 2 + 1 >= 8, 'モバイルカードボタン間の上下間隔が8px以上確保されている');
+
+    // 16文字長名時のモバイル見出し柔軟幅制御 (.flat-breakdown-player / .player-label-wrap / .self-label-suffix / .player-games-suffix) と .kv-pair .num 折り返し抑止
+    const breakdownNameBlock = cssSource.match(/\.flat-breakdown-name\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(breakdownNameBlock, /flex:\s*1\s+1\s+0;/);
+
+    const breakdownPlayerBlock = cssSource.match(/\.flat-breakdown-player\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(breakdownPlayerBlock, /display:\s*flex;/);
+    assert.match(breakdownPlayerBlock, /flex:\s*1\s+1\s+0;/);
+    assert.match(breakdownPlayerBlock, /min-width:\s*0;/);
+    assert.match(breakdownPlayerBlock, /overflow:\s*hidden;/);
+
+    const labelWrapBlock = cssSource.match(/\.player-label-wrap\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(labelWrapBlock, /flex:\s*0\s+1\s+auto;/);
+    assert.match(labelWrapBlock, /min-width:\s*0;/);
+    assert.match(labelWrapBlock, /overflow:\s*hidden;/);
+
+    const selfSuffixBlock = cssSource.match(/\.self-label-suffix\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(selfSuffixBlock, /flex-shrink:\s*0;/);
+
+    const gamesSuffixBlock = cssSource.match(/\.player-games-suffix\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(gamesSuffixBlock, /flex-shrink:\s*0;/);
+    assert.match(gamesSuffixBlock, /white-space:\s*nowrap;/);
+
+    const kvNumBlock = cssSource.match(/\.kv-pair\s+\.num\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(kvNumBlock, /flex-shrink:\s*0;/);
+    assert.match(kvNumBlock, /white-space:\s*nowrap;/);
+  });
+
+  it('最大16文字プレイヤー名登録時に00600・00700モバイルカード見出しで（自分）・戦数が分離保持され、00700相手別モバイル項目ラベルが正本と統一されていることを検証する', () => {
+    const longSelfName = '十六文字の最大長プレイヤー名確認';
+    assert.equal(longSelfName.length, 16);
+
+    const { root } = mountTestApp(
+      (store) => {
+        seedMultiSessionStatsData(store);
+        store.renamePlayer('p1', longSelfName);
+      },
+      { referenceDate: '2026-05-15' }
+    );
+
+    // 1. 00600 モバイルカード見出しの長名柔軟幅構造を検証
+    root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+    const p1MobileCard = root.querySelector('[data-ranking-mobile-list] [data-ranking-card="p1"]');
+    assert.ok(p1MobileCard);
+    const rankingHead = p1MobileCard.querySelector('[data-mobile-player-head]');
+    assert.ok(rankingHead);
+    assert.equal(rankingHead.classList.contains('flat-breakdown-player'), true);
+    assert.equal(rankingHead.querySelector('[data-mobile-ranking-rank]').textContent, '1位');
+    assert.equal(rankingHead.querySelector('.player-label-wrap .ellipsis-text').textContent, longSelfName);
+    assert.equal(rankingHead.querySelector('.player-label-wrap .self-label-suffix').textContent, '（自分）');
+    assert.equal(rankingHead.querySelector('[data-mobile-games-suffix]').textContent, '(3戦)');
+
+    // 2. 他プレイヤー 佐藤(p2) の 00700 詳細画面へ遷移し、対戦相手別モバイルカードの16文字自分名構造および正本統一ラベルを検証
+    root.querySelector('[data-ranking-mobile-list] [data-action="open-player-detail"][data-player-id="p2"]').click();
+    const oppP1Card = root.querySelector('[data-opponent-mobile-list] [data-opponent-card="p1"]');
+    assert.ok(oppP1Card);
+
+    const oppHead = oppP1Card.querySelector('[data-mobile-opponent-head]');
+    assert.ok(oppHead);
+    assert.equal(oppHead.classList.contains('flat-breakdown-player'), true);
+    assert.equal(oppHead.querySelector('.player-label-wrap .ellipsis-text').textContent, longSelfName);
+    assert.equal(oppHead.querySelector('.player-label-wrap .self-label-suffix').textContent, '（自分）');
+    assert.equal(oppHead.querySelector('[data-mobile-games-suffix]').textContent, '(3戦)');
+    assert.equal(oppP1Card.querySelector('[data-mobile-opp-diff]').textContent, '直接pt差 -25pt');
+
+    const mobileKvLabels = oppP1Card
+      .querySelectorAll('.flat-breakdown-grid .kv-pair .muted')
+      .map((el) => el.textContent.trim());
+    assert.deepEqual(mobileKvLabels, ['同卓時平均着順', '同卓時合計pt', '先着回数', '先着率']);
   });
 });
