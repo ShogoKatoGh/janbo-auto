@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="雀簿Auto">
+  <rect width="512" height="512" rx="112" fill="#14171c" />
+  <rect x="92" y="84" width="328" height="344" rx="28" fill="#f5f6f8" />
+  <rect x="92" y="84" width="328" height="68" rx="28" fill="#2b313c" />
+  <rect x="92" y="124" width="328" height="28" fill="#2b313c" />
+  <circle cx="144" cy="118" r="10" fill="#f5f6f8" />
+  <rect x="172" y="110" width="196" height="16" rx="8" fill="#f5f6f8" />
+  <line x1="128" y1="212" x2="384" y2="212" stroke="#cfd5df" stroke-width="6" />
+  <line x1="128" y1="276" x2="384" y2="276" stroke="#cfd5df" stroke-width="6" />
+  <line x1="128" y1="340" x2="384" y2="340" stroke="#cfd5df" stroke-width="6" />
+  <line x1="224" y1="168" x2="224" y2="396" stroke="#cfd5df" stroke-width="6" />
+  <rect x="136" y="176" width="68" height="20" rx="6" fill="#525b68" />
+  <rect x="248" y="176" width="124" height="20" rx="6" fill="#14171c" />
+  <rect x="136" y="236" width="68" height="20" rx="6" fill="#525b68" />
+  <rect x="276" y="236" width="96" height="20" rx="6" fill="#14171c" />
+  <rect x="136" y="298" width="68" height="20" rx="6" fill="#525b68" />
+  <rect x="260" y="298" width="112" height="20" rx="6" fill="#525b68" />
+  <rect x="136" y="360" width="68" height="22" rx="6" fill="#14171c" />
+  <rect x="240" y="360" width="132" height="22" rx="6" fill="#1d4d8f" />
+</svg>

@@ -20,6 +20,14 @@ export class JanboApp {
   #toastRoot;
   /** @type {Storage|null} */
   #storage;
+  /** @type {{ protocol?: string }|null} */
+  #location;
+  /** @type {{ serviceWorker?: { register?: Function, addEventListener?: Function } }|null} */
+  #navigator;
+  /** @type {boolean} */
+  #swMessageBound;
+  /** @type {Promise<{ status: 'registered'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>|null} */
+  #pwaReadyPromise;
   /** @type {JanboStore} */
   #store;
   /** @type {'00500'|'00600'|'00700'|'00100'|'00200'|'00400'} */
@@ -86,6 +94,8 @@ export class JanboApp {
    *   modalRoot: HTMLElement,
    *   toastRoot: HTMLElement,
    *   storage?: Storage|null,
+   *   location?: { protocol?: string }|null,
+   *   navigator?: { serviceWorker?: { register?: Function, addEventListener?: Function } }|null,
    *   referenceDate?: Date|string|(() => Date|string)
    * }} options アプリケーション初期化オプション
    */
@@ -97,6 +107,20 @@ export class JanboApp {
     this.#modalRoot = options.modalRoot;
     this.#toastRoot = options.toastRoot;
     this.#storage = options.storage ?? null;
+    this.#location =
+      options.location !== undefined
+        ? options.location
+        : typeof window !== 'undefined' && window.location
+          ? window.location
+          : null;
+    this.#navigator =
+      options.navigator !== undefined
+        ? options.navigator
+        : typeof navigator !== 'undefined'
+          ? navigator
+          : null;
+    this.#swMessageBound = false;
+    this.#pwaReadyPromise = null;
     this.#store = new JanboStore({ storage: this.#storage });
     this.#activeScreen = '00500';
     this.#lastFirstTierScreen = '00500';
@@ -128,7 +152,7 @@ export class JanboApp {
   }
 
   /**
-   * アプリケーションを起動し、イベントリスナ登録・保存データ読込・初回描画を実行する。
+   * アプリケーションを起動し、イベントリスナ登録・保存データ読込・初回描画・プロトコル判定付きService Worker登録を実行する。
    * 保存データ破損検知時は暗黙上書きせずエラー画面で停止する。
    */
   mount() {
@@ -141,6 +165,91 @@ export class JanboApp {
       this.#bootError = err instanceof Error ? err.message : String(err);
     }
     this.render();
+    this.#pwaReadyPromise = this.registerPwaServiceWorker();
+  }
+
+  /**
+   * 起動時のService Worker登録処理の完了Promiseを返す。
+   * 非同期の登録結果またはプロトコル判定結果の待機検証に用いる。
+   * @returns {Promise<{ status: 'registered'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>|null} 登録処理Promise
+   */
+  pwaRegistrationResult() {
+    return this.#pwaReadyPromise;
+  }
+
+  /**
+   * PWAのService Worker登録失敗またはキャッシュ障害をインラインエラーバナーとトーストの双方で明示通知する。
+   * 例外を無言で握り潰さず利用者にオフラインキャッシュ異常を伝達する。
+   * @param {string} message 通知するエラーメッセージ
+   */
+  notifyPwaError(message) {
+    this.#inlineBannerError = message;
+    this.showToast(message, { isError: true });
+    this.render({ skipModal: true });
+  }
+
+  /**
+   * 配信プロトコルを判定し、`http:` / `https:` 環境のみ相対パス基準でService Workerを登録する。
+   * `file:` 等の対象外プロトコルでは登録を行わず単一HTML動作を維持し、`http:` / `https:` かつ対応環境での登録・キャッシュ失敗時はエラーバナーとトーストで明示通知する。
+   * @returns {Promise<{ status: 'registered'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>} 登録結果
+   */
+  async registerPwaServiceWorker() {
+    const protocol = String(this.#location?.protocol ?? '');
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      return { status: 'skipped-protocol' };
+    }
+
+    const swContainer = this.#navigator?.serviceWorker;
+    if (!swContainer || typeof swContainer.register !== 'function') {
+      return { status: 'unsupported' };
+    }
+
+    if (typeof swContainer.addEventListener === 'function' && !this.#swMessageBound) {
+      this.#swMessageBound = true;
+      swContainer.addEventListener('message', (event) => {
+        const data = event?.data;
+        if (data && data.type === 'JANBO_SW_CACHE_ERROR') {
+          const detail =
+            typeof data.message === 'string' && data.message.trim().length > 0
+              ? data.message.trim()
+              : 'キャッシュの更新に失敗しました';
+          this.notifyPwaError(`オフラインキャッシュエラー: ${detail}`);
+        }
+      });
+    }
+
+    try {
+      const registration = await swContainer.register('./sw.js', { scope: './' });
+      if (!registration) {
+        throw new Error('Service Worker の登録応答が空である');
+      }
+      const installingWorker = registration.installing;
+      if (installingWorker) {
+        const handleRedundantInstall = () => {
+          if (
+            installingWorker.state === 'redundant' &&
+            !registration.active &&
+            !registration.waiting &&
+            !this.#inlineBannerError
+          ) {
+            this.notifyPwaError('オフラインキャッシュの初期構築に失敗しました。');
+          }
+        };
+        if (installingWorker.state === 'redundant') {
+          handleRedundantInstall();
+        } else if (typeof installingWorker.addEventListener === 'function') {
+          installingWorker.addEventListener('statechange', handleRedundantInstall);
+        }
+      }
+      return { status: 'registered', registration };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.notifyPwaError(`Service Worker の登録に失敗しました: ${reason}`);
+      return {
+        status: 'failed',
+        error: err instanceof Error ? err : new Error(reason),
+      };
+    }
   }
 
   /**
