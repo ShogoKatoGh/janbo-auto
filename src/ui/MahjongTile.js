@@ -148,7 +148,8 @@ export class MahjongTile {
 
   /**
    * 単一牌のインラインSVGマークアップを生成して返す。
-   * 立牌（縦向き）と副露用の横向き牌（反時計回り90度回転）および和了牌強調クラスに対応する。
+   * 立牌と副露用の横向き牌（反時計回り90度回転）および和了牌強調クラスを描画する。
+   * `<use>` 要素にシンボル基準寸法 `width="300" height="400"` を明示指定し、横向きビューポート内での縮小歪みと左上偏りを防ぐ。
    * @param {{ sideways?: boolean, winning?: boolean }} [options] 描画オプション
    * @returns {string} 1枚分の `<span class="mj-tile ..."><svg ...>...</svg></span>` 文字列
    */
@@ -193,8 +194,8 @@ export class MahjongTile {
     const glyphUse =
       this.#svgBody.length > 0
         ? sideways
-          ? `<g transform="translate(200,141) rotate(-90) scale(0.88) translate(-150,-200)"><use href="#${this.symbolId()}"/></g>`
-          : `<g transform="translate(12,6) scale(0.92)"><use href="#${this.symbolId()}"/></g>`
+          ? `<g transform="translate(200,141) rotate(-90) scale(0.88) translate(-150,-200)"><use href="#${this.symbolId()}" width="300" height="400"/></g>`
+          : `<g transform="translate(12,6) scale(0.92)"><use href="#${this.symbolId()}" width="300" height="400"/></g>`
         : '';
 
     const svg = sideways
