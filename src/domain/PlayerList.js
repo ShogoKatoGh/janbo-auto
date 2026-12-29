@@ -353,34 +353,19 @@ export class PlayerList {
   }
 
   /**
-   * 初期サンプルデータ用の5人メンバーで台帳を置き換え、`田中`（`p1`）を「自分」プレイヤーへ初期設定する。
-   * 初回起動およびサンプルデータ復元時に用いる。
+   * 規定の初期メンバー5人（`祥吾`・`ふじ`・`亀井`・`恵一`・`黒瀬`）で台帳を置き換え、`祥吾`（`p1`）を「自分」プレイヤーへ初期設定する。
+   * 初回起動、サンプルデータ復元、および全データ初期化の共通初期台帳構築に用いる。
    */
-  loadSampleDefaults() {
+  loadDefaultMembers() {
     const defaults = [
-      new Player({ id: 'p1', name: '田中' }),
-      new Player({ id: 'p2', name: '佐藤' }),
-      new Player({ id: 'p3', name: '鈴木' }),
-      new Player({ id: 'p4', name: '高橋' }),
-      new Player({ id: 'p5', name: '渡辺' }),
+      new Player({ id: 'p1', name: '祥吾' }),
+      new Player({ id: 'p2', name: 'ふじ' }),
+      new Player({ id: 'p3', name: '亀井' }),
+      new Player({ id: 'p4', name: '恵一' }),
+      new Player({ id: 'p5', name: '黒瀬' }),
     ];
     this.#players = defaults;
     this.#selfPlayerId = 'p1';
-  }
-
-  /**
-   * 全データ初期化用の初期プレイヤー4人で台帳を置き換え、「自分」プレイヤー指定を未設定 `null` に初期化する。
-   * `プレイヤー1`〜`プレイヤー4` の4名を生成する。
-   */
-  loadEmptyDefaults() {
-    const defaults = [
-      new Player({ id: 'p1', name: 'プレイヤー1' }),
-      new Player({ id: 'p2', name: 'プレイヤー2' }),
-      new Player({ id: 'p3', name: 'プレイヤー3' }),
-      new Player({ id: 'p4', name: 'プレイヤー4' }),
-    ];
-    this.#players = defaults;
-    this.#selfPlayerId = null;
   }
 
   /**

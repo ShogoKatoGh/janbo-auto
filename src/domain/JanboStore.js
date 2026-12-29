@@ -874,7 +874,7 @@ export class JanboStore {
     }
 
     const players = new PlayerList();
-    players.loadSampleDefaults();
+    players.loadDefaultMembers();
 
     const rules = new ScoringRuleList();
     rules.loadPresets();
@@ -938,7 +938,7 @@ export class JanboStore {
   }
 
   /**
-   * 確認承認後にプリセット計算ルール5種と初期プレイヤー4人（`プレイヤー1`〜`プレイヤー4`）のみの状態へ全データ初期化する。
+   * 確認承認後にプリセット計算ルール5種と初期メンバー5人（`祥吾`・`ふじ`・`亀井`・`恵一`・`黒瀬`、自分: `祥吾`）の状態へ全データ初期化する。
    * 対局セッションは0件とし、確認がキャンセルされた場合は既存データを変更せず中止する。
    * @param {{ confirmed?: boolean }} [options] 確認承認オプション
    * @returns {boolean} 初期化を実行した場合は `true`、キャンセル時は `false`
@@ -950,7 +950,7 @@ export class JanboStore {
     }
 
     const players = new PlayerList();
-    players.loadEmptyDefaults();
+    players.loadDefaultMembers();
 
     const rules = new ScoringRuleList();
     rules.loadPresets();
