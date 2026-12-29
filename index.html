@@ -296,7 +296,7 @@ button:focus-visible,
   width: 100%;
 }
 
-/* 00500: 対局一覧画面（日付別フラット構成・参加対局別の自分成績表示） */
+/* 00500: 対局一覧画面（左右2カラム・縦4行着順回数・多重枠なし水平区切り線構成） */
 .session-date-card {
   gap: 4px;
   padding: 12px 14px;
@@ -325,16 +325,18 @@ button:focus-visible,
 .flat-session-row {
   width: 100%;
   min-height: 52px;
-  padding: 6px 4px;
+  padding: 8px 4px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg);
   text-align: left;
   cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-content: center;
+  align-items: stretch;
   min-width: 0;
   max-width: 100%;
   transition: background-color 0.15s ease;
@@ -348,88 +350,133 @@ button:focus-visible,
   opacity: 0.85;
 }
 
-.flat-session-head {
+.flat-session-left {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
   min-width: 0;
-  width: 100%;
 }
 
-.flat-session-title {
-  flex: 1 1 0;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.flat-session-games {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--muted);
-  white-space: nowrap;
+.flat-session-right {
+  display: flex;
+  flex-direction: column;
+  min-width: 84px;
   flex-shrink: 0;
-  text-align: right;
 }
 
 .flat-session-members {
-  font-size: 13px;
+  display: block;
+  height: 24px;
+  line-height: 24px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
   max-width: 100%;
 }
 
-.flat-session-self {
+.flat-session-games {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 24px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.flat-session-games-num {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.flat-session-games-unit {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.flat-session-self-metrics {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 4px;
+  margin-top: 6px;
   min-width: 0;
-  width: 100%;
 }
 
-.flat-session-self-main {
+.session-self-metric-row {
+  flex: 1 1 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 4px 12px;
-  font-size: 13px;
-  min-width: 0;
-  width: 100%;
-}
-
-.session-self-metric {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
   min-width: 0;
 }
 
-.session-self-profit {
-  margin-left: auto;
+.session-self-metric-row:last-child {
+  padding-bottom: 2px;
+}
+
+.session-self-label {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.session-self-value {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
   text-align: right;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .flat-session-self-ranks {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  font-size: 12px;
+  grid-template-columns: auto minmax(2ch, 1fr) auto;
+  column-gap: 4px;
+  row-gap: 2px;
+  align-items: baseline;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
   min-width: 0;
-  width: 100%;
 }
 
-.session-rank-item {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px;
-  min-width: 0;
+.session-rank-row {
+  display: contents;
+}
+
+.session-rank-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
   white-space: nowrap;
 }
 
-.session-rank-item .num {
+.session-rank-count {
+  font-size: 16px;
   font-weight: 700;
+  line-height: 1.3;
   text-align: right;
+  white-space: nowrap;
+}
+
+.session-rank-count.tone-positive {
+  font-weight: 800;
+}
+
+.session-rank-unit {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .nav-tabs {
@@ -1770,22 +1817,18 @@ button:focus-visible,
 // --- src/domain/GameDate.js ---
 /**
  * 対局日やバックアップ出力基準日を表す小粒クラスである。
- * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、年月日書式整形、日付比較、およびバックアップファイル名生成を担う。
+ * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、ISO書式出力、日付比較、およびバックアップファイル名生成を担う。
  */
 class GameDate {
-  /** @type {number} */
-  #month;
-  /** @type {number} */
-  #day;
   /** @type {string} */
   #isoString;
 
   /**
    * `YYYY-MM-DD` 形式の文字列、`Date` インスタンス、または `GameDate` インスタンスから日付オブジェクトを生成する。
-   * 存在しない日付や書式不正の文字列が渡された場合は入力検証エラーを送出する。
-   * @param {string|Date|GameDate} [value] 日付表現（省略時は現在日時）
+   * 未指定、存在しない日付、または書式不正の値が渡された場合は入力検証エラーを送出する。
+   * @param {string|Date|GameDate} value 日付表現
    */
-  constructor(value = new Date()) {
+  constructor(value) {
     let year;
     let month;
     let day;
@@ -1818,8 +1861,6 @@ class GameDate {
       throw new Error(`日付の入力形式が不正である: ${String(value)}`);
     }
 
-    this.#month = month;
-    this.#day = day;
     this.#isoString = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     Object.freeze(this);
   }
@@ -1831,24 +1872,6 @@ class GameDate {
    */
   toIsoString() {
     return this.#isoString;
-  }
-
-  /**
-   * ゼロ埋め2桁の `MM/DD` 文字列を返す。
-   * 新規対局セッションの既定タイトル生成に用いる。
-   * @returns {string} `MM/DD` 文字列
-   */
-  toMonthDayString() {
-    return `${String(this.#month).padStart(2, '0')}/${String(this.#day).padStart(2, '0')}`;
-  }
-
-  /**
-   * 当該日付に基づく新規対局セッションの既定タイトル（`MM/DD セット対局`）を返す。
-   * 新規対局モーダル起動時の初期タイトル設定に用いる。
-   * @returns {string} 既定の対局タイトル
-   */
-  toDefaultSessionTitle() {
-    return `${this.toMonthDayString()} セット対局`;
   }
 
   /**
@@ -2923,19 +2946,13 @@ class RankCounts {
   }
 
   /**
-   * 非損益項目の表示規則に従い、指定順位（1〜4）の獲得回数を先頭符号なしの文字列へ整形して返す。
-   * `withUnit: true` 指定時は末尾に `回` を付与する。
+   * 非損益項目の表示規則に従い、指定順位（1〜4）の獲得回数を先頭符号なしの数値文字列へ整形して返す。
+   * 対局一覧画面の着順獲得回数リストにおける数値列の描画に用いる。
    * @param {1|2|3|4} rank 順位番号（1〜4）
-   * @param {{ withUnit?: boolean }} [options] 書式オプション
    * @returns {string} 符号なしの獲得回数文字列
    */
-  formatOf(rank, options = {}) {
-    if (options === null || typeof options !== 'object') {
-      throw new Error('着順獲得回数の書式オプションはオブジェクトである必要がある');
-    }
-    const count = this.countOf(rank);
-    const suffix = options.withUnit ? '回' : '';
-    return `${count}${suffix}`;
+  formatOf(rank) {
+    return String(this.countOf(rank));
   }
 
   /**
@@ -4950,8 +4967,6 @@ class SettlementResult {
   /** @type {string} */
   #sessionId;
   /** @type {string} */
-  #sessionTitle;
-  /** @type {string} */
   #sessionDate;
   /** @type {string[]} */
   #playerIds;
@@ -4983,8 +4998,7 @@ class SettlementResult {
    * 全半荘ポイント計算、ポイント収支端数調整、場代5方式配分、整合性検証、および最小送金回数算出を一貫実行する。
    * @param {{
    *   sessionId: string,
-   *   sessionTitle: string,
-   *   sessionDate: string,
+   *   sessionDate: string|Date|GameDate,
    *   playerIds: string[],
    *   rate: YenAmount,
    *   chipPrice: YenAmount,
@@ -5003,7 +5017,6 @@ class SettlementResult {
     }
     const {
       sessionId,
-      sessionTitle,
       sessionDate,
       playerIds,
       rate,
@@ -5021,6 +5034,7 @@ class SettlementResult {
       throw new Error('精算計算の適用ルールは ScoringRule インスタンスである必要がある');
     }
 
+    const parsedSessionDate = new GameDate(sessionDate);
     const rateYen = rate instanceof YenAmount ? rate : new YenAmount(rate, { nonNegative: true, label: 'レート' });
     const chipPriceYen =
       chipPrice instanceof YenAmount
@@ -5028,8 +5042,7 @@ class SettlementResult {
         : new YenAmount(chipPrice, { nonNegative: true, label: 'チップ単価' });
 
     this.#sessionId = sessionId;
-    this.#sessionTitle = sessionTitle;
-    this.#sessionDate = sessionDate;
+    this.#sessionDate = parsedSessionDate.toIsoString();
     this.#playerIds = [...playerIds];
     this.#memberStats = new Map();
     this.#calculatedGames = new Map();
@@ -5537,7 +5550,7 @@ class SettlementResult {
   }
 
   /**
-   * 共有・コピー用の精算テキストを生成する。
+   * 対局日を見出しとした共有・コピー用の精算テキストを生成する。
    * チップまたは手動場代の不一致による送金抑止中はエラーを送出して出力を抑止する。
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
    * @returns {string} 整形済み精算共有テキスト
@@ -5547,7 +5560,7 @@ class SettlementResult {
       throw new Error(`不一致が未解消のため精算テキストを出力できない: ${this.warningMessage()}`);
     }
     const lines = [];
-    lines.push(`【雀簿Auto 精算】${this.#sessionTitle} (${this.#sessionDate})`);
+    lines.push(`【雀簿Auto 精算】${this.#sessionDate}`);
     if (this.#transfers.length === 0) {
       lines.push('送金なし（全員精算差額0円）');
     } else {
@@ -5576,8 +5589,6 @@ class SettlementResult {
 class GameSession {
   /** @type {string} */
   #id;
-  /** @type {string} */
-  #title;
   /** @type {GameDate} */
   #date;
   /** @type {string} */
@@ -5605,10 +5616,9 @@ class GameSession {
 
   /**
    * 対局セッションの基本情報・参加者・精算条件・半荘を検証してセッションオブジェクトを生成する。
-   * 参加人数4〜6人・重複禁止、有効な日付、0円以上の整数単価、参加人数別場代方式初期値、および送金完了ペア重複禁止を適用する。
+   * 参加人数4〜6人・重複禁止、有効な日付、0円以上の整数単価、参加人数別場代方式初期値、および送金完了ペア重複禁止を適用し、旧形式データの余分な項目は無視する。
    * @param {{
    *   id: string,
-   *   title?: string,
    *   date: string|Date|GameDate,
    *   memo?: string,
    *   ruleId: string,
@@ -5629,7 +5639,6 @@ class GameSession {
     }
     const {
       id,
-      title = '',
       date,
       memo = '',
       ruleId,
@@ -5646,9 +5655,6 @@ class GameSession {
 
     if (typeof id !== 'string' || id.trim().length === 0) {
       throw new Error('対局セッションIDは非空文字列である必要がある');
-    }
-    if (typeof title !== 'string') {
-      throw new Error('対局タイトルは文字列である必要がある');
     }
     if (typeof memo !== 'string') {
       throw new Error('対局メモは文字列である必要がある');
@@ -5691,7 +5697,6 @@ class GameSession {
     }
 
     this.#id = id.trim();
-    this.#title = title.trim().length > 0 ? title.trim() : '無題の対局';
     this.#date = parsedDate;
     this.#memo = memo;
     this.#ruleId = ruleId.trim();
@@ -5775,17 +5780,8 @@ class GameSession {
   }
 
   /**
-   * 対局タイトルを返す。
-   * ヘッダー表示および精算テキストの見出しに用いる。
-   * @returns {string} 対局タイトル
-   */
-  title() {
-    return this.#title;
-  }
-
-  /**
    * 対局日（`YYYY-MM-DD` 文字列）を返す。
-   * 画面表示およびJSON出力に用いる。
+   * 共通ヘッダー・精算テキスト見出し・画面表示およびJSON出力に用いる。
    * @returns {string} 対局日文字列
    */
   date() {
@@ -6393,10 +6389,9 @@ class GameSession {
   }
 
   /**
-   * 対局セッションの設定（タイトル・日付・メモ・ルール・参加メンバー）を検証のうえ更新する。
+   * 対局セッションの設定（日付・メモ・ルール・参加メンバー）を検証のうえ更新する。
    * レート・チップ単価は現在の値を維持し、実績保持メンバーの除外禁止および半荘登録済みセッションでの持ち点変更禁止を検証した後に完了状態を同期する。
    * @param {{
-   *   title?: string,
    *   date: string|Date|GameDate,
    *   memo?: string,
    *   ruleId: string,
@@ -6428,7 +6423,6 @@ class GameSession {
 
     const validated = new GameSession({
       id: this.#id,
-      title: params.title ?? '',
       date: params.date,
       memo: params.memo ?? '',
       ruleId: params.ruleId,
@@ -6438,7 +6432,6 @@ class GameSession {
       feeSplitMode: this.#feeSplitMode,
     });
 
-    this.#title = validated.title();
     this.#date = validated.gameDate();
     this.#memo = validated.memo();
     this.#ruleId = validated.ruleId();
@@ -6744,7 +6737,6 @@ class GameSession {
   settle(rule) {
     return new SettlementResult({
       sessionId: this.#id,
-      sessionTitle: this.#title,
       sessionDate: this.#date.toIsoString(),
       playerIds: this.#playerIds,
       rate: this.#rate,
@@ -6813,7 +6805,6 @@ class GameSession {
   toStoreRecords() {
     const sessionRecord = {
       id: this.#id,
-      title: this.#title,
       date: this.#date.toIsoString(),
       memo: this.#memo,
       ruleId: this.#ruleId,
@@ -7365,7 +7356,6 @@ class JanboStore {
    * 自身のプレイヤー台帳と計算ルール台帳から先頭4人と先頭ルールを選び、4人未満の場合はプレイヤー追加を促すエラーを送出する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
-   *   title: string,
    *   date: string,
    *   memo: string,
    *   ruleId: string,
@@ -7386,7 +7376,6 @@ class JanboStore {
     }
     const previewSession = new GameSession({
       id: 'draft-preview',
-      title: today.toDefaultSessionTitle(),
       date: today,
       memo: '',
       ruleId: this.#rules.first().id(),
@@ -7395,7 +7384,6 @@ class JanboStore {
       chipPrice: 200,
     });
     return {
-      title: previewSession.title(),
       date: previewSession.date(),
       memo: previewSession.memo(),
       ruleId: previewSession.ruleId(),
@@ -7680,7 +7668,7 @@ class JanboStore {
 
   /**
    * JSON文字列を構文・7論理データストア構造・区分値・参照整合性・全半荘素点合計一致まで一括検証し、確認承認時のみ一括上書き復元する。
-   * 検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
+   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
    * @param {string} jsonText 取込対象のJSON文字列
    * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
    * @returns {{ validated: boolean, restored: boolean }} 検証・復元結果
@@ -7737,7 +7725,6 @@ class JanboStore {
         throw new Error('対局セッションレコードのIDが不正である');
       }
       if (
-        typeof rec.title !== 'string' ||
         typeof rec.date !== 'string' ||
         typeof rec.memo !== 'string' ||
         typeof rec.ruleId !== 'string' ||
@@ -7897,7 +7884,6 @@ class JanboStore {
 
       const session = new GameSession({
         id: sid,
-        title: sessionRec.title,
         date: sessionRec.date,
         memo: sessionRec.memo ?? '',
         ruleId: sessionRec.ruleId,
@@ -7962,7 +7948,6 @@ class JanboStore {
 
     const sampleSession = new GameSession({
       id: 'sess-sample-1',
-      title: '週末5人回しセット（サンプル）',
       date: today,
       memo: '5人抜け番あり・トビと焼鳥の動作サンプル',
       ruleId: 'rule-yakitori-set',
@@ -8962,7 +8947,7 @@ class JanboApp {
 
   /**
    * 現在の画面階層に応じた単一 `<h1>` を含む共通ヘッダーHTMLを組み立てる。
-   * 対局一覧画面（`00500`）は `＋ 新規対局`・`設定`、1日の対局画面（`00100`・`00200`）は左上 `← 対局一覧`・右上 `対局設定` と現在ルール名・2タブ、設定画面（`00400`）は `← 対局一覧` のみを配置する。
+   * 対局一覧画面（`00500`）は `＋ 新規対局`・`設定`、1日の対局画面（`00100`・`00200`）は主見出しを対局日として左上 `← 対局一覧`・右上 `対局設定` と半荘数・現在ルール名・2タブ、設定画面（`00400`）は `← 対局一覧` のみを配置する。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
@@ -9011,8 +8996,8 @@ class JanboApp {
           </div>
         </div>
         <div class="session-header-info">
-          <h1 class="app-title session-header-title">${this.escapeHtml(session.title())}</h1>
-          <span class="muted num session-header-sub">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘 / ${this.escapeHtml(rule.name())}</span>
+          <h1 class="app-title session-header-title num">${this.escapeHtml(session.date())}</h1>
+          <span class="muted num session-header-sub">${session.gameCount()}半荘 / ${this.escapeHtml(rule.name())}</span>
         </div>
         <nav class="nav-tabs" aria-label="メインナビゲーション">
           ${navItems
@@ -9056,27 +9041,7 @@ class JanboApp {
 
     const sessionsHtml = groups
       .map((group) => {
-        const rowsHtml = [...group.sessions]
-          .map((session) => {
-            const memberNames = [...session.participantIdsIterable()]
-              .map((pid) => this.#store.players().getById(pid).name())
-              .join('・');
-            const selfStat = this.#store.selfSessionStat(session.id());
-            const selfSummaryHtml = selfStat !== null ? this.renderSessionSelfSummaryHtml(selfStat) : '';
-            return `
-              <div class="flat-row-wrap">
-                <button type="button" class="flat-session-row" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
-                  <div class="flat-session-head">
-                    <span class="flat-session-title ellipsis-text">${this.escapeHtml(session.title())}</span>
-                    <span class="flat-session-games num">${session.gameCount()}半荘</span>
-                  </div>
-                  <div class="flat-session-members muted ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</div>
-                  ${selfSummaryHtml}
-                </button>
-              </div>
-            `;
-          })
-          .join('');
+        const rowsHtml = [...group.sessions].map((session) => this.renderSessionRowHtml(session)).join('');
         return `
           <section class="card session-date-card" aria-label="${this.escapeHtml(group.date.toIsoString())}の対局一覧">
             <h2 class="session-date-heading num">${this.escapeHtml(group.date.toIsoString())}</h2>
@@ -9090,46 +9055,74 @@ class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）の各参加対局枠内に表示する「自分」の対局成績HTMLを組み立てる。
-   * 多重枠を設けないフラットな2段行で、平均着順・実質収支・1着〜4着獲得回数を業務ルールの符号と文字色で描画する。
-   * @param {object} selfStat 当該対局での自分の精算成績内訳
-   * @returns {string} 自分の対局成績HTML
+   * 対局一覧画面（`00500`）の1対局枠分の左右2カラムHTMLを組み立てる。
+   * 左カラムに参加メンバー名（自分参加時は水平区切り線付きの平均着順・実質収支を追加）、右カラムに半荘数（自分参加時は縦4行・3列整列の着順獲得回数を追加）を描画する。
+   * @param {import('../domain/GameSession.js').GameSession} session 描画対象の対局セッション
+   * @returns {string} 1対局枠分のHTML
    */
-  renderSessionSelfSummaryHtml(selfStat) {
-    const avgRankTone = selfStat.averageRank
-      ? `tone-${selfStat.averageRank.displayTone('unsigned')}`
-      : 'tone-zero';
-    const netYen = selfStat.netProfitAmount;
-    const netTone = `tone-${netYen.displayTone('signed')}`;
-    const rankCounts = selfStat.rankCounts;
-    rankCounts.validateTotalGames(selfStat.gamesPlayed);
+  renderSessionRowHtml(session) {
+    const memberNames = [...session.participantIdsIterable()]
+      .map((pid) => this.#store.players().getById(pid).name())
+      .join('・');
+    const gameCount = session.gameCount();
+    const gamesTone = gameCount > 0 ? 'tone-positive' : 'tone-zero';
+    const selfStat = this.#store.selfSessionStat(session.id());
 
-    const rankItemsHtml = [1, 2, 3, 4]
-      .map((rank) => {
-        const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
-        const rankText = rankCounts.formatOf(rank, { withUnit: true });
-        return `
-          <span class="session-rank-item">
-            <span class="muted">${rank}着</span>
-            <span class="num ${rankTone}" data-session-self-rank="${rank}">${this.escapeHtml(rankText)}</span>
+    let leftSelfHtml = '';
+    let rightSelfHtml = '';
+    if (selfStat !== null) {
+      const avgRankTone = selfStat.averageRank
+        ? `tone-${selfStat.averageRank.displayTone('unsigned')}`
+        : 'tone-zero';
+      const netYen = selfStat.netProfitAmount;
+      const netTone = `tone-${netYen.displayTone('signed')}`;
+      const rankCounts = selfStat.rankCounts;
+      rankCounts.validateTotalGames(selfStat.gamesPlayed);
+
+      leftSelfHtml = `
+        <span class="flat-session-self-metrics" data-session-self>
+          <span class="session-self-metric-row">
+            <span class="session-self-label muted">平均着順</span>
+            <strong class="session-self-value num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
           </span>
-        `;
-      })
-      .join('');
+          <span class="session-self-metric-row">
+            <span class="session-self-label muted">実質収支</span>
+            <strong class="session-self-value num ${netTone}" data-session-self-profit>${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</strong>
+          </span>
+        </span>
+      `;
+
+      const rankRowsHtml = [1, 2, 3, 4]
+        .map((rank) => {
+          const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
+          const rankCountText = rankCounts.formatOf(rank);
+          return `
+            <span class="session-rank-row" data-session-self-rank-row="${rank}">
+              <span class="session-rank-label muted num">${rank}着</span>
+              <strong class="session-rank-count num ${rankTone}" data-session-self-rank="${rank}">${this.escapeHtml(rankCountText)}</strong>
+              <span class="session-rank-unit muted">回</span>
+            </span>
+          `;
+        })
+        .join('');
+
+      rightSelfHtml = `
+        <span class="flat-session-self-ranks" data-session-self-ranks>${rankRowsHtml}</span>
+      `;
+    }
 
     return `
-      <div class="flat-session-self" data-session-self>
-        <div class="flat-session-self-main">
-          <span class="session-self-metric">
-            <span class="muted">平均着順</span>
-            <strong class="num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
+      <div class="flat-row-wrap">
+        <button type="button" class="flat-session-row" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
+          <span class="flat-session-left">
+            <span class="flat-session-members ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</span>
+            ${leftSelfHtml}
           </span>
-          <span class="session-self-metric session-self-profit">
-            <span class="muted">実質収支</span>
-            <strong class="num ${netTone}" data-session-self-profit>${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</strong>
+          <span class="flat-session-right">
+            <span class="flat-session-games"><strong class="flat-session-games-num num ${gamesTone}">${gameCount}</strong><span class="flat-session-games-unit muted">半荘</span></span>
+            ${rightSelfHtml}
           </span>
-        </div>
-        <div class="flat-session-self-ranks">${rankItemsHtml}</div>
+        </button>
       </div>
     `;
   }
@@ -10436,7 +10429,7 @@ class JanboApp {
 
   /**
    * 対局セッション新規作成・設定編集モーダルの内部HTMLを組み立てる。
-   * タイトル・日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、単価設定は精算画面（`00200`）へ集約する。
+   * 日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、単価設定は精算画面（`00200`）へ集約する。
    * @param {object} modal セッションモーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -10456,10 +10449,6 @@ class JanboApp {
         <div class="modal-header">
           <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定' : '新規対局'}</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
-        </div>
-        <div class="field">
-          <label for="session-title-input" class="field-label">対局タイトル</label>
-          <input id="session-title-input" name="title" type="text" value="${this.escapeHtml(modal.title)}" placeholder="例: 04/15 セット対局" />
         </div>
         <div class="form-grid form-grid-2">
           <div class="field">
@@ -10806,7 +10795,6 @@ class JanboApp {
           mode: 'edit',
           sessionId: session.id(),
           memberQuery: '',
-          title: session.title(),
           date: session.date(),
           memo: session.memo(),
           ruleId: session.ruleId(),
@@ -11403,7 +11391,7 @@ class JanboApp {
         this.openModal({
           type: 'confirm',
           title: '対局セッションを削除',
-          message: `「${session.title()}」とすべての半荘・精算記録を削除します。よろしいですか？`,
+          message: `「${session.date()}」の対局とすべての半荘・精算記録を削除します。よろしいですか？`,
           confirmLabel: '対局を削除する',
           danger: true,
           onConfirm: () => {
@@ -11423,13 +11411,12 @@ class JanboApp {
 
   /**
    * 対局設定モーダル内の現在入力値を再描画前にモーダル状態へ退避する。
-   * タイトル・日付・計算ルール・メモの入力状態を保持する。
+   * 日付・計算ルール・メモの入力状態を保持する。
    */
   syncSessionModalFieldsFromDom() {
     const form = this.#modalRoot.querySelector('form[data-modal-form="session"]');
     if (!form || !this.#activeModal || this.#activeModal.type !== 'session') return;
     const fd = new FormData(form);
-    this.#activeModal.title = String(fd.get('title') ?? '');
     this.#activeModal.date = String(fd.get('date') ?? '');
     this.#activeModal.ruleId = String(fd.get('ruleId') ?? '');
     this.#activeModal.memo = String(fd.get('memo') ?? '');
@@ -11531,7 +11518,6 @@ class JanboApp {
         this.syncSessionModalFieldsFromDom();
         const modal = this.#activeModal;
         const basePayload = {
-          title: modal.title,
           date: modal.date,
           memo: modal.memo,
           ruleId: modal.ruleId,

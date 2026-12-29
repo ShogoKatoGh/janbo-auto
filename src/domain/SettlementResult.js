@@ -1,4 +1,5 @@
 import { EffectiveRank } from './EffectiveRank.js';
+import { GameDate } from './GameDate.js';
 import { PointValue } from './PointValue.js';
 import { RankCounts } from './RankCounts.js';
 import { ScoringRule } from './ScoringRule.js';
@@ -12,8 +13,6 @@ import { YenAmount } from './YenAmount.js';
 export class SettlementResult {
   /** @type {string} */
   #sessionId;
-  /** @type {string} */
-  #sessionTitle;
   /** @type {string} */
   #sessionDate;
   /** @type {string[]} */
@@ -46,8 +45,7 @@ export class SettlementResult {
    * 全半荘ポイント計算、ポイント収支端数調整、場代5方式配分、整合性検証、および最小送金回数算出を一貫実行する。
    * @param {{
    *   sessionId: string,
-   *   sessionTitle: string,
-   *   sessionDate: string,
+   *   sessionDate: string|Date|GameDate,
    *   playerIds: string[],
    *   rate: YenAmount,
    *   chipPrice: YenAmount,
@@ -66,7 +64,6 @@ export class SettlementResult {
     }
     const {
       sessionId,
-      sessionTitle,
       sessionDate,
       playerIds,
       rate,
@@ -84,6 +81,7 @@ export class SettlementResult {
       throw new Error('精算計算の適用ルールは ScoringRule インスタンスである必要がある');
     }
 
+    const parsedSessionDate = new GameDate(sessionDate);
     const rateYen = rate instanceof YenAmount ? rate : new YenAmount(rate, { nonNegative: true, label: 'レート' });
     const chipPriceYen =
       chipPrice instanceof YenAmount
@@ -91,8 +89,7 @@ export class SettlementResult {
         : new YenAmount(chipPrice, { nonNegative: true, label: 'チップ単価' });
 
     this.#sessionId = sessionId;
-    this.#sessionTitle = sessionTitle;
-    this.#sessionDate = sessionDate;
+    this.#sessionDate = parsedSessionDate.toIsoString();
     this.#playerIds = [...playerIds];
     this.#memberStats = new Map();
     this.#calculatedGames = new Map();
@@ -600,7 +597,7 @@ export class SettlementResult {
   }
 
   /**
-   * 共有・コピー用の精算テキストを生成する。
+   * 対局日を見出しとした共有・コピー用の精算テキストを生成する。
    * チップまたは手動場代の不一致による送金抑止中はエラーを送出して出力を抑止する。
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
    * @returns {string} 整形済み精算共有テキスト
@@ -610,7 +607,7 @@ export class SettlementResult {
       throw new Error(`不一致が未解消のため精算テキストを出力できない: ${this.warningMessage()}`);
     }
     const lines = [];
-    lines.push(`【雀簿Auto 精算】${this.#sessionTitle} (${this.#sessionDate})`);
+    lines.push(`【雀簿Auto 精算】${this.#sessionDate}`);
     if (this.#transfers.length === 0) {
       lines.push('送金なし（全員精算差額0円）');
     } else {

@@ -923,7 +923,7 @@ export class JanboApp {
 
   /**
    * 現在の画面階層に応じた単一 `<h1>` を含む共通ヘッダーHTMLを組み立てる。
-   * 対局一覧画面（`00500`）は `＋ 新規対局`・`設定`、1日の対局画面（`00100`・`00200`）は左上 `← 対局一覧`・右上 `対局設定` と現在ルール名・2タブ、設定画面（`00400`）は `← 対局一覧` のみを配置する。
+   * 対局一覧画面（`00500`）は `＋ 新規対局`・`設定`、1日の対局画面（`00100`・`00200`）は主見出しを対局日として左上 `← 対局一覧`・右上 `対局設定` と半荘数・現在ルール名・2タブ、設定画面（`00400`）は `← 対局一覧` のみを配置する。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
@@ -972,8 +972,8 @@ export class JanboApp {
           </div>
         </div>
         <div class="session-header-info">
-          <h1 class="app-title session-header-title">${this.escapeHtml(session.title())}</h1>
-          <span class="muted num session-header-sub">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘 / ${this.escapeHtml(rule.name())}</span>
+          <h1 class="app-title session-header-title num">${this.escapeHtml(session.date())}</h1>
+          <span class="muted num session-header-sub">${session.gameCount()}半荘 / ${this.escapeHtml(rule.name())}</span>
         </div>
         <nav class="nav-tabs" aria-label="メインナビゲーション">
           ${navItems
@@ -1017,27 +1017,7 @@ export class JanboApp {
 
     const sessionsHtml = groups
       .map((group) => {
-        const rowsHtml = [...group.sessions]
-          .map((session) => {
-            const memberNames = [...session.participantIdsIterable()]
-              .map((pid) => this.#store.players().getById(pid).name())
-              .join('・');
-            const selfStat = this.#store.selfSessionStat(session.id());
-            const selfSummaryHtml = selfStat !== null ? this.renderSessionSelfSummaryHtml(selfStat) : '';
-            return `
-              <div class="flat-row-wrap">
-                <button type="button" class="flat-session-row" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
-                  <div class="flat-session-head">
-                    <span class="flat-session-title ellipsis-text">${this.escapeHtml(session.title())}</span>
-                    <span class="flat-session-games num">${session.gameCount()}半荘</span>
-                  </div>
-                  <div class="flat-session-members muted ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</div>
-                  ${selfSummaryHtml}
-                </button>
-              </div>
-            `;
-          })
-          .join('');
+        const rowsHtml = [...group.sessions].map((session) => this.renderSessionRowHtml(session)).join('');
         return `
           <section class="card session-date-card" aria-label="${this.escapeHtml(group.date.toIsoString())}の対局一覧">
             <h2 class="session-date-heading num">${this.escapeHtml(group.date.toIsoString())}</h2>
@@ -1051,46 +1031,74 @@ export class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）の各参加対局枠内に表示する「自分」の対局成績HTMLを組み立てる。
-   * 多重枠を設けないフラットな2段行で、平均着順・実質収支・1着〜4着獲得回数を業務ルールの符号と文字色で描画する。
-   * @param {object} selfStat 当該対局での自分の精算成績内訳
-   * @returns {string} 自分の対局成績HTML
+   * 対局一覧画面（`00500`）の1対局枠分の左右2カラムHTMLを組み立てる。
+   * 左カラムに参加メンバー名（自分参加時は水平区切り線付きの平均着順・実質収支を追加）、右カラムに半荘数（自分参加時は縦4行・3列整列の着順獲得回数を追加）を描画する。
+   * @param {import('../domain/GameSession.js').GameSession} session 描画対象の対局セッション
+   * @returns {string} 1対局枠分のHTML
    */
-  renderSessionSelfSummaryHtml(selfStat) {
-    const avgRankTone = selfStat.averageRank
-      ? `tone-${selfStat.averageRank.displayTone('unsigned')}`
-      : 'tone-zero';
-    const netYen = selfStat.netProfitAmount;
-    const netTone = `tone-${netYen.displayTone('signed')}`;
-    const rankCounts = selfStat.rankCounts;
-    rankCounts.validateTotalGames(selfStat.gamesPlayed);
+  renderSessionRowHtml(session) {
+    const memberNames = [...session.participantIdsIterable()]
+      .map((pid) => this.#store.players().getById(pid).name())
+      .join('・');
+    const gameCount = session.gameCount();
+    const gamesTone = gameCount > 0 ? 'tone-positive' : 'tone-zero';
+    const selfStat = this.#store.selfSessionStat(session.id());
 
-    const rankItemsHtml = [1, 2, 3, 4]
-      .map((rank) => {
-        const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
-        const rankText = rankCounts.formatOf(rank, { withUnit: true });
-        return `
-          <span class="session-rank-item">
-            <span class="muted">${rank}着</span>
-            <span class="num ${rankTone}" data-session-self-rank="${rank}">${this.escapeHtml(rankText)}</span>
+    let leftSelfHtml = '';
+    let rightSelfHtml = '';
+    if (selfStat !== null) {
+      const avgRankTone = selfStat.averageRank
+        ? `tone-${selfStat.averageRank.displayTone('unsigned')}`
+        : 'tone-zero';
+      const netYen = selfStat.netProfitAmount;
+      const netTone = `tone-${netYen.displayTone('signed')}`;
+      const rankCounts = selfStat.rankCounts;
+      rankCounts.validateTotalGames(selfStat.gamesPlayed);
+
+      leftSelfHtml = `
+        <span class="flat-session-self-metrics" data-session-self>
+          <span class="session-self-metric-row">
+            <span class="session-self-label muted">平均着順</span>
+            <strong class="session-self-value num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
           </span>
-        `;
-      })
-      .join('');
+          <span class="session-self-metric-row">
+            <span class="session-self-label muted">実質収支</span>
+            <strong class="session-self-value num ${netTone}" data-session-self-profit>${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</strong>
+          </span>
+        </span>
+      `;
+
+      const rankRowsHtml = [1, 2, 3, 4]
+        .map((rank) => {
+          const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
+          const rankCountText = rankCounts.formatOf(rank);
+          return `
+            <span class="session-rank-row" data-session-self-rank-row="${rank}">
+              <span class="session-rank-label muted num">${rank}着</span>
+              <strong class="session-rank-count num ${rankTone}" data-session-self-rank="${rank}">${this.escapeHtml(rankCountText)}</strong>
+              <span class="session-rank-unit muted">回</span>
+            </span>
+          `;
+        })
+        .join('');
+
+      rightSelfHtml = `
+        <span class="flat-session-self-ranks" data-session-self-ranks>${rankRowsHtml}</span>
+      `;
+    }
 
     return `
-      <div class="flat-session-self" data-session-self>
-        <div class="flat-session-self-main">
-          <span class="session-self-metric">
-            <span class="muted">平均着順</span>
-            <strong class="num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
+      <div class="flat-row-wrap">
+        <button type="button" class="flat-session-row" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
+          <span class="flat-session-left">
+            <span class="flat-session-members ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</span>
+            ${leftSelfHtml}
           </span>
-          <span class="session-self-metric session-self-profit">
-            <span class="muted">実質収支</span>
-            <strong class="num ${netTone}" data-session-self-profit>${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</strong>
+          <span class="flat-session-right">
+            <span class="flat-session-games"><strong class="flat-session-games-num num ${gamesTone}">${gameCount}</strong><span class="flat-session-games-unit muted">半荘</span></span>
+            ${rightSelfHtml}
           </span>
-        </div>
-        <div class="flat-session-self-ranks">${rankItemsHtml}</div>
+        </button>
       </div>
     `;
   }
@@ -2397,7 +2405,7 @@ export class JanboApp {
 
   /**
    * 対局セッション新規作成・設定編集モーダルの内部HTMLを組み立てる。
-   * タイトル・日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、単価設定は精算画面（`00200`）へ集約する。
+   * 日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、単価設定は精算画面（`00200`）へ集約する。
    * @param {object} modal セッションモーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -2417,10 +2425,6 @@ export class JanboApp {
         <div class="modal-header">
           <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定' : '新規対局'}</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
-        </div>
-        <div class="field">
-          <label for="session-title-input" class="field-label">対局タイトル</label>
-          <input id="session-title-input" name="title" type="text" value="${this.escapeHtml(modal.title)}" placeholder="例: 04/15 セット対局" />
         </div>
         <div class="form-grid form-grid-2">
           <div class="field">
@@ -2767,7 +2771,6 @@ export class JanboApp {
           mode: 'edit',
           sessionId: session.id(),
           memberQuery: '',
-          title: session.title(),
           date: session.date(),
           memo: session.memo(),
           ruleId: session.ruleId(),
@@ -3364,7 +3367,7 @@ export class JanboApp {
         this.openModal({
           type: 'confirm',
           title: '対局セッションを削除',
-          message: `「${session.title()}」とすべての半荘・精算記録を削除します。よろしいですか？`,
+          message: `「${session.date()}」の対局とすべての半荘・精算記録を削除します。よろしいですか？`,
           confirmLabel: '対局を削除する',
           danger: true,
           onConfirm: () => {
@@ -3384,13 +3387,12 @@ export class JanboApp {
 
   /**
    * 対局設定モーダル内の現在入力値を再描画前にモーダル状態へ退避する。
-   * タイトル・日付・計算ルール・メモの入力状態を保持する。
+   * 日付・計算ルール・メモの入力状態を保持する。
    */
   syncSessionModalFieldsFromDom() {
     const form = this.#modalRoot.querySelector('form[data-modal-form="session"]');
     if (!form || !this.#activeModal || this.#activeModal.type !== 'session') return;
     const fd = new FormData(form);
-    this.#activeModal.title = String(fd.get('title') ?? '');
     this.#activeModal.date = String(fd.get('date') ?? '');
     this.#activeModal.ruleId = String(fd.get('ruleId') ?? '');
     this.#activeModal.memo = String(fd.get('memo') ?? '');
@@ -3492,7 +3494,6 @@ export class JanboApp {
         this.syncSessionModalFieldsFromDom();
         const modal = this.#activeModal;
         const basePayload = {
-          title: modal.title,
           date: modal.date,
           memo: modal.memo,
           ruleId: modal.ruleId,

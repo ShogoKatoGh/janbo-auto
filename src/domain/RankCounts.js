@@ -154,19 +154,13 @@ export class RankCounts {
   }
 
   /**
-   * 非損益項目の表示規則に従い、指定順位（1〜4）の獲得回数を先頭符号なしの文字列へ整形して返す。
-   * `withUnit: true` 指定時は末尾に `回` を付与する。
+   * 非損益項目の表示規則に従い、指定順位（1〜4）の獲得回数を先頭符号なしの数値文字列へ整形して返す。
+   * 対局一覧画面の着順獲得回数リストにおける数値列の描画に用いる。
    * @param {1|2|3|4} rank 順位番号（1〜4）
-   * @param {{ withUnit?: boolean }} [options] 書式オプション
    * @returns {string} 符号なしの獲得回数文字列
    */
-  formatOf(rank, options = {}) {
-    if (options === null || typeof options !== 'object') {
-      throw new Error('着順獲得回数の書式オプションはオブジェクトである必要がある');
-    }
-    const count = this.countOf(rank);
-    const suffix = options.withUnit ? '回' : '';
-    return `${count}${suffix}`;
+  formatOf(rank) {
+    return String(this.countOf(rank));
   }
 
   /**

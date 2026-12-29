@@ -291,7 +291,6 @@ export class JanboStore {
    * 自身のプレイヤー台帳と計算ルール台帳から先頭4人と先頭ルールを選び、4人未満の場合はプレイヤー追加を促すエラーを送出する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
-   *   title: string,
    *   date: string,
    *   memo: string,
    *   ruleId: string,
@@ -312,7 +311,6 @@ export class JanboStore {
     }
     const previewSession = new GameSession({
       id: 'draft-preview',
-      title: today.toDefaultSessionTitle(),
       date: today,
       memo: '',
       ruleId: this.#rules.first().id(),
@@ -321,7 +319,6 @@ export class JanboStore {
       chipPrice: 200,
     });
     return {
-      title: previewSession.title(),
       date: previewSession.date(),
       memo: previewSession.memo(),
       ruleId: previewSession.ruleId(),
@@ -606,7 +603,7 @@ export class JanboStore {
 
   /**
    * JSON文字列を構文・7論理データストア構造・区分値・参照整合性・全半荘素点合計一致まで一括検証し、確認承認時のみ一括上書き復元する。
-   * 検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
+   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
    * @param {string} jsonText 取込対象のJSON文字列
    * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
    * @returns {{ validated: boolean, restored: boolean }} 検証・復元結果
@@ -663,7 +660,6 @@ export class JanboStore {
         throw new Error('対局セッションレコードのIDが不正である');
       }
       if (
-        typeof rec.title !== 'string' ||
         typeof rec.date !== 'string' ||
         typeof rec.memo !== 'string' ||
         typeof rec.ruleId !== 'string' ||
@@ -823,7 +819,6 @@ export class JanboStore {
 
       const session = new GameSession({
         id: sid,
-        title: sessionRec.title,
         date: sessionRec.date,
         memo: sessionRec.memo ?? '',
         ruleId: sessionRec.ruleId,
@@ -888,7 +883,6 @@ export class JanboStore {
 
     const sampleSession = new GameSession({
       id: 'sess-sample-1',
-      title: '週末5人回しセット（サンプル）',
       date: today,
       memo: '5人抜け番あり・トビと焼鳥の動作サンプル',
       ruleId: 'rule-yakitori-set',
