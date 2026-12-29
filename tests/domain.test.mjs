@@ -68,6 +68,8 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.equal(store.selfPlayer().name(), '田中');
     assert.equal(store.sessions().count(), 1);
     assert.equal(store.currentSessionId(), 'sess-sample-1');
+    assert.equal('title' in GameSession.prototype, false);
+    assert.equal('title' in JSON.parse(store.exportJson()).sessions[0], false);
 
     // 再起動読込（初期化されない・「自分」指定も維持される）
     const store2 = new JanboStore({ storage });
@@ -151,18 +153,22 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.throws(() => new YenAmount(-1, { nonNegative: true }), /0円以上の整数/);
     assert.throws(() => new YenAmount(0, { positive: true }), /1円以上の正の整数/);
 
-    // GameDate: 日付検証・書式・比較・バックアップファイル名
+    // GameDate: 日付検証・書式・比較・バックアップファイル名・未参照旧メソッド撤去
     const d1 = new GameDate('2026-04-05');
     const d2 = new GameDate(new Date(2026, 3, 20));
     assert.equal(d1.toIsoString(), '2026-04-05');
-    assert.equal(d1.toMonthDayString(), '04/05');
-    assert.equal(d1.toDefaultSessionTitle(), '04/05 セット対局');
     assert.equal(d1.toBackupFileName(), 'janbo-auto-backup-2026-04-05.json');
     assert.ok(d1.compareTo(d2) < 0);
     assert.equal(d1.equals(new GameDate('2026-04-05')), true);
+    assert.equal('toDefaultSessionTitle' in GameDate.prototype, false);
+    assert.equal('toMonthDayString' in GameDate.prototype, false);
     assert.equal('isSameYear' in GameDate.prototype, false);
     assert.equal('isSameYearMonth' in GameDate.prototype, false);
     assert.equal('participantOrderIndex' in GameSession.prototype, false);
+    assert.throws(() => new GameDate(), /日付の入力形式が不正/);
+    assert.throws(() => new GameDate(undefined), /日付の入力形式が不正/);
+    assert.throws(() => new GameDate(null), /日付の入力形式が不正/);
+    assert.throws(() => new GameDate(''), /YYYY-MM-DD/);
     assert.throws(() => new GameDate('2026-02-30'), /実在する日付ではない/);
     assert.throws(() => new GameDate('2026/04/05'), /YYYY-MM-DD/);
 
@@ -182,15 +188,18 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
 
-    // 初期値確認（4人）
+    // 初期値確認（4人・対局タイトルなし）
     const draft = store.createDefaultSessionDraft(new Date(2026, 8, 5));
-    assert.equal(draft.title, '09/05 セット対局');
-    assert.equal(draft.date, '2026-09-05');
-    assert.equal(draft.ruleId, 'rule-one-three');
-    assert.deepEqual(draft.playerIds, ['p1', 'p2', 'p3', 'p4']);
-    assert.equal(draft.rate, 50);
-    assert.equal(draft.chipPrice, 200);
-    assert.equal(draft.feeSplitMode, 'equal');
+    assert.equal('title' in draft, false);
+    assert.deepEqual(draft, {
+      date: '2026-09-05',
+      memo: '',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
 
     // プレイヤー4人未満のとき初期値生成を拒否
     store.removePlayer('p4');
@@ -211,17 +220,25 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     });
     assert.equal(session6Preview.feeSplitMode(), 'games');
 
-    // タイトル空欄は「無題の対局」
+    // 5人対局の場代割り勘初期値も参加半荘数按分（games）であり、永続化レコードに title を持たない
     const session = store.createSession({
       id: 's1',
-      title: '   ',
       date: '2026-09-05',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
       rate: 50,
       chipPrice: 200,
     });
-    assert.equal(session.title(), '無題の対局');
+    assert.equal('title' in session.toStoreRecords().sessionRecord, false);
+    assert.deepEqual(session.toStoreRecords().sessionRecord, {
+      id: 's1',
+      date: '2026-09-05',
+      memo: '',
+      ruleId: 'rule-one-three',
+      rate: 50,
+      chipPrice: 200,
+      feeSplitMode: 'games',
+    });
     assert.equal(session.feeSplitMode(), 'games');
 
     // 人数範囲外・重複・存在しないルールID・負単価・不正日付の拒否
@@ -297,6 +314,68 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
         }),
       /実在する日付ではない/
     );
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 'bad-date-undef',
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 200,
+        }),
+      /日付の入力形式が不正/
+    );
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 'bad-date-empty',
+          date: '',
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 200,
+        }),
+      /YYYY-MM-DD/
+    );
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 'bad-date-null',
+          date: null,
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 200,
+        }),
+      /日付の入力形式が不正/
+    );
+    assert.throws(
+      () =>
+        store.updateSessionSettings('s1', {
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+        }),
+      /日付の入力形式が不正/
+    );
+    assert.throws(
+      () =>
+        store.updateSessionSettings('s1', {
+          date: '',
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+        }),
+      /YYYY-MM-DD/
+    );
+    assert.throws(
+      () =>
+        store.updateSessionSettings('s1', {
+          date: null,
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+        }),
+      /日付の入力形式が不正/
+    );
+    assert.equal(store.sessions().getById('s1').date(), '2026-09-05');
 
     // 持ち点30000のカスタムルールを作成し、半荘0件の間は切替可能、半荘登録後は切替拒否
     store.addRule({
@@ -319,14 +398,12 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.equal('changeRule' in GameSession.prototype, false);
 
     store.updateSessionSettings('s1', {
-      title: '3万点へ変更',
       date: '2026-09-05',
       ruleId: 'rule-30k',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
     });
     assert.equal(store.sessions().getById('s1').ruleId(), 'rule-30k');
     store.updateSessionSettings('s1', {
-      title: 'ワンスリーへ戻す',
       date: '2026-09-05',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
@@ -351,7 +428,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.throws(
       () =>
         store.updateSessionSettings('s1', {
-          title: '更新',
           date: '2026-09-05',
           ruleId: 'rule-30k',
           playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
@@ -361,7 +437,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
 
     // 持ち点が同じ別ルールへの更新は許可され、既存のレート・チップ単価を維持する
     store.updateSessionSettings('s1', {
-      title: 'ワンツーへ変更',
       date: '2026-09-05',
       ruleId: 'rule-one-two',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
@@ -374,7 +449,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.throws(
       () =>
         store.updateSessionSettings('s1', {
-          title: '除外テスト',
           date: '2026-09-05',
           ruleId: 'rule-one-two',
           playerIds: ['p2', 'p3', 'p4', 'p5'],
@@ -387,7 +461,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.throws(
       () =>
         store.updateSessionSettings('s1', {
-          title: '除外テスト',
           date: '2026-09-05',
           ruleId: 'rule-one-two',
           playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -399,7 +472,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.throws(
       () =>
         store.updateSessionSettings('s1', {
-          title: '除外テスト',
           date: '2026-09-05',
           ruleId: 'rule-one-two',
           playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -411,7 +483,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.throws(
       () =>
         store.updateSessionSettings('s1', {
-          title: '除外テスト',
           date: '2026-09-05',
           ruleId: 'rule-one-two',
           playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -422,7 +493,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     // 全実績が0であれば p5 の除外は許可される
     store.updateSessionManualFeeShare('s1', 'p5', 0);
     store.updateSessionSettings('s1', {
-      title: '4人へ縮小',
       date: '2026-09-05',
       ruleId: 'rule-one-two',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -461,7 +531,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     // 複数セッションを登録（古い日付・新しい日付・同日の後発セッション）
     store.createSession({
       id: 's-old',
-      title: '旧対局',
       date: '2026-04-01',
       ruleId: 'rule-one-three',
       playerIds: ['pm-70', 'pm-71', 'pm-72', 'pm-73'],
@@ -470,7 +539,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     });
     store.createSession({
       id: 's-mid',
-      title: '同日1戦目',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['pa-15', 'pm-50', 'pm-51', 'pm-52'],
@@ -479,7 +547,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     });
     store.createSession({
       id: 's-latest',
-      title: '同日2戦目（最新）',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['pa-16', 'pm-80', 'pm-50', 'pm-79'],
@@ -553,7 +620,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 10) });
     const s = store.createSession({
       id: 's-5p',
-      title: '5人回し',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
@@ -621,7 +687,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     const rule = rules.getById('rule-one-three');
     const session = new GameSession({
       id: 's1',
-      title: '入力テスト',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1129,7 +1194,6 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     store.initializeEmpty({ confirmed: true });
     store.createSession({
       id: 's1',
-      title: '再採番と完了クリア',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1235,7 +1299,6 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     });
     store.createSession({
       id: 's-round',
-      title: '端数調整テスト',
       date: '2026-04-10',
       ruleId: 'rule-flat',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1276,7 +1339,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     assert.equal(fixedRes.isTransferSuppressed(), false);
     assert.equal(fixedRes.chipSum(), 0);
     assert.equal(fixedRes.settlementSum(), 0);
-    assert.ok(fixedRes.formatShareText(store.players()).includes('【雀簿Auto 精算】'));
+    assert.equal(fixedRes.formatShareText(store.players()).split('\n')[0], '【雀簿Auto 精算】2026-04-10');
 
     // 廃止メソッドが撤去されていること
     assert.equal('updateChip' in GameSession.prototype, false);
@@ -1312,7 +1375,6 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     store.initializeEmpty({ confirmed: true });
     const session = store.createSession({
       id: 's-chip-bulk',
-      title: 'チップ一括テスト',
       date: '2026-04-15',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1448,7 +1510,6 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     // 均等割（5人で10003円 → 2000円×5 + 端数3円 → 登録順先頭3人 p1,p2,p3 が2001円、p4,p5 が2000円）
     const s = store.createSession({
       id: 's-fee',
-      title: '場代テスト',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
@@ -1557,7 +1618,6 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     // 貪欲法は p3(600)->p1(700) を選んで4回になるが、部分集合相殺 {p2(+600), p3(-600)} + {p1(+700), p4(-400), p5(-300)} は厳密3回！
     const session = new GameSession({
       id: 's-opt',
-      title: '最小送金テスト',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
@@ -1577,7 +1637,6 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     // 6人ケース: 3組ペア完全相殺（貪欲法が4回以上になるパターンでも厳密3回）
     const session6 = new GameSession({
       id: 's-opt6',
-      title: '6人部分集合相殺',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'],
@@ -1594,7 +1653,6 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     // 最大送金額同値(1000)、支払者p3同値、受取者は登録順昇順で p1 < p2 のため解Aが一意選択される
     const tieSession = new GameSession({
       id: 's-tie-tr',
-      title: 'タイブレーク検証',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1748,7 +1806,6 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     // カスタムルール参照中セッションがある場合は削除拒否、半荘登録後は持ち点変更拒否（ウマ変更は許可＋完了状態同期）
     store.createSession({
       id: 's-custom',
-      title: 'カスタム対局',
       date: '2026-04-10',
       ruleId: 'rule-custom-1',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1795,6 +1852,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.ok(Array.isArray(parsed.players));
     assert.ok(Array.isArray(parsed.rules));
     assert.ok(Array.isArray(parsed.sessions));
+    assert.equal('title' in parsed.sessions[0], false);
     assert.ok(Array.isArray(parsed.sessionParticipants));
     assert.ok(Array.isArray(parsed.halfGames));
     assert.ok(Array.isArray(parsed.halfGameEntries));
@@ -1872,16 +1930,21 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.equal(targetStore.selfPlayerId(), 'p1');
     assert.equal(targetStore.currentSession().gameCount(), 3);
 
-    // 旧保存JSONに tieRuleOverride や colorIdx が残り、かつ selfPlayerId 項目が不在の場合は未設定 null で互換読込し、次回保存で正規化される
+    // 旧保存JSONに sessions[].title・tieRuleOverride・colorIdx が残り、かつ selfPlayerId 項目が不在の場合は無視・未設定 null で互換読込し、次回保存で正規化される
     const legacyPayload = JSON.parse(jsonText);
+    legacyPayload.sessions[0].title = '旧週末5人回しセット';
     legacyPayload.halfGames[0].tieRuleOverride = 'split';
     legacyPayload.players[0].colorIdx = 3;
     delete legacyPayload.selfPlayerId;
-    const legacyStore = new JanboStore({ storage: new MemoryStorage() });
-    const legacyRes = legacyStore.importJson(JSON.stringify(legacyPayload), { confirmed: true });
-    assert.deepEqual(legacyRes, { validated: true, restored: true });
+    const legacyStorage = new MemoryStorage();
+    legacyStorage.setItem('janbo_auto_state_v1', JSON.stringify(legacyPayload));
+    const legacyStore = new JanboStore({ storage: legacyStorage });
+    const legacyLoadRes = legacyStore.load(new Date(2026, 3, 15));
+    assert.equal(legacyLoadRes.initialized, false);
     assert.equal(legacyStore.selfPlayerId(), null);
-    const normalizedAfterSave = JSON.parse(legacyStore.exportJson());
+    assert.equal(legacyStore.currentSession().date(), '2026-04-15');
+    const normalizedAfterSave = JSON.parse(legacyStorage.getItem('janbo_auto_state_v1'));
+    assert.equal('title' in normalizedAfterSave.sessions[0], false);
     assert.equal('tieRuleOverride' in normalizedAfterSave.halfGames[0], false);
     assert.equal('colorIdx' in normalizedAfterSave.players[0], false);
     assert.equal(normalizedAfterSave.selfPlayerId, null);
@@ -1924,7 +1987,6 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
 
     store.createSession({
       id: 's-old',
-      title: '4月1日対局',
       date: '2026-04-01',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1933,7 +1995,6 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
     });
     store.createSession({
       id: 's-day2-first',
-      title: '4月10日昼',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1942,7 +2003,6 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
     });
     store.createSession({
       id: 's-day2-second',
-      title: '4月10日夜',
       date: '2026-04-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1951,7 +2011,6 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
     });
     store.createSession({
       id: 's-latest',
-      title: '4月20日対局',
       date: '2026-04-20',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -1978,7 +2037,6 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
     store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 15) });
     const session = store.createSession({
       id: 's-order',
-      title: '列順固定検証',
       date: '2026-04-15',
       ruleId: 'rule-gotto',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
@@ -2026,7 +2084,6 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
 
     const session = new GameSession({
       id: 's-tie-groups',
-      title: '同点グループ検証',
       date: '2026-04-15',
       ruleId: 'rule-gotto',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
@@ -2340,7 +2397,6 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     // 6人参加（p6は全半荘抜け番0戦）かつ同点折半ルールで3半荘記録する
     store.createSession({
       id: 's-avg-settle',
-      title: '平均着順精算検証',
       date: '2026-04-15',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'],
@@ -2401,8 +2457,9 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     assert.equal(settled.memberStat('p6').averageRank, null);
     assert.equal(settled.memberStat('p6').averageRankText, '—');
 
-    // 精算コピー用テキストにも小数第2位固定・符号なし、および0戦の「—」が出力されること
+    // 精算コピー用テキストの先頭見出しが対局日に統一され、小数第2位固定・符号なし、および0戦の「—」が出力されること
     const shareText = settled.formatShareText(store.players());
+    assert.equal(shareText.split('\n')[0], '【雀簿Auto 精算】2026-04-15');
     assert.ok(shareText.includes('・田中: 平均着順 1.83 / '));
     assert.ok(shareText.includes('・佐藤: 平均着順 2.17 / '));
     assert.ok(shareText.includes('・鈴木: 平均着順 2.33 / '));
@@ -2439,7 +2496,6 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
       () =>
         new SettlementResult({
           sessionId: 's-bad',
-          sessionTitle: '異常検証',
           sessionDate: '2026-04-15',
           playerIds: ['p1', 'p2', 'p3', 'p4'],
           rate: new YenAmount(50),
@@ -2467,7 +2523,6 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     for (const rank of [1, 2, 3, 4]) {
       assert.equal(emptyCounts.countOf(rank), 0);
       assert.equal(emptyCounts.formatOf(rank), '0');
-      assert.equal(emptyCounts.formatOf(rank, { withUnit: true }), '0回');
       assert.equal(emptyCounts.displayToneOf(rank), 'zero');
       assert.equal(emptyCounts.displayToneOf(rank, 'unsigned'), 'zero');
     }
@@ -2482,7 +2537,8 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     assert.equal(counts.countOf(3), 1);
     assert.equal(counts.countOf(4), 1);
     assert.equal(counts.formatOf(1), '2');
-    assert.equal(counts.formatOf(1, { withUnit: true }), '2回');
+    assert.equal(counts.formatOf(2), '0');
+    assert.equal(RankCounts.prototype.formatOf.length, 1);
     assert.equal(counts.displayToneOf(1, 'unsigned'), 'positive');
     assert.equal(counts.displayToneOf(2, 'unsigned'), 'zero');
     assert.equal(counts.displayToneOf(3, 'unsigned'), 'positive');
@@ -2527,7 +2583,6 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     // セッション1: p1 参加（同点折半・5人回し・場代按分・チップあり）
     store.createSession({
       id: 's-joined',
-      title: '自分参加セッション',
       date: '2026-04-11',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
@@ -2558,7 +2613,6 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     // セッション2: p1 不参加（p2, p3, p4, p5）
     store.createSession({
       id: 's-not-joined',
-      title: '自分不参加セッション',
       date: '2026-04-12',
       ruleId: 'rule-gotto',
       playerIds: ['p2', 'p3', 'p4', 'p5'],
@@ -2578,7 +2632,6 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     // セッション3: p1 参加メンバーだが半荘0戦（全員均等割りの場代のみ発生）
     store.createSession({
       id: 's-zero-games',
-      title: '自分0戦セッション',
       date: '2026-04-13',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
