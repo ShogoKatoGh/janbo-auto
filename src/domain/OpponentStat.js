@@ -1,68 +1,51 @@
-import { AverageRank } from './AverageRank.js';
-import { PercentageRate } from './PercentageRate.js';
 import { PointValue } from './PointValue.js';
+import { YenAmount } from './YenAmount.js';
 
 /**
- * プレイヤー通算詳細における同一半荘同卓基準の対戦相手1人分の同卓成績を表す不変結果クラスである。
- * 同卓半荘数・同卓時平均着順・同卓時合計pt・直接pt差・先着回数と先着率の整合検証、および4段階決定論的整列比較を担う。
+ * 対戦相手別成績画面における同一半荘同卓基準の対戦相手1人分の直接差成績を表す不変結果クラスである。
+ * 対局数・スコア差・チップ差・場代を含まない収支差の保持と表示書式・文字色トーン判定、および4段階決定論的整列比較を担う。
  */
 export class OpponentStat {
   /** @type {string} */
   #opponentId;
   /** @type {string} */
   #opponentName;
-  /** @type {boolean} */
-  #opponentIsSelf;
   /** @type {number} */
   #registrationIndex;
   /** @type {number} */
   #coGamesPlayed;
-  /** @type {AverageRank} */
-  #averageRank;
-  /** @type {PointValue} */
-  #totalPoints;
-  /** @type {PointValue} */
-  #opponentTotalPoints;
   /** @type {PointValue} */
   #directPointDiff;
   /** @type {number} */
-  #aheadCount;
-  /** @type {PercentageRate} */
-  #aheadRate;
+  #directChipDiff;
+  /** @type {YenAmount} */
+  #directBalanceDiff;
 
   /**
-   * 対戦相手1人分の同卓成績を検証してオブジェクトを生成する。
-   * 同卓半荘数1戦以上、先着回数が同卓半荘数以下であること、直接pt差の差分一致、および先着率の導出一致を検証する。
+   * 対戦相手1人分の直接差4指標を検証してオブジェクトを生成する。
+   * 相手ID・名称の非空性、台帳登録順インデックス0以上、対局数1回以上、ならびにスコア・チップ・収支の単位制約を検証する。
    * @param {{
    *   opponentId: string,
    *   opponentName: string,
-   *   opponentIsSelf?: boolean,
    *   registrationIndex: number,
    *   coGamesPlayed: number,
-   *   averageRank: number|AverageRank,
-   *   totalPoints: number|PointValue,
-   *   opponentTotalPoints?: number|PointValue,
-   *   directPointDiff?: number|PointValue,
-   *   aheadCount: number,
-   *   aheadRate?: number|PercentageRate
-   * }} params 対戦相手別同卓成績1件の定義
+   *   directPointDiff: number|PointValue,
+   *   directChipDiff: number,
+   *   directBalanceDiff: number|YenAmount
+   * }} params 対戦相手別直接差成績1件の定義
    */
   constructor(params) {
     if (!params || typeof params !== 'object' || Array.isArray(params)) {
-      throw new Error('対戦相手別同卓成績の定義はオブジェクトである必要がある');
+      throw new Error('対戦相手別成績の定義はオブジェクトである必要がある');
     }
     const {
       opponentId,
       opponentName,
-      opponentIsSelf = false,
       registrationIndex,
       coGamesPlayed,
-      averageRank,
-      totalPoints,
-      opponentTotalPoints,
       directPointDiff,
-      aheadCount,
-      aheadRate,
+      directChipDiff,
+      directBalanceDiff,
     } = params;
 
     if (typeof opponentId !== 'string' || opponentId.trim().length === 0) {
@@ -70,9 +53,6 @@ export class OpponentStat {
     }
     if (typeof opponentName !== 'string' || opponentName.trim().length === 0) {
       throw new Error('対戦相手のプレイヤー名は非空文字列である必要がある');
-    }
-    if (typeof opponentIsSelf !== 'boolean') {
-      throw new Error(`対戦相手の自分プレイヤー該当区分は真偽値である必要がある: ${String(opponentIsSelf)}`);
     }
     if (
       typeof registrationIndex !== 'number' ||
@@ -82,79 +62,32 @@ export class OpponentStat {
       throw new Error(`対戦相手の台帳登録順インデックスは0以上の整数である必要がある: ${String(registrationIndex)}`);
     }
     if (typeof coGamesPlayed !== 'number' || !Number.isSafeInteger(coGamesPlayed) || coGamesPlayed < 1) {
-      throw new Error(`対戦相手別同卓成績の同卓半荘数は1以上の整数である必要がある: ${String(coGamesPlayed)}`);
+      throw new Error(`対戦相手別成績の対局数は1以上の整数である必要がある: ${String(coGamesPlayed)}`);
     }
-    if (typeof aheadCount !== 'number' || !Number.isSafeInteger(aheadCount) || aheadCount < 0) {
-      throw new Error(`先着回数は0以上の整数である必要がある: ${String(aheadCount)}`);
-    }
-    if (aheadCount > coGamesPlayed) {
-      throw new Error(
-        `先着回数が同卓半荘数を超えている: 先着回数=${aheadCount}, 同卓半荘数=${coGamesPlayed}`
-      );
+    if (typeof directChipDiff !== 'number' || !Number.isSafeInteger(directChipDiff)) {
+      throw new Error(`対戦相手別成績のチップ差は1枚単位の整数である必要がある: ${String(directChipDiff)}`);
     }
 
-    const parsedAverageRank = averageRank instanceof AverageRank ? averageRank : new AverageRank(averageRank);
-    const parsedTotalPoints = totalPoints instanceof PointValue ? totalPoints : new PointValue(totalPoints);
-
-    let parsedOpponentPoints;
-    let parsedDirectDiff;
-    if (opponentTotalPoints !== undefined && directPointDiff !== undefined) {
-      parsedOpponentPoints =
-        opponentTotalPoints instanceof PointValue ? opponentTotalPoints : new PointValue(opponentTotalPoints);
-      parsedDirectDiff =
-        directPointDiff instanceof PointValue ? directPointDiff : new PointValue(directPointDiff);
-      const expectedDiff = parsedTotalPoints.subtract(parsedOpponentPoints);
-      if (!parsedDirectDiff.equals(expectedDiff)) {
-        throw new Error(
-          `直接pt差が同卓時合計ptの差分と一致しない: 指定=${parsedDirectDiff.value()}, 期待=${expectedDiff.value()}`
-        );
-      }
-    } else if (opponentTotalPoints !== undefined) {
-      parsedOpponentPoints =
-        opponentTotalPoints instanceof PointValue ? opponentTotalPoints : new PointValue(opponentTotalPoints);
-      parsedDirectDiff = parsedTotalPoints.subtract(parsedOpponentPoints);
-    } else if (directPointDiff !== undefined) {
-      parsedDirectDiff =
-        directPointDiff instanceof PointValue ? directPointDiff : new PointValue(directPointDiff);
-      parsedOpponentPoints = parsedTotalPoints.subtract(parsedDirectDiff);
-    } else {
-      throw new Error('相手の同卓時合計ptまたは直接pt差のいずれかが必須である');
-    }
-
-    const normalizedAheadCount = Object.is(aheadCount, -0) ? 0 : aheadCount;
-    const derivedAheadRate = new PercentageRate({
-      numerator: normalizedAheadCount,
-      denominator: coGamesPlayed,
-    });
-    const resolvedAheadRate =
-      aheadRate === undefined
-        ? derivedAheadRate
-        : aheadRate instanceof PercentageRate
-          ? aheadRate
-          : new PercentageRate(aheadRate);
-    if (!resolvedAheadRate.equals(derivedAheadRate)) {
-      throw new Error(
-        `先着率が先着回数と同卓半荘数と整合しない: 指定=${resolvedAheadRate.format()}, 期待=${derivedAheadRate.format()}`
-      );
-    }
+    const parsedPointDiff =
+      directPointDiff instanceof PointValue ? directPointDiff : new PointValue(directPointDiff);
+    const parsedBalanceDiff =
+      directBalanceDiff instanceof YenAmount
+        ? directBalanceDiff
+        : new YenAmount(directBalanceDiff, { label: '対戦相手別収支差' });
 
     this.#opponentId = opponentId.trim();
     this.#opponentName = opponentName.trim();
-    this.#opponentIsSelf = opponentIsSelf;
     this.#registrationIndex = registrationIndex;
     this.#coGamesPlayed = coGamesPlayed;
-    this.#averageRank = parsedAverageRank;
-    this.#totalPoints = parsedTotalPoints;
-    this.#opponentTotalPoints = parsedOpponentPoints;
-    this.#directPointDiff = parsedDirectDiff;
-    this.#aheadCount = normalizedAheadCount;
-    this.#aheadRate = resolvedAheadRate;
+    this.#directPointDiff = parsedPointDiff;
+    this.#directChipDiff = Object.is(directChipDiff, -0) ? 0 : directChipDiff;
+    this.#directBalanceDiff = parsedBalanceDiff;
     Object.freeze(this);
   }
 
   /**
    * 対戦相手のプレイヤー識別子を返す。
-   * 相手行選択による表示対象プレイヤー切替の遷移キーとして用いる。
+   * 相手別カードの識別および検索照合に用いる。
    * @returns {string} 対戦相手プレイヤーID
    */
   opponentId() {
@@ -163,7 +96,7 @@ export class OpponentStat {
 
   /**
    * 対戦相手のプレイヤー名を返す。
-   * 対戦相手別同卓成績一覧の相手名表示に用いる。
+   * 対戦相手別直接差カードの見出し表示に用いる。
    * @returns {string} 対戦相手プレイヤー名
    */
   opponentName() {
@@ -171,17 +104,8 @@ export class OpponentStat {
   }
 
   /**
-   * 対戦相手が「自分」に設定されているプレイヤーかを返す。
-   * 他プレイヤーの通算詳細閲覧時における「自分」識別併記の判定に用いる。
-   * @returns {boolean} 対戦相手が自分プレイヤーであれば `true`
-   */
-  opponentIsSelf() {
-    return this.#opponentIsSelf;
-  }
-
-  /**
    * 対戦相手のプレイヤー台帳登録順インデックス（0始まり）を返す。
-   * 全同卓指標が同値となった際の最終タイブレーク判定に用いる。
+   * 対局数・収支・スコアがすべて同値となった際の最終タイブレーク判定に用いる。
    * @returns {number} 台帳登録順インデックス
    */
   registrationIndex() {
@@ -189,121 +113,171 @@ export class OpponentStat {
   }
 
   /**
-   * 同一半荘で実際に同卓した半荘数（抜け番除外、1戦以上）を返す。
-   * 同卓半荘数表示および第1整列キーに用いる。
-   * @returns {number} 同卓半荘数
+   * 同一半荘で同卓した対局数（抜け番除外、1回以上）を返す。
+   * カードの対局数表示および第1整列キーに用いる。
+   * @returns {number} 同卓対局数
    */
   coGamesPlayed() {
     return this.#coGamesPlayed;
   }
 
   /**
-   * 同卓半荘数に対する非損益文字色トーン区分を返す。
-   * 同卓1戦以上のため標準文字色 `positive` を返し、損益区分や未知区分はエラーを送出する。
+   * 非損益項目の表示規則に従い、同卓対局数を先頭符号なしの文字列へ整形して返す。
+   * `withUnit: true` 指定時は末尾に単位 `回` を付与する。
+   * @param {{ withUnit?: boolean }} [options] 書式オプション
+   * @returns {string} 整形済みの対局数文字列
+   */
+  formatCoGamesPlayed(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('対局数の書式オプションはオブジェクトである必要がある');
+    }
+    const withUnit = options.withUnit ?? false;
+    if (typeof withUnit !== 'boolean') {
+      throw new Error('withUnit オプションは真偽値である必要がある');
+    }
+    return `${this.#coGamesPlayed}${withUnit ? '回' : ''}`;
+  }
+
+  /**
+   * 同卓対局数に対する非損益文字色トーン区分を返す。
+   * 同卓1回以上のため標準文字色 `positive` を返し、損益区分や未知区分はエラーを送出する。
    * @param {'unsigned'} [kind] 表示区分値
    * @returns {'positive'} 標準文字色トーン区分
    */
   coGamesPlayedTone(kind = 'unsigned') {
     if (kind === 'signed') {
-      throw new Error('同卓半荘数は非損益項目のため signed 表示区分は指定できない');
+      throw new Error('対局数は非損益項目のため signed 表示区分は指定できない');
     }
     if (kind !== 'unsigned') {
       throw new Error(`未定義の表示区分値である: ${String(kind)}`);
     }
-    return this.#coGamesPlayed > 0 ? 'positive' : 'zero';
+    return 'positive';
   }
 
   /**
-   * 同卓半荘における選択プレイヤーの平均着順オブジェクトを返す。
-   * 小数第2位固定の同卓時平均着順表示に用いる。
-   * @returns {AverageRank} 同卓時平均着順
-   */
-  averageRank() {
-    return this.#averageRank;
-  }
-
-  /**
-   * 同卓半荘における選択プレイヤーの合計ポイントオブジェクトを返す。
-   * 同卓時合計ptの表示および第3整列キーに用いる。
-   * @returns {PointValue} 選択プレイヤーの同卓時合計pt
-   */
-  totalPoints() {
-    return this.#totalPoints;
-  }
-
-  /**
-   * 同卓半荘における対戦相手の合計ポイントオブジェクトを返す。
-   * 直接pt差の検算および相手同卓成績の参照に用いる。
-   * @returns {PointValue} 対戦相手の同卓時合計pt
-   */
-  opponentTotalPoints() {
-    return this.#opponentTotalPoints;
-  }
-
-  /**
-   * 相手との直接ポイント差（`選択プレイヤーの同卓時合計pt - 相手の同卓時合計pt`）を返す。
-   * 損益符号付きの直接pt差表示および第2整列キーに用いる。
-   * @returns {PointValue} 直接pt差
+   * 全同卓半荘における直接スコア差（`対象プレイヤー同卓pt - 相手同卓pt`）オブジェクトを返す。
+   * スコア表示および第3整列キーに用いる。
+   * @returns {PointValue} 直接スコア差
    */
   directPointDiff() {
     return this.#directPointDiff;
   }
 
   /**
-   * 選択プレイヤーの実効着順が相手より小さかった半荘の先着回数を返す。
-   * `同点折半` ルールの同点同着は実効着順が同値のため含めない。
-   * @returns {number} 先着回数
-   */
-  aheadCount() {
-    return this.#aheadCount;
-  }
-
-  /**
-   * 非損益項目の表示規則に従い、先着回数を先頭符号なしの文字列へ整形して返す。
-   * `withUnit: true` 指定時は末尾に `回` を付与する。
+   * 損益項目の表示規則に従い、直接スコア差を正数 `+` 付与で文字列整形して返す。
+   * 既定では末尾に `pt` を付与し、`withUnit: false` 指定時は数値と符号のみを返す。
    * @param {{ withUnit?: boolean }} [options] 書式オプション
-   * @returns {string} 整形済みの先着回数文字列
+   * @returns {string} 整形済みの直接スコア差文字列
    */
-  formatAheadCount(options = {}) {
+  formatDirectPointDiff(options = {}) {
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-      throw new Error('先着回数の書式オプションはオブジェクトである必要がある');
+      throw new Error('スコア差の書式オプションはオブジェクトである必要がある');
     }
-    const withUnit = options.withUnit ?? false;
+    const withUnit = options.withUnit ?? true;
     if (typeof withUnit !== 'boolean') {
       throw new Error('withUnit オプションは真偽値である必要がある');
     }
-    return `${this.#aheadCount}${withUnit ? '回' : ''}`;
+    return `${this.#directPointDiff.format({ signed: true })}${withUnit ? 'pt' : ''}`;
   }
 
   /**
-   * 先着回数に対する非損益文字色トーン区分を返す。
-   * 1回以上は標準文字色 `positive`、0回は補助文字色 `zero` を返し、損益区分や未知区分はエラーを送出する。
-   * @param {'unsigned'} [kind] 表示区分値
-   * @returns {'positive'|'zero'} 表示トーン区分
+   * 直接スコア差に対する文字色トーン区分を返す。
+   * 正数は標準文字色 `positive`、0は補助文字色 `zero`、負数は赤字 `negative` を返し、未知区分はエラーを送出する。
+   * @param {'signed'|'unsigned'} [kind] 表示区分値
+   * @returns {'positive'|'zero'|'negative'} 表示トーン区分
    */
-  aheadCountTone(kind = 'unsigned') {
-    if (kind === 'signed') {
-      throw new Error('先着回数は非損益項目のため signed 表示区分は指定できない');
+  directPointDiffTone(kind = 'signed') {
+    return this.#directPointDiff.displayTone(kind);
+  }
+
+  /**
+   * 同一半荘で1回以上同卓した対象セッションにおける直接チップ枚数差（`対象チップ枚数 - 相手チップ枚数`）を返す。
+   * 相手別カードのチップ指標参照に用いる。
+   * @returns {number} 直接チップ枚数差
+   */
+  directChipDiff() {
+    return this.#directChipDiff;
+  }
+
+  /**
+   * 損益項目の表示規則に従い、直接チップ枚数差を正数 `+` 付与で文字列整形して返す。
+   * 既定では末尾に `枚` を付与し、`withUnit: false` 指定時は数値と符号のみを返す。
+   * @param {{ withUnit?: boolean }} [options] 書式オプション
+   * @returns {string} 整形済みの直接チップ枚数差文字列
+   */
+  formatDirectChipDiff(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('チップ差の書式オプションはオブジェクトである必要がある');
     }
-    if (kind !== 'unsigned') {
+    const withUnit = options.withUnit ?? true;
+    if (typeof withUnit !== 'boolean') {
+      throw new Error('withUnit オプションは真偽値である必要がある');
+    }
+    const suffix = withUnit ? '枚' : '';
+    if (this.#directChipDiff === 0) {
+      return `0${suffix}`;
+    }
+    if (this.#directChipDiff > 0) {
+      return `+${this.#directChipDiff}${suffix}`;
+    }
+    return `${this.#directChipDiff}${suffix}`;
+  }
+
+  /**
+   * 直接チップ枚数差に対する文字色トーン区分を返す。
+   * 正数は標準文字色 `positive`、0は補助文字色 `zero`、負数は赤字 `negative` を返し、未知区分はエラーを送出する。
+   * @param {'signed'|'unsigned'} [kind] 表示区分値
+   * @returns {'positive'|'zero'|'negative'} 表示トーン区分
+   */
+  directChipDiffTone(kind = 'signed') {
+    if (kind !== 'signed' && kind !== 'unsigned') {
       throw new Error(`未定義の表示区分値である: ${String(kind)}`);
     }
-    return this.#aheadCount > 0 ? 'positive' : 'zero';
+    if (this.#directChipDiff > 0) return 'positive';
+    if (this.#directChipDiff < 0) return 'negative';
+    return 'zero';
   }
 
   /**
-   * 先着率（`先着回数 ÷ 同卓半荘数 × 100`）の0.1%単位百分率オブジェクトを返す。
-   * 小数第1位固定・標準文字色の先着率表示に用いる。
-   * @returns {PercentageRate} 先着率
+   * 同一半荘で1回以上同卓した各対象セッションにおける場代を含まない直接収支差の合計オブジェクトを返す。
+   * 相手別カードの収支表示および第2整列キーに用いる。
+   * @returns {YenAmount} 直接収支差
    */
-  aheadRate() {
-    return this.#aheadRate;
+  directBalanceDiff() {
+    return this.#directBalanceDiff;
   }
 
   /**
-   * 決定論的4段階整列規則（同卓半荘数降順 → 直接pt差降順 → 同卓時合計pt降順 → 台帳登録順昇順）で別の相手成績と比較する。
-   * 対戦相手別同卓成績一覧の表示順を一意に決定するために用いる。
-   * @param {OpponentStat} other 比較対象の対戦相手別同卓成績
+   * 損益項目の表示規則に従い、直接収支差を3桁カンマ区切り・正数 `+` 付与で文字列整形して返す。
+   * 既定では末尾に `円` を付与し、`withUnit: false` 指定時は数値と符号のみを返す。
+   * @param {{ withUnit?: boolean }} [options] 書式オプション
+   * @returns {string} 整形済みの直接収支差文字列
+   */
+  formatDirectBalanceDiff(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('収支差の書式オプションはオブジェクトである必要がある');
+    }
+    const withUnit = options.withUnit ?? true;
+    if (typeof withUnit !== 'boolean') {
+      throw new Error('withUnit オプションは真偽値である必要がある');
+    }
+    return this.#directBalanceDiff.format({ signed: true, withUnit });
+  }
+
+  /**
+   * 直接収支差に対する文字色トーン区分を返す。
+   * 正数は標準文字色 `positive`、0は補助文字色 `zero`、負数は赤字 `negative` を返し、未知区分はエラーを送出する。
+   * @param {'signed'|'unsigned'} [kind] 表示区分値
+   * @returns {'positive'|'zero'|'negative'} 表示トーン区分
+   */
+  directBalanceDiffTone(kind = 'signed') {
+    return this.#directBalanceDiff.displayTone(kind);
+  }
+
+  /**
+   * 決定論的4段階整列規則（対局数降順 → 収支降順 → スコア降順 → 台帳登録順昇順）で別の相手成績と比較する。
+   * 対戦相手別直接差カード一覧の表示順を一意に決定するために用いる。
+   * @param {OpponentStat} other 比較対象の対戦相手別成績
    * @returns {number} 整列比較結果
    */
   compareForDisplay(other) {
@@ -314,13 +288,13 @@ export class OpponentStat {
     if (gamesDiff !== 0) {
       return gamesDiff;
     }
-    const directDiff = other.directPointDiff().compareTo(this.#directPointDiff);
-    if (directDiff !== 0) {
-      return directDiff;
+    const balanceDiff = other.directBalanceDiff().compareTo(this.#directBalanceDiff);
+    if (balanceDiff !== 0) {
+      return balanceDiff;
     }
-    const totalPtDiff = other.totalPoints().compareTo(this.#totalPoints);
-    if (totalPtDiff !== 0) {
-      return totalPtDiff;
+    const pointDiff = other.directPointDiff().compareTo(this.#directPointDiff);
+    if (pointDiff !== 0) {
+      return pointDiff;
     }
     return this.#registrationIndex - other.registrationIndex();
   }

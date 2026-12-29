@@ -1,8 +1,8 @@
 import { OpponentStat } from './OpponentStat.js';
 
 /**
- * プレイヤー通算詳細における対戦相手別同卓成績一覧を4段階決定論的順序で封入する不変一覧クラスである。
- * 相手プレイヤーの一意性保証・整列・相手ID検索および反復走査を担う。
+ * 対戦相手別成績画面における相手別直接差カード一覧を4段階決定論的順序で封入する不変一覧クラスである。
+ * 相手プレイヤーの一意性保証、対局数・収支・スコア・台帳登録順による整列、相手ID検索、および反復走査を担う。
  */
 export class OpponentStatList {
   /** @type {OpponentStat[]} */
@@ -42,9 +42,9 @@ export class OpponentStatList {
   }
 
   /**
-   * 4段階決定論的整列順で対戦相手別同卓成績を走査する反復子を返す。
-   * プレイヤー通算詳細画面 `00700` の対戦相手別同卓成績一覧描画に用いる。
-   * @returns {Iterator<OpponentStat>} 対戦相手別同卓成績反復子
+   * 4段階決定論的整列順で対戦相手別成績を走査する反復子を返す。
+   * 対戦相手別成績画面 `00700` の直接差カード一覧描画に用いる。
+   * @returns {Iterator<OpponentStat>} 対戦相手別成績反復子
    */
   [Symbol.iterator]() {
     return this.#items[Symbol.iterator]();

@@ -10,7 +10,7 @@ import { YenAmount } from './YenAmount.js';
 
 /**
  * 対局セッション1件分の3区分精算およびメンバー別収支内訳を表す結果クラスである。
- * 全半荘集計、ポイント・チップ・場代按分・実質収支・3区分差額の算出、区分別不一致抑止、および共有テキスト出力を担う。
+ * 全半荘集計、ポイント・チップ・場代を含まない収支・場代按分・3区分差額の算出、区分別不一致抑止、および共有テキスト出力を担う。
  */
 export class SettlementResult {
   /** @type {string} */
@@ -121,7 +121,6 @@ export class SettlementResult {
         feePaid: feePaidYen,
         feeShare: new YenAmount(0),
         feeSettlement: new YenAmount(0),
-        netProfit: new YenAmount(0),
         settlementNet: new YenAmount(0),
       });
     }
@@ -182,7 +181,7 @@ export class SettlementResult {
     this.#gameBalanceSum = gameBalanceSum;
 
     if ((chipSum === 0 || chipPriceYen.isZero()) && !gameBalanceSum.isZero()) {
-      throw new Error(`全員の麻雀収支合計が0円と一致しない: 合計=${gameBalanceSum.value()}円`);
+      throw new Error(`全員の収支合計が0円と一致しない: 合計=${gameBalanceSum.value()}円`);
     }
 
     // 立替場代総額と割り勘5方式による負担額配分（RULE-00200-003, RULE-00200-004）
@@ -260,7 +259,6 @@ export class SettlementResult {
       const stat = this.#memberStats.get(pid);
       feeShareSum = feeShareSum.add(stat.feeShare);
       stat.feeSettlement = stat.feePaid.subtract(stat.feeShare);
-      stat.netProfit = stat.gameBalance.subtract(stat.feeShare);
       stat.settlementNet = stat.gameBalance.add(stat.feeSettlement);
       feeSettlementSum = feeSettlementSum.add(stat.feeSettlement);
       settlementSum = settlementSum.add(stat.settlementNet);
@@ -379,9 +377,9 @@ export class SettlementResult {
   }
 
   /**
-   * 全員の麻雀収支（点棒＋チップ）合計を返す。
+   * 全員の場代を含まない収支（ポイント収支＋チップ収支）合計を返す。
    * チップ整合時は常に `0` となる。
-   * @returns {number} 麻雀収支合計（円）
+   * @returns {number} 収支合計（円）
    */
   gameBalanceSum() {
     return this.#gameBalanceSum.value();
@@ -485,13 +483,11 @@ export class SettlementResult {
       feePaid: stat.feePaid.value(),
       feeShare: stat.feeShare.value(),
       feeSettlement: stat.feeSettlement.value(),
-      netProfit: stat.netProfit.value(),
       settlementNet: stat.settlementNet.value(),
       gameBalanceAmount: stat.gameBalance,
       feePaidAmount: stat.feePaid,
       feeShareAmount: stat.feeShare,
       feeSettlementAmount: stat.feeSettlement,
-      netProfitAmount: stat.netProfit,
       settlementNetAmount: stat.settlementNet,
     });
   }
@@ -529,7 +525,7 @@ export class SettlementResult {
       const name = playerList.getById(pid).name();
       const st = this.#memberStats.get(pid);
       memberLines.push(
-        `・${name}: 平均着順 ${st.averageRankText} / ${st.totalPoints.format()}pt / 実質 ${st.netProfit.format({ signed: true, withUnit: true })}`
+        `・${name}: 平均着順 ${st.averageRankText} / ${st.totalPoints.format()}pt / 収支 ${st.gameBalance.format({ signed: true, withUnit: true })}`
       );
     }
     sections.push(memberLines.join('\n'));
