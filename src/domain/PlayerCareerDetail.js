@@ -159,17 +159,12 @@ export class PlayerCareerDetail {
 
       // 選択プレイヤーが対局参加者ストアに含まれるセッションを対局日昇順・同日登録順昇順へ整列する
       const joinedSessions = [];
-      let sessionRegIdx = 0;
       for (const session of sessions) {
         if (session.hasParticipant(targetId)) {
-          joinedSessions.push({ session, regIdx: sessionRegIdx });
+          joinedSessions.push(session);
         }
-        sessionRegIdx += 1;
       }
-      joinedSessions.sort((a, b) => {
-        const dateCmp = a.session.gameDate().compareTo(b.session.gameDate());
-        return dateCmp !== 0 ? dateCmp : a.regIdx - b.regIdx;
-      });
+      joinedSessions.sort((a, b) => a.gameDate().compareTo(b.gameDate()));
 
       let sessionsPlayed = 0;
       let gamesPlayed = 0;
@@ -208,7 +203,7 @@ export class PlayerCareerDetail {
        * }>} */
       const opponentBuckets = new Map();
 
-      for (const { session } of joinedSessions) {
+      for (const session of joinedSessions) {
         const rule = rules.getById(session.ruleId());
         const settlement = session.settle(rule);
         const selfStat = settlement.memberStat(targetId);
@@ -216,7 +211,7 @@ export class PlayerCareerDetail {
         sessionsPlayed += 1;
         const sessPointYen = new YenAmount(selfStat.pointMoney);
         const sessChipYen = new YenAmount(selfStat.chipMoney);
-        const sessFeeShareYen = new YenAmount(selfStat.feeShare, { nonNegative: true, label: '場代負担額' });
+        const sessFeeShareYen = new YenAmount(selfStat.feeShare);
         const sessNetYen = selfStat.netProfitAmount;
 
         pointMoney = pointMoney.add(sessPointYen);

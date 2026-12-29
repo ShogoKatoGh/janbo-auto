@@ -41,7 +41,7 @@ export class PlayerRankingList {
 
     const { minGames = 1, metric = 'netProfit' } = params;
     const allowedMinGames = [1, 5, 10, 20, 50];
-    if (typeof minGames !== 'number' || !Number.isSafeInteger(minGames) || !allowedMinGames.includes(minGames)) {
+    if (typeof minGames !== 'number' || !allowedMinGames.includes(minGames)) {
       throw new Error(`未定義の規定半荘数区分である: ${String(minGames)}`);
     }
 

@@ -245,7 +245,7 @@ export class JanboStore {
     if (existing.isPreset()) {
       throw new Error(`プリセット計算ルールは編集できない: ${existing.name()}`);
     }
-    const candidate = new ScoringRule({ ...params, id: ruleId, isPreset: false });
+    const candidate = new ScoringRule({ ...params, id: ruleId, isPreset: existing.isPreset() });
     if (this.#sessions.hasGamesUsingRule(ruleId) && !existing.hasSameStartPoints(candidate)) {
       throw new Error(
         `半荘登録済みセッションから参照中の計算ルールの持ち点は変更できない: ${existing.name()}`

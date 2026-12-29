@@ -38,12 +38,10 @@ export class GameDate {
       }
       const parts = value.split('-').map(Number);
       [year, month, day] = parts;
-      const checkDate = new Date(year, month - 1, day);
-      if (
-        checkDate.getFullYear() !== year ||
-        checkDate.getMonth() !== month - 1 ||
-        checkDate.getDate() !== day
-      ) {
+      const checkDate = new Date(2000, 0, 1);
+      checkDate.setFullYear(year, month - 1, day);
+      const resolvedIso = `${String(checkDate.getFullYear()).padStart(4, '0')}-${String(checkDate.getMonth() + 1).padStart(2, '0')}-${String(checkDate.getDate()).padStart(2, '0')}`;
+      if (resolvedIso !== value) {
         throw new Error(`実在する日付ではない: ${value}`);
       }
     } else {

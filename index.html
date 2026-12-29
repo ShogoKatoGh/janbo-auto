@@ -2169,12 +2169,10 @@ class GameDate {
       }
       const parts = value.split('-').map(Number);
       [year, month, day] = parts;
-      const checkDate = new Date(year, month - 1, day);
-      if (
-        checkDate.getFullYear() !== year ||
-        checkDate.getMonth() !== month - 1 ||
-        checkDate.getDate() !== day
-      ) {
+      const checkDate = new Date(2000, 0, 1);
+      checkDate.setFullYear(year, month - 1, day);
+      const resolvedIso = `${String(checkDate.getFullYear()).padStart(4, '0')}-${String(checkDate.getMonth() + 1).padStart(2, '0')}-${String(checkDate.getDate()).padStart(2, '0')}`;
+      if (resolvedIso !== value) {
         throw new Error(`実在する日付ではない: ${value}`);
       }
     } else {
@@ -8359,7 +8357,7 @@ class PlayerRankingList {
 
     const { minGames = 1, metric = 'netProfit' } = params;
     const allowedMinGames = [1, 5, 10, 20, 50];
-    if (typeof minGames !== 'number' || !Number.isSafeInteger(minGames) || !allowedMinGames.includes(minGames)) {
+    if (typeof minGames !== 'number' || !allowedMinGames.includes(minGames)) {
       throw new Error(`未定義の規定半荘数区分である: ${String(minGames)}`);
     }
 
@@ -9825,17 +9823,12 @@ class PlayerCareerDetail {
 
       // 選択プレイヤーが対局参加者ストアに含まれるセッションを対局日昇順・同日登録順昇順へ整列する
       const joinedSessions = [];
-      let sessionRegIdx = 0;
       for (const session of sessions) {
         if (session.hasParticipant(targetId)) {
-          joinedSessions.push({ session, regIdx: sessionRegIdx });
+          joinedSessions.push(session);
         }
-        sessionRegIdx += 1;
       }
-      joinedSessions.sort((a, b) => {
-        const dateCmp = a.session.gameDate().compareTo(b.session.gameDate());
-        return dateCmp !== 0 ? dateCmp : a.regIdx - b.regIdx;
-      });
+      joinedSessions.sort((a, b) => a.gameDate().compareTo(b.gameDate()));
 
       let sessionsPlayed = 0;
       let gamesPlayed = 0;
@@ -9874,7 +9867,7 @@ class PlayerCareerDetail {
        * }>} */
       const opponentBuckets = new Map();
 
-      for (const { session } of joinedSessions) {
+      for (const session of joinedSessions) {
         const rule = rules.getById(session.ruleId());
         const settlement = session.settle(rule);
         const selfStat = settlement.memberStat(targetId);
@@ -9882,7 +9875,7 @@ class PlayerCareerDetail {
         sessionsPlayed += 1;
         const sessPointYen = new YenAmount(selfStat.pointMoney);
         const sessChipYen = new YenAmount(selfStat.chipMoney);
-        const sessFeeShareYen = new YenAmount(selfStat.feeShare, { nonNegative: true, label: '場代負担額' });
+        const sessFeeShareYen = new YenAmount(selfStat.feeShare);
         const sessNetYen = selfStat.netProfitAmount;
 
         pointMoney = pointMoney.add(sessPointYen);
@@ -10983,7 +10976,7 @@ class JanboStore {
     if (existing.isPreset()) {
       throw new Error(`プリセット計算ルールは編集できない: ${existing.name()}`);
     }
-    const candidate = new ScoringRule({ ...params, id: ruleId, isPreset: false });
+    const candidate = new ScoringRule({ ...params, id: ruleId, isPreset: existing.isPreset() });
     if (this.#sessions.hasGamesUsingRule(ruleId) && !existing.hasSameStartPoints(candidate)) {
       throw new Error(
         `半荘登録済みセッションから参照中の計算ルールの持ち点は変更できない: ${existing.name()}`
