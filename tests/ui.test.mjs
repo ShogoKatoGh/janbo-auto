@@ -1765,4 +1765,59 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
       ['total', 'score', 'fee']
     );
   });
+
+  it('00100のスコア表下に符計算・役一覧ボタンを表示して各モーダル操作でき、トップへ戻るボタンで先頭へスクロールできることを検証する', () => {
+    const { root, modalRoot } = mountTestApp();
+
+    // 対局を開き、スコア表(.score-card)の直下に符計算・役一覧ボタンが配置されていること
+    root.querySelector('[data-action="open-session"][data-session-id="sess-sample-1"]').click();
+    const mainChildren = root.querySelector('#main-content').children;
+    assert.equal(mainChildren[0].classList.contains('score-card'), true);
+    assert.equal(mainChildren[1].hasAttribute('data-score-guide-actions'), true);
+    assert.equal(root.querySelectorAll('.btn-primary').length, 1);
+
+    // 符計算モーダルを開き、子の点数・親の点数・符の数え方タブを切り替えられること
+    root.querySelector('[data-action="open-fu-guide"]').click();
+    assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '符計算・点数表');
+    assert.ok(modalRoot.querySelector('[data-fu-score-table="child"]'));
+    assert.equal(modalRoot.textContent.includes('3900'), true);
+    assert.equal(modalRoot.textContent.includes('1000/2000'), true);
+
+    modalRoot.querySelector('[data-action="switch-fu-tab"][data-fu-tab="dealer"]').click();
+    assert.ok(modalRoot.querySelector('[data-fu-score-table="dealer"]'));
+    assert.equal(modalRoot.textContent.includes('5800'), true);
+    assert.equal(modalRoot.textContent.includes('2000全'), true);
+
+    modalRoot.querySelector('[data-action="switch-fu-tab"][data-fu-tab="fu"]').click();
+    assert.ok(modalRoot.querySelector('[data-fu-rule-list]'));
+    assert.equal(modalRoot.textContent.includes('基本符'), true);
+    assert.equal(modalRoot.textContent.includes('+20符'), true);
+
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+    assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+
+    // 役一覧モーダルを開き、飜数フィルタで絞り込みできること
+    root.querySelector('[data-action="open-yaku-guide"]').click();
+    assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '役一覧');
+    const allCount = modalRoot.querySelectorAll('[data-yaku-item]').length;
+    assert.ok(allCount > 20);
+    assert.equal(modalRoot.textContent.includes('立直（リーチ）'), true);
+    assert.equal(modalRoot.textContent.includes('国士無双'), true);
+
+    modalRoot.querySelector('[data-action="filter-yaku-han"][data-yaku-group="yakuman"]').click();
+    const yakumanCount = modalRoot.querySelectorAll('[data-yaku-item]').length;
+    assert.ok(yakumanCount > 0 && yakumanCount < allCount);
+    assert.equal(modalRoot.textContent.includes('国士無双'), true);
+    assert.equal(modalRoot.textContent.includes('立直（リーチ）'), false);
+
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+    assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+
+    // トップへ戻るボタン押下でスクロール位置が 0 に戻ること
+    globalThis.window.scrollY = 480;
+    const scrollTopBtn = root.querySelector('[data-action="scroll-to-top"]');
+    assert.ok(scrollTopBtn);
+    scrollTopBtn.click();
+    assert.equal(globalThis.window.scrollY, 0);
+  });
 });
