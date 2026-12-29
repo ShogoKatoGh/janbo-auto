@@ -4,6 +4,7 @@ import { GameSessionList } from './GameSessionList.js';
 import { HalfGame } from './HalfGame.js';
 import { HalfGameEntry } from './HalfGameEntry.js';
 import { PlayerList } from './PlayerList.js';
+import { PlayerRankingList } from './PlayerRankingList.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
 import { TransferItem } from './TransferItem.js';
@@ -567,6 +568,74 @@ export class JanboStore {
     const rule = this.#rules.getById(session.ruleId());
     const settlement = session.settle(rule);
     return settlement.memberStat(selfPlayer.id());
+  }
+
+  /**
+   * 対局セッション単位の共通絞り込み条件を満たすセッション一覧を抽出して返す。
+   * 通算成績・ランキング画面 `00600` およびプレイヤー通算詳細画面 `00700` で共通の期間・ルール・同卓参加メンバー抽出と入力検証を実行する。
+   * @param {{
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   ruleId?: string|null,
+   *   participantIds?: string[],
+   *   referenceDate?: string|Date|GameDate
+   * }} [criteria] 共通絞り込み条件
+   * @returns {GameSessionList} 条件を満たす対局セッション一覧
+   */
+  filterSessions(criteria = {}) {
+    return this.#sessions.filter(criteria, {
+      rules: this.#rules,
+      players: this.#players,
+    });
+  }
+
+  /**
+   * 共通絞り込み条件と規定半荘数フィルタに基づき、登録プレイヤーの通算成績ランキング一覧を集計・整列して返す。
+   * 期間逆転や存在しないルールID・プレイヤーID、未定義の規定半荘数・ランキング指標区分はエラーを送出して集計を抑止する。
+   * @param {{
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   ruleId?: string|null,
+   *   participantIds?: string[],
+   *   referenceDate?: string|Date|GameDate,
+   *   minGames?: 1|5|10|20|50,
+   *   metric?: 'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'
+   * }} [options] 共通絞り込み条件・規定半荘数・ランキング指標オプション
+   * @returns {PlayerRankingList} 整列済みの通算成績ランキング一覧
+   */
+  playerRankings(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('通算成績ランキングの集計条件はオブジェクトである必要がある');
+    }
+    const {
+      period = 'all',
+      startDate = null,
+      endDate = null,
+      ruleId = null,
+      participantIds = [],
+      referenceDate = new Date(),
+      minGames = 1,
+      metric = 'netProfit',
+    } = options;
+
+    const filteredSessions = this.filterSessions({
+      period,
+      startDate,
+      endDate,
+      ruleId,
+      participantIds,
+      referenceDate,
+    });
+
+    return new PlayerRankingList({
+      sessions: filteredSessions,
+      players: this.#players,
+      rules: this.#rules,
+      minGames,
+      metric,
+    });
   }
 
   /**

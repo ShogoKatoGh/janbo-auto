@@ -1,8 +1,11 @@
+import { GameDate } from './GameDate.js';
 import { GameSession } from './GameSession.js';
+import { PlayerList } from './PlayerList.js';
+import { ScoringRuleList } from './ScoringRuleList.js';
 
 /**
- * 対局セッション一覧を封入し、参照整合性判定および直近参加メンバー抽出を担う一覧クラスである。
- * セッションの追加・検索・削除、ルール更新時の精算完了状態同期、および対局履歴からの参加順抽出を一元管理する。
+ * 対局セッション一覧を封入し、共通絞り込み抽出・参照整合性判定・直近参加メンバー抽出を担う一覧クラスである。
+ * セッションの追加・検索・削除、期間・計算ルール・同卓参加メンバーによる絞り込み、ルール更新時の精算完了状態同期、および対局履歴からの参加順抽出を一元管理する。
  */
 export class GameSessionList {
   /** @type {GameSession[]} */
@@ -195,6 +198,87 @@ export class GameSessionList {
       }
     }
     return result;
+  }
+
+  /**
+   * 期間区分・適用計算ルール・同卓参加メンバーの3条件すべてを満たす対局セッション一覧を登録順を維持して抽出する。
+   * 期間指定の開始日・終了日逆転、不正日付、未定義の期間区分、および台帳に存在しない計算ルールID・プレイヤーIDは入力検証エラーを送出する。
+   * @param {{
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   ruleId?: string|null,
+   *   participantIds?: string[],
+   *   referenceDate?: string|Date|GameDate
+   * }} [criteria] 対局セッション共通絞り込み条件
+   * @param {{
+   *   rules: ScoringRuleList,
+   *   players: PlayerList
+   * }} [catalog] 参照整合性検証用の計算ルール台帳およびプレイヤー台帳
+   * @returns {GameSessionList} 条件を満たす対局セッション一覧
+   */
+  filter(criteria = {}, catalog = {}) {
+    if (criteria === null || typeof criteria !== 'object' || Array.isArray(criteria)) {
+      throw new Error('対局セッションの絞り込み条件はオブジェクトである必要がある');
+    }
+    if (catalog === null || typeof catalog !== 'object' || Array.isArray(catalog)) {
+      throw new Error('絞り込み検証用の台帳指定はオブジェクトである必要がある');
+    }
+    const { rules, players } = catalog;
+    if (!(rules instanceof ScoringRuleList)) {
+      throw new Error('絞り込み検証には ScoringRuleList インスタンスが必須である');
+    }
+    if (!(players instanceof PlayerList)) {
+      throw new Error('絞り込み検証には PlayerList インスタンスが必須である');
+    }
+
+    const {
+      period = 'all',
+      startDate = null,
+      endDate = null,
+      ruleId = null,
+      participantIds = [],
+      referenceDate = new Date(),
+    } = criteria;
+
+    const baseDate = new GameDate(referenceDate);
+    const range = baseDate.resolvePeriodRange({ period, startDate, endDate });
+
+    let targetRuleId = null;
+    if (ruleId !== null && ruleId !== undefined && ruleId !== '') {
+      if (typeof ruleId !== 'string' || ruleId.trim().length === 0) {
+        throw new Error(`絞り込み対象の計算ルールIDが不正である: ${String(ruleId)}`);
+      }
+      targetRuleId = rules.getById(ruleId.trim()).id();
+    }
+
+    if (!Array.isArray(participantIds)) {
+      throw new Error('同卓参加メンバーID一覧は配列である必要がある');
+    }
+    const normalizedParticipantIds = participantIds.map((pid) => {
+      if (typeof pid !== 'string' || pid.trim().length === 0) {
+        throw new Error(`同卓参加メンバーIDが不正である: ${String(pid)}`);
+      }
+      return pid.trim();
+    });
+    players.selectByIds(normalizedParticipantIds);
+
+    const matched = this.#sessions.filter((session) => {
+      if (!session.gameDate().isWithinRange(range.startDate, range.endDate)) {
+        return false;
+      }
+      if (targetRuleId !== null && session.ruleId() !== targetRuleId) {
+        return false;
+      }
+      for (const pid of normalizedParticipantIds) {
+        if (!session.hasParticipant(pid)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    return new GameSessionList(matched);
   }
 
   /**

@@ -1769,10 +1769,12 @@ button:focus-visible,
 
 // --- src/domain/GameDate.js ---
 /**
- * 対局日やバックアップ出力基準日を表す小粒クラスである。
- * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、年月日書式整形、日付比較、およびバックアップファイル名生成を担う。
+ * 対局日やバックアップ出力・期間絞り込み基準日を表す小粒クラスである。
+ * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、年月日書式整形、日付比較、期間5区分の閉区間解決と範囲判定、およびバックアップファイル名生成を担う。
  */
 class GameDate {
+  /** @type {number} */
+  #year;
   /** @type {number} */
   #month;
   /** @type {number} */
@@ -1818,6 +1820,7 @@ class GameDate {
       throw new Error(`日付の入力形式が不正である: ${String(value)}`);
     }
 
+    this.#year = year;
     this.#month = month;
     this.#day = day;
     this.#isoString = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -1881,6 +1884,126 @@ class GameDate {
    */
   equals(other) {
     return other instanceof GameDate && this.#isoString === other.toIsoString();
+  }
+
+  /**
+   * 自身を端末ローカル基準日として、指定された期間区分に対応する閉区間の開始日・終了日を解決して返す。
+   * `全期間`・`今月`・`先月`・`今年`・`期間指定` の5区分を検証し、`期間指定` での開始日と終了日の逆転や不正日付は入力検証エラーを送出する。
+   * @param {{
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null
+   * }} [options] 期間条件オプション
+   * @returns {{
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: GameDate|null,
+   *   endDate: GameDate|null,
+   *   referenceDate: GameDate
+   * }} 解決済みの期間境界
+   */
+  resolvePeriodRange(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('期間条件オプションはオブジェクトである必要がある');
+    }
+    const { period = 'all', startDate = null, endDate = null } = options;
+
+    if (period === 'all') {
+      return Object.freeze({
+        period: 'all',
+        startDate: null,
+        endDate: null,
+        referenceDate: this,
+      });
+    }
+
+    if (period === 'thisMonth') {
+      const firstDay = new Date(2000, 0, 1);
+      firstDay.setFullYear(this.#year, this.#month - 1, 1);
+      const lastDay = new Date(2000, 0, 1);
+      lastDay.setFullYear(this.#year, this.#month, 0);
+      return Object.freeze({
+        period: 'thisMonth',
+        startDate: new GameDate(firstDay),
+        endDate: new GameDate(lastDay),
+        referenceDate: this,
+      });
+    }
+
+    if (period === 'lastMonth') {
+      const prevYear = this.#month === 1 ? this.#year - 1 : this.#year;
+      const prevMonth = this.#month === 1 ? 12 : this.#month - 1;
+      if (prevYear < 1) {
+        throw new Error(`先月の年が許容範囲外である: ${this.#isoString}`);
+      }
+      const firstDay = new Date(2000, 0, 1);
+      firstDay.setFullYear(prevYear, prevMonth - 1, 1);
+      const lastDay = new Date(2000, 0, 1);
+      lastDay.setFullYear(prevYear, prevMonth, 0);
+      return Object.freeze({
+        period: 'lastMonth',
+        startDate: new GameDate(firstDay),
+        endDate: new GameDate(lastDay),
+        referenceDate: this,
+      });
+    }
+
+    if (period === 'thisYear') {
+      const yearText = String(this.#year).padStart(4, '0');
+      return Object.freeze({
+        period: 'thisYear',
+        startDate: new GameDate(`${yearText}-01-01`),
+        endDate: new GameDate(`${yearText}-12-31`),
+        referenceDate: this,
+      });
+    }
+
+    if (period === 'custom') {
+      const hasStart = startDate !== null && startDate !== undefined && startDate !== '';
+      const hasEnd = endDate !== null && endDate !== undefined && endDate !== '';
+      const resolvedStart = hasStart ? new GameDate(startDate) : null;
+      const resolvedEnd = hasEnd ? new GameDate(endDate) : null;
+      if (resolvedStart !== null && resolvedEnd !== null && resolvedStart.compareTo(resolvedEnd) > 0) {
+        throw new Error(
+          `期間指定の開始日が終了日より後になっている: 開始日=${resolvedStart.toIsoString()}, 終了日=${resolvedEnd.toIsoString()}`
+        );
+      }
+      return Object.freeze({
+        period: 'custom',
+        startDate: resolvedStart,
+        endDate: resolvedEnd,
+        referenceDate: this,
+      });
+    }
+
+    throw new Error(`未定義の期間区分である: ${String(period)}`);
+  }
+
+  /**
+   * 指定された開始日・終了日の閉区間に自身の日付が含まれるかを判定する。
+   * 開始日または終了日が `null` の場合はその側の境界なしとして判定し、開始日と終了日が逆転している場合はエラーを送出する。
+   * @param {GameDate|null} [startDate] 開始日境界（境界なし時は `null`）
+   * @param {GameDate|null} [endDate] 終了日境界（境界なし時は `null`）
+   * @returns {boolean} 期間内であれば `true`
+   */
+  isWithinRange(startDate = null, endDate = null) {
+    if (startDate !== null && !(startDate instanceof GameDate)) {
+      throw new Error('開始日は GameDate インスタンスまたは null である必要がある');
+    }
+    if (endDate !== null && !(endDate instanceof GameDate)) {
+      throw new Error('終了日は GameDate インスタンスまたは null である必要がある');
+    }
+    if (startDate !== null && endDate !== null && startDate.compareTo(endDate) > 0) {
+      throw new Error(
+        `期間指定の開始日が終了日より後になっている: 開始日=${startDate.toIsoString()}, 終了日=${endDate.toIsoString()}`
+      );
+    }
+    if (startDate !== null && this.compareTo(startDate) < 0) {
+      return false;
+    }
+    if (endDate !== null && this.compareTo(endDate) > 0) {
+      return false;
+    }
+    return true;
   }
 }
 
@@ -2766,10 +2889,160 @@ class EffectiveRank {
   }
 }
 
+// --- src/domain/PercentageRate.js ---
+/**
+ * 0.1%単位の百分率を表す不変小粒クラスである。
+ * 分子・分母からの小数第2位四捨五入、0.0%〜100.0%の範囲整合検証、0.1%単位の大小比較、先頭符号なし小数第1位固定表記、および非損益文字色トーン判定を担う。
+ */
+class PercentageRate {
+  /** @type {number} */
+  #tenths;
+
+  /**
+   * 分子・分母の比率定義、百分率数値、または0.1%単位の10倍整数値から百分率オブジェクトを生成する。
+   * 比率指定時は整数演算で小数第2位を四捨五入し、0.0%以上100.0%以下の許容範囲外や不正な入力形式の場合はエラーを送出する。
+   * @param {number|{ numerator: number, denominator: number }} value 百分率数値・0.1%単位整数または分子分母オブジェクト
+   * @param {{ unit?: 'percent'|'tenths' }} [options] 数値指定時の入力単位オプション
+   */
+  constructor(value, options = {}) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      const { numerator, denominator } = value;
+      if (typeof denominator !== 'number' || !Number.isSafeInteger(denominator) || denominator < 1) {
+        throw new Error(`百分率算出の分母は1以上の整数である必要がある: ${String(denominator)}`);
+      }
+      if (typeof numerator !== 'number' || !Number.isSafeInteger(numerator) || numerator < 0) {
+        throw new Error(`百分率算出の分子は0以上の整数である必要がある: ${String(numerator)}`);
+      }
+      if (numerator > denominator) {
+        throw new Error(
+          `百分率が0.0%〜100.0%の許容範囲外である: 分子=${numerator}, 分母=${denominator}`
+        );
+      }
+      const scaledNumerator = numerator * 2000 + denominator;
+      const scaledDenominator = 2 * denominator;
+      if (!Number.isSafeInteger(scaledNumerator) || !Number.isSafeInteger(scaledDenominator)) {
+        throw new Error('百分率算出の整数演算が安全範囲を超過している');
+      }
+      this.#tenths = Math.floor(scaledNumerator / scaledDenominator);
+      Object.freeze(this);
+      return;
+    }
+
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('百分率の生成オプションはオブジェクトである必要がある');
+    }
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new Error(`百分率の値が不正である: ${String(value)}`);
+    }
+
+    const unit = options.unit ?? 'percent';
+    let tenths;
+    if (unit === 'tenths') {
+      if (!Number.isSafeInteger(value)) {
+        throw new Error(`0.1%単位の百分率整数値が不正である: ${String(value)}`);
+      }
+      tenths = Object.is(value, -0) ? 0 : value;
+    } else if (unit === 'percent') {
+      const scaled = value * 10;
+      const rounded = Math.round(scaled);
+      if (Math.abs(scaled - rounded) > 1e-9 || !Number.isSafeInteger(rounded)) {
+        throw new Error(`百分率は0.1%単位の数値である必要がある: ${String(value)}`);
+      }
+      tenths = Object.is(rounded, -0) ? 0 : rounded;
+    } else {
+      throw new Error(`未定義の百分率単位である: ${String(unit)}`);
+    }
+
+    if (tenths < 0 || tenths > 1000) {
+      throw new Error(`百分率が0.0%〜100.0%の許容範囲外である: ${(tenths / 10).toFixed(1)}%`);
+    }
+
+    this.#tenths = tenths;
+    Object.freeze(this);
+  }
+
+  /**
+   * 0.1%単位の百分率数値（0〜100）を返す。
+   * 数値検算や外部テスト突合で実数値を取得する用途に用いる。
+   * @returns {number} 百分率数値
+   */
+  value() {
+    const val = this.#tenths / 10;
+    return Object.is(val, -0) ? 0 : val;
+  }
+
+  /**
+   * 内部保持している0.1%単位の整数値（0〜1000）を返す。
+   * 浮動小数点誤差のない厳密な同値判定およびランキング整列に用いる。
+   * @returns {number} 0.1%単位の整数値
+   */
+  tenths() {
+    return this.#tenths;
+  }
+
+  /**
+   * 別の百分率オブジェクトと0.1%単位で大小比較する。
+   * 自身が小さければ負数、同値であれば `0`、大きければ正数を返す。
+   * @param {PercentageRate} other 比較対象の百分率オブジェクト
+   * @returns {number} 比較結果
+   */
+  compareTo(other) {
+    if (!(other instanceof PercentageRate)) {
+      throw new Error('比較対象は PercentageRate インスタンスである必要がある');
+    }
+    return this.#tenths - other.tenths();
+  }
+
+  /**
+   * 別の百分率オブジェクトと0.1%単位で同値かを判定する。
+   * 表示値基準の同値比較およびテスト検証に用いる。
+   * @param {PercentageRate} other 比較対象の百分率オブジェクト
+   * @returns {boolean} 等しければ `true`
+   */
+  equals(other) {
+    return other instanceof PercentageRate && this.#tenths === other.tenths();
+  }
+
+  /**
+   * 非損益項目の表示規則に従い、先頭符号なしの小数第1位固定文字列へ整形して返す。
+   * 既定では末尾に `%` を付与し、`withUnit: false` 指定時は数値部のみを返す。
+   * @param {{ withUnit?: boolean }} [options] 書式オプション
+   * @returns {string} 小数第1位固定の百分率文字列
+   */
+  format(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('百分率の書式オプションはオブジェクトである必要がある');
+    }
+    const withUnit = options.withUnit ?? true;
+    if (typeof withUnit !== 'boolean') {
+      throw new Error('withUnit オプションは真偽値である必要がある');
+    }
+    const whole = Math.floor(this.#tenths / 10);
+    const fraction = String(this.#tenths % 10);
+    return `${whole}.${fraction}${withUnit ? '%' : ''}`;
+  }
+
+  /**
+   * 非損益項目の表示区分値を検証し、0.0%を含め標準文字色に対応する表示トーン区分を返す。
+   * 非損益区分 `unsigned` のみを受け付けて `positive` を返し、損益区分や未知の表示区分値が指定された場合はエラーを送出する。
+   * @param {'unsigned'} [kind] 表示区分値
+   * @returns {'positive'} 標準文字色トーン区分
+   */
+  displayTone(kind = 'unsigned') {
+    if (kind === 'signed') {
+      throw new Error('百分率は非損益項目のため signed 表示区分は指定できない');
+    }
+    if (kind !== 'unsigned') {
+      throw new Error(`未定義の表示区分値である: ${String(kind)}`);
+    }
+    return this.#tenths >= 0 ? 'positive' : 'negative';
+  }
+}
+
 // --- src/domain/RankCounts.js ---
 /**
- * 対局セッション内の1着〜4着の獲得回数を表す不変小粒クラスである。
- * 各順位獲得回数の非負整数制約、4順位合計と参加半荘数の一致検証、非損益項目の符号なし書式整形、および文字色トーン判定を担う。
+ * 対局セッションまたは通算集計における1着〜4着の獲得回数を表す不変小粒クラスである。
+ * 各順位獲得回数の非負整数制約、4順位合計と参加半荘数の一致検証、複数対局合算、各率（トップ率・連対率・ラス回避率）の導出、および非損益書式整形を担う。
  */
 class RankCounts {
   /** @type {number} */
@@ -2890,6 +3163,24 @@ class RankCounts {
   }
 
   /**
+   * 別の着順獲得回数オブジェクトと順位ごとの回数を合算した新しい着順獲得回数オブジェクトを返す。
+   * 複数対局セッションを横断したプレイヤー別の着順獲得回数集計に用いる。
+   * @param {RankCounts} other 加算対象の着順獲得回数オブジェクト
+   * @returns {RankCounts} 合算後の着順獲得回数オブジェクト
+   */
+  add(other) {
+    if (!(other instanceof RankCounts)) {
+      throw new Error('加算対象は RankCounts インスタンスである必要がある');
+    }
+    return new RankCounts({
+      first: this.#first + other.first(),
+      second: this.#second + other.second(),
+      third: this.#third + other.third(),
+      fourth: this.#fourth + other.fourth(),
+    });
+  }
+
+  /**
    * 指定した順位番号（1〜4）の獲得回数を1回加算した新しい着順獲得回数オブジェクトを返す。
    * 半荘計算結果の順位番号をメンバー別成績へ累積集計するために用いる。
    * @param {1|2|3|4} rank 獲得した順位番号（1〜4）
@@ -2920,6 +3211,57 @@ class RankCounts {
         `1着〜4着の獲得回数合計が参加半荘数と一致しない: 合計=${total}, 参加半荘数=${gamesPlayed}`
       );
     }
+  }
+
+  /**
+   * 1着獲得回数を参加半荘数で割ったトップ率（`1着回数 ÷ 参加半荘数 × 100`）を0.1%単位の百分率オブジェクトとして返す。
+   * `gamesPlayed` 指定時は4順位合計との一致を検証し、参加半荘数が0戦の場合は算出エラーを送出する。
+   * @param {number} [gamesPlayed] 検証用の参加半荘数（1以上の整数）
+   * @returns {PercentageRate} 0.1%単位のトップ率
+   */
+  topRate(gamesPlayed) {
+    if (gamesPlayed !== undefined) {
+      this.validateTotalGames(gamesPlayed);
+    }
+    const total = this.totalGames();
+    if (total < 1) {
+      throw new Error('トップ率算出の参加半荘数は1以上の整数である必要がある: 0');
+    }
+    return new PercentageRate({ numerator: this.#first, denominator: total });
+  }
+
+  /**
+   * 1着と2着の獲得回数合計を参加半荘数で割った連対率（`(1着回数 + 2着回数) ÷ 参加半荘数 × 100`）を0.1%単位の百分率オブジェクトとして返す。
+   * `gamesPlayed` 指定時は4順位合計との一致を検証し、参加半荘数が0戦の場合は算出エラーを送出する。
+   * @param {number} [gamesPlayed] 検証用の参加半荘数（1以上の整数）
+   * @returns {PercentageRate} 0.1%単位の連対率
+   */
+  rentaiRate(gamesPlayed) {
+    if (gamesPlayed !== undefined) {
+      this.validateTotalGames(gamesPlayed);
+    }
+    const total = this.totalGames();
+    if (total < 1) {
+      throw new Error('連対率算出の参加半荘数は1以上の整数である必要がある: 0');
+    }
+    return new PercentageRate({ numerator: this.#first + this.#second, denominator: total });
+  }
+
+  /**
+   * 4着以外の獲得回数を参加半荘数で割ったラス回避率（`(参加半荘数 - 4着回数) ÷ 参加半荘数 × 100`）を0.1%単位の百分率オブジェクトとして返す。
+   * `gamesPlayed` 指定時は4順位合計との一致を検証し、参加半荘数が0戦の場合は算出エラーを送出する。
+   * @param {number} [gamesPlayed] 検証用の参加半荘数（1以上の整数）
+   * @returns {PercentageRate} 0.1%単位のラス回避率
+   */
+  lastAvoidanceRate(gamesPlayed) {
+    if (gamesPlayed !== undefined) {
+      this.validateTotalGames(gamesPlayed);
+    }
+    const total = this.totalGames();
+    if (total < 1) {
+      throw new Error('ラス回避率算出の参加半荘数は1以上の整数である必要がある: 0');
+    }
+    return new PercentageRate({ numerator: total - this.#fourth, denominator: total });
   }
 
   /**
@@ -6848,8 +7190,8 @@ class GameSession {
 
 // --- src/domain/GameSessionList.js ---
 /**
- * 対局セッション一覧を封入し、参照整合性判定および直近参加メンバー抽出を担う一覧クラスである。
- * セッションの追加・検索・削除、ルール更新時の精算完了状態同期、および対局履歴からの参加順抽出を一元管理する。
+ * 対局セッション一覧を封入し、共通絞り込み抽出・参照整合性判定・直近参加メンバー抽出を担う一覧クラスである。
+ * セッションの追加・検索・削除、期間・計算ルール・同卓参加メンバーによる絞り込み、ルール更新時の精算完了状態同期、および対局履歴からの参加順抽出を一元管理する。
  */
 class GameSessionList {
   /** @type {GameSession[]} */
@@ -7045,6 +7387,87 @@ class GameSessionList {
   }
 
   /**
+   * 期間区分・適用計算ルール・同卓参加メンバーの3条件すべてを満たす対局セッション一覧を登録順を維持して抽出する。
+   * 期間指定の開始日・終了日逆転、不正日付、未定義の期間区分、および台帳に存在しない計算ルールID・プレイヤーIDは入力検証エラーを送出する。
+   * @param {{
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   ruleId?: string|null,
+   *   participantIds?: string[],
+   *   referenceDate?: string|Date|GameDate
+   * }} [criteria] 対局セッション共通絞り込み条件
+   * @param {{
+   *   rules: ScoringRuleList,
+   *   players: PlayerList
+   * }} [catalog] 参照整合性検証用の計算ルール台帳およびプレイヤー台帳
+   * @returns {GameSessionList} 条件を満たす対局セッション一覧
+   */
+  filter(criteria = {}, catalog = {}) {
+    if (criteria === null || typeof criteria !== 'object' || Array.isArray(criteria)) {
+      throw new Error('対局セッションの絞り込み条件はオブジェクトである必要がある');
+    }
+    if (catalog === null || typeof catalog !== 'object' || Array.isArray(catalog)) {
+      throw new Error('絞り込み検証用の台帳指定はオブジェクトである必要がある');
+    }
+    const { rules, players } = catalog;
+    if (!(rules instanceof ScoringRuleList)) {
+      throw new Error('絞り込み検証には ScoringRuleList インスタンスが必須である');
+    }
+    if (!(players instanceof PlayerList)) {
+      throw new Error('絞り込み検証には PlayerList インスタンスが必須である');
+    }
+
+    const {
+      period = 'all',
+      startDate = null,
+      endDate = null,
+      ruleId = null,
+      participantIds = [],
+      referenceDate = new Date(),
+    } = criteria;
+
+    const baseDate = new GameDate(referenceDate);
+    const range = baseDate.resolvePeriodRange({ period, startDate, endDate });
+
+    let targetRuleId = null;
+    if (ruleId !== null && ruleId !== undefined && ruleId !== '') {
+      if (typeof ruleId !== 'string' || ruleId.trim().length === 0) {
+        throw new Error(`絞り込み対象の計算ルールIDが不正である: ${String(ruleId)}`);
+      }
+      targetRuleId = rules.getById(ruleId.trim()).id();
+    }
+
+    if (!Array.isArray(participantIds)) {
+      throw new Error('同卓参加メンバーID一覧は配列である必要がある');
+    }
+    const normalizedParticipantIds = participantIds.map((pid) => {
+      if (typeof pid !== 'string' || pid.trim().length === 0) {
+        throw new Error(`同卓参加メンバーIDが不正である: ${String(pid)}`);
+      }
+      return pid.trim();
+    });
+    players.selectByIds(normalizedParticipantIds);
+
+    const matched = this.#sessions.filter((session) => {
+      if (!session.gameDate().isWithinRange(range.startDate, range.endDate)) {
+        return false;
+      }
+      if (targetRuleId !== null && session.ruleId() !== targetRuleId) {
+        return false;
+      }
+      for (const pid of normalizedParticipantIds) {
+        if (!session.hasParticipant(pid)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    return new GameSessionList(matched);
+  }
+
+  /**
    * 永続化およびJSON出力用に全セッション分の5論理データストアレコードを集約して返す。
    * セッション・参加者・半荘・半荘明細・送金精算の各配列を返す。
    * @returns {{
@@ -7078,6 +7501,720 @@ class GameSessionList {
       halfGameEntries,
       settledTransfers,
     };
+  }
+}
+
+// --- src/domain/PlayerRankingEntry.js ---
+/**
+ * 通算成績ランキングにおける1プレイヤー分の集計結果を表す不変結果クラスである。
+ * 順位番号・プレイヤー識別情報・規定半荘数を満たす通算7指標の保持、決定論的タイブレーク比較、および指標別の書式・表示トーン整形を担う。
+ */
+class PlayerRankingEntry {
+  /** @type {number} */
+  #rank;
+  /** @type {string} */
+  #playerId;
+  /** @type {string} */
+  #playerName;
+  /** @type {boolean} */
+  #isSelf;
+  /** @type {number} */
+  #registrationIndex;
+  /** @type {number} */
+  #gamesPlayed;
+  /** @type {YenAmount} */
+  #netProfit;
+  /** @type {PointValue} */
+  #totalPoints;
+  /** @type {AverageRank} */
+  #averageRank;
+  /** @type {RankCounts} */
+  #rankCounts;
+  /** @type {PercentageRate} */
+  #topRate;
+  /** @type {PercentageRate} */
+  #rentaiRate;
+  /** @type {PercentageRate} */
+  #lastAvoidanceRate;
+
+  /**
+   * プレイヤー1人分の通算成績ランキング項目を検証してオブジェクトを生成する。
+   * 参加半荘数1戦以上、着順獲得回数合計と参加半荘数の一致、平均着順1.00〜4.00、および各率0.0%〜100.0%と着順獲得回数からの導出整合性を検証する。
+   * @param {{
+   *   rank: number,
+   *   playerId: string,
+   *   playerName: string,
+   *   isSelf?: boolean,
+   *   registrationIndex: number,
+   *   gamesPlayed: number,
+   *   netProfit: number|YenAmount,
+   *   totalPoints: number|PointValue,
+   *   averageRank: number|AverageRank,
+   *   rankCounts: RankCounts|{ first?: number, second?: number, third?: number, fourth?: number },
+   *   topRate?: number|PercentageRate,
+   *   rentaiRate?: number|PercentageRate,
+   *   lastAvoidanceRate?: number|PercentageRate
+   * }} params ランキング1件の定義
+   */
+  constructor(params) {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('ランキング明細の定義はオブジェクトである必要がある');
+    }
+    const {
+      rank,
+      playerId,
+      playerName,
+      isSelf = false,
+      registrationIndex,
+      gamesPlayed,
+      netProfit,
+      totalPoints,
+      averageRank,
+      rankCounts,
+      topRate,
+      rentaiRate,
+      lastAvoidanceRate,
+    } = params;
+
+    if (typeof rank !== 'number' || !Number.isSafeInteger(rank) || rank < 1) {
+      throw new Error(`ランキング順位番号は1以上の整数である必要がある: ${String(rank)}`);
+    }
+    if (typeof playerId !== 'string' || playerId.trim().length === 0) {
+      throw new Error('ランキング明細のプレイヤーIDは非空文字列である必要がある');
+    }
+    if (typeof playerName !== 'string' || playerName.trim().length === 0) {
+      throw new Error('ランキング明細のプレイヤー名は非空文字列である必要がある');
+    }
+    if (typeof isSelf !== 'boolean') {
+      throw new Error(`自分プレイヤー該当区分は真偽値である必要がある: ${String(isSelf)}`);
+    }
+    if (
+      typeof registrationIndex !== 'number' ||
+      !Number.isSafeInteger(registrationIndex) ||
+      registrationIndex < 0
+    ) {
+      throw new Error(`プレイヤー台帳登録順インデックスは0以上の整数である必要がある: ${String(registrationIndex)}`);
+    }
+    if (typeof gamesPlayed !== 'number' || !Number.isSafeInteger(gamesPlayed) || gamesPlayed < 1) {
+      throw new Error(`ランキング対象の参加半荘数は1以上の整数である必要がある: ${String(gamesPlayed)}`);
+    }
+
+    const parsedNetProfit = netProfit instanceof YenAmount ? netProfit : new YenAmount(netProfit);
+    const parsedTotalPoints = totalPoints instanceof PointValue ? totalPoints : new PointValue(totalPoints);
+    const parsedAverageRank = averageRank instanceof AverageRank ? averageRank : new AverageRank(averageRank);
+    const parsedRankCounts = rankCounts instanceof RankCounts ? rankCounts : new RankCounts(rankCounts);
+    parsedRankCounts.validateTotalGames(gamesPlayed);
+
+    const derivedTopRate = parsedRankCounts.topRate(gamesPlayed);
+    const derivedRentaiRate = parsedRankCounts.rentaiRate(gamesPlayed);
+    const derivedLastAvoidanceRate = parsedRankCounts.lastAvoidanceRate(gamesPlayed);
+
+    const resolvedTopRate =
+      topRate === undefined
+        ? derivedTopRate
+        : topRate instanceof PercentageRate
+          ? topRate
+          : new PercentageRate(topRate);
+    const resolvedRentaiRate =
+      rentaiRate === undefined
+        ? derivedRentaiRate
+        : rentaiRate instanceof PercentageRate
+          ? rentaiRate
+          : new PercentageRate(rentaiRate);
+    const resolvedLastAvoidanceRate =
+      lastAvoidanceRate === undefined
+        ? derivedLastAvoidanceRate
+        : lastAvoidanceRate instanceof PercentageRate
+          ? lastAvoidanceRate
+          : new PercentageRate(lastAvoidanceRate);
+
+    if (!resolvedTopRate.equals(derivedTopRate)) {
+      throw new Error(
+        `トップ率が1着獲得回数と整合しない: 指定=${resolvedTopRate.format()}, 期待=${derivedTopRate.format()}`
+      );
+    }
+    if (!resolvedRentaiRate.equals(derivedRentaiRate)) {
+      throw new Error(
+        `連対率が1着・2着獲得回数と整合しない: 指定=${resolvedRentaiRate.format()}, 期待=${derivedRentaiRate.format()}`
+      );
+    }
+    if (!resolvedLastAvoidanceRate.equals(derivedLastAvoidanceRate)) {
+      throw new Error(
+        `ラス回避率が4着獲得回数と整合しない: 指定=${resolvedLastAvoidanceRate.format()}, 期待=${derivedLastAvoidanceRate.format()}`
+      );
+    }
+
+    this.#rank = rank;
+    this.#playerId = playerId.trim();
+    this.#playerName = playerName.trim();
+    this.#isSelf = isSelf;
+    this.#registrationIndex = registrationIndex;
+    this.#gamesPlayed = gamesPlayed;
+    this.#netProfit = parsedNetProfit;
+    this.#totalPoints = parsedTotalPoints;
+    this.#averageRank = parsedAverageRank;
+    this.#rankCounts = parsedRankCounts;
+    this.#topRate = resolvedTopRate;
+    this.#rentaiRate = resolvedRentaiRate;
+    this.#lastAvoidanceRate = resolvedLastAvoidanceRate;
+    Object.freeze(this);
+  }
+
+  /**
+   * 選択指標における最上位順位番号（1始まり）を返す。
+   * 同値プレイヤーへの同一順位番号表示に用いる。
+   * @returns {number} 順位番号
+   */
+  rank() {
+    return this.#rank;
+  }
+
+  /**
+   * プレイヤー識別子を返す。
+   * プレイヤー行選択からプレイヤー通算詳細画面 `00700` へ遷移する対象特定に用いる。
+   * @returns {string} プレイヤーID
+   */
+  playerId() {
+    return this.#playerId;
+  }
+
+  /**
+   * プレイヤー名を返す。
+   * ランキング一覧のプレイヤー識別表示に用いる。
+   * @returns {string} プレイヤー名
+   */
+  playerName() {
+    return this.#playerName;
+  }
+
+  /**
+   * 当該プレイヤーが「自分」に設定されているかを返す。
+   * ランキング行での「自分」テキスト識別併記の判定に用いる。
+   * @returns {boolean} 自分プレイヤーであれば `true`
+   */
+  isSelf() {
+    return this.#isSelf;
+  }
+
+  /**
+   * プレイヤー台帳ストアにおける登録順インデックス（0始まり）を返す。
+   * 全成績指標が同値となった際の最終タイブレーク判定に用いる。
+   * @returns {number} 台帳登録順インデックス
+   */
+  registrationIndex() {
+    return this.#registrationIndex;
+  }
+
+  /**
+   * 対象対局セッション群における実参加半荘数（抜け番除外）を返す。
+   * 規定半荘数フィルタ検証および参加半荘数表示・整列に用いる。
+   * @returns {number} 参加半荘数
+   */
+  gamesPlayed() {
+    return this.#gamesPlayed;
+  }
+
+  /**
+   * 対象対局セッション群における通算実質収支オブジェクトを返す。
+   * 実質収支ランキング整列および符号・文字色付き金額表示に用いる。
+   * @returns {YenAmount} 通算実質収支
+   */
+  netProfit() {
+    return this.#netProfit;
+  }
+
+  /**
+   * 対象対局セッション群の実参加半荘における通算合計ポイントオブジェクトを返す。
+   * 合計ptランキング整列・第1タイブレーク比較およびポイント表示に用いる。
+   * @returns {PointValue} 通算合計pt
+   */
+  totalPoints() {
+    return this.#totalPoints;
+  }
+
+  /**
+   * 対象対局セッション群の実参加半荘における通算平均着順オブジェクトを返す。
+   * 平均着順昇順ランキング・第2タイブレーク比較および小数第2位固定表示に用いる。
+   * @returns {AverageRank} 通算平均着順
+   */
+  averageRank() {
+    return this.#averageRank;
+  }
+
+  /**
+   * 対象対局セッション群の実参加半荘における1着〜4着の通算獲得回数オブジェクトを返す。
+   * 着順内訳および各率の整合確認に用いる。
+   * @returns {RankCounts} 通算着順獲得回数
+   */
+  rankCounts() {
+    return this.#rankCounts;
+  }
+
+  /**
+   * 対象対局セッション群の実参加半荘におけるトップ率オブジェクトを返す。
+   * トップ率ランキング整列および0.1%単位表示に用いる。
+   * @returns {PercentageRate} トップ率
+   */
+  topRate() {
+    return this.#topRate;
+  }
+
+  /**
+   * 対象対局セッション群の実参加半荘における連対率オブジェクトを返す。
+   * 連対率ランキング整列および0.1%単位表示に用いる。
+   * @returns {PercentageRate} 連対率
+   */
+  rentaiRate() {
+    return this.#rentaiRate;
+  }
+
+  /**
+   * 対象対局セッション群の実参加半荘におけるラス回避率オブジェクトを返す。
+   * ラス回避率ランキング整列および0.1%単位表示に用いる。
+   * @returns {PercentageRate} ラス回避率
+   */
+  lastAvoidanceRate() {
+    return this.#lastAvoidanceRate;
+  }
+
+  /**
+   * 指定されたランキング指標の表示値のみで別のランキング明細と順位比較を行う。
+   * `平均着順` は表示値の昇順、他6指標は表示値の降順で比較し、自身が上位なら負数、同値なら `0`、下位なら正数を返す。
+   * @param {PlayerRankingEntry} other 比較対象のランキング明細
+   * @param {'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'} metric ランキング指標区分
+   * @returns {number} 表示値の比較結果
+   */
+  comparePrimaryMetric(other, metric) {
+    if (!(other instanceof PlayerRankingEntry)) {
+      throw new Error('比較対象は PlayerRankingEntry インスタンスである必要がある');
+    }
+    if (metric === 'netProfit') {
+      return other.netProfit().compareTo(this.#netProfit);
+    }
+    if (metric === 'totalPoints') {
+      return other.totalPoints().compareTo(this.#totalPoints);
+    }
+    if (metric === 'averageRank') {
+      return this.#averageRank.compareTo(other.averageRank());
+    }
+    if (metric === 'topRate') {
+      return other.topRate().compareTo(this.#topRate);
+    }
+    if (metric === 'rentaiRate') {
+      return other.rentaiRate().compareTo(this.#rentaiRate);
+    }
+    if (metric === 'lastAvoidanceRate') {
+      return other.lastAvoidanceRate().compareTo(this.#lastAvoidanceRate);
+    }
+    if (metric === 'gamesPlayed') {
+      return other.gamesPlayed() - this.#gamesPlayed;
+    }
+    throw new Error(`未定義のランキング指標区分である: ${String(metric)}`);
+  }
+
+  /**
+   * 選択指標の表示値と決定論的タイブレーク規則（合計pt降順 → 平均着順昇順 → 参加半荘数降順 → 台帳登録順昇順）で別の明細と整列比較を行う。
+   * 通算成績ランキング一覧の行表示順を一意に決定するために用いる。
+   * @param {PlayerRankingEntry} other 比較対象のランキング明細
+   * @param {'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'} metric ランキング指標区分
+   * @returns {number} 整列比較結果
+   */
+  compareForRanking(other, metric) {
+    const primaryDiff = this.comparePrimaryMetric(other, metric);
+    if (primaryDiff !== 0) {
+      return primaryDiff;
+    }
+    const pointDiff = other.totalPoints().compareTo(this.#totalPoints);
+    if (pointDiff !== 0) {
+      return pointDiff;
+    }
+    const avgRankDiff = this.#averageRank.compareTo(other.averageRank());
+    if (avgRankDiff !== 0) {
+      return avgRankDiff;
+    }
+    const gamesDiff = other.gamesPlayed() - this.#gamesPlayed;
+    if (gamesDiff !== 0) {
+      return gamesDiff;
+    }
+    return this.#registrationIndex - other.registrationIndex();
+  }
+
+  /**
+   * 確定した最上位順位番号を設定した新しいランキング明細オブジェクトを返す。
+   * 整列後の同値順位番号付与に用いる。
+   * @param {number} nextRank 設定する順位番号（1以上の整数）
+   * @returns {PlayerRankingEntry} 順位更新後のランキング明細
+   */
+  withRank(nextRank) {
+    return new PlayerRankingEntry({
+      rank: nextRank,
+      playerId: this.#playerId,
+      playerName: this.#playerName,
+      isSelf: this.#isSelf,
+      registrationIndex: this.#registrationIndex,
+      gamesPlayed: this.#gamesPlayed,
+      netProfit: this.#netProfit,
+      totalPoints: this.#totalPoints,
+      averageRank: this.#averageRank,
+      rankCounts: this.#rankCounts,
+      topRate: this.#topRate,
+      rentaiRate: this.#rentaiRate,
+      lastAvoidanceRate: this.#lastAvoidanceRate,
+    });
+  }
+
+  /**
+   * 指定されたランキング指標の値を損益符号・小数桁数・単位の表示規則に従って文字列へ整形して返す。
+   * 選択指標の強調表示および一覧列の共通書式出力に用いる。
+   * @param {'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'} metric ランキング指標区分
+   * @param {{ withUnit?: boolean }} [options] 単位付与オプション
+   * @returns {string} 整形済み指標文字列
+   */
+  formatMetric(metric, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('指標書式オプションはオブジェクトである必要がある');
+    }
+    const withUnit = options.withUnit ?? true;
+    if (typeof withUnit !== 'boolean') {
+      throw new Error('withUnit オプションは真偽値である必要がある');
+    }
+    if (metric === 'netProfit') {
+      return this.#netProfit.format({ signed: true, withUnit });
+    }
+    if (metric === 'totalPoints') {
+      const text = this.#totalPoints.format({ signed: true });
+      return withUnit ? `${text}pt` : text;
+    }
+    if (metric === 'averageRank') {
+      return this.#averageRank.format();
+    }
+    if (metric === 'topRate') {
+      return this.#topRate.format({ withUnit });
+    }
+    if (metric === 'rentaiRate') {
+      return this.#rentaiRate.format({ withUnit });
+    }
+    if (metric === 'lastAvoidanceRate') {
+      return this.#lastAvoidanceRate.format({ withUnit });
+    }
+    if (metric === 'gamesPlayed') {
+      return withUnit ? `${this.#gamesPlayed}戦` : String(this.#gamesPlayed);
+    }
+    throw new Error(`未定義のランキング指標区分である: ${String(metric)}`);
+  }
+
+  /**
+   * 指定されたランキング指標の文字色トーン区分を返す。
+   * 損益指標は正負ゼロ、非損益指標は標準文字色とし、ランキング一覧のトーン描画に用いる。
+   * @param {'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'} metric ランキング指標区分
+   * @returns {'positive'|'zero'|'negative'} 表示トーン区分
+   */
+  metricTone(metric) {
+    if (metric === 'netProfit') {
+      return this.#netProfit.displayTone('signed');
+    }
+    if (metric === 'totalPoints') {
+      return this.#totalPoints.displayTone('signed');
+    }
+    if (metric === 'averageRank') {
+      return this.#averageRank.displayTone('unsigned');
+    }
+    if (metric === 'topRate') {
+      return this.#topRate.displayTone('unsigned');
+    }
+    if (metric === 'rentaiRate') {
+      return this.#rentaiRate.displayTone('unsigned');
+    }
+    if (metric === 'lastAvoidanceRate') {
+      return this.#lastAvoidanceRate.displayTone('unsigned');
+    }
+    if (metric === 'gamesPlayed') {
+      return this.#gamesPlayed > 0 ? 'positive' : 'zero';
+    }
+    throw new Error(`未定義のランキング指標区分である: ${String(metric)}`);
+  }
+}
+
+// --- src/domain/PlayerRankingList.js ---
+/**
+ * 通算成績ランキング一覧を封入し、規定半荘数フィルタ・7指標集計・決定論的タイブレーク整列・同値最上位順位付与を担う不変一覧クラスである。
+ * 内部配列を外部へ露出せず反復プロトコルを公開し、評価指標切替時の再整列を提供する。
+ */
+class PlayerRankingList {
+  /** @type {PlayerRankingEntry[]} */
+  #entries;
+  /** @type {1|5|10|20|50} */
+  #minGames;
+  /** @type {'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'} */
+  #metric;
+  /** @type {number} */
+  #sessionCount;
+
+  /**
+   * 絞り込み済みの対局セッション一覧と台帳、または既存のランキング明細群から通算成績ランキング一覧を集計・整列して生成する。
+   * 規定半荘数5区分とランキング7指標区分を検証し、選択指標同値時は同一最上位順位番号を付与した上で決定論的タイブレークで整列する。
+   * @param {{
+   *   sessions?: GameSessionList,
+   *   players?: PlayerList,
+   *   rules?: ScoringRuleList,
+   *   entries?: PlayerRankingEntry[],
+   *   sessionCount?: number,
+   *   minGames?: 1|5|10|20|50,
+   *   metric?: 'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'
+   * }} [params] ランキング集計・整列パラメータ
+   */
+  constructor(params = {}) {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('通算成績ランキングの生成パラメータはオブジェクトである必要がある');
+    }
+
+    const { minGames = 1, metric = 'netProfit' } = params;
+    const allowedMinGames = [1, 5, 10, 20, 50];
+    if (typeof minGames !== 'number' || !Number.isSafeInteger(minGames) || !allowedMinGames.includes(minGames)) {
+      throw new Error(`未定義の規定半荘数区分である: ${String(minGames)}`);
+    }
+
+    const allowedMetrics = [
+      'netProfit',
+      'totalPoints',
+      'averageRank',
+      'topRate',
+      'rentaiRate',
+      'lastAvoidanceRate',
+      'gamesPlayed',
+    ];
+    if (typeof metric !== 'string' || !allowedMetrics.includes(metric)) {
+      throw new Error(`未定義のランキング指標区分である: ${String(metric)}`);
+    }
+
+    /** @type {PlayerRankingEntry[]} */
+    const candidates = [];
+    let resolvedSessionCount = 0;
+
+    if (params.entries !== undefined) {
+      if (!Array.isArray(params.entries)) {
+        throw new Error('ランキング明細一覧は配列である必要がある');
+      }
+      const rawSessionCount = params.sessionCount ?? 0;
+      if (typeof rawSessionCount !== 'number' || !Number.isSafeInteger(rawSessionCount) || rawSessionCount < 0) {
+        throw new Error(`対象対局セッション件数が不正である: ${String(rawSessionCount)}`);
+      }
+      resolvedSessionCount = rawSessionCount;
+
+      const seenPlayerIds = new Set();
+      const seenRegIndices = new Set();
+      for (const item of params.entries) {
+        if (!(item instanceof PlayerRankingEntry)) {
+          throw new Error('ランキング明細要素は PlayerRankingEntry インスタンスである必要がある');
+        }
+        if (seenPlayerIds.has(item.playerId())) {
+          throw new Error(`ランキング明細のプレイヤーIDが重複している: ${item.playerId()}`);
+        }
+        if (seenRegIndices.has(item.registrationIndex())) {
+          throw new Error(
+            `ランキング明細の台帳登録順インデックスが重複している: ${item.registrationIndex()}`
+          );
+        }
+        seenPlayerIds.add(item.playerId());
+        seenRegIndices.add(item.registrationIndex());
+        if (item.gamesPlayed() >= minGames) {
+          candidates.push(item);
+        }
+      }
+    } else {
+      const { sessions, players, rules } = params;
+      if (!(sessions instanceof GameSessionList)) {
+        throw new Error('ランキング集計の対象セッション一覧は GameSessionList インスタンスである必要がある');
+      }
+      if (!(players instanceof PlayerList)) {
+        throw new Error('ランキング集計のプレイヤー台帳は PlayerList インスタンスである必要がある');
+      }
+      if (!(rules instanceof ScoringRuleList)) {
+        throw new Error('ランキング集計の計算ルール台帳は ScoringRuleList インスタンスである必要がある');
+      }
+
+      players.selfPlayer();
+      resolvedSessionCount = sessions.count();
+
+      /** @type {Map<string, {
+       *   player: import('./Player.js').Player,
+       *   registrationIndex: number,
+       *   isSelf: boolean,
+       *   gamesPlayed: number,
+       *   netProfit: YenAmount,
+       *   totalPoints: PointValue,
+       *   effectiveRankSum: EffectiveRank,
+       *   rankCounts: RankCounts
+       * }>} */
+      const bucketsByPlayerId = new Map();
+      let regIdx = 0;
+      for (const player of players) {
+        bucketsByPlayerId.set(player.id(), {
+          player,
+          registrationIndex: regIdx,
+          isSelf: players.isSelf(player.id()),
+          gamesPlayed: 0,
+          netProfit: new YenAmount(0),
+          totalPoints: new PointValue(0),
+          effectiveRankSum: new EffectiveRank(0),
+          rankCounts: new RankCounts(),
+        });
+        regIdx += 1;
+      }
+
+      for (const session of sessions) {
+        const rule = rules.getById(session.ruleId());
+        const settlement = session.settle(rule);
+        for (const pid of session.participantIdsIterable()) {
+          const bucket = bucketsByPlayerId.get(pid);
+          if (!bucket) {
+            throw new Error(`対局セッション参加者がプレイヤー台帳に存在しない: ${String(pid)}`);
+          }
+          const stat = settlement.memberStat(pid);
+          bucket.netProfit = bucket.netProfit.add(stat.netProfitAmount);
+          if (stat.gamesPlayed > 0) {
+            bucket.gamesPlayed += stat.gamesPlayed;
+            bucket.totalPoints = bucket.totalPoints.add(stat.totalPoints);
+            bucket.effectiveRankSum = bucket.effectiveRankSum.add(stat.effectiveRankSum);
+            bucket.rankCounts = bucket.rankCounts.add(stat.rankCounts);
+          }
+        }
+      }
+
+      for (const bucket of bucketsByPlayerId.values()) {
+        if (bucket.gamesPlayed >= minGames) {
+          bucket.rankCounts.validateTotalGames(bucket.gamesPlayed);
+          const averageRank = bucket.effectiveRankSum.toAverageRank(bucket.gamesPlayed);
+          candidates.push(
+            new PlayerRankingEntry({
+              rank: 1,
+              playerId: bucket.player.id(),
+              playerName: bucket.player.name(),
+              isSelf: bucket.isSelf,
+              registrationIndex: bucket.registrationIndex,
+              gamesPlayed: bucket.gamesPlayed,
+              netProfit: bucket.netProfit,
+              totalPoints: bucket.totalPoints,
+              averageRank,
+              rankCounts: bucket.rankCounts,
+            })
+          );
+        }
+      }
+    }
+
+    const sorted = [...candidates].sort((a, b) => a.compareForRanking(b, metric));
+    /** @type {PlayerRankingEntry[]} */
+    const rankedEntries = [];
+    for (let idx = 0; idx < sorted.length; idx += 1) {
+      const currentRank =
+        idx > 0 && rankedEntries[idx - 1].comparePrimaryMetric(sorted[idx], metric) === 0
+          ? rankedEntries[idx - 1].rank()
+          : idx + 1;
+      rankedEntries.push(sorted[idx].withRank(currentRank));
+    }
+
+    this.#entries = rankedEntries;
+    this.#minGames = minGames;
+    this.#metric = metric;
+    this.#sessionCount = resolvedSessionCount;
+    Object.freeze(this);
+  }
+
+  /**
+   * 決定論的に整列された順位順でランキング明細を走査する反復子を返す。
+   * 通算成績・ランキング画面 `00600` の一覧描画およびテスト検証に用いる。
+   * @returns {Iterator<PlayerRankingEntry>} ランキング明細反復子
+   */
+  [Symbol.iterator]() {
+    return this.#entries[Symbol.iterator]();
+  }
+
+  /**
+   * 規定半荘数を満たしてランキングに含まれた該当プレイヤー人数を返す。
+   * 該当0人時のデータなし案内表示判定および件数確認に用いる。
+   * @returns {number} ランキング該当人数
+   */
+  count() {
+    return this.#entries.length;
+  }
+
+  /**
+   * 規定半荘数を満たす該当プレイヤーが0人かを判定する。
+   * データなし案内の表示切替に用いる。
+   * @returns {boolean} 0人であれば `true`
+   */
+  isEmpty() {
+    return this.#entries.length === 0;
+  }
+
+  /**
+   * 本ランキングに適用されている規定半荘数（`1 / 5 / 10 / 20 / 50`）を返す。
+   * フィルタ選択状態の参照に用いる。
+   * @returns {1|5|10|20|50} 規定半荘数
+   */
+  minGames() {
+    return this.#minGames;
+  }
+
+  /**
+   * 本ランキングに適用されている評価指標区分を返す。
+   * 選択指標タブおよび強調列の判定に用いる。
+   * @returns {'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'} ランキング指標区分
+   */
+  metric() {
+    return this.#metric;
+  }
+
+  /**
+   * 共通絞り込み条件を通過して集計母集団となった対局セッション件数を返す。
+   * 対象対局件数の確認に用いる。
+   * @returns {number} 対象対局セッション件数
+   */
+  sessionCount() {
+    return this.#sessionCount;
+  }
+
+  /**
+   * 整列済み一覧の指定位置（0始まり）にあるランキング明細を取得する。
+   * 範囲外インデックスが指定された場合はエラーを送出する。
+   * @param {number} index 0始まりの行インデックス
+   * @returns {PlayerRankingEntry} 該当行のランキング明細
+   */
+  at(index) {
+    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= this.#entries.length) {
+      throw new Error(`ランキング明細インデックスが範囲外である: ${String(index)}`);
+    }
+    return this.#entries[index];
+  }
+
+  /**
+   * 指定プレイヤーIDのランキング明細を検索して返す。
+   * 規定半荘数未達または対象外の場合は `null` を返す。
+   * @param {string} playerId プレイヤーID
+   * @returns {PlayerRankingEntry|null} 該当ランキング明細または `null`
+   */
+  findByPlayerId(playerId) {
+    if (typeof playerId !== 'string' || playerId.trim().length === 0) {
+      return null;
+    }
+    const trimmed = playerId.trim();
+    return this.#entries.find((entry) => entry.playerId() === trimmed) ?? null;
+  }
+
+  /**
+   * 集計済みの各プレイヤー指標値を維持したまま、別のランキング指標区分で再整列・同値順位再計算した新しいランキング一覧を返す。
+   * 通算成績・ランキング画面での7指標タブ高速切替に用い、未定義の指標区分はエラーを送出する。
+   * @param {'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'} nextMetric 切替先のランキング指標区分
+   * @returns {PlayerRankingList} 再整列後のランキング一覧
+   */
+  withMetric(nextMetric) {
+    return new PlayerRankingList({
+      entries: this.#entries,
+      minGames: this.#minGames,
+      metric: nextMetric,
+      sessionCount: this.#sessionCount,
+    });
   }
 }
 
@@ -7641,6 +8778,74 @@ class JanboStore {
     const rule = this.#rules.getById(session.ruleId());
     const settlement = session.settle(rule);
     return settlement.memberStat(selfPlayer.id());
+  }
+
+  /**
+   * 対局セッション単位の共通絞り込み条件を満たすセッション一覧を抽出して返す。
+   * 通算成績・ランキング画面 `00600` およびプレイヤー通算詳細画面 `00700` で共通の期間・ルール・同卓参加メンバー抽出と入力検証を実行する。
+   * @param {{
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   ruleId?: string|null,
+   *   participantIds?: string[],
+   *   referenceDate?: string|Date|GameDate
+   * }} [criteria] 共通絞り込み条件
+   * @returns {GameSessionList} 条件を満たす対局セッション一覧
+   */
+  filterSessions(criteria = {}) {
+    return this.#sessions.filter(criteria, {
+      rules: this.#rules,
+      players: this.#players,
+    });
+  }
+
+  /**
+   * 共通絞り込み条件と規定半荘数フィルタに基づき、登録プレイヤーの通算成績ランキング一覧を集計・整列して返す。
+   * 期間逆転や存在しないルールID・プレイヤーID、未定義の規定半荘数・ランキング指標区分はエラーを送出して集計を抑止する。
+   * @param {{
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   ruleId?: string|null,
+   *   participantIds?: string[],
+   *   referenceDate?: string|Date|GameDate,
+   *   minGames?: 1|5|10|20|50,
+   *   metric?: 'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'
+   * }} [options] 共通絞り込み条件・規定半荘数・ランキング指標オプション
+   * @returns {PlayerRankingList} 整列済みの通算成績ランキング一覧
+   */
+  playerRankings(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('通算成績ランキングの集計条件はオブジェクトである必要がある');
+    }
+    const {
+      period = 'all',
+      startDate = null,
+      endDate = null,
+      ruleId = null,
+      participantIds = [],
+      referenceDate = new Date(),
+      minGames = 1,
+      metric = 'netProfit',
+    } = options;
+
+    const filteredSessions = this.filterSessions({
+      period,
+      startDate,
+      endDate,
+      ruleId,
+      participantIds,
+      referenceDate,
+    });
+
+    return new PlayerRankingList({
+      sessions: filteredSessions,
+      players: this.#players,
+      rules: this.#rules,
+      minGames,
+      metric,
+    });
   }
 
   /**

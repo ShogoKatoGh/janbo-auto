@@ -1,6 +1,8 @@
+import { PercentageRate } from './PercentageRate.js';
+
 /**
- * 対局セッション内の1着〜4着の獲得回数を表す不変小粒クラスである。
- * 各順位獲得回数の非負整数制約、4順位合計と参加半荘数の一致検証、非損益項目の符号なし書式整形、および文字色トーン判定を担う。
+ * 対局セッションまたは通算集計における1着〜4着の獲得回数を表す不変小粒クラスである。
+ * 各順位獲得回数の非負整数制約、4順位合計と参加半荘数の一致検証、複数対局合算、各率（トップ率・連対率・ラス回避率）の導出、および非損益書式整形を担う。
  */
 export class RankCounts {
   /** @type {number} */
@@ -121,6 +123,24 @@ export class RankCounts {
   }
 
   /**
+   * 別の着順獲得回数オブジェクトと順位ごとの回数を合算した新しい着順獲得回数オブジェクトを返す。
+   * 複数対局セッションを横断したプレイヤー別の着順獲得回数集計に用いる。
+   * @param {RankCounts} other 加算対象の着順獲得回数オブジェクト
+   * @returns {RankCounts} 合算後の着順獲得回数オブジェクト
+   */
+  add(other) {
+    if (!(other instanceof RankCounts)) {
+      throw new Error('加算対象は RankCounts インスタンスである必要がある');
+    }
+    return new RankCounts({
+      first: this.#first + other.first(),
+      second: this.#second + other.second(),
+      third: this.#third + other.third(),
+      fourth: this.#fourth + other.fourth(),
+    });
+  }
+
+  /**
    * 指定した順位番号（1〜4）の獲得回数を1回加算した新しい着順獲得回数オブジェクトを返す。
    * 半荘計算結果の順位番号をメンバー別成績へ累積集計するために用いる。
    * @param {1|2|3|4} rank 獲得した順位番号（1〜4）
@@ -151,6 +171,57 @@ export class RankCounts {
         `1着〜4着の獲得回数合計が参加半荘数と一致しない: 合計=${total}, 参加半荘数=${gamesPlayed}`
       );
     }
+  }
+
+  /**
+   * 1着獲得回数を参加半荘数で割ったトップ率（`1着回数 ÷ 参加半荘数 × 100`）を0.1%単位の百分率オブジェクトとして返す。
+   * `gamesPlayed` 指定時は4順位合計との一致を検証し、参加半荘数が0戦の場合は算出エラーを送出する。
+   * @param {number} [gamesPlayed] 検証用の参加半荘数（1以上の整数）
+   * @returns {PercentageRate} 0.1%単位のトップ率
+   */
+  topRate(gamesPlayed) {
+    if (gamesPlayed !== undefined) {
+      this.validateTotalGames(gamesPlayed);
+    }
+    const total = this.totalGames();
+    if (total < 1) {
+      throw new Error('トップ率算出の参加半荘数は1以上の整数である必要がある: 0');
+    }
+    return new PercentageRate({ numerator: this.#first, denominator: total });
+  }
+
+  /**
+   * 1着と2着の獲得回数合計を参加半荘数で割った連対率（`(1着回数 + 2着回数) ÷ 参加半荘数 × 100`）を0.1%単位の百分率オブジェクトとして返す。
+   * `gamesPlayed` 指定時は4順位合計との一致を検証し、参加半荘数が0戦の場合は算出エラーを送出する。
+   * @param {number} [gamesPlayed] 検証用の参加半荘数（1以上の整数）
+   * @returns {PercentageRate} 0.1%単位の連対率
+   */
+  rentaiRate(gamesPlayed) {
+    if (gamesPlayed !== undefined) {
+      this.validateTotalGames(gamesPlayed);
+    }
+    const total = this.totalGames();
+    if (total < 1) {
+      throw new Error('連対率算出の参加半荘数は1以上の整数である必要がある: 0');
+    }
+    return new PercentageRate({ numerator: this.#first + this.#second, denominator: total });
+  }
+
+  /**
+   * 4着以外の獲得回数を参加半荘数で割ったラス回避率（`(参加半荘数 - 4着回数) ÷ 参加半荘数 × 100`）を0.1%単位の百分率オブジェクトとして返す。
+   * `gamesPlayed` 指定時は4順位合計との一致を検証し、参加半荘数が0戦の場合は算出エラーを送出する。
+   * @param {number} [gamesPlayed] 検証用の参加半荘数（1以上の整数）
+   * @returns {PercentageRate} 0.1%単位のラス回避率
+   */
+  lastAvoidanceRate(gamesPlayed) {
+    if (gamesPlayed !== undefined) {
+      this.validateTotalGames(gamesPlayed);
+    }
+    const total = this.totalGames();
+    if (total < 1) {
+      throw new Error('ラス回避率算出の参加半荘数は1以上の整数である必要がある: 0');
+    }
+    return new PercentageRate({ numerator: total - this.#fourth, denominator: total });
   }
 
   /**

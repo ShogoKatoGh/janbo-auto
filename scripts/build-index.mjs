@@ -25,6 +25,7 @@ class SingleFileHtmlBuilder {
       'src/domain/PointValue.js',
       'src/domain/AverageRank.js',
       'src/domain/EffectiveRank.js',
+      'src/domain/PercentageRate.js',
       'src/domain/RankCounts.js',
       'src/domain/Player.js',
       'src/domain/PlayerList.js',
@@ -36,6 +37,8 @@ class SingleFileHtmlBuilder {
       'src/domain/SettlementResult.js',
       'src/domain/GameSession.js',
       'src/domain/GameSessionList.js',
+      'src/domain/PlayerRankingEntry.js',
+      'src/domain/PlayerRankingList.js',
       'src/domain/JanboStore.js',
       'src/ui/JanboApp.js',
     ];
