@@ -245,18 +245,21 @@ export class RankCounts {
 
   /**
    * 非損益項目の表示規則に従い、指定順位（1〜4）の獲得回数を先頭符号なしの文字列へ整形して返す。
-   * `withUnit: true` 指定時は末尾に `回` を付与する。
+   * 既定では数値列のみを返し、`withUnit: true` 指定時は末尾に `回` を付与する。
    * @param {1|2|3|4} rank 順位番号（1〜4）
    * @param {{ withUnit?: boolean }} [options] 書式オプション
    * @returns {string} 符号なしの獲得回数文字列
    */
   formatOf(rank, options = {}) {
-    if (options === null || typeof options !== 'object') {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
       throw new Error('着順獲得回数の書式オプションはオブジェクトである必要がある');
     }
+    const withUnit = options.withUnit ?? false;
+    if (typeof withUnit !== 'boolean') {
+      throw new Error('withUnit オプションは真偽値である必要がある');
+    }
     const count = this.countOf(rank);
-    const suffix = options.withUnit ? '回' : '';
-    return `${count}${suffix}`;
+    return `${count}${withUnit ? '回' : ''}`;
   }
 
   /**

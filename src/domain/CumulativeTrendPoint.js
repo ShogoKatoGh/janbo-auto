@@ -4,15 +4,13 @@ import { YenAmount } from './YenAmount.js';
 
 /**
  * プレイヤー通算詳細の累積推移折れ線グラフにおける1対局セッション終了時点のデータ点を表す不変結果クラスである。
- * 時系列順番号・対局セッション識別情報・対局日・当該対局および累積の実質収支と合計ptを保持し、推移指標別の数値・書式・文字色トーン取得を担う。
+ * 時系列順番号・対局セッションID・対局日・当該対局および累積の実質収支と合計ptを保持し、推移指標別の数値・書式・文字色トーン取得を担う。
  */
 export class CumulativeTrendPoint {
   /** @type {number} */
   #sequenceNumber;
   /** @type {string} */
   #sessionId;
-  /** @type {string} */
-  #sessionTitle;
   /** @type {GameDate} */
   #date;
   /** @type {number} */
@@ -32,7 +30,6 @@ export class CumulativeTrendPoint {
    * @param {{
    *   sequenceNumber: number,
    *   sessionId: string,
-   *   sessionTitle: string,
    *   date: string|Date|GameDate,
    *   gamesPlayed: number,
    *   sessionNetProfit: number|YenAmount,
@@ -48,7 +45,6 @@ export class CumulativeTrendPoint {
     const {
       sequenceNumber,
       sessionId,
-      sessionTitle,
       date,
       gamesPlayed,
       sessionNetProfit,
@@ -62,9 +58,6 @@ export class CumulativeTrendPoint {
     }
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error('累積推移データ点のセッションIDは非空文字列である必要がある');
-    }
-    if (typeof sessionTitle !== 'string' || sessionTitle.trim().length === 0) {
-      throw new Error('累積推移データ点の対局タイトルは非空文字列である必要がある');
     }
     const parsedDate = date instanceof GameDate ? date : new GameDate(date);
     if (typeof gamesPlayed !== 'number' || !Number.isSafeInteger(gamesPlayed) || gamesPlayed < 0) {
@@ -82,7 +75,6 @@ export class CumulativeTrendPoint {
 
     this.#sequenceNumber = sequenceNumber;
     this.#sessionId = sessionId.trim();
-    this.#sessionTitle = sessionTitle.trim();
     this.#date = parsedDate;
     this.#gamesPlayed = Object.is(gamesPlayed, -0) ? 0 : gamesPlayed;
     this.#sessionNetProfit = parsedSessNet;
@@ -108,15 +100,6 @@ export class CumulativeTrendPoint {
    */
   sessionId() {
     return this.#sessionId;
-  }
-
-  /**
-   * 対局タイトルを返す。
-   * 推移グラフの補助ラベル表示に用いる。
-   * @returns {string} 対局タイトル
-   */
-  sessionTitle() {
-    return this.#sessionTitle;
   }
 
   /**

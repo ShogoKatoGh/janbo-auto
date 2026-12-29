@@ -1,6 +1,6 @@
 /**
  * 対局日やバックアップ出力・期間絞り込み基準日を表す小粒クラスである。
- * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、年月日書式整形、日付比較、期間5区分の閉区間解決と範囲判定、およびバックアップファイル名生成を担う。
+ * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、ISO書式・年月書式出力、日付比較、期間5区分の閉区間解決と範囲判定、およびバックアップファイル名生成を担う。
  */
 export class GameDate {
   /** @type {number} */
@@ -14,10 +14,10 @@ export class GameDate {
 
   /**
    * `YYYY-MM-DD` 形式の文字列、`Date` インスタンス、または `GameDate` インスタンスから日付オブジェクトを生成する。
-   * 存在しない日付や書式不正の文字列が渡された場合は入力検証エラーを送出する。
-   * @param {string|Date|GameDate} [value] 日付表現（省略時は現在日時）
+   * 未指定、存在しない日付、または書式不正の値が渡された場合は入力検証エラーを送出する。
+   * @param {string|Date|GameDate} value 日付表現
    */
-  constructor(value = new Date()) {
+  constructor(value) {
     let year;
     let month;
     let day;
@@ -65,30 +65,12 @@ export class GameDate {
   }
 
   /**
-   * ゼロ埋め2桁の `MM/DD` 文字列を返す。
-   * 新規対局セッションの既定タイトル生成に用いる。
-   * @returns {string} `MM/DD` 文字列
-   */
-  toMonthDayString() {
-    return `${String(this.#month).padStart(2, '0')}/${String(this.#day).padStart(2, '0')}`;
-  }
-
-  /**
    * `YYYY-MM` 形式の対局年月文字列を返す。
    * プレイヤー通算詳細画面 `00700` における月別集計のグルーピングキーおよび年月表示に用いる。
    * @returns {string} `YYYY-MM` 文字列
    */
   toYearMonthString() {
     return `${String(this.#year).padStart(4, '0')}-${String(this.#month).padStart(2, '0')}`;
-  }
-
-  /**
-   * 当該日付に基づく新規対局セッションの既定タイトル（`MM/DD セット対局`）を返す。
-   * 新規対局モーダル起動時の初期タイトル設定に用いる。
-   * @returns {string} 既定の対局タイトル
-   */
-  toDefaultSessionTitle() {
-    return `${this.toMonthDayString()} セット対局`;
   }
 
   /**

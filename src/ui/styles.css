@@ -299,12 +299,7 @@ button:focus-visible,
   width: 100%;
 }
 
-/* 00500: 対局一覧画面（日付別フラット構成・参加対局別の自分成績表示） */
-.session-date-card {
-  gap: 4px;
-  padding: 12px 14px;
-}
-
+/* 00500: 対局一覧画面（1対局1独立カード・上部対局日・下部左右2カラム・多重枠なし水平区切り線構成） */
 .self-unset-banner {
   background: var(--surface);
 }
@@ -316,123 +311,184 @@ button:focus-visible,
   color: var(--muted);
 }
 
-.session-date-heading {
-  margin: 0;
-  padding-bottom: 4px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--muted);
-  border-bottom: 1px solid var(--border);
+.session-card {
+  padding: 0;
+  gap: 0;
 }
 
-.flat-session-row {
+.session-card-body {
   width: 100%;
-  min-height: 52px;
-  padding: 6px 4px;
+  min-height: 64px;
+  padding: 12px 14px;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--fg);
   text-align: left;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
   min-width: 0;
   max-width: 100%;
   transition: background-color 0.15s ease;
 }
 
-.flat-session-row:hover {
+.session-card-body:hover {
   background: var(--surface-subtle);
 }
 
-.flat-session-row:active {
+.session-card-body:active {
   opacity: 0.85;
 }
 
-.flat-session-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  width: 100%;
-}
-
-.flat-session-title {
-  flex: 1 1 0;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.flat-session-games {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--muted);
-  white-space: nowrap;
-  flex-shrink: 0;
-  text-align: right;
-}
-
-.flat-session-members {
+.session-card-date {
+  display: block;
+  padding-bottom: 6px;
   font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.session-card-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-content: center;
+  align-items: stretch;
+  min-width: 0;
   max-width: 100%;
 }
 
-.flat-session-self {
+.session-card-left {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 4px;
   min-width: 0;
-  width: 100%;
 }
 
-.flat-session-self-main {
+.session-card-right {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 12px;
-  font-size: 13px;
-  min-width: 0;
-  width: 100%;
+  flex-direction: column;
+  min-width: 84px;
+  flex-shrink: 0;
 }
 
-.session-self-metric {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
+.session-card-members {
+  display: block;
+  height: 24px;
+  line-height: 24px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  max-width: 100%;
 }
 
-.session-self-profit {
-  margin-left: auto;
+.session-card-games {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 24px;
+  white-space: nowrap;
   text-align: right;
 }
 
-.flat-session-self-ranks {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  font-size: 12px;
-  min-width: 0;
-  width: 100%;
+.session-card-games-num {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
 }
 
-.session-rank-item {
+.session-card-games-unit {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.session-self-metrics {
+  flex: 1 1 auto;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px;
+  flex-direction: column;
+  margin-top: 6px;
   min-width: 0;
+}
+
+.session-self-metric-row {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.session-self-metric-row:last-child {
+  padding-bottom: 2px;
+}
+
+.session-self-label {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.session-self-value {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+  text-align: right;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-self-ranks {
+  display: grid;
+  grid-template-columns: auto minmax(2ch, 1fr) auto;
+  column-gap: 4px;
+  row-gap: 2px;
+  align-items: baseline;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.session-rank-row {
+  display: contents;
+}
+
+.session-rank-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
   white-space: nowrap;
 }
 
-.session-rank-item .num {
+.session-rank-count {
+  font-size: 16px;
   font-weight: 700;
+  line-height: 1.3;
   text-align: right;
+  white-space: nowrap;
+}
+
+.session-rank-count.tone-positive {
+  font-weight: 800;
+}
+
+.session-rank-unit {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .nav-tabs {
@@ -1331,6 +1387,12 @@ button:focus-visible,
   text-align: right;
 }
 
+.transfer-empty {
+  margin: 0;
+  padding: 4px 0 2px;
+  font-size: 14px;
+}
+
 .transfer-row {
   display: flex;
   align-items: center;
@@ -1400,7 +1462,7 @@ button:focus-visible,
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  min-width: 740px;
+  min-width: 820px;
 }
 
 .data-table th,
@@ -2089,6 +2151,211 @@ button:focus-visible,
 .toast-box.is-error {
   background: var(--error-border);
   color: #ffffff;
+}
+
+/* スコア表下の符計算・役一覧ボタン、モーダル内早見表、およびトップへ戻るボタン */
+.score-guide-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.modal-panel-guide {
+  gap: 10px;
+}
+
+.guide-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.guide-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+.guide-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.guide-score-table,
+.guide-mangan-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.guide-score-table th,
+.guide-score-table td,
+.guide-mangan-table th,
+.guide-mangan-table td {
+  padding: 6px 3px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.guide-score-table tr:last-child th,
+.guide-score-table tr:last-child td,
+.guide-mangan-table tr:last-child th,
+.guide-mangan-table tr:last-child td {
+  border-bottom: none;
+}
+
+.guide-score-table th:last-child,
+.guide-score-table td:last-child,
+.guide-mangan-table th:last-child,
+.guide-mangan-table td:last-child {
+  border-right: none;
+}
+
+.guide-score-table thead th,
+.guide-mangan-table thead th {
+  background: var(--surface-subtle);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.guide-fu-col {
+  width: 38px;
+  background: var(--surface-subtle);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.guide-score-cell {
+  text-align: right;
+  padding: 5px 2px !important;
+}
+
+.guide-score-ron {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.guide-score-tsumo {
+  font-size: 10px;
+  line-height: 1.2;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.guide-mangan-table {
+  table-layout: auto;
+}
+
+.guide-mangan-table th {
+  text-align: left;
+  padding: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.guide-mangan-table td {
+  text-align: right;
+  padding: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.guide-fu-row {
+  min-height: 44px;
+  padding: 6px 0;
+}
+
+.guide-fu-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.guide-fu-cat {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.guide-fu-cond {
+  font-size: 12px;
+}
+
+.guide-fu-val {
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.guide-yaku-row {
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.guide-yaku-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.guide-yaku-name {
+  font-size: 14px;
+  font-weight: 700;
+  min-width: 0;
+}
+
+.guide-yaku-han {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.guide-yaku-desc {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.scroll-top-btn {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  font-size: 13px;
+}
+
+body.is-modal-open .scroll-top-btn {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

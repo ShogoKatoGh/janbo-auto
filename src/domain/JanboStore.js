@@ -8,6 +8,7 @@ import { PlayerCareerDetail } from './PlayerCareerDetail.js';
 import { PlayerRankingList } from './PlayerRankingList.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
+import { SettlementCategory } from './SettlementCategory.js';
 import { TransferItem } from './TransferItem.js';
 
 /**
@@ -293,7 +294,6 @@ export class JanboStore {
    * 自身のプレイヤー台帳と計算ルール台帳から先頭4人と先頭ルールを選び、4人未満の場合はプレイヤー追加を促すエラーを送出する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
-   *   title: string,
    *   date: string,
    *   memo: string,
    *   ruleId: string,
@@ -314,7 +314,6 @@ export class JanboStore {
     }
     const previewSession = new GameSession({
       id: 'draft-preview',
-      title: today.toDefaultSessionTitle(),
       date: today,
       memo: '',
       ruleId: this.#rules.first().id(),
@@ -323,7 +322,6 @@ export class JanboStore {
       chipPrice: 200,
     });
     return {
-      title: previewSession.title(),
       date: previewSession.date(),
       memo: previewSession.memo(),
       ruleId: previewSession.ruleId(),
@@ -524,17 +522,18 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションの送金明細完了チェックを切り替え、即時保存する。
-   * 参照先セッションが存在しない場合や送金抑止中の場合はエラーを送出する。
+   * 指定対局セッション・指定精算区分の送金明細完了チェックを切り替え、即時保存する。
+   * 参照先セッション不在、未定義の精算区分値、または該当区分の送金抑止時はエラーを送出して停止する。
    * @param {string} sessionId 対象セッションID
+   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
    * @param {string} fromPlayerId 支払者ID
    * @param {string} toPlayerId 受取者ID
    * @returns {boolean} 切替後の完了状態
    */
-  toggleTransferSettled(sessionId, fromPlayerId, toPlayerId) {
+  toggleTransferSettled(sessionId, category, fromPlayerId, toPlayerId) {
     const session = this.#sessions.getById(sessionId);
     const rule = this.#rules.getById(session.ruleId());
-    const settled = session.toggleTransferSettled(fromPlayerId, toPlayerId, rule);
+    const settled = session.toggleTransferSettled(category, fromPlayerId, toPlayerId, rule);
     this.save();
     return settled;
   }
@@ -729,7 +728,7 @@ export class JanboStore {
 
   /**
    * JSON文字列を構文・7論理データストア構造・区分値・参照整合性・全半荘素点合計一致まで一括検証し、確認承認時のみ一括上書き復元する。
-   * 検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
+   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
    * @param {string} jsonText 取込対象のJSON文字列
    * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
    * @returns {{ validated: boolean, restored: boolean }} 検証・復元結果
@@ -786,7 +785,6 @@ export class JanboStore {
         throw new Error('対局セッションレコードのIDが不正である');
       }
       if (
-        typeof rec.title !== 'string' ||
         typeof rec.date !== 'string' ||
         typeof rec.memo !== 'string' ||
         typeof rec.ruleId !== 'string' ||
@@ -894,17 +892,19 @@ export class JanboStore {
       settledBySession.set(sid, []);
     }
     for (const trRec of parsed.settledTransfers) {
-      if (!trRec || typeof trRec !== 'object') {
+      if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
         throw new Error('送金精算レコードが不正である');
       }
       if (!sessionIdSet.has(trRec.sessionId)) {
         throw new Error(`送金精算が参照するセッションが存在しない: ${String(trRec.sessionId)}`);
       }
+      const parsedCategory = SettlementCategory.fromSettledRecord(trRec);
       if (!nextPlayers.has(trRec.fromPlayerId) || !nextPlayers.has(trRec.toPlayerId)) {
         throw new Error('送金精算が参照するプレイヤーが存在しない');
       }
       settledBySession.get(trRec.sessionId).push(
         new TransferItem({
+          category: parsedCategory,
           fromPlayerId: trRec.fromPlayerId,
           toPlayerId: trRec.toPlayerId,
           amount: trRec.amount,
@@ -946,7 +946,6 @@ export class JanboStore {
 
       const session = new GameSession({
         id: sid,
-        title: sessionRec.title,
         date: sessionRec.date,
         memo: sessionRec.memo ?? '',
         ruleId: sessionRec.ruleId,
@@ -1002,7 +1001,7 @@ export class JanboStore {
     }
 
     const players = new PlayerList();
-    players.loadSampleDefaults();
+    players.loadDefaultMembers();
 
     const rules = new ScoringRuleList();
     rules.loadPresets();
@@ -1011,7 +1010,6 @@ export class JanboStore {
 
     const sampleSession = new GameSession({
       id: 'sess-sample-1',
-      title: '週末5人回しセット（サンプル）',
       date: today,
       memo: '5人抜け番あり・トビと焼鳥の動作サンプル',
       ruleId: 'rule-yakitori-set',
@@ -1067,7 +1065,7 @@ export class JanboStore {
   }
 
   /**
-   * 確認承認後にプリセット計算ルール5種と初期プレイヤー4人（`プレイヤー1`〜`プレイヤー4`）のみの状態へ全データ初期化する。
+   * 確認承認後にプリセット計算ルール5種と初期メンバー5人（`祥吾`・`ふじ`・`亀井`・`恵一`・`黒瀬`、自分: `祥吾`）の状態へ全データ初期化する。
    * 対局セッションは0件とし、確認がキャンセルされた場合は既存データを変更せず中止する。
    * @param {{ confirmed?: boolean }} [options] 確認承認オプション
    * @returns {boolean} 初期化を実行した場合は `true`、キャンセル時は `false`
@@ -1079,7 +1077,7 @@ export class JanboStore {
     }
 
     const players = new PlayerList();
-    players.loadEmptyDefaults();
+    players.loadDefaultMembers();
 
     const rules = new ScoringRuleList();
     rules.loadPresets();

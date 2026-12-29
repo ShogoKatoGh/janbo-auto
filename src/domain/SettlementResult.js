@@ -1,19 +1,20 @@
+import { CategorySettlement } from './CategorySettlement.js';
 import { EffectiveRank } from './EffectiveRank.js';
+import { GameDate } from './GameDate.js';
 import { PointValue } from './PointValue.js';
 import { RankCounts } from './RankCounts.js';
 import { ScoringRule } from './ScoringRule.js';
+import { SettlementCategory } from './SettlementCategory.js';
 import { TransferItem } from './TransferItem.js';
 import { YenAmount } from './YenAmount.js';
 
 /**
- * 対局セッション1件分の精算計算結果を表す結果クラスである。
- * 全半荘集計、ポイント・チップ・場代按分・実質収支・精算差額の算出、不一致時の送金抑止、および厳密な最小送金回数算出を担う。
+ * 対局セッション1件分の3区分精算およびメンバー別収支内訳を表す結果クラスである。
+ * 全半荘集計、ポイント・チップ・場代按分・実質収支・3区分差額の算出、区分別不一致抑止、および共有テキスト出力を担う。
  */
 export class SettlementResult {
   /** @type {string} */
   #sessionId;
-  /** @type {string} */
-  #sessionTitle;
   /** @type {string} */
   #sessionDate;
   /** @type {string[]} */
@@ -29,6 +30,10 @@ export class SettlementResult {
   /** @type {number} */
   #chipSum;
   /** @type {YenAmount} */
+  #gameBalanceSum;
+  /** @type {YenAmount} */
+  #feeSettlementSum;
+  /** @type {YenAmount} */
   #settlementSum;
   /** @type {boolean} */
   #chipMismatch;
@@ -36,27 +41,24 @@ export class SettlementResult {
   #manualFeeMismatch;
   /** @type {string[]} */
   #warnings;
-  /** @type {TransferItem[]} */
-  #transfers;
-  /** @type {boolean} */
-  #transfersSuppressed;
+  /** @type {Map<string, CategorySettlement>} */
+  #categorySettlements;
 
   /**
-   * 対局セッション情報と適用計算ルールから精算結果を算出してオブジェクトを生成する。
-   * 全半荘ポイント計算、ポイント収支端数調整、場代5方式配分、整合性検証、および最小送金回数算出を一貫実行する。
+   * 対局セッション情報と適用計算ルールから3区分精算結果を算出してオブジェクトを生成する。
+   * 全半荘ポイント計算、ポイント収支端数調整、場代5方式配分、3区分の整合性検証、および区分別の最小送金回数算出を一貫実行する。
    * @param {{
    *   sessionId: string,
-   *   sessionTitle: string,
-   *   sessionDate: string,
+   *   sessionDate: string|Date|GameDate,
    *   playerIds: string[],
-   *   rate: YenAmount,
-   *   chipPrice: YenAmount,
+   *   rate: YenAmount|number,
+   *   chipPrice: YenAmount|number,
    *   chipsByPlayerId: Map<string, number>,
    *   feePaymentsByPlayerId: Map<string, YenAmount>,
    *   feeSplitMode: 'equal'|'games'|'last'|'top'|'manual',
    *   manualFeeSharesByPlayerId: Map<string, YenAmount>,
    *   games: import('./HalfGame.js').HalfGame[],
-   *   settledTransfers: TransferItem[],
+   *   settledTransfers?: Iterable<TransferItem>,
    *   rule: ScoringRule
    * }} params 精算計算入力
    */
@@ -66,7 +68,6 @@ export class SettlementResult {
     }
     const {
       sessionId,
-      sessionTitle,
       sessionDate,
       playerIds,
       rate,
@@ -84,6 +85,7 @@ export class SettlementResult {
       throw new Error('精算計算の適用ルールは ScoringRule インスタンスである必要がある');
     }
 
+    const parsedSessionDate = new GameDate(sessionDate);
     const rateYen = rate instanceof YenAmount ? rate : new YenAmount(rate, { nonNegative: true, label: 'レート' });
     const chipPriceYen =
       chipPrice instanceof YenAmount
@@ -91,8 +93,7 @@ export class SettlementResult {
         : new YenAmount(chipPrice, { nonNegative: true, label: 'チップ単価' });
 
     this.#sessionId = sessionId;
-    this.#sessionTitle = sessionTitle;
-    this.#sessionDate = sessionDate;
+    this.#sessionDate = parsedSessionDate.toIsoString();
     this.#playerIds = [...playerIds];
     this.#memberStats = new Map();
     this.#calculatedGames = new Map();
@@ -119,6 +120,7 @@ export class SettlementResult {
         gameBalance: new YenAmount(0),
         feePaid: feePaidYen,
         feeShare: new YenAmount(0),
+        feeSettlement: new YenAmount(0),
         netProfit: new YenAmount(0),
         settlementNet: new YenAmount(0),
       });
@@ -177,6 +179,7 @@ export class SettlementResult {
       gameBalanceSum = gameBalanceSum.add(stat.gameBalance);
     }
     this.#chipSum = chipSum;
+    this.#gameBalanceSum = gameBalanceSum;
 
     if ((chipSum === 0 || chipPriceYen.isZero()) && !gameBalanceSum.isZero()) {
       throw new Error(`全員の麻雀収支合計が0円と一致しない: 合計=${gameBalanceSum.value()}円`);
@@ -251,174 +254,92 @@ export class SettlementResult {
     }
 
     let feeShareSum = new YenAmount(0);
+    let feeSettlementSum = new YenAmount(0);
     let settlementSum = new YenAmount(0);
     for (const pid of this.#playerIds) {
       const stat = this.#memberStats.get(pid);
       feeShareSum = feeShareSum.add(stat.feeShare);
+      stat.feeSettlement = stat.feePaid.subtract(stat.feeShare);
       stat.netProfit = stat.gameBalance.subtract(stat.feeShare);
-      stat.settlementNet = stat.gameBalance.add(stat.feePaid).subtract(stat.feeShare);
+      stat.settlementNet = stat.gameBalance.add(stat.feeSettlement);
+      feeSettlementSum = feeSettlementSum.add(stat.feeSettlement);
       settlementSum = settlementSum.add(stat.settlementNet);
     }
     this.#feeShareSum = feeShareSum;
+    this.#feeSettlementSum = feeSettlementSum;
     this.#settlementSum = settlementSum;
 
-    // 不一致検知と送金抑止判定（RULE-00200-001, RULE-00200-004, RULE-00200-005, RULE-00200-006）
+    // 区分別の不一致検知とゼロサム整合性検証（RULE-00200-001, RULE-00200-004, RULE-00200-005, RULE-00200-006）
     this.#chipMismatch = chipPriceYen.isPositive() && this.#chipSum !== 0;
     this.#manualFeeMismatch = feeSplitMode === 'manual' && !this.#feeShareSum.equals(this.#totalFee);
-    this.#warnings = [];
+
+    let chipWarning = null;
     if (this.#chipMismatch) {
       const sign = this.#chipSum > 0 ? `+${this.#chipSum}` : String(this.#chipSum);
-      this.#warnings.push(`チップ合計が0枚と一致しない（現在: ${sign}枚）。合計を0枚に調整する必要がある。`);
-    }
-    if (this.#manualFeeMismatch) {
-      const diff = this.#feeShareSum.subtract(this.#totalFee);
-      this.#warnings.push(
-        `手動場代負担額の合計が場代総額と一致しない（負担計: ${this.#feeShareSum.format({ withUnit: true })}, 場代総額: ${this.#totalFee.format({ withUnit: true })}, 差額: ${diff.format({ signed: true, withUnit: true })}）。`
-      );
+      chipWarning = `チップ合計が0枚と一致しない（現在: ${sign}枚）。合計を0枚に調整する必要がある。`;
     }
 
+    let manualFeeWarning = null;
+    if (this.#manualFeeMismatch) {
+      const diff = this.#feeShareSum.subtract(this.#totalFee);
+      manualFeeWarning = `手動場代負担額の合計が場代総額と一致しない（負担計: ${this.#feeShareSum.format({ withUnit: true })}, 場代総額: ${this.#totalFee.format({ withUnit: true })}, 差額: ${diff.format({ signed: true, withUnit: true })}）。`;
+    }
+
+    this.#warnings = [chipWarning, manualFeeWarning].filter((msg) => msg !== null);
+
+    if (!this.#manualFeeMismatch && !this.#feeSettlementSum.isZero()) {
+      throw new Error(`全員の場代精算差額合計が0円と一致しない: 合計=${this.#feeSettlementSum.value()}円`);
+    }
     if (!this.#chipMismatch && !this.#manualFeeMismatch && !this.#settlementSum.isZero()) {
       throw new Error(`全員の精算差額合計が0円と一致しない: 合計=${this.#settlementSum.value()}円`);
     }
 
-    this.#transfersSuppressed = this.#chipMismatch || this.#manualFeeMismatch;
-    if (this.#transfersSuppressed) {
-      this.#transfers = [];
-    } else {
-      const nonZeroBalances = [];
+    // 3区分（合計・点数・場代）の送金精算結果を同時算出する（RULE-00200-006）
+    const savedList = [...settledTransfers];
+    const mismatchState = {
+      chipMismatch: this.#chipMismatch,
+      manualFeeMismatch: this.#manualFeeMismatch,
+    };
+    const warningBundle = { chipWarning, manualFeeWarning };
+
+    this.#categorySettlements = new Map();
+    for (const category of SettlementCategory) {
+      const balanceByPlayerId = new Map();
       for (const pid of this.#playerIds) {
-        const net = this.#memberStats.get(pid).settlementNet.value();
-        if (net !== 0) {
-          nonZeroBalances.push({ playerId: pid, amount: net });
-        }
+        balanceByPlayerId.set(pid, category.extractBalance(this.#memberStats.get(pid)));
       }
-      if (nonZeroBalances.length === 0) {
-        this.#transfers = [];
-      } else {
-        const bestState = {
-          bestCount: nonZeroBalances.length,
-          transfers: null,
-        };
-        this.#searchMinTransfers(nonZeroBalances, nonZeroBalances.length, [], bestState, orderIndexMap);
-        if (!bestState.transfers) {
-          throw new Error('最小送金明細の算出に失敗した');
-        }
-        this.#transfers = bestState.transfers.map((entry) => {
-          const candidate = new TransferItem({
-            fromPlayerId: entry.fromPlayerId,
-            toPlayerId: entry.toPlayerId,
-            amount: entry.amount,
-            settled: false,
-          });
-          const isAlreadySettled = settledTransfers.some((saved) => saved.matches(candidate));
-          return isAlreadySettled ? candidate.withSettled(true) : candidate;
-        });
-      }
-    }
-  }
-
-  /**
-   * 最小送金回数探索の再帰本体である。
-   * 現在の非ゼロ残高の債務者・債権者ペアすべてに対して相殺送金を試行し、枝刈りしながら最適解候補を比較更新する。
-   * @param {Array<{ playerId: string, amount: number }>} workingBalances 作業用残高配列
-   * @param {number} remainingNonZero 残存非ゼロ人数
-   * @param {Array<{ fromPlayerId: string, toPlayerId: string, amount: number }>} currentPath 現在の送金経路
-   * @param {{ bestCount: number, transfers: Array<{ fromPlayerId: string, toPlayerId: string, amount: number }>|null }} bestState 最良解状態
-   * @param {Map<string, number>} orderIndexMap 参加登録順マップ
-   */
-  #searchMinTransfers(workingBalances, remainingNonZero, currentPath, bestState, orderIndexMap) {
-    if (remainingNonZero === 0) {
-      const sortedPath = [...currentPath].sort((a, b) => {
-        if (b.amount !== a.amount) return b.amount - a.amount;
-        const fromDiff = (orderIndexMap.get(a.fromPlayerId) ?? 0) - (orderIndexMap.get(b.fromPlayerId) ?? 0);
-        if (fromDiff !== 0) return fromDiff;
-        return (orderIndexMap.get(a.toPlayerId) ?? 0) - (orderIndexMap.get(b.toPlayerId) ?? 0);
+      const catSettlement = new CategorySettlement({
+        category,
+        playerIds: this.#playerIds,
+        balanceByPlayerId,
+        settledTransfers: savedList,
+        suppressed: category.isSuppressed(mismatchState),
+        warningMessage: category.warningMessage(warningBundle),
       });
-
-      if (bestState.transfers === null || sortedPath.length < bestState.bestCount) {
-        bestState.bestCount = sortedPath.length;
-        bestState.transfers = sortedPath;
-        return;
-      }
-
-      if (sortedPath.length === bestState.bestCount) {
-        for (let idx = 0; idx < sortedPath.length; idx += 1) {
-          const cand = sortedPath[idx];
-          const best = bestState.transfers[idx];
-          if (cand.amount !== best.amount) {
-            if (cand.amount > best.amount) {
-              bestState.transfers = sortedPath;
-            }
-            return;
-          }
-          const candFrom = orderIndexMap.get(cand.fromPlayerId) ?? 0;
-          const bestFrom = orderIndexMap.get(best.fromPlayerId) ?? 0;
-          if (candFrom !== bestFrom) {
-            if (candFrom < bestFrom) {
-              bestState.transfers = sortedPath;
-            }
-            return;
-          }
-          const candTo = orderIndexMap.get(cand.toPlayerId) ?? 0;
-          const bestTo = orderIndexMap.get(best.toPlayerId) ?? 0;
-          if (candTo !== bestTo) {
-            if (candTo < bestTo) {
-              bestState.transfers = sortedPath;
-            }
-            return;
-          }
-        }
-      }
-      return;
+      this.#categorySettlements.set(category.code(), catSettlement);
     }
 
-    const lowerBound = currentPath.length + Math.ceil(remainingNonZero / 2);
-    if (lowerBound > bestState.bestCount) {
-      return;
-    }
-
-    for (let dIdx = 0; dIdx < workingBalances.length; dIdx += 1) {
-      if (workingBalances[dIdx].amount >= 0) continue;
-      for (let cIdx = 0; cIdx < workingBalances.length; cIdx += 1) {
-        if (workingBalances[cIdx].amount <= 0) continue;
-        const debt = -workingBalances[dIdx].amount;
-        const credit = workingBalances[cIdx].amount;
-        const pay = debt < credit ? debt : credit;
-
-        workingBalances[dIdx].amount += pay;
-        workingBalances[cIdx].amount -= pay;
-        let cleared = 0;
-        if (workingBalances[dIdx].amount === 0) cleared += 1;
-        if (workingBalances[cIdx].amount === 0) cleared += 1;
-
-        currentPath.push({
-          fromPlayerId: workingBalances[dIdx].playerId,
-          toPlayerId: workingBalances[cIdx].playerId,
-          amount: pay,
-        });
-
-        this.#searchMinTransfers(
-          workingBalances,
-          remainingNonZero - cleared,
-          currentPath,
-          bestState,
-          orderIndexMap
-        );
-
-        currentPath.pop();
-        workingBalances[dIdx].amount -= pay;
-        workingBalances[cIdx].amount += pay;
-      }
-    }
+    Object.freeze(this);
   }
 
   /**
-   * 算出された送金明細を順方向で走査する反復子を返す。
-   * 送金抑止時は0件の反復子を返す。
-   * @returns {Iterator<TransferItem>} 送金明細反復子
+   * 画面表示順（合計の精算 → 点数の精算 → 場代の精算）で3区分の精算結果を走査する反復子を返す。
+   * 精算画面の3独立カード同時描画および共有テキスト出力に用いる。
+   * @returns {Iterator<CategorySettlement>} 区分別精算結果反復子
    */
   [Symbol.iterator]() {
-    return this.#transfers[Symbol.iterator]();
+    return this.#categorySettlements.values();
+  }
+
+  /**
+   * 指定された精算区分（`total` / `score` / `fee`）の送金精算結果を取得して返す。
+   * 未定義の精算区分値が指定された場合は区分値エラーを送出する。
+   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
+   * @returns {CategorySettlement} 該当区分の送金精算結果
+   */
+  categorySettlement(category) {
+    const resolved = SettlementCategory.of(category);
+    return this.#categorySettlements.get(resolved.code());
   }
 
   /**
@@ -458,8 +379,26 @@ export class SettlementResult {
   }
 
   /**
-   * 全員の精算差額合計を返す。
-   * 整合時は常に `0` となる。
+   * 全員の麻雀収支（点棒＋チップ）合計を返す。
+   * チップ整合時は常に `0` となる。
+   * @returns {number} 麻雀収支合計（円）
+   */
+  gameBalanceSum() {
+    return this.#gameBalanceSum.value();
+  }
+
+  /**
+   * 全員の場代精算差額（立替場代支払額 − 場代負担額）合計を返す。
+   * 場代負担整合時は常に `0` となる。
+   * @returns {number} 場代精算差額合計（円）
+   */
+  feeSettlementSum() {
+    return this.#feeSettlementSum.value();
+  }
+
+  /**
+   * 全員の合計精算差額合計を返す。
+   * 全整合時は常に `0` となる。
    * @returns {number} 精算差額合計（円）
    */
   settlementSum() {
@@ -468,7 +407,7 @@ export class SettlementResult {
 
   /**
    * チップ単価が正かつチップ合計が0枚不一致の状態かを返す。
-   * チップ不一致警告および送金抑止判定に用いる。
+   * チップ不一致警告および `score`・`total` の送金抑止判定に用いる。
    * @returns {boolean} チップ不一致であれば `true`
    */
   hasChipMismatch() {
@@ -477,7 +416,7 @@ export class SettlementResult {
 
   /**
    * 手動場代指定時に負担額合計が場代総額と不一致の状態かを返す。
-   * 手動場代不一致警告および送金抑止判定に用いる。
+   * 手動場代不一致警告および `fee`・`total` の送金抑止判定に用いる。
    * @returns {boolean} 手動場代不一致であれば `true`
    */
   hasManualFeeMismatch() {
@@ -485,16 +424,16 @@ export class SettlementResult {
   }
 
   /**
-   * チップまたは手動場代の不一致により送金明細算出・完了チェック・テキスト出力が抑止されているかを返す。
-   * 精算画面の抑止案内表示と操作ガードに用いる。
-   * @returns {boolean} 送金抑止中であれば `true`
+   * いずれかの不一致により3区分一括の精算テキストコピーが抑止されているかを返す。
+   * 精算画面の単一プライマリボタン `精算テキストをコピー` の活性制御に用いる。
+   * @returns {boolean} 精算テキスト出力が抑止中であれば `true`
    */
-  isTransferSuppressed() {
-    return this.#transfersSuppressed;
+  isShareTextSuppressed() {
+    return this.#chipMismatch || this.#manualFeeMismatch;
   }
 
   /**
-   * 不一致発生時の解消案内メッセージを返す。
+   * セッション全体で発生中の不一致解消案内メッセージを返す。
    * すべての金額が整合している場合は `null` を返す。
    * @returns {string|null} 不一致解消案内メッセージまたは `null`
    */
@@ -506,54 +445,21 @@ export class SettlementResult {
   }
 
   /**
-   * 算出された送金明細の件数を返す。
-   * 送金抑止時は `0` を返す。
-   * @returns {number} 送金明細件数
-   */
-  transferCount() {
-    return this.#transfers.length;
-  }
-
-  /**
-   * 指定インデックスの送金明細を取得する。
-   * 範囲外のインデックスが指定された場合はエラーを送出する。
-   * @param {number} index 0始まりのインデックス
-   * @returns {TransferItem} 送金明細
-   */
-  transferAt(index) {
-    if (!Number.isSafeInteger(index) || index < 0 || index >= this.#transfers.length) {
-      throw new Error(`送金明細インデックスが範囲外である: ${String(index)}`);
-    }
-    return this.#transfers[index];
-  }
-
-  /**
-   * 指定された支払者・受取者ペアの送金明細を検索する。
-   * 該当ペアが存在しない場合は `null` を返す。
-   * @param {string} fromPlayerId 支払者ID
-   * @param {string} toPlayerId 受取者ID
-   * @returns {TransferItem|null} 該当送金明細または `null`
-   */
-  findTransfer(fromPlayerId, toPlayerId) {
-    return (
-      this.#transfers.find(
-        (item) => item.fromPlayerId() === fromPlayerId && item.toPlayerId() === toPlayerId
-      ) ?? null
-    );
-  }
-
-  /**
-   * 指定された完了済み送金明細とペア・金額が完全一致する明細が現在の精算結果に存在するかを判定する。
-   * 条件変更時の完了チェック保持判定に用いる。
+   * 保存済みの完了送金明細が該当する精算区分内で同一ペア・同一金額のまま維持されているかを判定する。
+   * 該当区分が不一致抑止中または送金明細が変化した場合は `false` を返す。
    * @param {TransferItem} savedTransfer 保存済みの完了送金明細
-   * @returns {boolean} 同一ペア・同一金額で維持されていれば `true`
+   * @returns {boolean} 同一区分・同一ペア・同一金額で維持されていれば `true`
    */
   hasMatchingTransfer(savedTransfer) {
-    return this.#transfers.some((current) => current.matches(savedTransfer));
+    if (!(savedTransfer instanceof TransferItem)) {
+      throw new Error('照合対象は TransferItem インスタンスである必要がある');
+    }
+    const targetCategory = this.categorySettlement(savedTransfer.settlementCategory());
+    return targetCategory.hasMatchingTransfer(savedTransfer);
   }
 
   /**
-   * 指定メンバーの収支・精算内訳を取得する。
+   * 指定メンバーの収支・3区分精算内訳を取得する。
    * 存在しないメンバーIDが指定された場合は対象不在エラーを送出する。
    * @param {string} playerId プレイヤーID
    * @returns {object} メンバー別収支内訳
@@ -578,8 +484,13 @@ export class SettlementResult {
       gameBalance: stat.gameBalance.value(),
       feePaid: stat.feePaid.value(),
       feeShare: stat.feeShare.value(),
+      feeSettlement: stat.feeSettlement.value(),
       netProfit: stat.netProfit.value(),
       settlementNet: stat.settlementNet.value(),
+      gameBalanceAmount: stat.gameBalance,
+      feePaidAmount: stat.feePaid,
+      feeShareAmount: stat.feeShare,
+      feeSettlementAmount: stat.feeSettlement,
       netProfitAmount: stat.netProfit,
       settlementNetAmount: stat.settlementNet,
     });
@@ -600,33 +511,28 @@ export class SettlementResult {
   }
 
   /**
-   * 共有・コピー用の精算テキストを生成する。
-   * チップまたは手動場代の不一致による送金抑止中はエラーを送出して出力を抑止する。
+   * 対局日を見出しとし、3区分すべての送金リストとメンバー収支・平均着順を含む精算テキストを生成する。
+   * チップまたは手動場代のいずれかに不一致がある間はエラーを送出して出力を抑止する。
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
    * @returns {string} 整形済み精算共有テキスト
    */
   formatShareText(playerList) {
-    if (this.#transfersSuppressed) {
+    if (this.isShareTextSuppressed()) {
       throw new Error(`不一致が未解消のため精算テキストを出力できない: ${this.warningMessage()}`);
     }
-    const lines = [];
-    lines.push(`【雀簿Auto 精算】${this.#sessionTitle} (${this.#sessionDate})`);
-    if (this.#transfers.length === 0) {
-      lines.push('送金なし（全員精算差額0円）');
-    } else {
-      lines.push('■ 送金リスト');
-      for (const item of this.#transfers) {
-        lines.push(`・${item.formatLine(playerList)}`);
-      }
+    const sections = [`【雀簿Auto 精算】${this.#sessionDate}`];
+    for (const categoryResult of this.#categorySettlements.values()) {
+      sections.push(categoryResult.formatShareSection(playerList));
     }
-    lines.push('■ メンバー収支');
+    const memberLines = ['■ メンバー収支'];
     for (const pid of this.#playerIds) {
       const name = playerList.getById(pid).name();
       const st = this.#memberStats.get(pid);
-      lines.push(
+      memberLines.push(
         `・${name}: 平均着順 ${st.averageRankText} / ${st.totalPoints.format()}pt / 実質 ${st.netProfit.format({ signed: true, withUnit: true })}`
       );
     }
-    return lines.join('\n');
+    sections.push(memberLines.join('\n'));
+    return sections.join('\n');
   }
 }

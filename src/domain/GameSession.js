@@ -2,6 +2,7 @@ import { GameDate } from './GameDate.js';
 import { HalfGame } from './HalfGame.js';
 import { RawScore } from './RawScore.js';
 import { ScoringRule } from './ScoringRule.js';
+import { SettlementCategory } from './SettlementCategory.js';
 import { SettlementResult } from './SettlementResult.js';
 import { TransferItem } from './TransferItem.js';
 import { YenAmount } from './YenAmount.js';
@@ -13,8 +14,6 @@ import { YenAmount } from './YenAmount.js';
 export class GameSession {
   /** @type {string} */
   #id;
-  /** @type {string} */
-  #title;
   /** @type {GameDate} */
   #date;
   /** @type {string} */
@@ -42,10 +41,9 @@ export class GameSession {
 
   /**
    * 対局セッションの基本情報・参加者・精算条件・半荘を検証してセッションオブジェクトを生成する。
-   * 参加人数4〜6人・重複禁止、有効な日付、0円以上の整数単価、参加人数別場代方式初期値、および送金完了ペア重複禁止を適用する。
+   * 参加人数4〜6人・重複禁止、有効な日付、0円以上の整数単価、参加人数別場代方式初期値、および送金完了ペア重複禁止を適用し、旧形式データの余分な項目は無視する。
    * @param {{
    *   id: string,
-   *   title?: string,
    *   date: string|Date|GameDate,
    *   memo?: string,
    *   ruleId: string,
@@ -66,7 +64,6 @@ export class GameSession {
     }
     const {
       id,
-      title = '',
       date,
       memo = '',
       ruleId,
@@ -83,9 +80,6 @@ export class GameSession {
 
     if (typeof id !== 'string' || id.trim().length === 0) {
       throw new Error('対局セッションIDは非空文字列である必要がある');
-    }
-    if (typeof title !== 'string') {
-      throw new Error('対局タイトルは文字列である必要がある');
     }
     if (typeof memo !== 'string') {
       throw new Error('対局メモは文字列である必要がある');
@@ -128,7 +122,6 @@ export class GameSession {
     }
 
     this.#id = id.trim();
-    this.#title = title.trim().length > 0 ? title.trim() : '無題の対局';
     this.#date = parsedDate;
     this.#memo = memo;
     this.#ruleId = ruleId.trim();
@@ -190,7 +183,14 @@ export class GameSession {
     }
     const seenPairKeys = new Set();
     this.#settledTransfers = settledTransfers.map((item) => {
-      const transfer = item instanceof TransferItem ? item.withSettled(true) : new TransferItem({ ...item, settled: true });
+      const transfer =
+        item instanceof TransferItem
+          ? item.withSettled(true)
+          : new TransferItem({
+              ...item,
+              category: SettlementCategory.fromSettledRecord(item),
+              settled: true,
+            });
       if (!seenPlayers.has(transfer.fromPlayerId()) || !seenPlayers.has(transfer.toPlayerId())) {
         throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
       }
@@ -212,17 +212,8 @@ export class GameSession {
   }
 
   /**
-   * 対局タイトルを返す。
-   * ヘッダー表示および精算テキストの見出しに用いる。
-   * @returns {string} 対局タイトル
-   */
-  title() {
-    return this.#title;
-  }
-
-  /**
    * 対局日（`YYYY-MM-DD` 文字列）を返す。
-   * 画面表示およびJSON出力に用いる。
+   * 共通ヘッダー・精算テキスト見出し・画面表示およびJSON出力に用いる。
    * @returns {string} 対局日文字列
    */
   date() {
@@ -830,10 +821,9 @@ export class GameSession {
   }
 
   /**
-   * 対局セッションの設定（タイトル・日付・メモ・ルール・参加メンバー）を検証のうえ更新する。
+   * 対局セッションの設定（日付・メモ・ルール・参加メンバー）を検証のうえ更新する。
    * レート・チップ単価は現在の値を維持し、実績保持メンバーの除外禁止および半荘登録済みセッションでの持ち点変更禁止を検証した後に完了状態を同期する。
    * @param {{
-   *   title?: string,
    *   date: string|Date|GameDate,
    *   memo?: string,
    *   ruleId: string,
@@ -865,7 +855,6 @@ export class GameSession {
 
     const validated = new GameSession({
       id: this.#id,
-      title: params.title ?? '',
       date: params.date,
       memo: params.memo ?? '',
       ruleId: params.ruleId,
@@ -875,7 +864,6 @@ export class GameSession {
       feeSplitMode: this.#feeSplitMode,
     });
 
-    this.#title = validated.title();
     this.#date = validated.gameDate();
     this.#memo = validated.memo();
     this.#ruleId = validated.ruleId();
@@ -1181,7 +1169,6 @@ export class GameSession {
   settle(rule) {
     return new SettlementResult({
       sessionId: this.#id,
-      sessionTitle: this.#title,
       sessionDate: this.#date.toIsoString(),
       playerIds: this.#playerIds,
       rate: this.#rate,
@@ -1197,35 +1184,36 @@ export class GameSession {
   }
 
   /**
-   * 最新の精算送金明細と照合し、送金ペアまたは金額が変化した精算完了状態を消去する。
-   * 同一送金ペアかつ同一送金金額が維持されている完了明細のみ保持する。
+   * 最新の3区分精算送金明細と照合し、各精算区分において送金ペア・金額が変化または不一致抑止となった精算完了状態を消去する。
+   * 同一精算区分かつ同一送金ペア・同一送金金額が維持されている完了明細のみ保持する。
    * @param {ScoringRule} rule 適用計算ルール
    */
   syncSettledTransfers(rule) {
     const result = this.settle(rule);
-    if (result.isTransferSuppressed()) {
-      this.#settledTransfers = [];
-      return;
-    }
     this.#settledTransfers = this.#settledTransfers.filter((saved) => result.hasMatchingTransfer(saved));
   }
 
   /**
-   * 指定された送金ペアの精算完了チェック状態を切り替える。
-   * 送金抑止中または現在の送金明細に存在しないペアが指定された場合はエラーを送出して操作を抑止する。
+   * 指定された精算区分における送金ペアの精算完了チェック状態を切り替える。
+   * 未定義の精算区分値、当該区分の送金抑止中、または現在の送金明細に存在しないペアが指定された場合はエラーを送出して停止する。
+   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
    * @param {string} fromPlayerId 支払者ID
    * @param {string} toPlayerId 受取者ID
    * @param {ScoringRule} rule 適用計算ルール
    * @returns {boolean} 切替後の完了状態（完了なら `true`）
    */
-  toggleTransferSettled(fromPlayerId, toPlayerId, rule) {
+  toggleTransferSettled(category, fromPlayerId, toPlayerId, rule) {
+    const parsedCategory = SettlementCategory.of(category);
     const result = this.settle(rule);
-    if (result.isTransferSuppressed()) {
-      throw new Error(`不一致が未解消のため完了チェックを更新できない: ${result.warningMessage()}`);
+    const categoryResult = result.categorySettlement(parsedCategory);
+    if (categoryResult.isSuppressed()) {
+      throw new Error(`不一致が未解消のため完了チェックを更新できない: ${categoryResult.warningMessage()}`);
     }
-    const current = result.findTransfer(fromPlayerId, toPlayerId);
+    const current = categoryResult.findTransfer(fromPlayerId, toPlayerId);
     if (!current) {
-      throw new Error(`対象の送金明細が存在しない: ${String(fromPlayerId)}->${String(toPlayerId)}`);
+      throw new Error(
+        `対象の送金明細が存在しない: ${parsedCategory.code()}:${String(fromPlayerId)}->${String(toPlayerId)}`
+      );
     }
     const existingIndex = this.#settledTransfers.findIndex((saved) => saved.matches(current));
     if (existingIndex !== -1) {
@@ -1250,7 +1238,6 @@ export class GameSession {
   toStoreRecords() {
     const sessionRecord = {
       id: this.#id,
-      title: this.#title,
       date: this.#date.toIsoString(),
       memo: this.#memo,
       ruleId: this.#ruleId,

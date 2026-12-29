@@ -229,7 +229,6 @@ export class PlayerCareerDetail {
           new CumulativeTrendPoint({
             sequenceNumber: sessionsPlayed,
             sessionId: session.id(),
-            sessionTitle: session.title(),
             date: session.gameDate(),
             gamesPlayed: selfStat.gamesPlayed,
             sessionNetProfit: sessNetYen,

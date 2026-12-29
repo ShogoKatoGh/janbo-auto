@@ -316,12 +316,7 @@ button:focus-visible,
   width: 100%;
 }
 
-/* 00500: 対局一覧画面（日付別フラット構成・参加対局別の自分成績表示） */
-.session-date-card {
-  gap: 4px;
-  padding: 12px 14px;
-}
-
+/* 00500: 対局一覧画面（1対局1独立カード・上部対局日・下部左右2カラム・多重枠なし水平区切り線構成） */
 .self-unset-banner {
   background: var(--surface);
 }
@@ -333,123 +328,184 @@ button:focus-visible,
   color: var(--muted);
 }
 
-.session-date-heading {
-  margin: 0;
-  padding-bottom: 4px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--muted);
-  border-bottom: 1px solid var(--border);
+.session-card {
+  padding: 0;
+  gap: 0;
 }
 
-.flat-session-row {
+.session-card-body {
   width: 100%;
-  min-height: 52px;
-  padding: 6px 4px;
+  min-height: 64px;
+  padding: 12px 14px;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--fg);
   text-align: left;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
   min-width: 0;
   max-width: 100%;
   transition: background-color 0.15s ease;
 }
 
-.flat-session-row:hover {
+.session-card-body:hover {
   background: var(--surface-subtle);
 }
 
-.flat-session-row:active {
+.session-card-body:active {
   opacity: 0.85;
 }
 
-.flat-session-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  width: 100%;
-}
-
-.flat-session-title {
-  flex: 1 1 0;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.flat-session-games {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--muted);
-  white-space: nowrap;
-  flex-shrink: 0;
-  text-align: right;
-}
-
-.flat-session-members {
+.session-card-date {
+  display: block;
+  padding-bottom: 6px;
   font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.session-card-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-content: center;
+  align-items: stretch;
+  min-width: 0;
   max-width: 100%;
 }
 
-.flat-session-self {
+.session-card-left {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 4px;
   min-width: 0;
-  width: 100%;
 }
 
-.flat-session-self-main {
+.session-card-right {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 12px;
-  font-size: 13px;
-  min-width: 0;
-  width: 100%;
+  flex-direction: column;
+  min-width: 84px;
+  flex-shrink: 0;
 }
 
-.session-self-metric {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
+.session-card-members {
+  display: block;
+  height: 24px;
+  line-height: 24px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  max-width: 100%;
 }
 
-.session-self-profit {
-  margin-left: auto;
+.session-card-games {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 24px;
+  white-space: nowrap;
   text-align: right;
 }
 
-.flat-session-self-ranks {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  font-size: 12px;
-  min-width: 0;
-  width: 100%;
+.session-card-games-num {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
 }
 
-.session-rank-item {
+.session-card-games-unit {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.session-self-metrics {
+  flex: 1 1 auto;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px;
+  flex-direction: column;
+  margin-top: 6px;
   min-width: 0;
+}
+
+.session-self-metric-row {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.session-self-metric-row:last-child {
+  padding-bottom: 2px;
+}
+
+.session-self-label {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.session-self-value {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+  text-align: right;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-self-ranks {
+  display: grid;
+  grid-template-columns: auto minmax(2ch, 1fr) auto;
+  column-gap: 4px;
+  row-gap: 2px;
+  align-items: baseline;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.session-rank-row {
+  display: contents;
+}
+
+.session-rank-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
   white-space: nowrap;
 }
 
-.session-rank-item .num {
+.session-rank-count {
+  font-size: 16px;
   font-weight: 700;
+  line-height: 1.3;
   text-align: right;
+  white-space: nowrap;
+}
+
+.session-rank-count.tone-positive {
+  font-weight: 800;
+}
+
+.session-rank-unit {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .nav-tabs {
@@ -1348,6 +1404,12 @@ button:focus-visible,
   text-align: right;
 }
 
+.transfer-empty {
+  margin: 0;
+  padding: 4px 0 2px;
+  font-size: 14px;
+}
+
 .transfer-row {
   display: flex;
   align-items: center;
@@ -1417,7 +1479,7 @@ button:focus-visible,
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  min-width: 740px;
+  min-width: 820px;
 }
 
 .data-table th,
@@ -2108,6 +2170,211 @@ button:focus-visible,
   color: #ffffff;
 }
 
+/* スコア表下の符計算・役一覧ボタン、モーダル内早見表、およびトップへ戻るボタン */
+.score-guide-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.modal-panel-guide {
+  gap: 10px;
+}
+
+.guide-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.guide-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+.guide-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.guide-score-table,
+.guide-mangan-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.guide-score-table th,
+.guide-score-table td,
+.guide-mangan-table th,
+.guide-mangan-table td {
+  padding: 6px 3px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.guide-score-table tr:last-child th,
+.guide-score-table tr:last-child td,
+.guide-mangan-table tr:last-child th,
+.guide-mangan-table tr:last-child td {
+  border-bottom: none;
+}
+
+.guide-score-table th:last-child,
+.guide-score-table td:last-child,
+.guide-mangan-table th:last-child,
+.guide-mangan-table td:last-child {
+  border-right: none;
+}
+
+.guide-score-table thead th,
+.guide-mangan-table thead th {
+  background: var(--surface-subtle);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.guide-fu-col {
+  width: 38px;
+  background: var(--surface-subtle);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.guide-score-cell {
+  text-align: right;
+  padding: 5px 2px !important;
+}
+
+.guide-score-ron {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.guide-score-tsumo {
+  font-size: 10px;
+  line-height: 1.2;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.guide-mangan-table {
+  table-layout: auto;
+}
+
+.guide-mangan-table th {
+  text-align: left;
+  padding: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.guide-mangan-table td {
+  text-align: right;
+  padding: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.guide-fu-row {
+  min-height: 44px;
+  padding: 6px 0;
+}
+
+.guide-fu-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.guide-fu-cat {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.guide-fu-cond {
+  font-size: 12px;
+}
+
+.guide-fu-val {
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.guide-yaku-row {
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.guide-yaku-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.guide-yaku-name {
+  font-size: 14px;
+  font-weight: 700;
+  min-width: 0;
+}
+
+.guide-yaku-han {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.guide-yaku-desc {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.scroll-top-btn {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  font-size: 13px;
+}
+
+body.is-modal-open .scroll-top-btn {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -2131,7 +2398,7 @@ button:focus-visible,
 // --- src/domain/GameDate.js ---
 /**
  * 対局日やバックアップ出力・期間絞り込み基準日を表す小粒クラスである。
- * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、年月日書式整形、日付比較、期間5区分の閉区間解決と範囲判定、およびバックアップファイル名生成を担う。
+ * `YYYY-MM-DD` 文字列または `Date` の実在日付検証、ISO書式・年月書式出力、日付比較、期間5区分の閉区間解決と範囲判定、およびバックアップファイル名生成を担う。
  */
 class GameDate {
   /** @type {number} */
@@ -2145,10 +2412,10 @@ class GameDate {
 
   /**
    * `YYYY-MM-DD` 形式の文字列、`Date` インスタンス、または `GameDate` インスタンスから日付オブジェクトを生成する。
-   * 存在しない日付や書式不正の文字列が渡された場合は入力検証エラーを送出する。
-   * @param {string|Date|GameDate} [value] 日付表現（省略時は現在日時）
+   * 未指定、存在しない日付、または書式不正の値が渡された場合は入力検証エラーを送出する。
+   * @param {string|Date|GameDate} value 日付表現
    */
-  constructor(value = new Date()) {
+  constructor(value) {
     let year;
     let month;
     let day;
@@ -2196,30 +2463,12 @@ class GameDate {
   }
 
   /**
-   * ゼロ埋め2桁の `MM/DD` 文字列を返す。
-   * 新規対局セッションの既定タイトル生成に用いる。
-   * @returns {string} `MM/DD` 文字列
-   */
-  toMonthDayString() {
-    return `${String(this.#month).padStart(2, '0')}/${String(this.#day).padStart(2, '0')}`;
-  }
-
-  /**
    * `YYYY-MM` 形式の対局年月文字列を返す。
    * プレイヤー通算詳細画面 `00700` における月別集計のグルーピングキーおよび年月表示に用いる。
    * @returns {string} `YYYY-MM` 文字列
    */
   toYearMonthString() {
     return `${String(this.#year).padStart(4, '0')}-${String(this.#month).padStart(2, '0')}`;
-  }
-
-  /**
-   * 当該日付に基づく新規対局セッションの既定タイトル（`MM/DD セット対局`）を返す。
-   * 新規対局モーダル起動時の初期タイトル設定に用いる。
-   * @returns {string} 既定の対局タイトル
-   */
-  toDefaultSessionTitle() {
-    return `${this.toMonthDayString()} セット対局`;
   }
 
   /**
@@ -3653,18 +3902,21 @@ class RankCounts {
 
   /**
    * 非損益項目の表示規則に従い、指定順位（1〜4）の獲得回数を先頭符号なしの文字列へ整形して返す。
-   * `withUnit: true` 指定時は末尾に `回` を付与する。
+   * 既定では数値列のみを返し、`withUnit: true` 指定時は末尾に `回` を付与する。
    * @param {1|2|3|4} rank 順位番号（1〜4）
    * @param {{ withUnit?: boolean }} [options] 書式オプション
    * @returns {string} 符号なしの獲得回数文字列
    */
   formatOf(rank, options = {}) {
-    if (options === null || typeof options !== 'object') {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
       throw new Error('着順獲得回数の書式オプションはオブジェクトである必要がある');
     }
+    const withUnit = options.withUnit ?? false;
+    if (typeof withUnit !== 'boolean') {
+      throw new Error('withUnit オプションは真偽値である必要がある');
+    }
     const count = this.countOf(rank);
-    const suffix = options.withUnit ? '回' : '';
-    return `${count}${suffix}`;
+    return `${count}${withUnit ? '回' : ''}`;
   }
 
   /**
@@ -3699,6 +3951,212 @@ class RankCounts {
       this.#third === other.third() &&
       this.#fourth === other.fourth()
     );
+  }
+}
+
+// --- src/domain/SettlementCategory.js ---
+/**
+ * 送金精算の3区分（合計・点数・場代）を表す不変区分クラスである。
+ * 各区分の識別コード、画面・共有テキスト見出し、不一致抑止条件、およびメンバー別対象差額の抽出規則を一元定義する。
+ */
+class SettlementCategory {
+  /** @type {boolean} */
+  static #allowConstruct = false;
+  /** @type {SettlementCategory} */
+  static TOTAL;
+  /** @type {SettlementCategory} */
+  static SCORE;
+  /** @type {SettlementCategory} */
+  static FEE;
+  /** @type {Map<string, SettlementCategory>} */
+  static #BY_CODE;
+
+  /** @type {'total'|'score'|'fee'} */
+  #code;
+  /** @type {string} */
+  #title;
+  /** @type {boolean} */
+  #requiresChipBalance;
+  /** @type {boolean} */
+  #requiresFeeBalance;
+  /** @type {'settlementNet'|'gameBalance'|'feeSettlement'} */
+  #statKey;
+
+  /**
+   * 定義済み精算区分インスタンスを初期化する。
+   * 外部からの任意生成を禁止し、定義済み3要素のみを生成する。
+   * @param {{
+   *   code: 'total'|'score'|'fee',
+   *   title: string,
+   *   requiresChipBalance: boolean,
+   *   requiresFeeBalance: boolean,
+   *   statKey: 'settlementNet'|'gameBalance'|'feeSettlement'
+   * }} params 区分定義パラメータ
+   */
+  constructor(params) {
+    if (!SettlementCategory.#allowConstruct) {
+      throw new Error('精算区分は SettlementCategory.of から取得する必要がある');
+    }
+    this.#code = params.code;
+    this.#title = params.title;
+    this.#requiresChipBalance = params.requiresChipBalance;
+    this.#requiresFeeBalance = params.requiresFeeBalance;
+    this.#statKey = params.statKey;
+    Object.freeze(this);
+  }
+
+  static {
+    SettlementCategory.#allowConstruct = true;
+    SettlementCategory.TOTAL = new SettlementCategory({
+      code: 'total',
+      title: '合計の精算',
+      requiresChipBalance: true,
+      requiresFeeBalance: true,
+      statKey: 'settlementNet',
+    });
+    SettlementCategory.SCORE = new SettlementCategory({
+      code: 'score',
+      title: '点数の精算（点棒＋チップ）',
+      requiresChipBalance: true,
+      requiresFeeBalance: false,
+      statKey: 'gameBalance',
+    });
+    SettlementCategory.FEE = new SettlementCategory({
+      code: 'fee',
+      title: '場代の精算',
+      requiresChipBalance: false,
+      requiresFeeBalance: true,
+      statKey: 'feeSettlement',
+    });
+    SettlementCategory.#allowConstruct = false;
+    SettlementCategory.#BY_CODE = new Map([
+      ['total', SettlementCategory.TOTAL],
+      ['score', SettlementCategory.SCORE],
+      ['fee', SettlementCategory.FEE],
+    ]);
+    Object.freeze(SettlementCategory);
+  }
+
+  /**
+   * 画面表示順（合計の精算 → 点数の精算 → 場代の精算）で全精算区分を走査する反復子を返す。
+   * 3区分の精算算出・カード描画・共有テキスト出力の順序統一に用いる。
+   * @returns {Iterator<SettlementCategory>} 精算区分反復子
+   */
+  static [Symbol.iterator]() {
+    return SettlementCategory.#BY_CODE.values();
+  }
+
+  /**
+   * 区分コード文字列または区分インスタンスから定義済み精算区分を解決して返す。
+   * 未定義のコードや不正型が渡された場合は区分値エラーを送出して停止する。
+   * @param {SettlementCategory|'total'|'score'|'fee'} value 精算区分コードまたはインスタンス
+   * @returns {SettlementCategory} 解決された精算区分
+   */
+  static of(value) {
+    if (value instanceof SettlementCategory) {
+      return value;
+    }
+    if (typeof value === 'string' && SettlementCategory.#BY_CODE.has(value)) {
+      return SettlementCategory.#BY_CODE.get(value);
+    }
+    throw new Error(`未定義の精算区分値である: ${String(value)}`);
+  }
+
+  /**
+   * 永続化・JSONバックアップの送金精算ストアレコードから精算区分を解決して返す。
+   * 旧形式レコードで `category` 項目自体が存在しない場合のみ `total` として互換読込し、未定義値が設定されている場合はエラーで停止する。
+   * @param {object} record 送金精算ストアの1レコード
+   * @returns {SettlementCategory} 解決された精算区分
+   */
+  static fromSettledRecord(record) {
+    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+      throw new Error('送金精算レコードが不正である');
+    }
+    if (!Object.prototype.hasOwnProperty.call(record, 'category')) {
+      return SettlementCategory.TOTAL;
+    }
+    return SettlementCategory.of(record.category);
+  }
+
+  /**
+   * 永続化およびDOM識別用の精算区分コード（`total` / `score` / `fee`）を返す。
+   * 送金精算ストアへの記録およびアクション識別に用いる。
+   * @returns {'total'|'score'|'fee'} 精算区分コード
+   */
+  code() {
+    return this.#code;
+  }
+
+  /**
+   * 画面カード見出しおよび共有テキストに出力する精算区分表示名を返す。
+   * UI見出しとコピー出力テキストの名称統一に用いる。
+   * @returns {string} 精算区分表示名
+   */
+  title() {
+    return this.#title;
+  }
+
+  /**
+   * 現在のチップ・手動場代の不一致状態に基づき、本区分の送金算出を抑止すべきかを判定する。
+   * チップ不一致時は `score` と `total` を抑止し、手動場代不一致時は `fee` と `total` を抑止する。
+   * @param {{ chipMismatch: boolean, manualFeeMismatch: boolean }} mismatchState 不一致状態
+   * @returns {boolean} 送金算出を抑止する場合は `true`
+   */
+  isSuppressed(mismatchState) {
+    if (!mismatchState || typeof mismatchState !== 'object') {
+      throw new Error('不一致状態オブジェクトが必須である');
+    }
+    return (
+      (this.#requiresChipBalance && Boolean(mismatchState.chipMismatch)) ||
+      (this.#requiresFeeBalance && Boolean(mismatchState.manualFeeMismatch))
+    );
+  }
+
+  /**
+   * 現在の不一致メッセージ群から本区分に該当する不一致解消案内文を組み立てて返す。
+   * 本区分に関連する不一致が存在しない場合は `null` を返す。
+   * @param {{ chipWarning: string|null, manualFeeWarning: string|null }} warnings 不一致メッセージ群
+   * @returns {string|null} 本区分の不一致案内文または `null`
+   */
+  warningMessage(warnings) {
+    if (!warnings || typeof warnings !== 'object') {
+      throw new Error('不一致メッセージオブジェクトが必須である');
+    }
+    const parts = [];
+    if (this.#requiresChipBalance && warnings.chipWarning) {
+      parts.push(warnings.chipWarning);
+    }
+    if (this.#requiresFeeBalance && warnings.manualFeeWarning) {
+      parts.push(warnings.manualFeeWarning);
+    }
+    return parts.length > 0 ? parts.join(' ') : null;
+  }
+
+  /**
+   * メンバー別収支集計データから本区分の送金相殺対象となる差額オブジェクトを取り出す。
+   * `total` は精算差額、`score` は麻雀収支、`fee` は場代精算差額を返す。
+   * @param {object} memberStat メンバー別内部集計データ
+   * @returns {YenAmount} 本区分の対象差額
+   */
+  extractBalance(memberStat) {
+    if (!memberStat || typeof memberStat !== 'object') {
+      throw new Error('メンバー収支集計データが必須である');
+    }
+    const amount = memberStat[this.#statKey];
+    if (!(amount instanceof YenAmount)) {
+      throw new Error(`精算区分 ${this.#code} の対象差額が YenAmount ではない`);
+    }
+    return amount;
+  }
+
+  /**
+   * 別の精算区分オブジェクトと同一区分かを判定する。
+   * 送金明細の区分一致照合に用いる。
+   * @param {SettlementCategory} other 比較対象の精算区分
+   * @returns {boolean} 同一区分であれば `true`
+   */
+  equals(other) {
+    return other instanceof SettlementCategory && this.#code === other.code();
   }
 }
 
@@ -4150,34 +4608,19 @@ class PlayerList {
   }
 
   /**
-   * 初期サンプルデータ用の5人メンバーで台帳を置き換え、`田中`（`p1`）を「自分」プレイヤーへ初期設定する。
-   * 初回起動およびサンプルデータ復元時に用いる。
+   * 規定の初期メンバー5人（`祥吾`・`ふじ`・`亀井`・`恵一`・`黒瀬`）で台帳を置き換え、`祥吾`（`p1`）を「自分」プレイヤーへ初期設定する。
+   * 初回起動、サンプルデータ復元、および全データ初期化の共通初期台帳構築に用いる。
    */
-  loadSampleDefaults() {
+  loadDefaultMembers() {
     const defaults = [
-      new Player({ id: 'p1', name: '田中' }),
-      new Player({ id: 'p2', name: '佐藤' }),
-      new Player({ id: 'p3', name: '鈴木' }),
-      new Player({ id: 'p4', name: '高橋' }),
-      new Player({ id: 'p5', name: '渡辺' }),
+      new Player({ id: 'p1', name: '祥吾' }),
+      new Player({ id: 'p2', name: 'ふじ' }),
+      new Player({ id: 'p3', name: '亀井' }),
+      new Player({ id: 'p4', name: '恵一' }),
+      new Player({ id: 'p5', name: '黒瀬' }),
     ];
     this.#players = defaults;
     this.#selfPlayerId = 'p1';
-  }
-
-  /**
-   * 全データ初期化用の初期プレイヤー4人で台帳を置き換え、「自分」プレイヤー指定を未設定 `null` に初期化する。
-   * `プレイヤー1`〜`プレイヤー4` の4名を生成する。
-   */
-  loadEmptyDefaults() {
-    const defaults = [
-      new Player({ id: 'p1', name: 'プレイヤー1' }),
-      new Player({ id: 'p2', name: 'プレイヤー2' }),
-      new Player({ id: 'p3', name: 'プレイヤー3' }),
-      new Player({ id: 'p4', name: 'プレイヤー4' }),
-    ];
-    this.#players = defaults;
-    this.#selfPlayerId = null;
   }
 
   /**
@@ -5508,9 +5951,11 @@ class HalfGame {
 // --- src/domain/TransferItem.js ---
 /**
  * 対局精算における1件の送金明細を表す結果クラスである。
- * 支払者ID、受取者ID、1円単位の正整数送金額、および精算完了状態を保持し、同一送金照合とテキスト整形を担う。
+ * 精算区分、支払者ID、受取者ID、1円単位の正整数送金額、および精算完了状態を保持し、区分別照合とテキスト整形を担う。
  */
 class TransferItem {
+  /** @type {SettlementCategory} */
+  #category;
   /** @type {string} */
   #fromPlayerId;
   /** @type {string} */
@@ -5522,14 +5967,21 @@ class TransferItem {
 
   /**
    * 送金明細の各項目を検証して送金明細オブジェクトを生成する。
-   * 支払者と受取者が異なる非空IDであること、送金額が正の整数円であること、および完了状態が真偽値であることを検証する。
-   * @param {{ fromPlayerId: string, toPlayerId: string, amount: number|YenAmount, settled?: boolean }} params 送金明細定義
+   * 定義済み精算区分であること、支払者と受取者が異なる非空IDであること、送金額が正の整数円であること、および完了状態が真偽値であることを検証する。
+   * @param {{
+   *   category: SettlementCategory|'total'|'score'|'fee',
+   *   fromPlayerId: string,
+   *   toPlayerId: string,
+   *   amount: number|YenAmount,
+   *   settled?: boolean
+   * }} params 送金明細定義
    */
   constructor(params) {
-    if (!params || typeof params !== 'object') {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
       throw new Error('送金明細定義オブジェクトが必須である');
     }
-    const { fromPlayerId, toPlayerId, amount, settled = false } = params;
+    const { category, fromPlayerId, toPlayerId, amount, settled = false } = params;
+    const parsedCategory = SettlementCategory.of(category);
     if (typeof fromPlayerId !== 'string' || fromPlayerId.trim().length === 0) {
       throw new Error('送金明細の支払者IDは非空文字列である必要がある');
     }
@@ -5547,11 +5999,30 @@ class TransferItem {
       throw new Error(`精算完了状態は真偽値である必要がある: ${String(settled)}`);
     }
 
+    this.#category = parsedCategory;
     this.#fromPlayerId = fromPlayerId.trim();
     this.#toPlayerId = toPlayerId.trim();
     this.#amount = yen;
     this.#settled = settled;
     Object.freeze(this);
+  }
+
+  /**
+   * 精算区分コード（`total` / `score` / `fee`）を返す。
+   * 区分別カード描画および完了状態更新に用いる。
+   * @returns {'total'|'score'|'fee'} 精算区分コード
+   */
+  category() {
+    return this.#category.code();
+  }
+
+  /**
+   * 精算区分オブジェクトを返す。
+   * 区分単位の照合および区分別精算結果の参照に用いる。
+   * @returns {SettlementCategory} 精算区分オブジェクト
+   */
+  settlementCategory() {
+    return this.#category;
   }
 
   /**
@@ -5600,23 +6071,24 @@ class TransferItem {
   }
 
   /**
-   * 支払者と受取者のペア識別キーを返す。
-   * 送金ペア単位の照合に用いる。
-   * @returns {string} ペア識別キー
+   * 精算区分を含む支払者・受取者のペア識別キーを返す。
+   * 同一精算区分内の重複送金ペア検証に用いる。
+   * @returns {string} 区分付きペア識別キー
    */
   pairKey() {
-    return `${this.#fromPlayerId}->${this.#toPlayerId}`;
+    return `${this.#category.code()}:${this.#fromPlayerId}->${this.#toPlayerId}`;
   }
 
   /**
-   * 別の送金明細と送金ペアおよび送金額が完全一致するかを判定する。
-   * 条件変更時の精算完了状態保持可否判定に用いる。
+   * 別の送金明細と精算区分・送金ペア・送金額がすべて完全一致するかを判定する。
+   * 条件変更時の区分別精算完了状態保持可否判定に用いる。
    * @param {TransferItem} other 比較対象の送金明細
-   * @returns {boolean} ペアと金額が一致すれば `true`
+   * @returns {boolean} 区分・ペア・金額が一致すれば `true`
    */
   matches(other) {
     return (
       other instanceof TransferItem &&
+      this.#category.equals(other.settlementCategory()) &&
       this.#fromPlayerId === other.fromPlayerId() &&
       this.#toPlayerId === other.toPlayerId() &&
       this.#amount.equals(other.yenAmount())
@@ -5631,6 +6103,7 @@ class TransferItem {
    */
   withSettled(settled) {
     return new TransferItem({
+      category: this.#category,
       fromPlayerId: this.#fromPlayerId,
       toPlayerId: this.#toPlayerId,
       amount: this.#amount,
@@ -5640,7 +6113,7 @@ class TransferItem {
 
   /**
    * 共有・コピー用の1行送金テキストへ整形する。
-   * プレイヤー台帳から表示名を解決し、`支払者 → 受取者: 金額円` 形式で返す。
+   * プレイヤー台帳から表示名を解決し、`支払者 → 受取者: 金額円`（完了時は末尾 `[済]`）形式で返す。
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
    * @returns {string} 整形済み送金行テキスト
    */
@@ -5653,9 +6126,9 @@ class TransferItem {
 
   /**
    * 永続化およびJSON出力用の送金精算ストアレコードへ変換する。
-   * 精算完了済み明細の保存に用いる。
+   * 精算区分を含む完了済み明細レコードを返す。
    * @param {string} sessionId 親対局セッションID
-   * @returns {{ sessionId: string, fromPlayerId: string, toPlayerId: string, amount: number }} 送金精算レコード
+   * @returns {{ sessionId: string, category: 'total'|'score'|'fee', fromPlayerId: string, toPlayerId: string, amount: number }} 送金精算レコード
    */
   toSettledRecord(sessionId) {
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
@@ -5663,6 +6136,7 @@ class TransferItem {
     }
     return {
       sessionId: sessionId.trim(),
+      category: this.#category.code(),
       fromPlayerId: this.#fromPlayerId,
       toPlayerId: this.#toPlayerId,
       amount: this.#amount.value(),
@@ -5670,322 +6144,136 @@ class TransferItem {
   }
 }
 
-// --- src/domain/SettlementResult.js ---
+// --- src/domain/CategorySettlement.js ---
 /**
- * 対局セッション1件分の精算計算結果を表す結果クラスである。
- * 全半荘集計、ポイント・チップ・場代按分・実質収支・精算差額の算出、不一致時の送金抑止、および厳密な最小送金回数算出を担う。
+ * 対局精算における1精算区分分の最小送金明細一覧と抑止状態を表す結果・一覧クラスである。
+ * 区分別の不一致抑止管理、債権債務の最小送金回数算出、完了済み明細との照合、および共有テキスト整形を担う。
  */
-class SettlementResult {
-  /** @type {string} */
-  #sessionId;
-  /** @type {string} */
-  #sessionTitle;
-  /** @type {string} */
-  #sessionDate;
-  /** @type {string[]} */
-  #playerIds;
-  /** @type {Map<string, object>} */
-  #memberStats;
-  /** @type {Map<string, object>} */
-  #calculatedGames;
-  /** @type {YenAmount} */
-  #totalFee;
-  /** @type {YenAmount} */
-  #feeShareSum;
-  /** @type {number} */
-  #chipSum;
-  /** @type {YenAmount} */
-  #settlementSum;
+class CategorySettlement {
+  /** @type {SettlementCategory} */
+  #category;
   /** @type {boolean} */
-  #chipMismatch;
-  /** @type {boolean} */
-  #manualFeeMismatch;
-  /** @type {string[]} */
-  #warnings;
+  #suppressed;
+  /** @type {string|null} */
+  #warningMessage;
   /** @type {TransferItem[]} */
   #transfers;
-  /** @type {boolean} */
-  #transfersSuppressed;
 
   /**
-   * 対局セッション情報と適用計算ルールから精算結果を算出してオブジェクトを生成する。
-   * 全半荘ポイント計算、ポイント収支端数調整、場代5方式配分、整合性検証、および最小送金回数算出を一貫実行する。
+   * 指定された精算区分のメンバー別差額から最小送金明細一覧を算出してオブジェクトを生成する。
+   * 抑止中は空の送金一覧を保持し、整合時はゼロサム検証のうえ最小送金回数・最大送金額降順・登録順昇順で一意に算出する。
    * @param {{
-   *   sessionId: string,
-   *   sessionTitle: string,
-   *   sessionDate: string,
-   *   playerIds: string[],
-   *   rate: YenAmount,
-   *   chipPrice: YenAmount,
-   *   chipsByPlayerId: Map<string, number>,
-   *   feePaymentsByPlayerId: Map<string, YenAmount>,
-   *   feeSplitMode: 'equal'|'games'|'last'|'top'|'manual',
-   *   manualFeeSharesByPlayerId: Map<string, YenAmount>,
-   *   games: import('./HalfGame.js').HalfGame[],
-   *   settledTransfers: TransferItem[],
-   *   rule: ScoringRule
-   * }} params 精算計算入力
+   *   category: SettlementCategory|'total'|'score'|'fee',
+   *   playerIds: Iterable<string>,
+   *   balanceByPlayerId: Map<string, YenAmount>,
+   *   settledTransfers?: Iterable<TransferItem>,
+   *   suppressed?: boolean,
+   *   warningMessage?: string|null
+   * }} params 区分別精算算出パラメータ
    */
   constructor(params) {
-    if (!params || typeof params !== 'object') {
-      throw new Error('精算計算パラメータが必須である');
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('区分別精算パラメータが必須である');
     }
     const {
-      sessionId,
-      sessionTitle,
-      sessionDate,
+      category,
       playerIds,
-      rate,
-      chipPrice,
-      chipsByPlayerId,
-      feePaymentsByPlayerId,
-      feeSplitMode,
-      manualFeeSharesByPlayerId,
-      games,
+      balanceByPlayerId,
       settledTransfers = [],
-      rule,
+      suppressed = false,
+      warningMessage = null,
     } = params;
 
-    if (!(rule instanceof ScoringRule)) {
-      throw new Error('精算計算の適用ルールは ScoringRule インスタンスである必要がある');
+    const parsedCategory = SettlementCategory.of(category);
+    if (typeof suppressed !== 'boolean') {
+      throw new Error('送金抑止状態は真偽値である必要がある');
+    }
+    if (warningMessage !== null && (typeof warningMessage !== 'string' || warningMessage.trim().length === 0)) {
+      throw new Error('不一致案内メッセージは非空文字列または null である必要がある');
+    }
+    if (suppressed && warningMessage === null) {
+      throw new Error(`送金抑止時は不一致案内メッセージが必須である: ${parsedCategory.code()}`);
+    }
+    if (!(balanceByPlayerId instanceof Map)) {
+      throw new Error('メンバー別差額マップは Map インスタンスである必要がある');
+    }
+    if (!playerIds || typeof playerIds[Symbol.iterator] !== 'function') {
+      throw new Error('参加メンバーID一覧は反復可能である必要がある');
+    }
+    if (!settledTransfers || typeof settledTransfers[Symbol.iterator] !== 'function') {
+      throw new Error('完了済み送金明細一覧は反復可能である必要がある');
     }
 
-    const rateYen = rate instanceof YenAmount ? rate : new YenAmount(rate, { nonNegative: true, label: 'レート' });
-    const chipPriceYen =
-      chipPrice instanceof YenAmount
-        ? chipPrice
-        : new YenAmount(chipPrice, { nonNegative: true, label: 'チップ単価' });
-
-    this.#sessionId = sessionId;
-    this.#sessionTitle = sessionTitle;
-    this.#sessionDate = sessionDate;
-    this.#playerIds = [...playerIds];
-    this.#memberStats = new Map();
-    this.#calculatedGames = new Map();
-
+    const orderedPlayerIds = [...playerIds];
     const orderIndexMap = new Map();
-    for (let idx = 0; idx < this.#playerIds.length; idx += 1) {
-      const pid = this.#playerIds[idx];
-      const feePaidRaw = feePaymentsByPlayerId.get(pid);
-      const feePaidYen =
-        feePaidRaw instanceof YenAmount ? feePaidRaw : new YenAmount(feePaidRaw ?? 0, { nonNegative: true });
-      orderIndexMap.set(pid, idx);
-      this.#memberStats.set(pid, {
-        playerId: pid,
-        orderIndex: idx,
-        gamesPlayed: 0,
-        rankCounts: new RankCounts(),
-        effectiveRankSum: new EffectiveRank(0),
-        averageRank: null,
-        averageRankText: '—',
-        totalPoints: new PointValue(0),
-        chips: chipsByPlayerId.get(pid) ?? 0,
-        pointMoney: new YenAmount(0),
-        chipMoney: new YenAmount(0),
-        gameBalance: new YenAmount(0),
-        feePaid: feePaidYen,
-        feeShare: new YenAmount(0),
-        netProfit: new YenAmount(0),
-        settlementNet: new YenAmount(0),
-      });
+    for (let idx = 0; idx < orderedPlayerIds.length; idx += 1) {
+      orderIndexMap.set(orderedPlayerIds[idx], idx);
     }
 
-    // 全半荘のポイント計算・実効着順集計とメンバー別平均着順算出（RULE-00100-008, RULE-00200-007）
-    for (const game of games) {
-      const calc = game.calculate(rule);
-      this.#calculatedGames.set(game.id(), calc);
-      for (const entryResult of calc) {
-        const stat = this.#memberStats.get(entryResult.playerId);
-        if (!stat) {
-          throw new Error(`半荘明細のプレイヤーがセッション参加者に存在しない: ${entryResult.playerId}`);
-        }
-        stat.gamesPlayed += 1;
-        stat.rankCounts = stat.rankCounts.addRank(entryResult.rank);
-        stat.effectiveRankSum = stat.effectiveRankSum.add(entryResult.effectiveRank);
-        stat.totalPoints = stat.totalPoints.add(entryResult.totalPoint);
+    const savedTransfers = [...settledTransfers];
+    for (const saved of savedTransfers) {
+      if (!(saved instanceof TransferItem)) {
+        throw new Error('完了済み送金明細は TransferItem インスタンスである必要がある');
       }
     }
 
-    for (const pid of this.#playerIds) {
-      const stat = this.#memberStats.get(pid);
-      stat.rankCounts.validateTotalGames(stat.gamesPlayed);
-      if (stat.gamesPlayed >= 1) {
-        stat.averageRank = stat.effectiveRankSum.toAverageRank(stat.gamesPlayed);
-        stat.averageRankText = stat.averageRank.format();
+    this.#category = parsedCategory;
+    this.#suppressed = suppressed;
+    this.#warningMessage = suppressed ? warningMessage : null;
+
+    if (this.#suppressed) {
+      this.#transfers = [];
+      Object.freeze(this);
+      return;
+    }
+
+    let balanceSum = new YenAmount(0);
+    const nonZeroBalances = [];
+    for (const pid of orderedPlayerIds) {
+      const amount = balanceByPlayerId.get(pid);
+      if (!(amount instanceof YenAmount)) {
+        throw new Error(`メンバー ${String(pid)} の差額が YenAmount ではない`);
+      }
+      balanceSum = balanceSum.add(amount);
+      if (!amount.isZero()) {
+        nonZeroBalances.push({ playerId: pid, amount: amount.value() });
       }
     }
 
-    // ポイント収支（端数は通算合計pt最下位者・同点時は参加登録順末尾で調整）・チップ収支・麻雀収支（RULE-00200-002）
-    let pointMoneySum = new YenAmount(0);
-    for (const pid of this.#playerIds) {
-      const stat = this.#memberStats.get(pid);
-      stat.pointMoney = stat.totalPoints.multiplyRateToYen(rateYen);
-      pointMoneySum = pointMoneySum.add(stat.pointMoney);
+    if (!balanceSum.isZero()) {
+      throw new Error(`${parsedCategory.title()}の全員差額合計が0円と一致しない: 合計=${balanceSum.value()}円`);
     }
 
-    if (!pointMoneySum.isZero() && this.#playerIds.length > 0) {
-      const sortedForLowest = [...this.#playerIds].sort((a, b) => {
-        const diff = this.#memberStats.get(a).totalPoints.compareTo(this.#memberStats.get(b).totalPoints);
-        if (diff !== 0) return diff;
-        return orderIndexMap.get(b) - orderIndexMap.get(a);
-      });
-      const lowestStat = this.#memberStats.get(sortedForLowest[0]);
-      lowestStat.pointMoney = lowestStat.pointMoney.subtract(pointMoneySum);
-    }
-
-    let chipSum = 0;
-    let gameBalanceSum = new YenAmount(0);
-    for (const pid of this.#playerIds) {
-      const stat = this.#memberStats.get(pid);
-      stat.chipMoney = chipPriceYen.multiply(stat.chips);
-      stat.gameBalance = stat.pointMoney.add(stat.chipMoney);
-      chipSum += stat.chips;
-      gameBalanceSum = gameBalanceSum.add(stat.gameBalance);
-    }
-    this.#chipSum = chipSum;
-
-    if ((chipSum === 0 || chipPriceYen.isZero()) && !gameBalanceSum.isZero()) {
-      throw new Error(`全員の麻雀収支合計が0円と一致しない: 合計=${gameBalanceSum.value()}円`);
-    }
-
-    // 立替場代総額と割り勘5方式による負担額配分（RULE-00200-003, RULE-00200-004）
-    let totalFee = new YenAmount(0);
-    for (const pid of this.#playerIds) {
-      totalFee = totalFee.add(this.#memberStats.get(pid).feePaid);
-    }
-    this.#totalFee = totalFee;
-
-    if (feeSplitMode === 'manual') {
-      for (const pid of this.#playerIds) {
-        const stat = this.#memberStats.get(pid);
-        const manualRaw = manualFeeSharesByPlayerId.get(pid);
-        stat.feeShare =
-          manualRaw instanceof YenAmount ? manualRaw : new YenAmount(manualRaw ?? 0, { nonNegative: true });
-      }
-    } else if (feeSplitMode === 'last') {
-      if (totalFee.isPositive() && this.#playerIds.length > 0) {
-        const sortedForLast = [...this.#playerIds].sort((a, b) => {
-          const diff = this.#memberStats.get(a).totalPoints.compareTo(this.#memberStats.get(b).totalPoints);
-          if (diff !== 0) return diff;
-          return orderIndexMap.get(b) - orderIndexMap.get(a);
-        });
-        this.#memberStats.get(sortedForLast[0]).feeShare = totalFee;
-      }
-    } else if (feeSplitMode === 'top') {
-      if (totalFee.isPositive() && this.#playerIds.length > 0) {
-        const sortedForTop = [...this.#playerIds].sort((a, b) => {
-          const diff = this.#memberStats.get(b).totalPoints.compareTo(this.#memberStats.get(a).totalPoints);
-          if (diff !== 0) return diff;
-          return orderIndexMap.get(a) - orderIndexMap.get(b);
-        });
-        this.#memberStats.get(sortedForTop[0]).feeShare = totalFee;
-      }
-    } else if (feeSplitMode === 'equal' || feeSplitMode === 'games') {
-      if (totalFee.isPositive() && this.#playerIds.length > 0) {
-        const rawWeights = this.#playerIds.map((pid) =>
-          feeSplitMode === 'games' ? this.#memberStats.get(pid).gamesPlayed : 1
-        );
-        const totalRawWeight = rawWeights.reduce((acc, w) => acc + w, 0);
-        const weights = totalRawWeight > 0 ? rawWeights : this.#playerIds.map(() => 1);
-        const weightSum = weights.reduce((acc, w) => acc + w, 0);
-
-        const allocations = this.#playerIds.map((pid, idx) => {
-          const numerator = totalFee.value() * weights[idx];
-          const floorAmount = Math.floor(numerator / weightSum);
-          const remainderPart = numerator % weightSum;
-          return { pid, orderIndex: idx, floorAmount, remainderPart };
-        });
-
-        let floorSum = 0;
-        for (const item of allocations) {
-          floorSum += item.floorAmount;
-        }
-        const remainderYen = totalFee.value() - floorSum;
-        const rankedByRemainder = [...allocations].sort((a, b) => {
-          const diff = b.remainderPart - a.remainderPart;
-          return diff !== 0 ? diff : a.orderIndex - b.orderIndex;
-        });
-        for (let idx = 0; idx < remainderYen; idx += 1) {
-          rankedByRemainder[idx].floorAmount += 1;
-        }
-        for (const item of allocations) {
-          this.#memberStats.get(item.pid).feeShare = new YenAmount(item.floorAmount, { nonNegative: true });
-        }
-      }
-    } else {
-      throw new Error(`未定義の場代割り勘方式である: ${String(feeSplitMode)}`);
-    }
-
-    let feeShareSum = new YenAmount(0);
-    let settlementSum = new YenAmount(0);
-    for (const pid of this.#playerIds) {
-      const stat = this.#memberStats.get(pid);
-      feeShareSum = feeShareSum.add(stat.feeShare);
-      stat.netProfit = stat.gameBalance.subtract(stat.feeShare);
-      stat.settlementNet = stat.gameBalance.add(stat.feePaid).subtract(stat.feeShare);
-      settlementSum = settlementSum.add(stat.settlementNet);
-    }
-    this.#feeShareSum = feeShareSum;
-    this.#settlementSum = settlementSum;
-
-    // 不一致検知と送金抑止判定（RULE-00200-001, RULE-00200-004, RULE-00200-005, RULE-00200-006）
-    this.#chipMismatch = chipPriceYen.isPositive() && this.#chipSum !== 0;
-    this.#manualFeeMismatch = feeSplitMode === 'manual' && !this.#feeShareSum.equals(this.#totalFee);
-    this.#warnings = [];
-    if (this.#chipMismatch) {
-      const sign = this.#chipSum > 0 ? `+${this.#chipSum}` : String(this.#chipSum);
-      this.#warnings.push(`チップ合計が0枚と一致しない（現在: ${sign}枚）。合計を0枚に調整する必要がある。`);
-    }
-    if (this.#manualFeeMismatch) {
-      const diff = this.#feeShareSum.subtract(this.#totalFee);
-      this.#warnings.push(
-        `手動場代負担額の合計が場代総額と一致しない（負担計: ${this.#feeShareSum.format({ withUnit: true })}, 場代総額: ${this.#totalFee.format({ withUnit: true })}, 差額: ${diff.format({ signed: true, withUnit: true })}）。`
-      );
-    }
-
-    if (!this.#chipMismatch && !this.#manualFeeMismatch && !this.#settlementSum.isZero()) {
-      throw new Error(`全員の精算差額合計が0円と一致しない: 合計=${this.#settlementSum.value()}円`);
-    }
-
-    this.#transfersSuppressed = this.#chipMismatch || this.#manualFeeMismatch;
-    if (this.#transfersSuppressed) {
+    if (nonZeroBalances.length === 0) {
       this.#transfers = [];
     } else {
-      const nonZeroBalances = [];
-      for (const pid of this.#playerIds) {
-        const net = this.#memberStats.get(pid).settlementNet.value();
-        if (net !== 0) {
-          nonZeroBalances.push({ playerId: pid, amount: net });
-        }
+      const bestState = {
+        bestCount: nonZeroBalances.length,
+        transfers: null,
+      };
+      this.#searchMinTransfers(nonZeroBalances, nonZeroBalances.length, [], bestState, orderIndexMap);
+      if (!bestState.transfers) {
+        throw new Error(`${parsedCategory.title()}の最小送金明細の算出に失敗した`);
       }
-      if (nonZeroBalances.length === 0) {
-        this.#transfers = [];
-      } else {
-        const bestState = {
-          bestCount: nonZeroBalances.length,
-          transfers: null,
-        };
-        this.#searchMinTransfers(nonZeroBalances, nonZeroBalances.length, [], bestState, orderIndexMap);
-        if (!bestState.transfers) {
-          throw new Error('最小送金明細の算出に失敗した');
-        }
-        this.#transfers = bestState.transfers.map((entry) => {
-          const candidate = new TransferItem({
-            fromPlayerId: entry.fromPlayerId,
-            toPlayerId: entry.toPlayerId,
-            amount: entry.amount,
-            settled: false,
-          });
-          const isAlreadySettled = settledTransfers.some((saved) => saved.matches(candidate));
-          return isAlreadySettled ? candidate.withSettled(true) : candidate;
+      this.#transfers = bestState.transfers.map((entry) => {
+        const candidate = new TransferItem({
+          category: parsedCategory,
+          fromPlayerId: entry.fromPlayerId,
+          toPlayerId: entry.toPlayerId,
+          amount: entry.amount,
+          settled: false,
         });
-      }
+        const isAlreadySettled = savedTransfers.some((saved) => saved.matches(candidate));
+        return isAlreadySettled ? candidate.withSettled(true) : candidate;
+      });
     }
+
+    Object.freeze(this);
   }
 
   /**
    * 最小送金回数探索の再帰本体である。
-   * 現在の非ゼロ残高の債務者・債権者ペアすべてに対して相殺送金を試行し、枝刈りしながら最適解候補を比較更新する。
+   * 非ゼロ残高の債務者・債権者ペアすべてに対して相殺送金を試行し、下界枝刈りとタイブレーク比較で最適解を一意決定する。
    * @param {Array<{ playerId: string, amount: number }>} workingBalances 作業用残高配列
    * @param {number} remainingNonZero 残存非ゼロ人数
    * @param {Array<{ fromPlayerId: string, toPlayerId: string, amount: number }>} currentPath 現在の送金経路
@@ -6079,12 +6367,455 @@ class SettlementResult {
   }
 
   /**
-   * 算出された送金明細を順方向で走査する反復子を返す。
+   * 算出された本区分の送金明細を順方向で走査する反復子を返す。
    * 送金抑止時は0件の反復子を返す。
    * @returns {Iterator<TransferItem>} 送金明細反復子
    */
   [Symbol.iterator]() {
     return this.#transfers[Symbol.iterator]();
+  }
+
+  /**
+   * 本精算結果の精算区分コード（`total` / `score` / `fee`）を返す。
+   * カード識別および完了チェック更新時の区分指定に用いる。
+   * @returns {'total'|'score'|'fee'} 精算区分コード
+   */
+  category() {
+    return this.#category.code();
+  }
+
+  /**
+   * 本精算区分の表示見出し名を返す。
+   * 精算カード見出しおよび共有テキストのセクション見出しに用いる。
+   * @returns {string} 精算区分表示名
+   */
+  title() {
+    return this.#category.title();
+  }
+
+  /**
+   * 不一致発生により本区分の送金算出・完了チェックが抑止されているかを返す。
+   * カード単位の不一致案内表示および完了チェック操作ガードに用いる。
+   * @returns {boolean} 送金抑止中であれば `true`
+   */
+  isSuppressed() {
+    return this.#suppressed;
+  }
+
+  /**
+   * 本区分の送金算出を抑止している不一致解消案内メッセージを返す。
+   * 整合している場合は `null` を返す。
+   * @returns {string|null} 不一致解消案内メッセージまたは `null`
+   */
+  warningMessage() {
+    return this.#warningMessage;
+  }
+
+  /**
+   * 本区分で算出された送金明細の件数を返す。
+   * 送金抑止時および全員差額0円時は `0` を返す。
+   * @returns {number} 送金明細件数
+   */
+  transferCount() {
+    return this.#transfers.length;
+  }
+
+  /**
+   * 指定インデックスの送金明細を取得する。
+   * 範囲外のインデックスが指定された場合はエラーを送出する。
+   * @param {number} index 0始まりのインデックス
+   * @returns {TransferItem} 該当送金明細
+   */
+  transferAt(index) {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= this.#transfers.length) {
+      throw new Error(`送金明細インデックスが範囲外である: ${String(index)}`);
+    }
+    return this.#transfers[index];
+  }
+
+  /**
+   * 本区分内で指定された支払者・受取者ペアの送金明細を検索して返す。
+   * 該当ペアが存在しない場合または抑止中の場合は `null` を返す。
+   * @param {string} fromPlayerId 支払者ID
+   * @param {string} toPlayerId 受取者ID
+   * @returns {TransferItem|null} 該当送金明細または `null`
+   */
+  findTransfer(fromPlayerId, toPlayerId) {
+    return (
+      this.#transfers.find(
+        (item) => item.fromPlayerId() === fromPlayerId && item.toPlayerId() === toPlayerId
+      ) ?? null
+    );
+  }
+
+  /**
+   * 保存済みの完了送金明細と区分・ペア・金額が完全一致する明細が本区分に維持されているかを判定する。
+   * 抑止中または金額・ペアが変化した場合は `false` を返す。
+   * @param {TransferItem} savedTransfer 保存済みの完了送金明細
+   * @returns {boolean} 同一区分・同一ペア・同一金額で維持されていれば `true`
+   */
+  hasMatchingTransfer(savedTransfer) {
+    if (this.#suppressed) {
+      return false;
+    }
+    return this.#transfers.some((current) => current.matches(savedTransfer));
+  }
+
+  /**
+   * 精算共有テキスト用に本区分の見出しと送金明細リストを整形して返す。
+   * 本区分が不一致抑止中の場合はエラーを送出して出力を抑止する。
+   * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
+   * @returns {string} 本区分の整形済みテキストブロック
+   */
+  formatShareSection(playerList) {
+    if (this.#suppressed) {
+      throw new Error(`不一致が未解消のため${this.#category.title()}を出力できない: ${this.#warningMessage}`);
+    }
+    const lines = [`■ ${this.#category.title()}`];
+    if (this.#transfers.length === 0) {
+      lines.push('・送金なし');
+    } else {
+      for (const item of this.#transfers) {
+        lines.push(`・${item.formatLine(playerList)}`);
+      }
+    }
+    return lines.join('\n');
+  }
+}
+
+// --- src/domain/SettlementResult.js ---
+/**
+ * 対局セッション1件分の3区分精算およびメンバー別収支内訳を表す結果クラスである。
+ * 全半荘集計、ポイント・チップ・場代按分・実質収支・3区分差額の算出、区分別不一致抑止、および共有テキスト出力を担う。
+ */
+class SettlementResult {
+  /** @type {string} */
+  #sessionId;
+  /** @type {string} */
+  #sessionDate;
+  /** @type {string[]} */
+  #playerIds;
+  /** @type {Map<string, object>} */
+  #memberStats;
+  /** @type {Map<string, object>} */
+  #calculatedGames;
+  /** @type {YenAmount} */
+  #totalFee;
+  /** @type {YenAmount} */
+  #feeShareSum;
+  /** @type {number} */
+  #chipSum;
+  /** @type {YenAmount} */
+  #gameBalanceSum;
+  /** @type {YenAmount} */
+  #feeSettlementSum;
+  /** @type {YenAmount} */
+  #settlementSum;
+  /** @type {boolean} */
+  #chipMismatch;
+  /** @type {boolean} */
+  #manualFeeMismatch;
+  /** @type {string[]} */
+  #warnings;
+  /** @type {Map<string, CategorySettlement>} */
+  #categorySettlements;
+
+  /**
+   * 対局セッション情報と適用計算ルールから3区分精算結果を算出してオブジェクトを生成する。
+   * 全半荘ポイント計算、ポイント収支端数調整、場代5方式配分、3区分の整合性検証、および区分別の最小送金回数算出を一貫実行する。
+   * @param {{
+   *   sessionId: string,
+   *   sessionDate: string|Date|GameDate,
+   *   playerIds: string[],
+   *   rate: YenAmount|number,
+   *   chipPrice: YenAmount|number,
+   *   chipsByPlayerId: Map<string, number>,
+   *   feePaymentsByPlayerId: Map<string, YenAmount>,
+   *   feeSplitMode: 'equal'|'games'|'last'|'top'|'manual',
+   *   manualFeeSharesByPlayerId: Map<string, YenAmount>,
+   *   games: import('./HalfGame.js').HalfGame[],
+   *   settledTransfers?: Iterable<TransferItem>,
+   *   rule: ScoringRule
+   * }} params 精算計算入力
+   */
+  constructor(params) {
+    if (!params || typeof params !== 'object') {
+      throw new Error('精算計算パラメータが必須である');
+    }
+    const {
+      sessionId,
+      sessionDate,
+      playerIds,
+      rate,
+      chipPrice,
+      chipsByPlayerId,
+      feePaymentsByPlayerId,
+      feeSplitMode,
+      manualFeeSharesByPlayerId,
+      games,
+      settledTransfers = [],
+      rule,
+    } = params;
+
+    if (!(rule instanceof ScoringRule)) {
+      throw new Error('精算計算の適用ルールは ScoringRule インスタンスである必要がある');
+    }
+
+    const parsedSessionDate = new GameDate(sessionDate);
+    const rateYen = rate instanceof YenAmount ? rate : new YenAmount(rate, { nonNegative: true, label: 'レート' });
+    const chipPriceYen =
+      chipPrice instanceof YenAmount
+        ? chipPrice
+        : new YenAmount(chipPrice, { nonNegative: true, label: 'チップ単価' });
+
+    this.#sessionId = sessionId;
+    this.#sessionDate = parsedSessionDate.toIsoString();
+    this.#playerIds = [...playerIds];
+    this.#memberStats = new Map();
+    this.#calculatedGames = new Map();
+
+    const orderIndexMap = new Map();
+    for (let idx = 0; idx < this.#playerIds.length; idx += 1) {
+      const pid = this.#playerIds[idx];
+      const feePaidRaw = feePaymentsByPlayerId.get(pid);
+      const feePaidYen =
+        feePaidRaw instanceof YenAmount ? feePaidRaw : new YenAmount(feePaidRaw ?? 0, { nonNegative: true });
+      orderIndexMap.set(pid, idx);
+      this.#memberStats.set(pid, {
+        playerId: pid,
+        orderIndex: idx,
+        gamesPlayed: 0,
+        rankCounts: new RankCounts(),
+        effectiveRankSum: new EffectiveRank(0),
+        averageRank: null,
+        averageRankText: '—',
+        totalPoints: new PointValue(0),
+        chips: chipsByPlayerId.get(pid) ?? 0,
+        pointMoney: new YenAmount(0),
+        chipMoney: new YenAmount(0),
+        gameBalance: new YenAmount(0),
+        feePaid: feePaidYen,
+        feeShare: new YenAmount(0),
+        feeSettlement: new YenAmount(0),
+        netProfit: new YenAmount(0),
+        settlementNet: new YenAmount(0),
+      });
+    }
+
+    // 全半荘のポイント計算・実効着順集計とメンバー別平均着順算出（RULE-00100-008, RULE-00200-007）
+    for (const game of games) {
+      const calc = game.calculate(rule);
+      this.#calculatedGames.set(game.id(), calc);
+      for (const entryResult of calc) {
+        const stat = this.#memberStats.get(entryResult.playerId);
+        if (!stat) {
+          throw new Error(`半荘明細のプレイヤーがセッション参加者に存在しない: ${entryResult.playerId}`);
+        }
+        stat.gamesPlayed += 1;
+        stat.rankCounts = stat.rankCounts.addRank(entryResult.rank);
+        stat.effectiveRankSum = stat.effectiveRankSum.add(entryResult.effectiveRank);
+        stat.totalPoints = stat.totalPoints.add(entryResult.totalPoint);
+      }
+    }
+
+    for (const pid of this.#playerIds) {
+      const stat = this.#memberStats.get(pid);
+      stat.rankCounts.validateTotalGames(stat.gamesPlayed);
+      if (stat.gamesPlayed >= 1) {
+        stat.averageRank = stat.effectiveRankSum.toAverageRank(stat.gamesPlayed);
+        stat.averageRankText = stat.averageRank.format();
+      }
+    }
+
+    // ポイント収支（端数は通算合計pt最下位者・同点時は参加登録順末尾で調整）・チップ収支・麻雀収支（RULE-00200-002）
+    let pointMoneySum = new YenAmount(0);
+    for (const pid of this.#playerIds) {
+      const stat = this.#memberStats.get(pid);
+      stat.pointMoney = stat.totalPoints.multiplyRateToYen(rateYen);
+      pointMoneySum = pointMoneySum.add(stat.pointMoney);
+    }
+
+    if (!pointMoneySum.isZero() && this.#playerIds.length > 0) {
+      const sortedForLowest = [...this.#playerIds].sort((a, b) => {
+        const diff = this.#memberStats.get(a).totalPoints.compareTo(this.#memberStats.get(b).totalPoints);
+        if (diff !== 0) return diff;
+        return orderIndexMap.get(b) - orderIndexMap.get(a);
+      });
+      const lowestStat = this.#memberStats.get(sortedForLowest[0]);
+      lowestStat.pointMoney = lowestStat.pointMoney.subtract(pointMoneySum);
+    }
+
+    let chipSum = 0;
+    let gameBalanceSum = new YenAmount(0);
+    for (const pid of this.#playerIds) {
+      const stat = this.#memberStats.get(pid);
+      stat.chipMoney = chipPriceYen.multiply(stat.chips);
+      stat.gameBalance = stat.pointMoney.add(stat.chipMoney);
+      chipSum += stat.chips;
+      gameBalanceSum = gameBalanceSum.add(stat.gameBalance);
+    }
+    this.#chipSum = chipSum;
+    this.#gameBalanceSum = gameBalanceSum;
+
+    if ((chipSum === 0 || chipPriceYen.isZero()) && !gameBalanceSum.isZero()) {
+      throw new Error(`全員の麻雀収支合計が0円と一致しない: 合計=${gameBalanceSum.value()}円`);
+    }
+
+    // 立替場代総額と割り勘5方式による負担額配分（RULE-00200-003, RULE-00200-004）
+    let totalFee = new YenAmount(0);
+    for (const pid of this.#playerIds) {
+      totalFee = totalFee.add(this.#memberStats.get(pid).feePaid);
+    }
+    this.#totalFee = totalFee;
+
+    if (feeSplitMode === 'manual') {
+      for (const pid of this.#playerIds) {
+        const stat = this.#memberStats.get(pid);
+        const manualRaw = manualFeeSharesByPlayerId.get(pid);
+        stat.feeShare =
+          manualRaw instanceof YenAmount ? manualRaw : new YenAmount(manualRaw ?? 0, { nonNegative: true });
+      }
+    } else if (feeSplitMode === 'last') {
+      if (totalFee.isPositive() && this.#playerIds.length > 0) {
+        const sortedForLast = [...this.#playerIds].sort((a, b) => {
+          const diff = this.#memberStats.get(a).totalPoints.compareTo(this.#memberStats.get(b).totalPoints);
+          if (diff !== 0) return diff;
+          return orderIndexMap.get(b) - orderIndexMap.get(a);
+        });
+        this.#memberStats.get(sortedForLast[0]).feeShare = totalFee;
+      }
+    } else if (feeSplitMode === 'top') {
+      if (totalFee.isPositive() && this.#playerIds.length > 0) {
+        const sortedForTop = [...this.#playerIds].sort((a, b) => {
+          const diff = this.#memberStats.get(b).totalPoints.compareTo(this.#memberStats.get(a).totalPoints);
+          if (diff !== 0) return diff;
+          return orderIndexMap.get(a) - orderIndexMap.get(b);
+        });
+        this.#memberStats.get(sortedForTop[0]).feeShare = totalFee;
+      }
+    } else if (feeSplitMode === 'equal' || feeSplitMode === 'games') {
+      if (totalFee.isPositive() && this.#playerIds.length > 0) {
+        const rawWeights = this.#playerIds.map((pid) =>
+          feeSplitMode === 'games' ? this.#memberStats.get(pid).gamesPlayed : 1
+        );
+        const totalRawWeight = rawWeights.reduce((acc, w) => acc + w, 0);
+        const weights = totalRawWeight > 0 ? rawWeights : this.#playerIds.map(() => 1);
+        const weightSum = weights.reduce((acc, w) => acc + w, 0);
+
+        const allocations = this.#playerIds.map((pid, idx) => {
+          const numerator = totalFee.value() * weights[idx];
+          const floorAmount = Math.floor(numerator / weightSum);
+          const remainderPart = numerator % weightSum;
+          return { pid, orderIndex: idx, floorAmount, remainderPart };
+        });
+
+        let floorSum = 0;
+        for (const item of allocations) {
+          floorSum += item.floorAmount;
+        }
+        const remainderYen = totalFee.value() - floorSum;
+        const rankedByRemainder = [...allocations].sort((a, b) => {
+          const diff = b.remainderPart - a.remainderPart;
+          return diff !== 0 ? diff : a.orderIndex - b.orderIndex;
+        });
+        for (let idx = 0; idx < remainderYen; idx += 1) {
+          rankedByRemainder[idx].floorAmount += 1;
+        }
+        for (const item of allocations) {
+          this.#memberStats.get(item.pid).feeShare = new YenAmount(item.floorAmount, { nonNegative: true });
+        }
+      }
+    } else {
+      throw new Error(`未定義の場代割り勘方式である: ${String(feeSplitMode)}`);
+    }
+
+    let feeShareSum = new YenAmount(0);
+    let feeSettlementSum = new YenAmount(0);
+    let settlementSum = new YenAmount(0);
+    for (const pid of this.#playerIds) {
+      const stat = this.#memberStats.get(pid);
+      feeShareSum = feeShareSum.add(stat.feeShare);
+      stat.feeSettlement = stat.feePaid.subtract(stat.feeShare);
+      stat.netProfit = stat.gameBalance.subtract(stat.feeShare);
+      stat.settlementNet = stat.gameBalance.add(stat.feeSettlement);
+      feeSettlementSum = feeSettlementSum.add(stat.feeSettlement);
+      settlementSum = settlementSum.add(stat.settlementNet);
+    }
+    this.#feeShareSum = feeShareSum;
+    this.#feeSettlementSum = feeSettlementSum;
+    this.#settlementSum = settlementSum;
+
+    // 区分別の不一致検知とゼロサム整合性検証（RULE-00200-001, RULE-00200-004, RULE-00200-005, RULE-00200-006）
+    this.#chipMismatch = chipPriceYen.isPositive() && this.#chipSum !== 0;
+    this.#manualFeeMismatch = feeSplitMode === 'manual' && !this.#feeShareSum.equals(this.#totalFee);
+
+    let chipWarning = null;
+    if (this.#chipMismatch) {
+      const sign = this.#chipSum > 0 ? `+${this.#chipSum}` : String(this.#chipSum);
+      chipWarning = `チップ合計が0枚と一致しない（現在: ${sign}枚）。合計を0枚に調整する必要がある。`;
+    }
+
+    let manualFeeWarning = null;
+    if (this.#manualFeeMismatch) {
+      const diff = this.#feeShareSum.subtract(this.#totalFee);
+      manualFeeWarning = `手動場代負担額の合計が場代総額と一致しない（負担計: ${this.#feeShareSum.format({ withUnit: true })}, 場代総額: ${this.#totalFee.format({ withUnit: true })}, 差額: ${diff.format({ signed: true, withUnit: true })}）。`;
+    }
+
+    this.#warnings = [chipWarning, manualFeeWarning].filter((msg) => msg !== null);
+
+    if (!this.#manualFeeMismatch && !this.#feeSettlementSum.isZero()) {
+      throw new Error(`全員の場代精算差額合計が0円と一致しない: 合計=${this.#feeSettlementSum.value()}円`);
+    }
+    if (!this.#chipMismatch && !this.#manualFeeMismatch && !this.#settlementSum.isZero()) {
+      throw new Error(`全員の精算差額合計が0円と一致しない: 合計=${this.#settlementSum.value()}円`);
+    }
+
+    // 3区分（合計・点数・場代）の送金精算結果を同時算出する（RULE-00200-006）
+    const savedList = [...settledTransfers];
+    const mismatchState = {
+      chipMismatch: this.#chipMismatch,
+      manualFeeMismatch: this.#manualFeeMismatch,
+    };
+    const warningBundle = { chipWarning, manualFeeWarning };
+
+    this.#categorySettlements = new Map();
+    for (const category of SettlementCategory) {
+      const balanceByPlayerId = new Map();
+      for (const pid of this.#playerIds) {
+        balanceByPlayerId.set(pid, category.extractBalance(this.#memberStats.get(pid)));
+      }
+      const catSettlement = new CategorySettlement({
+        category,
+        playerIds: this.#playerIds,
+        balanceByPlayerId,
+        settledTransfers: savedList,
+        suppressed: category.isSuppressed(mismatchState),
+        warningMessage: category.warningMessage(warningBundle),
+      });
+      this.#categorySettlements.set(category.code(), catSettlement);
+    }
+
+    Object.freeze(this);
+  }
+
+  /**
+   * 画面表示順（合計の精算 → 点数の精算 → 場代の精算）で3区分の精算結果を走査する反復子を返す。
+   * 精算画面の3独立カード同時描画および共有テキスト出力に用いる。
+   * @returns {Iterator<CategorySettlement>} 区分別精算結果反復子
+   */
+  [Symbol.iterator]() {
+    return this.#categorySettlements.values();
+  }
+
+  /**
+   * 指定された精算区分（`total` / `score` / `fee`）の送金精算結果を取得して返す。
+   * 未定義の精算区分値が指定された場合は区分値エラーを送出する。
+   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
+   * @returns {CategorySettlement} 該当区分の送金精算結果
+   */
+  categorySettlement(category) {
+    const resolved = SettlementCategory.of(category);
+    return this.#categorySettlements.get(resolved.code());
   }
 
   /**
@@ -6124,8 +6855,26 @@ class SettlementResult {
   }
 
   /**
-   * 全員の精算差額合計を返す。
-   * 整合時は常に `0` となる。
+   * 全員の麻雀収支（点棒＋チップ）合計を返す。
+   * チップ整合時は常に `0` となる。
+   * @returns {number} 麻雀収支合計（円）
+   */
+  gameBalanceSum() {
+    return this.#gameBalanceSum.value();
+  }
+
+  /**
+   * 全員の場代精算差額（立替場代支払額 − 場代負担額）合計を返す。
+   * 場代負担整合時は常に `0` となる。
+   * @returns {number} 場代精算差額合計（円）
+   */
+  feeSettlementSum() {
+    return this.#feeSettlementSum.value();
+  }
+
+  /**
+   * 全員の合計精算差額合計を返す。
+   * 全整合時は常に `0` となる。
    * @returns {number} 精算差額合計（円）
    */
   settlementSum() {
@@ -6134,7 +6883,7 @@ class SettlementResult {
 
   /**
    * チップ単価が正かつチップ合計が0枚不一致の状態かを返す。
-   * チップ不一致警告および送金抑止判定に用いる。
+   * チップ不一致警告および `score`・`total` の送金抑止判定に用いる。
    * @returns {boolean} チップ不一致であれば `true`
    */
   hasChipMismatch() {
@@ -6143,7 +6892,7 @@ class SettlementResult {
 
   /**
    * 手動場代指定時に負担額合計が場代総額と不一致の状態かを返す。
-   * 手動場代不一致警告および送金抑止判定に用いる。
+   * 手動場代不一致警告および `fee`・`total` の送金抑止判定に用いる。
    * @returns {boolean} 手動場代不一致であれば `true`
    */
   hasManualFeeMismatch() {
@@ -6151,16 +6900,16 @@ class SettlementResult {
   }
 
   /**
-   * チップまたは手動場代の不一致により送金明細算出・完了チェック・テキスト出力が抑止されているかを返す。
-   * 精算画面の抑止案内表示と操作ガードに用いる。
-   * @returns {boolean} 送金抑止中であれば `true`
+   * いずれかの不一致により3区分一括の精算テキストコピーが抑止されているかを返す。
+   * 精算画面の単一プライマリボタン `精算テキストをコピー` の活性制御に用いる。
+   * @returns {boolean} 精算テキスト出力が抑止中であれば `true`
    */
-  isTransferSuppressed() {
-    return this.#transfersSuppressed;
+  isShareTextSuppressed() {
+    return this.#chipMismatch || this.#manualFeeMismatch;
   }
 
   /**
-   * 不一致発生時の解消案内メッセージを返す。
+   * セッション全体で発生中の不一致解消案内メッセージを返す。
    * すべての金額が整合している場合は `null` を返す。
    * @returns {string|null} 不一致解消案内メッセージまたは `null`
    */
@@ -6172,54 +6921,21 @@ class SettlementResult {
   }
 
   /**
-   * 算出された送金明細の件数を返す。
-   * 送金抑止時は `0` を返す。
-   * @returns {number} 送金明細件数
-   */
-  transferCount() {
-    return this.#transfers.length;
-  }
-
-  /**
-   * 指定インデックスの送金明細を取得する。
-   * 範囲外のインデックスが指定された場合はエラーを送出する。
-   * @param {number} index 0始まりのインデックス
-   * @returns {TransferItem} 送金明細
-   */
-  transferAt(index) {
-    if (!Number.isSafeInteger(index) || index < 0 || index >= this.#transfers.length) {
-      throw new Error(`送金明細インデックスが範囲外である: ${String(index)}`);
-    }
-    return this.#transfers[index];
-  }
-
-  /**
-   * 指定された支払者・受取者ペアの送金明細を検索する。
-   * 該当ペアが存在しない場合は `null` を返す。
-   * @param {string} fromPlayerId 支払者ID
-   * @param {string} toPlayerId 受取者ID
-   * @returns {TransferItem|null} 該当送金明細または `null`
-   */
-  findTransfer(fromPlayerId, toPlayerId) {
-    return (
-      this.#transfers.find(
-        (item) => item.fromPlayerId() === fromPlayerId && item.toPlayerId() === toPlayerId
-      ) ?? null
-    );
-  }
-
-  /**
-   * 指定された完了済み送金明細とペア・金額が完全一致する明細が現在の精算結果に存在するかを判定する。
-   * 条件変更時の完了チェック保持判定に用いる。
+   * 保存済みの完了送金明細が該当する精算区分内で同一ペア・同一金額のまま維持されているかを判定する。
+   * 該当区分が不一致抑止中または送金明細が変化した場合は `false` を返す。
    * @param {TransferItem} savedTransfer 保存済みの完了送金明細
-   * @returns {boolean} 同一ペア・同一金額で維持されていれば `true`
+   * @returns {boolean} 同一区分・同一ペア・同一金額で維持されていれば `true`
    */
   hasMatchingTransfer(savedTransfer) {
-    return this.#transfers.some((current) => current.matches(savedTransfer));
+    if (!(savedTransfer instanceof TransferItem)) {
+      throw new Error('照合対象は TransferItem インスタンスである必要がある');
+    }
+    const targetCategory = this.categorySettlement(savedTransfer.settlementCategory());
+    return targetCategory.hasMatchingTransfer(savedTransfer);
   }
 
   /**
-   * 指定メンバーの収支・精算内訳を取得する。
+   * 指定メンバーの収支・3区分精算内訳を取得する。
    * 存在しないメンバーIDが指定された場合は対象不在エラーを送出する。
    * @param {string} playerId プレイヤーID
    * @returns {object} メンバー別収支内訳
@@ -6244,8 +6960,13 @@ class SettlementResult {
       gameBalance: stat.gameBalance.value(),
       feePaid: stat.feePaid.value(),
       feeShare: stat.feeShare.value(),
+      feeSettlement: stat.feeSettlement.value(),
       netProfit: stat.netProfit.value(),
       settlementNet: stat.settlementNet.value(),
+      gameBalanceAmount: stat.gameBalance,
+      feePaidAmount: stat.feePaid,
+      feeShareAmount: stat.feeShare,
+      feeSettlementAmount: stat.feeSettlement,
       netProfitAmount: stat.netProfit,
       settlementNetAmount: stat.settlementNet,
     });
@@ -6266,34 +6987,29 @@ class SettlementResult {
   }
 
   /**
-   * 共有・コピー用の精算テキストを生成する。
-   * チップまたは手動場代の不一致による送金抑止中はエラーを送出して出力を抑止する。
+   * 対局日を見出しとし、3区分すべての送金リストとメンバー収支・平均着順を含む精算テキストを生成する。
+   * チップまたは手動場代のいずれかに不一致がある間はエラーを送出して出力を抑止する。
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
    * @returns {string} 整形済み精算共有テキスト
    */
   formatShareText(playerList) {
-    if (this.#transfersSuppressed) {
+    if (this.isShareTextSuppressed()) {
       throw new Error(`不一致が未解消のため精算テキストを出力できない: ${this.warningMessage()}`);
     }
-    const lines = [];
-    lines.push(`【雀簿Auto 精算】${this.#sessionTitle} (${this.#sessionDate})`);
-    if (this.#transfers.length === 0) {
-      lines.push('送金なし（全員精算差額0円）');
-    } else {
-      lines.push('■ 送金リスト');
-      for (const item of this.#transfers) {
-        lines.push(`・${item.formatLine(playerList)}`);
-      }
+    const sections = [`【雀簿Auto 精算】${this.#sessionDate}`];
+    for (const categoryResult of this.#categorySettlements.values()) {
+      sections.push(categoryResult.formatShareSection(playerList));
     }
-    lines.push('■ メンバー収支');
+    const memberLines = ['■ メンバー収支'];
     for (const pid of this.#playerIds) {
       const name = playerList.getById(pid).name();
       const st = this.#memberStats.get(pid);
-      lines.push(
+      memberLines.push(
         `・${name}: 平均着順 ${st.averageRankText} / ${st.totalPoints.format()}pt / 実質 ${st.netProfit.format({ signed: true, withUnit: true })}`
       );
     }
-    return lines.join('\n');
+    sections.push(memberLines.join('\n'));
+    return sections.join('\n');
   }
 }
 
@@ -6305,8 +7021,6 @@ class SettlementResult {
 class GameSession {
   /** @type {string} */
   #id;
-  /** @type {string} */
-  #title;
   /** @type {GameDate} */
   #date;
   /** @type {string} */
@@ -6334,10 +7048,9 @@ class GameSession {
 
   /**
    * 対局セッションの基本情報・参加者・精算条件・半荘を検証してセッションオブジェクトを生成する。
-   * 参加人数4〜6人・重複禁止、有効な日付、0円以上の整数単価、参加人数別場代方式初期値、および送金完了ペア重複禁止を適用する。
+   * 参加人数4〜6人・重複禁止、有効な日付、0円以上の整数単価、参加人数別場代方式初期値、および送金完了ペア重複禁止を適用し、旧形式データの余分な項目は無視する。
    * @param {{
    *   id: string,
-   *   title?: string,
    *   date: string|Date|GameDate,
    *   memo?: string,
    *   ruleId: string,
@@ -6358,7 +7071,6 @@ class GameSession {
     }
     const {
       id,
-      title = '',
       date,
       memo = '',
       ruleId,
@@ -6375,9 +7087,6 @@ class GameSession {
 
     if (typeof id !== 'string' || id.trim().length === 0) {
       throw new Error('対局セッションIDは非空文字列である必要がある');
-    }
-    if (typeof title !== 'string') {
-      throw new Error('対局タイトルは文字列である必要がある');
     }
     if (typeof memo !== 'string') {
       throw new Error('対局メモは文字列である必要がある');
@@ -6420,7 +7129,6 @@ class GameSession {
     }
 
     this.#id = id.trim();
-    this.#title = title.trim().length > 0 ? title.trim() : '無題の対局';
     this.#date = parsedDate;
     this.#memo = memo;
     this.#ruleId = ruleId.trim();
@@ -6482,7 +7190,14 @@ class GameSession {
     }
     const seenPairKeys = new Set();
     this.#settledTransfers = settledTransfers.map((item) => {
-      const transfer = item instanceof TransferItem ? item.withSettled(true) : new TransferItem({ ...item, settled: true });
+      const transfer =
+        item instanceof TransferItem
+          ? item.withSettled(true)
+          : new TransferItem({
+              ...item,
+              category: SettlementCategory.fromSettledRecord(item),
+              settled: true,
+            });
       if (!seenPlayers.has(transfer.fromPlayerId()) || !seenPlayers.has(transfer.toPlayerId())) {
         throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
       }
@@ -6504,17 +7219,8 @@ class GameSession {
   }
 
   /**
-   * 対局タイトルを返す。
-   * ヘッダー表示および精算テキストの見出しに用いる。
-   * @returns {string} 対局タイトル
-   */
-  title() {
-    return this.#title;
-  }
-
-  /**
    * 対局日（`YYYY-MM-DD` 文字列）を返す。
-   * 画面表示およびJSON出力に用いる。
+   * 共通ヘッダー・精算テキスト見出し・画面表示およびJSON出力に用いる。
    * @returns {string} 対局日文字列
    */
   date() {
@@ -7122,10 +7828,9 @@ class GameSession {
   }
 
   /**
-   * 対局セッションの設定（タイトル・日付・メモ・ルール・参加メンバー）を検証のうえ更新する。
+   * 対局セッションの設定（日付・メモ・ルール・参加メンバー）を検証のうえ更新する。
    * レート・チップ単価は現在の値を維持し、実績保持メンバーの除外禁止および半荘登録済みセッションでの持ち点変更禁止を検証した後に完了状態を同期する。
    * @param {{
-   *   title?: string,
    *   date: string|Date|GameDate,
    *   memo?: string,
    *   ruleId: string,
@@ -7157,7 +7862,6 @@ class GameSession {
 
     const validated = new GameSession({
       id: this.#id,
-      title: params.title ?? '',
       date: params.date,
       memo: params.memo ?? '',
       ruleId: params.ruleId,
@@ -7167,7 +7871,6 @@ class GameSession {
       feeSplitMode: this.#feeSplitMode,
     });
 
-    this.#title = validated.title();
     this.#date = validated.gameDate();
     this.#memo = validated.memo();
     this.#ruleId = validated.ruleId();
@@ -7473,7 +8176,6 @@ class GameSession {
   settle(rule) {
     return new SettlementResult({
       sessionId: this.#id,
-      sessionTitle: this.#title,
       sessionDate: this.#date.toIsoString(),
       playerIds: this.#playerIds,
       rate: this.#rate,
@@ -7489,35 +8191,36 @@ class GameSession {
   }
 
   /**
-   * 最新の精算送金明細と照合し、送金ペアまたは金額が変化した精算完了状態を消去する。
-   * 同一送金ペアかつ同一送金金額が維持されている完了明細のみ保持する。
+   * 最新の3区分精算送金明細と照合し、各精算区分において送金ペア・金額が変化または不一致抑止となった精算完了状態を消去する。
+   * 同一精算区分かつ同一送金ペア・同一送金金額が維持されている完了明細のみ保持する。
    * @param {ScoringRule} rule 適用計算ルール
    */
   syncSettledTransfers(rule) {
     const result = this.settle(rule);
-    if (result.isTransferSuppressed()) {
-      this.#settledTransfers = [];
-      return;
-    }
     this.#settledTransfers = this.#settledTransfers.filter((saved) => result.hasMatchingTransfer(saved));
   }
 
   /**
-   * 指定された送金ペアの精算完了チェック状態を切り替える。
-   * 送金抑止中または現在の送金明細に存在しないペアが指定された場合はエラーを送出して操作を抑止する。
+   * 指定された精算区分における送金ペアの精算完了チェック状態を切り替える。
+   * 未定義の精算区分値、当該区分の送金抑止中、または現在の送金明細に存在しないペアが指定された場合はエラーを送出して停止する。
+   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
    * @param {string} fromPlayerId 支払者ID
    * @param {string} toPlayerId 受取者ID
    * @param {ScoringRule} rule 適用計算ルール
    * @returns {boolean} 切替後の完了状態（完了なら `true`）
    */
-  toggleTransferSettled(fromPlayerId, toPlayerId, rule) {
+  toggleTransferSettled(category, fromPlayerId, toPlayerId, rule) {
+    const parsedCategory = SettlementCategory.of(category);
     const result = this.settle(rule);
-    if (result.isTransferSuppressed()) {
-      throw new Error(`不一致が未解消のため完了チェックを更新できない: ${result.warningMessage()}`);
+    const categoryResult = result.categorySettlement(parsedCategory);
+    if (categoryResult.isSuppressed()) {
+      throw new Error(`不一致が未解消のため完了チェックを更新できない: ${categoryResult.warningMessage()}`);
     }
-    const current = result.findTransfer(fromPlayerId, toPlayerId);
+    const current = categoryResult.findTransfer(fromPlayerId, toPlayerId);
     if (!current) {
-      throw new Error(`対象の送金明細が存在しない: ${String(fromPlayerId)}->${String(toPlayerId)}`);
+      throw new Error(
+        `対象の送金明細が存在しない: ${parsedCategory.code()}:${String(fromPlayerId)}->${String(toPlayerId)}`
+      );
     }
     const existingIndex = this.#settledTransfers.findIndex((saved) => saved.matches(current));
     if (existingIndex !== -1) {
@@ -7542,7 +8245,6 @@ class GameSession {
   toStoreRecords() {
     const sessionRecord = {
       id: this.#id,
-      title: this.#title,
       date: this.#date.toIsoString(),
       memo: this.#memo,
       ruleId: this.#ruleId,
@@ -7723,33 +8425,19 @@ class GameSessionList {
   }
 
   /**
-   * 対局セッションを対局日の新しい日付順・同日は新しい登録順で日付ごとにグループ化して返す。
-   * 対局一覧画面（`00500`）の日付別一覧描画および直近参加メンバー抽出の共通基準として用いる。
-   * @returns {Array<{ date: import('./GameDate.js').GameDate, sessions: GameSessionList }>} 日付降順の対局グループ配列
+   * 対局セッションを対局日の新しい日付順・同日は新しい登録順で整列した新しい対局セッション一覧を返す。
+   * 対局一覧画面（`00500`）の1対局1独立カード一覧描画および直近参加メンバー抽出の共通基準として用いる。
+   * @returns {GameSessionList} 日付降順・同日新登録順の対局セッション一覧
    */
-  groupByDateDesc() {
+  sortByDateDesc() {
     const ordered = this.#sessions
       .map((session, regIdx) => ({ session, regIdx }))
       .sort((a, b) => {
         const dateCmp = b.session.gameDate().compareTo(a.session.gameDate());
         return dateCmp !== 0 ? dateCmp : b.regIdx - a.regIdx;
-      });
-
-    /** @type {Array<{ date: import('./GameDate.js').GameDate, sessions: GameSessionList }>} */
-    const groups = [];
-    /** @type {Map<string, { date: import('./GameDate.js').GameDate, sessions: GameSessionList }>} */
-    const groupByDateKey = new Map();
-    for (const { session } of ordered) {
-      const dateKey = session.date();
-      let group = groupByDateKey.get(dateKey);
-      if (!group) {
-        group = { date: session.gameDate(), sessions: new GameSessionList() };
-        groupByDateKey.set(dateKey, group);
-        groups.push(group);
-      }
-      group.sessions.add(session);
-    }
-    return groups;
+      })
+      .map((item) => item.session);
+    return new GameSessionList(ordered);
   }
 
   /**
@@ -7760,13 +8448,11 @@ class GameSessionList {
   recentParticipantIds() {
     const seen = new Set();
     const result = [];
-    for (const group of this.groupByDateDesc()) {
-      for (const session of group.sessions) {
-        for (const pid of session.participantIdsIterable()) {
-          if (!seen.has(pid)) {
-            seen.add(pid);
-            result.push(pid);
-          }
+    for (const session of this.sortByDateDesc()) {
+      for (const pid of session.participantIdsIterable()) {
+        if (!seen.has(pid)) {
+          seen.add(pid);
+          result.push(pid);
         }
       }
     }
@@ -8608,15 +9294,13 @@ class PlayerRankingList {
 // --- src/domain/CumulativeTrendPoint.js ---
 /**
  * プレイヤー通算詳細の累積推移折れ線グラフにおける1対局セッション終了時点のデータ点を表す不変結果クラスである。
- * 時系列順番号・対局セッション識別情報・対局日・当該対局および累積の実質収支と合計ptを保持し、推移指標別の数値・書式・文字色トーン取得を担う。
+ * 時系列順番号・対局セッションID・対局日・当該対局および累積の実質収支と合計ptを保持し、推移指標別の数値・書式・文字色トーン取得を担う。
  */
 class CumulativeTrendPoint {
   /** @type {number} */
   #sequenceNumber;
   /** @type {string} */
   #sessionId;
-  /** @type {string} */
-  #sessionTitle;
   /** @type {GameDate} */
   #date;
   /** @type {number} */
@@ -8636,7 +9320,6 @@ class CumulativeTrendPoint {
    * @param {{
    *   sequenceNumber: number,
    *   sessionId: string,
-   *   sessionTitle: string,
    *   date: string|Date|GameDate,
    *   gamesPlayed: number,
    *   sessionNetProfit: number|YenAmount,
@@ -8652,7 +9335,6 @@ class CumulativeTrendPoint {
     const {
       sequenceNumber,
       sessionId,
-      sessionTitle,
       date,
       gamesPlayed,
       sessionNetProfit,
@@ -8666,9 +9348,6 @@ class CumulativeTrendPoint {
     }
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error('累積推移データ点のセッションIDは非空文字列である必要がある');
-    }
-    if (typeof sessionTitle !== 'string' || sessionTitle.trim().length === 0) {
-      throw new Error('累積推移データ点の対局タイトルは非空文字列である必要がある');
     }
     const parsedDate = date instanceof GameDate ? date : new GameDate(date);
     if (typeof gamesPlayed !== 'number' || !Number.isSafeInteger(gamesPlayed) || gamesPlayed < 0) {
@@ -8686,7 +9365,6 @@ class CumulativeTrendPoint {
 
     this.#sequenceNumber = sequenceNumber;
     this.#sessionId = sessionId.trim();
-    this.#sessionTitle = sessionTitle.trim();
     this.#date = parsedDate;
     this.#gamesPlayed = Object.is(gamesPlayed, -0) ? 0 : gamesPlayed;
     this.#sessionNetProfit = parsedSessNet;
@@ -8712,15 +9390,6 @@ class CumulativeTrendPoint {
    */
   sessionId() {
     return this.#sessionId;
-  }
-
-  /**
-   * 対局タイトルを返す。
-   * 推移グラフの補助ラベル表示に用いる。
-   * @returns {string} 対局タイトル
-   */
-  sessionTitle() {
-    return this.#sessionTitle;
   }
 
   /**
@@ -9893,7 +10562,6 @@ class PlayerCareerDetail {
           new CumulativeTrendPoint({
             sequenceNumber: sessionsPlayed,
             sessionId: session.id(),
-            sessionTitle: session.title(),
             date: session.gameDate(),
             gamesPlayed: selfStat.gamesPlayed,
             sessionNetProfit: sessNetYen,
@@ -11024,7 +11692,6 @@ class JanboStore {
    * 自身のプレイヤー台帳と計算ルール台帳から先頭4人と先頭ルールを選び、4人未満の場合はプレイヤー追加を促すエラーを送出する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
-   *   title: string,
    *   date: string,
    *   memo: string,
    *   ruleId: string,
@@ -11045,7 +11712,6 @@ class JanboStore {
     }
     const previewSession = new GameSession({
       id: 'draft-preview',
-      title: today.toDefaultSessionTitle(),
       date: today,
       memo: '',
       ruleId: this.#rules.first().id(),
@@ -11054,7 +11720,6 @@ class JanboStore {
       chipPrice: 200,
     });
     return {
-      title: previewSession.title(),
       date: previewSession.date(),
       memo: previewSession.memo(),
       ruleId: previewSession.ruleId(),
@@ -11255,17 +11920,18 @@ class JanboStore {
   }
 
   /**
-   * 指定対局セッションの送金明細完了チェックを切り替え、即時保存する。
-   * 参照先セッションが存在しない場合や送金抑止中の場合はエラーを送出する。
+   * 指定対局セッション・指定精算区分の送金明細完了チェックを切り替え、即時保存する。
+   * 参照先セッション不在、未定義の精算区分値、または該当区分の送金抑止時はエラーを送出して停止する。
    * @param {string} sessionId 対象セッションID
+   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
    * @param {string} fromPlayerId 支払者ID
    * @param {string} toPlayerId 受取者ID
    * @returns {boolean} 切替後の完了状態
    */
-  toggleTransferSettled(sessionId, fromPlayerId, toPlayerId) {
+  toggleTransferSettled(sessionId, category, fromPlayerId, toPlayerId) {
     const session = this.#sessions.getById(sessionId);
     const rule = this.#rules.getById(session.ruleId());
-    const settled = session.toggleTransferSettled(fromPlayerId, toPlayerId, rule);
+    const settled = session.toggleTransferSettled(category, fromPlayerId, toPlayerId, rule);
     this.save();
     return settled;
   }
@@ -11460,7 +12126,7 @@ class JanboStore {
 
   /**
    * JSON文字列を構文・7論理データストア構造・区分値・参照整合性・全半荘素点合計一致まで一括検証し、確認承認時のみ一括上書き復元する。
-   * 検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
+   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
    * @param {string} jsonText 取込対象のJSON文字列
    * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
    * @returns {{ validated: boolean, restored: boolean }} 検証・復元結果
@@ -11517,7 +12183,6 @@ class JanboStore {
         throw new Error('対局セッションレコードのIDが不正である');
       }
       if (
-        typeof rec.title !== 'string' ||
         typeof rec.date !== 'string' ||
         typeof rec.memo !== 'string' ||
         typeof rec.ruleId !== 'string' ||
@@ -11625,17 +12290,19 @@ class JanboStore {
       settledBySession.set(sid, []);
     }
     for (const trRec of parsed.settledTransfers) {
-      if (!trRec || typeof trRec !== 'object') {
+      if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
         throw new Error('送金精算レコードが不正である');
       }
       if (!sessionIdSet.has(trRec.sessionId)) {
         throw new Error(`送金精算が参照するセッションが存在しない: ${String(trRec.sessionId)}`);
       }
+      const parsedCategory = SettlementCategory.fromSettledRecord(trRec);
       if (!nextPlayers.has(trRec.fromPlayerId) || !nextPlayers.has(trRec.toPlayerId)) {
         throw new Error('送金精算が参照するプレイヤーが存在しない');
       }
       settledBySession.get(trRec.sessionId).push(
         new TransferItem({
+          category: parsedCategory,
           fromPlayerId: trRec.fromPlayerId,
           toPlayerId: trRec.toPlayerId,
           amount: trRec.amount,
@@ -11677,7 +12344,6 @@ class JanboStore {
 
       const session = new GameSession({
         id: sid,
-        title: sessionRec.title,
         date: sessionRec.date,
         memo: sessionRec.memo ?? '',
         ruleId: sessionRec.ruleId,
@@ -11733,7 +12399,7 @@ class JanboStore {
     }
 
     const players = new PlayerList();
-    players.loadSampleDefaults();
+    players.loadDefaultMembers();
 
     const rules = new ScoringRuleList();
     rules.loadPresets();
@@ -11742,7 +12408,6 @@ class JanboStore {
 
     const sampleSession = new GameSession({
       id: 'sess-sample-1',
-      title: '週末5人回しセット（サンプル）',
       date: today,
       memo: '5人抜け番あり・トビと焼鳥の動作サンプル',
       ruleId: 'rule-yakitori-set',
@@ -11798,7 +12463,7 @@ class JanboStore {
   }
 
   /**
-   * 確認承認後にプリセット計算ルール5種と初期プレイヤー4人（`プレイヤー1`〜`プレイヤー4`）のみの状態へ全データ初期化する。
+   * 確認承認後にプリセット計算ルール5種と初期メンバー5人（`祥吾`・`ふじ`・`亀井`・`恵一`・`黒瀬`、自分: `祥吾`）の状態へ全データ初期化する。
    * 対局セッションは0件とし、確認がキャンセルされた場合は既存データを変更せず中止する。
    * @param {{ confirmed?: boolean }} [options] 確認承認オプション
    * @returns {boolean} 初期化を実行した場合は `true`、キャンセル時は `false`
@@ -11810,7 +12475,7 @@ class JanboStore {
     }
 
     const players = new PlayerList();
-    players.loadEmptyDefaults();
+    players.loadDefaultMembers();
 
     const rules = new ScoringRuleList();
     rules.loadPresets();
@@ -11825,6 +12490,173 @@ class JanboStore {
 }
 
 // --- src/ui/JanboApp.js ---
+/** @type {ReadonlyArray<{ fu: string, h1: { ron: string, tsumo: string }|null, h2: { ron: string, tsumo: string }|null, h3: { ron: string, tsumo: string }|null, h4: { ron: string, tsumo: string }|null }>} */
+const CHILD_SCORE_TABLE = Object.freeze([
+  {
+    fu: '20符',
+    h1: null,
+    h2: { ron: '—', tsumo: '400/700' },
+    h3: { ron: '—', tsumo: '700/1300' },
+    h4: { ron: '—', tsumo: '1300/2600' },
+  },
+  {
+    fu: '25符',
+    h1: null,
+    h2: { ron: '1600', tsumo: '—' },
+    h3: { ron: '3200', tsumo: '800/1600' },
+    h4: { ron: '6400', tsumo: '1600/3200' },
+  },
+  {
+    fu: '30符',
+    h1: { ron: '1000', tsumo: '300/500' },
+    h2: { ron: '2000', tsumo: '500/1000' },
+    h3: { ron: '3900', tsumo: '1000/2000' },
+    h4: { ron: '7700', tsumo: '2000/3900' },
+  },
+  {
+    fu: '40符',
+    h1: { ron: '1300', tsumo: '400/700' },
+    h2: { ron: '2600', tsumo: '700/1300' },
+    h3: { ron: '5200', tsumo: '1300/2600' },
+    h4: { ron: '満貫', tsumo: '2000/4000' },
+  },
+  {
+    fu: '50符',
+    h1: { ron: '1600', tsumo: '400/800' },
+    h2: { ron: '3200', tsumo: '800/1600' },
+    h3: { ron: '6400', tsumo: '1600/3200' },
+    h4: { ron: '満貫', tsumo: '2000/4000' },
+  },
+  {
+    fu: '60符',
+    h1: { ron: '2000', tsumo: '500/1000' },
+    h2: { ron: '3900', tsumo: '1000/2000' },
+    h3: { ron: '7700', tsumo: '2000/3900' },
+    h4: { ron: '満貫', tsumo: '2000/4000' },
+  },
+  {
+    fu: '70符',
+    h1: { ron: '2300', tsumo: '600/1200' },
+    h2: { ron: '4500', tsumo: '1200/2300' },
+    h3: { ron: '満貫', tsumo: '2000/4000' },
+    h4: { ron: '満貫', tsumo: '2000/4000' },
+  },
+]);
+
+/** @type {ReadonlyArray<{ fu: string, h1: { ron: string, tsumo: string }|null, h2: { ron: string, tsumo: string }|null, h3: { ron: string, tsumo: string }|null, h4: { ron: string, tsumo: string }|null }>} */
+const DEALER_SCORE_TABLE = Object.freeze([
+  {
+    fu: '20符',
+    h1: null,
+    h2: { ron: '—', tsumo: '700全' },
+    h3: { ron: '—', tsumo: '1300全' },
+    h4: { ron: '—', tsumo: '2600全' },
+  },
+  {
+    fu: '25符',
+    h1: null,
+    h2: { ron: '2400', tsumo: '—' },
+    h3: { ron: '4800', tsumo: '1600全' },
+    h4: { ron: '9600', tsumo: '3200全' },
+  },
+  {
+    fu: '30符',
+    h1: { ron: '1500', tsumo: '500全' },
+    h2: { ron: '2900', tsumo: '1000全' },
+    h3: { ron: '5800', tsumo: '2000全' },
+    h4: { ron: '11600', tsumo: '3900全' },
+  },
+  {
+    fu: '40符',
+    h1: { ron: '2000', tsumo: '700全' },
+    h2: { ron: '3900', tsumo: '1300全' },
+    h3: { ron: '7700', tsumo: '2600全' },
+    h4: { ron: '満貫', tsumo: '4000全' },
+  },
+  {
+    fu: '50符',
+    h1: { ron: '2400', tsumo: '800全' },
+    h2: { ron: '4800', tsumo: '1600全' },
+    h3: { ron: '9600', tsumo: '3200全' },
+    h4: { ron: '満貫', tsumo: '4000全' },
+  },
+  {
+    fu: '60符',
+    h1: { ron: '2900', tsumo: '1000全' },
+    h2: { ron: '5800', tsumo: '2000全' },
+    h3: { ron: '11600', tsumo: '3900全' },
+    h4: { ron: '満貫', tsumo: '4000全' },
+  },
+  {
+    fu: '70符',
+    h1: { ron: '3400', tsumo: '1200全' },
+    h2: { ron: '6800', tsumo: '2300全' },
+    h3: { ron: '満貫', tsumo: '4000全' },
+    h4: { ron: '満貫', tsumo: '4000全' },
+  },
+]);
+
+/** @type {ReadonlyArray<{ label: string, han: string, childRon: string, childTsumo: string, dealerRon: string, dealerTsumo: string }>} */
+const MANGAN_SCORE_TABLE = Object.freeze([
+  { label: '満貫', han: '5飜', childRon: '8,000', childTsumo: '2,000/4,000', dealerRon: '12,000', dealerTsumo: '4,000オール' },
+  { label: '跳満', han: '6〜7飜', childRon: '12,000', childTsumo: '3,000/6,000', dealerRon: '18,000', dealerTsumo: '6,000オール' },
+  { label: '倍満', han: '8〜10飜', childRon: '16,000', childTsumo: '4,000/8,000', dealerRon: '24,000', dealerTsumo: '8,000オール' },
+  { label: '三倍満', han: '11〜12飜', childRon: '24,000', childTsumo: '6,000/12,000', dealerRon: '36,000', dealerTsumo: '12,000オール' },
+  { label: '役満', han: '13飜〜', childRon: '32,000', childTsumo: '8,000/16,000', dealerRon: '48,000', dealerTsumo: '16,000オール' },
+]);
+
+/** @type {ReadonlyArray<{ category: string, condition: string, fu: string }>} */
+const FU_RULE_ROWS = Object.freeze([
+  { category: '基本符', condition: '副底（全員共通）', fu: '+20符' },
+  { category: 'アガリ方', condition: '門前ロン', fu: '+10符' },
+  { category: 'アガリ方', condition: 'ツモ（平和ツモ除く）', fu: '+2符' },
+  { category: '待ち', condition: '単騎・辺張・嵌張', fu: '+2符' },
+  { category: '雀頭', condition: '役牌（三元・場風・自風）', fu: '+2符' },
+  { category: '中張牌(2〜8)', condition: '明刻 / 暗刻', fu: '+2 / +4符' },
+  { category: '中張牌(2〜8)', condition: '明槓 / 暗槓', fu: '+8 / +16符' },
+  { category: '么九牌(1・9・字)', condition: '明刻 / 暗刻', fu: '+4 / +8符' },
+  { category: '么九牌(1・9・字)', condition: '明槓 / 暗槓', fu: '+16 / +32符' },
+]);
+
+/** @type {ReadonlyArray<{ group: '1'|'2'|'36'|'yakuman', name: string, hanLabel: string, desc: string }>} */
+const YAKU_LIST_ITEMS = Object.freeze([
+  { group: '1', name: '立直（リーチ）', hanLabel: '1飜・門前', desc: '門前で聴牌し1,000点供託して宣言' },
+  { group: '1', name: '一発', hanLabel: '1飜・門前', desc: 'リーチ後、鳴きなしで1巡以内に和了' },
+  { group: '1', name: '門前清自摸和', hanLabel: '1飜・門前', desc: '門前でツモ和了' },
+  { group: '1', name: '平和（ピンフ）', hanLabel: '1飜・門前', desc: '4順子＋非役牌の雀頭＋両面待ち' },
+  { group: '1', name: '一盃口', hanLabel: '1飜・門前', desc: '同種同数の順子を2組' },
+  { group: '1', name: '断么九（タンヤオ）', hanLabel: '1飜・鳴き可', desc: '2〜8の数牌のみで構成' },
+  { group: '1', name: '役牌', hanLabel: '1飜・鳴き可', desc: '三元牌・場風・自風の刻子または槓子' },
+  { group: '1', name: '嶺上開花', hanLabel: '1飜・鳴き可', desc: '槓の補充牌でツモ和了' },
+  { group: '1', name: '槍槓', hanLabel: '1飜・鳴き可', desc: '他家の加槓牌でロン和了' },
+  { group: '1', name: '海底摸月 / 河底撈魚', hanLabel: '1飜・鳴き可', desc: '局の最後のツモ牌・捨て牌で和了' },
+  { group: '2', name: 'ダブル立直', hanLabel: '2飜・門前', desc: '第1ツモで鳴きなしのままリーチ宣言' },
+  { group: '2', name: '七対子（チートイツ）', hanLabel: '2飜・門前', desc: '異なる7種の対子で構成（固定25符）' },
+  { group: '2', name: '対々和（トイトイ）', hanLabel: '2飜・鳴き可', desc: '4面子すべてを刻子または槓子で構成' },
+  { group: '2', name: '三暗刻', hanLabel: '2飜・鳴き可', desc: '暗刻または暗槓を3組' },
+  { group: '2', name: '三色同順', hanLabel: '2飜・鳴き1飜', desc: '萬・筒・索で同じ数字の順子' },
+  { group: '2', name: '一気通貫', hanLabel: '2飜・鳴き1飜', desc: '同種で123・456・789の順子' },
+  { group: '2', name: '混全帯么九（チャンタ）', hanLabel: '2飜・鳴き1飜', desc: '全面子と雀頭に1・9・字牌を含む' },
+  { group: '2', name: '三色同刻', hanLabel: '2飜・鳴き可', desc: '萬・筒・索で同じ数字の刻子' },
+  { group: '2', name: '三槓子', hanLabel: '2飜・鳴き可', desc: '槓子を3組' },
+  { group: '2', name: '混老頭', hanLabel: '2飜・鳴き可', desc: '1・9・字牌のみで構成（対々和か七対子が複合）' },
+  { group: '2', name: '小三元', hanLabel: '2飜・鳴き可', desc: '三元牌の2刻子＋1雀頭（役牌2飜と複合）' },
+  { group: '36', name: '二盃口', hanLabel: '3飜・門前', desc: '一盃口を2組' },
+  { group: '36', name: '純全帯么九（ジュンチャン）', hanLabel: '3飜・鳴き2飜', desc: '全面子と雀頭に1・9牌を含む（字牌なし）' },
+  { group: '36', name: '混一色（ホンイツ）', hanLabel: '3飜・鳴き2飜', desc: '1種類の数牌と字牌のみで構成' },
+  { group: '36', name: '清一色（チンイツ）', hanLabel: '6飜・鳴き5飜', desc: '1種類の数牌のみで構成' },
+  { group: 'yakuman', name: '国士無双', hanLabel: '役満・門前', desc: '1・9・字牌13種すべて各1枚＋いずれか1枚' },
+  { group: 'yakuman', name: '四暗刻', hanLabel: '役満・門前', desc: '暗刻または暗槓を4組' },
+  { group: 'yakuman', name: '大三元', hanLabel: '役満・鳴き可', desc: '白・發・中すべての刻子または槓子' },
+  { group: 'yakuman', name: '字一色', hanLabel: '役満・鳴き可', desc: '字牌のみで構成' },
+  { group: 'yakuman', name: '小四喜 / 大四喜', hanLabel: '役満・鳴き可', desc: '風牌の3刻子＋1雀頭 / 4種すべての刻子・槓子' },
+  { group: 'yakuman', name: '緑一色', hanLabel: '役満・鳴き可', desc: '索子の2・3・4・6・8と發のみで構成' },
+  { group: 'yakuman', name: '清老頭', hanLabel: '役満・鳴き可', desc: '1・9の数牌のみで構成' },
+  { group: 'yakuman', name: '四槓子', hanLabel: '役満・鳴き可', desc: '槓子を4組' },
+  { group: 'yakuman', name: '九蓮宝燈', hanLabel: '役満・門前', desc: '同色1112345678999＋同色1枚' },
+  { group: 'yakuman', name: '天和 / 地和', hanLabel: '役満・門前', desc: '親の配牌和了 / 子の鳴きなし第1ツモ和了' },
+]);
+
 /**
  * 雀簿Autoの2階層画面（対局一覧・通算成績ランキング・プレイヤー通算詳細・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
  * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUI・外部依存ゼロのSVGグラフ・固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
@@ -12895,6 +13727,7 @@ class JanboApp {
         <main class="main-content" id="main-content">
           ${bodyHtml}
         </main>
+        <button type="button" class="btn scroll-top-btn" data-action="scroll-to-top" aria-label="ページのトップへ戻る">↑ トップへ戻る</button>
       </div>
     `;
 
@@ -12940,7 +13773,7 @@ class JanboApp {
 
   /**
    * 現在の画面階層に応じた単一 `<h1>` を含む共通ヘッダーHTMLを組み立てる。
-   * 第1階層（`00500`・`00600`）は切替ナビゲーションと `設定`（`00500` は `＋ 新規対局` を併設）、設定画面（`00400`）は直前の第1階層画面への戻りボタン、プレイヤー通算詳細画面（`00700`）は `← 通算成績` と対象プレイヤー名見出し、1日の対局画面（`00100`・`00200`）は `← 対局一覧`・`対局設定`・2タブを配置する。
+   * 第1階層（`00500`・`00600`）は切替ナビゲーションと `設定`（`00500` は `＋ 新規対局` を併設）、設定画面（`00400`）は直前の第1階層画面への戻りボタン、プレイヤー通算詳細画面（`00700`）は `← 通算成績` と対象プレイヤー名見出し、1日の対局画面（`00100`・`00200`）は主見出しを対局日として `← 対局一覧`・`対局設定`・半荘数と現在ルール名・2タブを配置する。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
@@ -13023,8 +13856,8 @@ class JanboApp {
           </div>
         </div>
         <div class="session-header-info">
-          <h1 class="app-title session-header-title">${this.escapeHtml(session.title())}</h1>
-          <span class="muted num session-header-sub">${this.escapeHtml(session.date())} / ${session.gameCount()}半荘 / ${this.escapeHtml(rule.name())}</span>
+          <h1 class="app-title session-header-title num">${this.escapeHtml(session.date())}</h1>
+          <span class="muted num session-header-sub">${session.gameCount()}半荘 / ${this.escapeHtml(rule.name())}</span>
         </div>
         <nav class="nav-tabs" aria-label="メインナビゲーション">
           ${navItems
@@ -13039,13 +13872,13 @@ class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）のHTMLを日付別対局一覧と参加対局別の「自分」成績表示または未設定案内で組み立てる。
-   * 「自分」未設定時は設定画面を開く単一案内導線を表示し、設定済み時は自分が参加した対局枠のみに自分の成績を表示する。
+   * 対局一覧画面（`00500`）のHTMLを1対局1独立カード一覧と参加対局別の「自分」成績表示または未設定案内で組み立てる。
+   * 同日複数対局を含め1対局ごとに独立カードとして新しい日付順・同日は新しい登録順で並べ、「自分」未設定時は設定画面を開く単一案内導線を表示する。
    * @returns {string} 画面 `00500` HTML
    */
   renderSessionListScreen() {
     const selfPlayer = this.#store.selfPlayer();
-    const groups = this.#store.sessions().groupByDateDesc();
+    const sortedSessions = this.#store.sessions().sortByDateDesc();
     const unsetGuideHtml =
       selfPlayer === null
         ? `
@@ -13056,7 +13889,7 @@ class JanboApp {
         `
         : '';
 
-    if (groups.length === 0) {
+    if (sortedSessions.count() === 0) {
       return `
         ${unsetGuideHtml}
         <section class="empty-state">
@@ -13066,83 +13899,91 @@ class JanboApp {
       `;
     }
 
-    const sessionsHtml = groups
-      .map((group) => {
-        const rowsHtml = [...group.sessions]
-          .map((session) => {
-            const memberNames = [...session.participantIdsIterable()]
-              .map((pid) => this.#store.players().getById(pid).name())
-              .join('・');
-            const selfStat = this.#store.selfSessionStat(session.id());
-            const selfSummaryHtml = selfStat !== null ? this.renderSessionSelfSummaryHtml(selfStat) : '';
-            return `
-              <div class="flat-row-wrap">
-                <button type="button" class="flat-session-row" data-action="open-session" data-session-id="${this.escapeHtml(session.id())}">
-                  <div class="flat-session-head">
-                    <span class="flat-session-title ellipsis-text">${this.escapeHtml(session.title())}</span>
-                    <span class="flat-session-games num">${session.gameCount()}半荘</span>
-                  </div>
-                  <div class="flat-session-members muted ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</div>
-                  ${selfSummaryHtml}
-                </button>
-              </div>
-            `;
-          })
-          .join('');
-        return `
-          <section class="card session-date-card" aria-label="${this.escapeHtml(group.date.toIsoString())}の対局一覧">
-            <h2 class="session-date-heading num">${this.escapeHtml(group.date.toIsoString())}</h2>
-            <div class="flat-list">${rowsHtml}</div>
-          </section>
-        `;
-      })
+    const sessionsHtml = [...sortedSessions]
+      .map((session) => this.renderSessionCardHtml(session))
       .join('');
 
     return `${unsetGuideHtml}${sessionsHtml}`;
   }
 
   /**
-   * 対局一覧画面（`00500`）の各参加対局枠内に表示する「自分」の対局成績HTMLを組み立てる。
-   * 多重枠を設けないフラットな2段行で、平均着順・実質収支・1着〜4着獲得回数を業務ルールの符号と文字色で描画する。
-   * @param {object} selfStat 当該対局での自分の精算成績内訳
-   * @returns {string} 自分の対局成績HTML
+   * 対局一覧画面（`00500`）の1対局分の独立カードHTMLを組み立てる。
+   * 上部に対局日、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・実質収支、右カラムに半荘数と自分参加時の縦4行着順獲得回数）を描画する。
+   * @param {import('../domain/GameSession.js').GameSession} session 描画対象の対局セッション
+   * @returns {string} 1対局独立カードのHTML
    */
-  renderSessionSelfSummaryHtml(selfStat) {
-    const avgRankTone = selfStat.averageRank
-      ? `tone-${selfStat.averageRank.displayTone('unsigned')}`
-      : 'tone-zero';
-    const netYen = selfStat.netProfitAmount;
-    const netTone = `tone-${netYen.displayTone('signed')}`;
-    const rankCounts = selfStat.rankCounts;
-    rankCounts.validateTotalGames(selfStat.gamesPlayed);
+  renderSessionCardHtml(session) {
+    const memberNames = [...session.participantIdsIterable()]
+      .map((pid) => this.#store.players().getById(pid).name())
+      .join('・');
+    const gameCount = session.gameCount();
+    const gamesTone = gameCount > 0 ? 'tone-positive' : 'tone-zero';
+    const selfStat = this.#store.selfSessionStat(session.id());
 
-    const rankItemsHtml = [1, 2, 3, 4]
-      .map((rank) => {
-        const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
-        const rankText = rankCounts.formatOf(rank, { withUnit: true });
-        return `
-          <span class="session-rank-item">
-            <span class="muted">${rank}着</span>
-            <span class="num ${rankTone}" data-session-self-rank="${rank}">${this.escapeHtml(rankText)}</span>
+    let leftSelfHtml = '';
+    let rightSelfHtml = '';
+    if (selfStat !== null) {
+      const avgRankTone = selfStat.averageRank
+        ? `tone-${selfStat.averageRank.displayTone('unsigned')}`
+        : 'tone-zero';
+      const netYen = selfStat.netProfitAmount;
+      const netTone = `tone-${netYen.displayTone('signed')}`;
+      const rankCounts = selfStat.rankCounts;
+      rankCounts.validateTotalGames(selfStat.gamesPlayed);
+
+      leftSelfHtml = `
+        <span class="session-self-metrics" data-session-self>
+          <span class="session-self-metric-row">
+            <span class="session-self-label muted">平均着順</span>
+            <strong class="session-self-value num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
           </span>
-        `;
-      })
-      .join('');
+          <span class="session-self-metric-row">
+            <span class="session-self-label muted">実質収支</span>
+            <strong class="session-self-value num ${netTone}" data-session-self-profit>${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</strong>
+          </span>
+        </span>
+      `;
+
+      const rankRowsHtml = [1, 2, 3, 4]
+        .map((rank) => {
+          const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
+          const rankCountText = rankCounts.formatOf(rank);
+          return `
+            <span class="session-rank-row" data-session-self-rank-row="${rank}">
+              <span class="session-rank-label muted num">${rank}着</span>
+              <strong class="session-rank-count num ${rankTone}" data-session-self-rank="${rank}">${this.escapeHtml(rankCountText)}</strong>
+              <span class="session-rank-unit muted">回</span>
+            </span>
+          `;
+        })
+        .join('');
+
+      rightSelfHtml = `
+        <span class="session-self-ranks" data-session-self-ranks>${rankRowsHtml}</span>
+      `;
+    }
 
     return `
-      <div class="flat-session-self" data-session-self>
-        <div class="flat-session-self-main">
-          <span class="session-self-metric">
-            <span class="muted">平均着順</span>
-            <strong class="num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
+      <article class="card session-card" data-session-card="${this.escapeHtml(session.id())}">
+        <button
+          type="button"
+          class="session-card-body"
+          data-action="open-session"
+          data-session-id="${this.escapeHtml(session.id())}"
+        >
+          <span class="session-card-date num" data-session-date>${this.escapeHtml(session.date())}</span>
+          <span class="session-card-columns">
+            <span class="session-card-left">
+              <span class="session-card-members ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</span>
+              ${leftSelfHtml}
+            </span>
+            <span class="session-card-right">
+              <span class="session-card-games"><strong class="session-card-games-num num ${gamesTone}">${gameCount}</strong><span class="session-card-games-unit muted">半荘</span></span>
+              ${rightSelfHtml}
+            </span>
           </span>
-          <span class="session-self-metric session-self-profit">
-            <span class="muted">実質収支</span>
-            <strong class="num ${netTone}" data-session-self-profit>${this.escapeHtml(netYen.format({ signed: true, withUnit: true }))}</strong>
-          </span>
-        </div>
-        <div class="flat-session-self-ranks">${rankItemsHtml}</div>
-      </div>
+        </button>
+      </article>
     `;
   }
 
@@ -14232,6 +15073,10 @@ class JanboApp {
           </table>
         </div>
       </section>
+      <div class="score-guide-actions" data-score-guide-actions>
+        <button type="button" class="btn" data-action="open-fu-guide">符計算</button>
+        <button type="button" class="btn" data-action="open-yaku-guide">役一覧</button>
+      </div>
     `;
   }
 
@@ -14785,8 +15630,73 @@ class JanboApp {
   }
 
   /**
+   * 対局精算画面（`00200`）における1精算区分分の独立送金リストカードHTMLを組み立てる。
+   * カード内部の多重枠入れ子を省き、区分別の不一致解消案内・0件表示・完了チェック付き送金明細を描画し、先頭カードのみに単一主操作ボタン `精算テキストをコピー` を配置する。
+   * @param {import('../domain/CategorySettlement.js').CategorySettlement} categoryResult 区分別送金精算結果
+   * @param {{ showCopyButton?: boolean, copySuppressed?: boolean }} [options] コピーボタン配置・抑止オプション
+   * @returns {string} 1区分分の独立精算カードHTML
+   */
+  renderCategorySettlementCardHtml(categoryResult, options = {}) {
+    const { showCopyButton = false, copySuppressed = false } = options;
+    const code = categoryResult.category();
+    let bodyHtml = '';
+
+    if (categoryResult.isSuppressed()) {
+      bodyHtml = `
+        <div class="banner banner-warning" role="status" data-transfer-suppressed="${this.escapeHtml(code)}">
+          <span>${this.escapeHtml(categoryResult.warningMessage())} 不一致を解消すると送金リストが算出されます。</span>
+        </div>
+      `;
+    } else if (categoryResult.transferCount() === 0) {
+      bodyHtml = `<p class="transfer-empty muted" data-transfer-empty="${this.escapeHtml(code)}">送金はありません（全員の差額が0円です）。</p>`;
+    } else {
+      const rowsHtml = [...categoryResult]
+        .map((item) => {
+          const fromName = this.#store.players().getById(item.fromPlayerId()).name();
+          const toName = this.#store.players().getById(item.toPlayerId()).name();
+          return `
+            <div class="flat-row-wrap">
+              <button
+                type="button"
+                class="transfer-row ${item.isSettled() ? 'is-settled' : ''}"
+                data-action="toggle-transfer-settled"
+                data-category="${this.escapeHtml(item.category())}"
+                data-from-id="${this.escapeHtml(item.fromPlayerId())}"
+                data-to-id="${this.escapeHtml(item.toPlayerId())}"
+                aria-pressed="${item.isSettled() ? 'true' : 'false'}"
+              >
+                <span class="transfer-label">${item.isSettled() ? '\u2611' : '\u2610'} ${this.escapeHtml(fromName)} → ${this.escapeHtml(toName)}</span>
+                <span class="transfer-amount num">${this.escapeHtml(item.yenAmount().format({ withUnit: true }))}</span>
+              </button>
+            </div>
+          `;
+        })
+        .join('');
+      bodyHtml = `<div class="flat-list" data-transfer-list="${this.escapeHtml(code)}">${rowsHtml}</div>`;
+    }
+
+    const copyButtonHtml = showCopyButton
+      ? `
+        <button type="button" class="btn btn-primary" data-action="copy-settlement-text" ${copySuppressed ? 'disabled' : ''}>
+          精算テキストをコピー
+        </button>
+      `
+      : '';
+
+    return `
+      <section class="card" data-settlement-card="${this.escapeHtml(code)}">
+        <div class="card-header">
+          <h2 class="card-title">${this.escapeHtml(categoryResult.title())}</h2>
+          ${copyButtonHtml}
+        </div>
+        ${bodyHtml}
+      </section>
+    `;
+  }
+
+  /**
    * 対局精算画面（`00200`）のHTMLを組み立てる。
-   * 単価設定、立替場代5方式、最小送金リスト・完了チェック・コピー、および収支内訳一覧の4カードで構成する。
+   * 単価設定、立替場代5方式、3区分（合計・点数・場代）独立送金リストカード・完了チェック・単一コピーボタン、および `場代精算` を含む収支内訳一覧で構成する。
    * @returns {string} 画面 `00200` HTML
    */
   renderSettlementScreen() {
@@ -14803,6 +15713,7 @@ class JanboApp {
 
     const rule = this.#store.rules().getById(session.ruleId());
     const settlement = session.settle(rule);
+    const feeCategory = settlement.categorySettlement('fee');
     const participantIds = [...session.participantIdsIterable()];
     const ratePresets = [0, 20, 30, 50, 100];
     const chipPresets = [0, 100, 200, 500];
@@ -14834,7 +15745,7 @@ class JanboApp {
             <h3 class="section-subtitle">各自の場代負担額（手動指定）</h3>
             ${
               settlement.hasManualFeeMismatch()
-                ? `<div class="banner banner-warning" role="status">${this.escapeHtml(settlement.warningMessage())}</div>`
+                ? `<div class="banner banner-warning" role="status">${this.escapeHtml(feeCategory.warningMessage())}</div>`
                 : `<div class="banner banner-success">負担額合計: ${new YenAmount(settlement.feeShareSum()).format({ withUnit: true })}（場代総額と一致）</div>`
             }
             ${participantIds
@@ -14853,60 +15764,37 @@ class JanboApp {
         `
         : '';
 
-    let transferCardBodyHtml = '';
-    if (settlement.isTransferSuppressed()) {
-      transferCardBodyHtml = `
-        <div class="banner banner-warning" role="status">
-          <span>${this.escapeHtml(settlement.warningMessage())} 不一致を解消すると最小送金リストとコピー出力が有効になります。</span>
-        </div>
-      `;
-    } else if (settlement.transferCount() === 0) {
-      transferCardBodyHtml = '<div class="empty-state"><p>送金はありません（全員の精算差額が0円です）。</p></div>';
-    } else {
-      transferCardBodyHtml = `
-        <div class="flat-list">
-          ${[...settlement]
-            .map((item) => {
-              const fromName = this.#store.players().getById(item.fromPlayerId()).name();
-              const toName = this.#store.players().getById(item.toPlayerId()).name();
-              return `
-                <div class="flat-row-wrap">
-                  <button
-                    type="button"
-                    class="transfer-row ${item.isSettled() ? 'is-settled' : ''}"
-                    data-action="toggle-transfer-settled"
-                    data-from-id="${this.escapeHtml(item.fromPlayerId())}"
-                    data-to-id="${this.escapeHtml(item.toPlayerId())}"
-                    aria-pressed="${item.isSettled() ? 'true' : 'false'}"
-                  >
-                    <span class="transfer-label">${item.isSettled() ? '☑' : '☐'} ${this.escapeHtml(fromName)} → ${this.escapeHtml(toName)}</span>
-                    <span class="transfer-amount num">${this.escapeHtml(item.yenAmount().format({ withUnit: true }))}</span>
-                  </button>
-                </div>
-              `;
-            })
-            .join('')}
-        </div>
-      `;
-    }
+    const settlementCardsHtml = [...settlement]
+      .map((categoryResult) =>
+        this.renderCategorySettlementCardHtml(categoryResult, {
+          showCopyButton: categoryResult.category() === 'total',
+          copySuppressed: settlement.isShareTextSuppressed(),
+        })
+      )
+      .join('');
+
+    const totalFeeYen = new YenAmount(settlement.totalFee());
 
     const desktopBreakdownRows = participantIds
       .map((pid) => {
         const name = this.#store.players().getById(pid).name();
         const st = settlement.memberStat(pid);
+        const gamesTone = st.gamesPlayed > 0 ? 'positive' : 'zero';
         const avgRankTone = st.averageRank ? `tone-${st.averageRank.displayTone('unsigned')}` : 'tone-zero';
-        const gameBal = new YenAmount(st.gameBalance);
-        const feeShare = new YenAmount(st.feeShare);
-        const feePaid = new YenAmount(st.feePaid);
+        const gameBal = st.gameBalanceAmount;
+        const feeShare = st.feeShareAmount;
+        const feePaid = st.feePaidAmount;
+        const feeSettlement = st.feeSettlementAmount;
         return `
           <tr>
             <th scope="row" class="sticky-col" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</th>
-            <td class="num">${st.gamesPlayed}戦</td>
+            <td class="num tone-${gamesTone}" data-settlement-games="${this.escapeHtml(pid)}">${st.gamesPlayed}戦</td>
             <td class="num ${avgRankTone}" data-settlement-avg-rank="${this.escapeHtml(pid)}">${this.escapeHtml(st.averageRankText)}</td>
             <td class="num tone-${st.totalPoints.displayTone('signed')}">${this.escapeHtml(st.totalPoints.format({ signed: true }))}</td>
             <td class="num tone-${gameBal.displayTone('signed')}">${this.escapeHtml(gameBal.format({ signed: true, withUnit: true }))}</td>
-            <td class="num">${this.escapeHtml(feeShare.format({ withUnit: true }))}</td>
-            <td class="num">${this.escapeHtml(feePaid.format({ withUnit: true }))}</td>
+            <td class="num tone-${feeShare.displayTone('unsigned')}" data-settlement-fee-share="${this.escapeHtml(pid)}">${this.escapeHtml(feeShare.format({ withUnit: true }))}</td>
+            <td class="num tone-${feePaid.displayTone('unsigned')}" data-settlement-fee-paid="${this.escapeHtml(pid)}">${this.escapeHtml(feePaid.format({ withUnit: true }))}</td>
+            <td class="num tone-${feeSettlement.displayTone('signed')}" data-settlement-fee-settlement="${this.escapeHtml(pid)}">${this.escapeHtml(feeSettlement.format({ signed: true, withUnit: true }))}</td>
             <td class="num tone-${st.netProfitAmount.displayTone('signed')}">${this.escapeHtml(st.netProfitAmount.format({ signed: true, withUnit: true }))}</td>
             <td class="num tone-${st.settlementNetAmount.displayTone('signed')}">${this.escapeHtml(st.settlementNetAmount.format({ signed: true, withUnit: true }))}</td>
           </tr>
@@ -14919,9 +15807,10 @@ class JanboApp {
         const name = this.#store.players().getById(pid).name();
         const st = settlement.memberStat(pid);
         const avgRankTone = st.averageRank ? `tone-${st.averageRank.displayTone('unsigned')}` : 'tone-zero';
-        const gameBal = new YenAmount(st.gameBalance);
-        const feeShare = new YenAmount(st.feeShare);
-        const feePaid = new YenAmount(st.feePaid);
+        const gameBal = st.gameBalanceAmount;
+        const feeShare = st.feeShareAmount;
+        const feePaid = st.feePaidAmount;
+        const feeSettlement = st.feeSettlementAmount;
         return `
           <article class="flat-breakdown-row">
             <div class="flat-breakdown-head">
@@ -14932,8 +15821,9 @@ class JanboApp {
               <div class="kv-pair"><span class="muted">平均着順</span><span class="num ${avgRankTone}" data-mobile-avg-rank="${this.escapeHtml(pid)}">${this.escapeHtml(st.averageRankText)}</span></div>
               <div class="kv-pair"><span class="muted">合計pt</span><span class="num tone-${st.totalPoints.displayTone('signed')}">${this.escapeHtml(st.totalPoints.format({ signed: true }))}</span></div>
               <div class="kv-pair"><span class="muted">点棒+チップ</span><span class="num tone-${gameBal.displayTone('signed')}">${this.escapeHtml(gameBal.format({ signed: true, withUnit: true }))}</span></div>
-              <div class="kv-pair"><span class="muted">場代負担</span><span class="num">${this.escapeHtml(feeShare.format({ withUnit: true }))}</span></div>
-              <div class="kv-pair"><span class="muted">場代立替</span><span class="num">${this.escapeHtml(feePaid.format({ withUnit: true }))}</span></div>
+              <div class="kv-pair"><span class="muted">場代負担</span><span class="num tone-${feeShare.displayTone('unsigned')}" data-mobile-fee-share="${this.escapeHtml(pid)}">${this.escapeHtml(feeShare.format({ withUnit: true }))}</span></div>
+              <div class="kv-pair"><span class="muted">場代立替</span><span class="num tone-${feePaid.displayTone('unsigned')}" data-mobile-fee-paid="${this.escapeHtml(pid)}">${this.escapeHtml(feePaid.format({ withUnit: true }))}</span></div>
+              <div class="kv-pair"><span class="muted">場代精算</span><span class="num tone-${feeSettlement.displayTone('signed')}" data-mobile-fee-settlement="${this.escapeHtml(pid)}">${this.escapeHtml(feeSettlement.format({ signed: true, withUnit: true }))}</span></div>
               <div class="kv-pair"><span class="muted">実質収支</span><span class="num tone-${st.netProfitAmount.displayTone('signed')}">${this.escapeHtml(st.netProfitAmount.format({ signed: true, withUnit: true }))}</span></div>
             </div>
           </article>
@@ -14975,7 +15865,7 @@ class JanboApp {
       <section class="card">
         <div class="card-header">
           <h2 class="card-title">立替場代支払・割り勘方法</h2>
-          <strong class="num">場代総額: ${new YenAmount(settlement.totalFee()).format({ withUnit: true })}</strong>
+          <strong class="num tone-${totalFeeYen.displayTone('unsigned')}" data-settlement-total-fee>場代総額: ${this.escapeHtml(totalFeeYen.format({ withUnit: true }))}</strong>
         </div>
         <div>${feePaidRowsHtml}</div>
         <div class="field">
@@ -14992,15 +15882,7 @@ class JanboApp {
         ${manualFeeSectionHtml}
       </section>
 
-      <section class="card">
-        <div class="card-header">
-          <h2 class="card-title">最終精算送金リスト</h2>
-          <button type="button" class="btn btn-primary" data-action="copy-settlement-text" ${settlement.isTransferSuppressed() ? 'disabled' : ''}>
-            精算テキストをコピー
-          </button>
-        </div>
-        ${transferCardBodyHtml}
-      </section>
+      ${settlementCardsHtml}
 
       <section class="card">
         <h2 class="card-title">メンバー別収支・精算内訳</h2>
@@ -15015,6 +15897,7 @@ class JanboApp {
                 <th scope="col">点棒+チップ</th>
                 <th scope="col">場代負担</th>
                 <th scope="col">場代立替</th>
+                <th scope="col">場代精算</th>
                 <th scope="col">実質収支</th>
                 <th scope="col">精算受取/支払</th>
               </tr>
@@ -15255,6 +16138,10 @@ class JanboApp {
       innerHtml = this.renderHalfGameModalContent(modal);
     } else if (modal.type === 'chip') {
       innerHtml = this.renderChipModalContent(modal);
+    } else if (modal.type === 'fuGuide') {
+      innerHtml = this.renderFuGuideModalContent(modal);
+    } else if (modal.type === 'yakuGuide') {
+      innerHtml = this.renderYakuGuideModalContent(modal);
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
@@ -15263,6 +16150,7 @@ class JanboApp {
       isInputModal ? 'modal-panel-input' : '',
       modal.type === 'halfGame' ? 'modal-panel-halfgame' : '',
       modal.type === 'chip' ? 'modal-panel-chip' : '',
+      modal.type === 'fuGuide' || modal.type === 'yakuGuide' ? 'modal-panel-guide' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -15299,6 +16187,199 @@ class JanboApp {
       if (this.#keypadActivePlayerId) {
         this.activateKeypadField(this.#keypadActivePlayerId, { triggerAutoFill: false, focusDom: true });
       }
+    }
+  }
+
+  /**
+   * 符計算・点数早見表モーダルの内部HTMLを組み立てる。
+   * 子の点数・親の点数・符の数え方の3タブ構成とし、満貫以上の点数表と符の切り上げ基本ルールを併記する。
+   * @param {{ tab: 'child'|'dealer'|'fu' }} modal 符計算モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderFuGuideModalContent(modal) {
+    const activeTab = modal.tab ?? 'child';
+    const tabs = [
+      { id: 'child', label: '子の点数' },
+      { id: 'dealer', label: '親の点数' },
+      { id: 'fu', label: '符の数え方' },
+    ];
+
+    const renderScoreCell = (cell) => {
+      if (!cell) {
+        return '<td class="guide-score-cell muted">—</td>';
+      }
+      return `
+        <td class="guide-score-cell num">
+          <div class="guide-score-ron">${this.escapeHtml(cell.ron)}</div>
+          <div class="guide-score-tsumo muted">${this.escapeHtml(cell.tsumo)}</div>
+        </td>
+      `;
+    };
+
+    let tabBodyHtml = '';
+    if (activeTab === 'child' || activeTab === 'dealer') {
+      const isDealer = activeTab === 'dealer';
+      const rows = isDealer ? DEALER_SCORE_TABLE : CHILD_SCORE_TABLE;
+      const rowsHtml = rows
+        .map(
+          (row) => `
+            <tr>
+              <th scope="row" class="guide-fu-col num">${this.escapeHtml(row.fu)}</th>
+              ${renderScoreCell(row.h1)}
+              ${renderScoreCell(row.h2)}
+              ${renderScoreCell(row.h3)}
+              ${renderScoreCell(row.h4)}
+            </tr>
+          `
+        )
+        .join('');
+
+      const manganRowsHtml = MANGAN_SCORE_TABLE.map(
+        (m) => `
+          <tr>
+            <th scope="row" class="guide-mangan-name">${this.escapeHtml(m.label)} <span class="muted num">${this.escapeHtml(m.han)}</span></th>
+            <td class="num">${this.escapeHtml(isDealer ? m.dealerRon : m.childRon)}</td>
+            <td class="num muted">${this.escapeHtml(isDealer ? m.dealerTsumo : m.childTsumo)}</td>
+          </tr>
+        `
+      ).join('');
+
+      tabBodyHtml = `
+        <p class="guide-note muted">上段: ロン / 下段: ツモ（${isDealer ? '全＝オール' : '子払い/親払い'}）</p>
+        <div class="guide-table-wrap">
+          <table class="guide-score-table" data-fu-score-table="${activeTab}">
+            <thead>
+              <tr>
+                <th scope="col" class="guide-fu-col">符</th>
+                <th scope="col">1飜</th>
+                <th scope="col">2飜</th>
+                <th scope="col">3飜</th>
+                <th scope="col">4飜</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+        <h3 class="section-subtitle">満貫以上（${isDealer ? '親' : '子'}）</h3>
+        <div class="guide-table-wrap">
+          <table class="guide-mangan-table">
+            <thead>
+              <tr>
+                <th scope="col">区分</th>
+                <th scope="col">ロン</th>
+                <th scope="col">ツモ</th>
+              </tr>
+            </thead>
+            <tbody>${manganRowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    } else {
+      const fuRowsHtml = FU_RULE_ROWS.map(
+        (item) => `
+          <div class="flat-row guide-fu-row">
+            <div class="guide-fu-main">
+              <span class="guide-fu-cat">${this.escapeHtml(item.category)}</span>
+              <span class="guide-fu-cond muted">${this.escapeHtml(item.condition)}</span>
+            </div>
+            <strong class="guide-fu-val num">${this.escapeHtml(item.fu)}</strong>
+          </div>
+        `
+      ).join('');
+
+      tabBodyHtml = `
+        <p class="guide-note muted">合計符は1の位を切り上げ（例: 32符→40符）。平和ツモは20符、七対子は25符固定。</p>
+        <div class="flat-list" data-fu-rule-list>${fuRowsHtml}</div>
+      `;
+    }
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">符計算・点数表</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="guide-tabs" role="tablist" aria-label="符計算表示切替">
+        ${tabs
+          .map(
+            (tab) =>
+              `<button type="button" class="tab-btn" role="tab" data-action="switch-fu-tab" data-fu-tab="${tab.id}" aria-selected="${activeTab === tab.id ? 'true' : 'false'}" ${activeTab === tab.id ? 'aria-current="page"' : ''}>${this.escapeHtml(tab.label)}</button>`
+          )
+          .join('')}
+      </div>
+      <div class="guide-body">${tabBodyHtml}</div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-action="close-modal">閉じる</button>
+      </div>
+    `;
+  }
+
+  /**
+   * 役一覧モーダルの内部HTMLを組み立てる。
+   * 飜数フィルタボタンとフラットな水平区切り線一覧で、門前・鳴き区分および成立条件を表示する。
+   * @param {{ group: 'all'|'1'|'2'|'36'|'yakuman' }} modal 役一覧モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderYakuGuideModalContent(modal) {
+    const activeGroup = modal.group ?? 'all';
+    const filters = [
+      { id: 'all', label: 'すべて' },
+      { id: '1', label: '1飜' },
+      { id: '2', label: '2飜' },
+      { id: '36', label: '3・6飜' },
+      { id: 'yakuman', label: '役満' },
+    ];
+    const items =
+      activeGroup === 'all'
+        ? YAKU_LIST_ITEMS
+        : YAKU_LIST_ITEMS.filter((item) => item.group === activeGroup);
+
+    const rowsHtml = items
+      .map(
+        (item) => `
+          <div class="flat-row-wrap guide-yaku-row" data-yaku-item>
+            <div class="guide-yaku-head">
+              <strong class="guide-yaku-name">${this.escapeHtml(item.name)}</strong>
+              <span class="guide-yaku-han muted num">${this.escapeHtml(item.hanLabel)}</span>
+            </div>
+            <div class="guide-yaku-desc muted">${this.escapeHtml(item.desc)}</div>
+          </div>
+        `
+      )
+      .join('');
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">役一覧</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="preset-row" role="group" aria-label="飜数絞り込み">
+        ${filters
+          .map(
+            (f) =>
+              `<button type="button" class="toggle-pill" data-action="filter-yaku-han" data-yaku-group="${f.id}" aria-pressed="${activeGroup === f.id ? 'true' : 'false'}">${this.escapeHtml(f.label)}</button>`
+          )
+          .join('')}
+      </div>
+      <div class="flat-list guide-yaku-list" data-yaku-list>${rowsHtml}</div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-action="close-modal">閉じる</button>
+      </div>
+    `;
+  }
+
+  /**
+   * ページの最上部へスクロールする。
+   * 視差・モーション軽減設定（`prefers-reduced-motion`）を尊重し、軽減指定時および非対応環境では即時スクロールを行う。
+   */
+  scrollToTop() {
+    if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
+    const hasMatchMedia = typeof window.matchMedia === 'function';
+    const prefersReduced =
+      hasMatchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (hasMatchMedia && !prefersReduced) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      window.scrollTo(0, 0);
     }
   }
 
@@ -15405,7 +16486,7 @@ class JanboApp {
 
   /**
    * 対局セッション新規作成・設定編集モーダルの内部HTMLを組み立てる。
-   * タイトル・日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、単価設定は精算画面（`00200`）へ集約する。
+   * 日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、単価設定は精算画面（`00200`）へ集約する。
    * @param {object} modal セッションモーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -15425,10 +16506,6 @@ class JanboApp {
         <div class="modal-header">
           <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定' : '新規対局'}</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
-        </div>
-        <div class="field">
-          <label for="session-title-input" class="field-label">対局タイトル</label>
-          <input id="session-title-input" name="title" type="text" value="${this.escapeHtml(modal.title)}" placeholder="例: 04/15 セット対局" />
         </div>
         <div class="form-grid form-grid-2">
           <div class="field">
@@ -15821,7 +16898,6 @@ class JanboApp {
           mode: 'edit',
           sessionId: session.id(),
           memberQuery: '',
-          title: session.title(),
           date: session.date(),
           memo: session.memo(),
           ruleId: session.ruleId(),
@@ -15831,6 +16907,12 @@ class JanboApp {
         this.openNewHalfGameModal();
       } else if (action === 'open-chip-modal') {
         this.openChipModal(target.dataset.playerId || null);
+      } else if (action === 'open-fu-guide') {
+        this.openModal({ type: 'fuGuide', tab: 'child' });
+      } else if (action === 'open-yaku-guide') {
+        this.openModal({ type: 'yakuGuide', group: 'all' });
+      } else if (action === 'scroll-to-top') {
+        this.scrollToTop();
       } else if (action === 'edit-game') {
         this.startInlineEditGame(target.dataset.gameId);
       } else if (action === 'set-rate-preset') {
@@ -15843,7 +16925,12 @@ class JanboApp {
         this.render();
       } else if (action === 'toggle-transfer-settled') {
         const session = this.#store.currentSession();
-        this.#store.toggleTransferSettled(session.id(), target.dataset.fromId, target.dataset.toId);
+        this.#store.toggleTransferSettled(
+          session.id(),
+          target.dataset.category,
+          target.dataset.fromId,
+          target.dataset.toId
+        );
         this.render();
       } else if (action === 'copy-settlement-text') {
         const session = this.#store.currentSession();
@@ -15956,7 +17043,7 @@ class JanboApp {
         this.openModal({
           type: 'confirm',
           title: 'サンプルデータ復元',
-          message: '現在の保存データを上書きし、プリセット5種・サンプルメンバー5人（自分: 田中）・サンプル対局1件を復元します。よろしいですか？',
+          message: '現在の保存データを上書きし、プリセット5種・初期メンバー5人（祥吾・ふじ・亀井・恵一・黒瀬／自分: 祥吾）・サンプル対局1件を復元します。よろしいですか？',
           confirmLabel: 'サンプル復元する',
           danger: true,
           onConfirm: () => {
@@ -15978,7 +17065,7 @@ class JanboApp {
         this.openModal({
           type: 'confirm',
           title: '全データ初期化',
-          message: 'すべての対局・カスタムルール・メンバーを削除し、プリセット5種と初期プレイヤー4人（プレイヤー1〜4・自分未設定）へ初期化します。よろしいですか？',
+          message: 'すべての対局・カスタムルール・追加メンバーを削除し、プリセット5種と初期メンバー5人（祥吾・ふじ・亀井・恵一・黒瀬／自分: 祥吾）・対局0件へ初期化します。よろしいですか？',
           confirmLabel: '全データを初期化',
           danger: true,
           onConfirm: () => {
@@ -16328,6 +17415,20 @@ class JanboApp {
     try {
       if (action === 'close-modal') {
         this.closeModal();
+      } else if (action === 'switch-fu-tab' && this.#activeModal.type === 'fuGuide') {
+        const nextTab = target.dataset.fuTab;
+        if (!['child', 'dealer', 'fu'].includes(nextTab)) {
+          throw new Error(`未定義の符計算タブである: ${String(nextTab)}`);
+        }
+        this.#activeModal.tab = nextTab;
+        this.renderModal();
+      } else if (action === 'filter-yaku-han' && this.#activeModal.type === 'yakuGuide') {
+        const nextGroup = target.dataset.yakuGroup;
+        if (!['all', '1', '2', '36', 'yakuman'].includes(nextGroup)) {
+          throw new Error(`未定義の役一覧区分である: ${String(nextGroup)}`);
+        }
+        this.#activeModal.group = nextGroup;
+        this.renderModal();
       } else if (action === 'confirm-modal-ok') {
         const handler = this.#activeModal.onConfirm;
         this.closeModal();
@@ -16462,7 +17563,7 @@ class JanboApp {
         this.openModal({
           type: 'confirm',
           title: '対局セッションを削除',
-          message: `「${session.title()}」とすべての半荘・精算記録を削除します。よろしいですか？`,
+          message: `「${session.date()}」の対局とすべての半荘・精算記録を削除します。よろしいですか？`,
           confirmLabel: '対局を削除する',
           danger: true,
           onConfirm: () => {
@@ -16482,13 +17583,12 @@ class JanboApp {
 
   /**
    * 対局設定モーダル内の現在入力値を再描画前にモーダル状態へ退避する。
-   * タイトル・日付・計算ルール・メモの入力状態を保持する。
+   * 日付・計算ルール・メモの入力状態を保持する。
    */
   syncSessionModalFieldsFromDom() {
     const form = this.#modalRoot.querySelector('form[data-modal-form="session"]');
     if (!form || !this.#activeModal || this.#activeModal.type !== 'session') return;
     const fd = new FormData(form);
-    this.#activeModal.title = String(fd.get('title') ?? '');
     this.#activeModal.date = String(fd.get('date') ?? '');
     this.#activeModal.ruleId = String(fd.get('ruleId') ?? '');
     this.#activeModal.memo = String(fd.get('memo') ?? '');
@@ -16590,7 +17690,6 @@ class JanboApp {
         this.syncSessionModalFieldsFromDom();
         const modal = this.#activeModal;
         const basePayload = {
-          title: modal.title,
           date: modal.date,
           memo: modal.memo,
           ruleId: modal.ruleId,

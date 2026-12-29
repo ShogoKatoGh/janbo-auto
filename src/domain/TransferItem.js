@@ -1,10 +1,13 @@
+import { SettlementCategory } from './SettlementCategory.js';
 import { YenAmount } from './YenAmount.js';
 
 /**
  * 対局精算における1件の送金明細を表す結果クラスである。
- * 支払者ID、受取者ID、1円単位の正整数送金額、および精算完了状態を保持し、同一送金照合とテキスト整形を担う。
+ * 精算区分、支払者ID、受取者ID、1円単位の正整数送金額、および精算完了状態を保持し、区分別照合とテキスト整形を担う。
  */
 export class TransferItem {
+  /** @type {SettlementCategory} */
+  #category;
   /** @type {string} */
   #fromPlayerId;
   /** @type {string} */
@@ -16,14 +19,21 @@ export class TransferItem {
 
   /**
    * 送金明細の各項目を検証して送金明細オブジェクトを生成する。
-   * 支払者と受取者が異なる非空IDであること、送金額が正の整数円であること、および完了状態が真偽値であることを検証する。
-   * @param {{ fromPlayerId: string, toPlayerId: string, amount: number|YenAmount, settled?: boolean }} params 送金明細定義
+   * 定義済み精算区分であること、支払者と受取者が異なる非空IDであること、送金額が正の整数円であること、および完了状態が真偽値であることを検証する。
+   * @param {{
+   *   category: SettlementCategory|'total'|'score'|'fee',
+   *   fromPlayerId: string,
+   *   toPlayerId: string,
+   *   amount: number|YenAmount,
+   *   settled?: boolean
+   * }} params 送金明細定義
    */
   constructor(params) {
-    if (!params || typeof params !== 'object') {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
       throw new Error('送金明細定義オブジェクトが必須である');
     }
-    const { fromPlayerId, toPlayerId, amount, settled = false } = params;
+    const { category, fromPlayerId, toPlayerId, amount, settled = false } = params;
+    const parsedCategory = SettlementCategory.of(category);
     if (typeof fromPlayerId !== 'string' || fromPlayerId.trim().length === 0) {
       throw new Error('送金明細の支払者IDは非空文字列である必要がある');
     }
@@ -41,11 +51,30 @@ export class TransferItem {
       throw new Error(`精算完了状態は真偽値である必要がある: ${String(settled)}`);
     }
 
+    this.#category = parsedCategory;
     this.#fromPlayerId = fromPlayerId.trim();
     this.#toPlayerId = toPlayerId.trim();
     this.#amount = yen;
     this.#settled = settled;
     Object.freeze(this);
+  }
+
+  /**
+   * 精算区分コード（`total` / `score` / `fee`）を返す。
+   * 区分別カード描画および完了状態更新に用いる。
+   * @returns {'total'|'score'|'fee'} 精算区分コード
+   */
+  category() {
+    return this.#category.code();
+  }
+
+  /**
+   * 精算区分オブジェクトを返す。
+   * 区分単位の照合および区分別精算結果の参照に用いる。
+   * @returns {SettlementCategory} 精算区分オブジェクト
+   */
+  settlementCategory() {
+    return this.#category;
   }
 
   /**
@@ -94,23 +123,24 @@ export class TransferItem {
   }
 
   /**
-   * 支払者と受取者のペア識別キーを返す。
-   * 送金ペア単位の照合に用いる。
-   * @returns {string} ペア識別キー
+   * 精算区分を含む支払者・受取者のペア識別キーを返す。
+   * 同一精算区分内の重複送金ペア検証に用いる。
+   * @returns {string} 区分付きペア識別キー
    */
   pairKey() {
-    return `${this.#fromPlayerId}->${this.#toPlayerId}`;
+    return `${this.#category.code()}:${this.#fromPlayerId}->${this.#toPlayerId}`;
   }
 
   /**
-   * 別の送金明細と送金ペアおよび送金額が完全一致するかを判定する。
-   * 条件変更時の精算完了状態保持可否判定に用いる。
+   * 別の送金明細と精算区分・送金ペア・送金額がすべて完全一致するかを判定する。
+   * 条件変更時の区分別精算完了状態保持可否判定に用いる。
    * @param {TransferItem} other 比較対象の送金明細
-   * @returns {boolean} ペアと金額が一致すれば `true`
+   * @returns {boolean} 区分・ペア・金額が一致すれば `true`
    */
   matches(other) {
     return (
       other instanceof TransferItem &&
+      this.#category.equals(other.settlementCategory()) &&
       this.#fromPlayerId === other.fromPlayerId() &&
       this.#toPlayerId === other.toPlayerId() &&
       this.#amount.equals(other.yenAmount())
@@ -125,6 +155,7 @@ export class TransferItem {
    */
   withSettled(settled) {
     return new TransferItem({
+      category: this.#category,
       fromPlayerId: this.#fromPlayerId,
       toPlayerId: this.#toPlayerId,
       amount: this.#amount,
@@ -134,7 +165,7 @@ export class TransferItem {
 
   /**
    * 共有・コピー用の1行送金テキストへ整形する。
-   * プレイヤー台帳から表示名を解決し、`支払者 → 受取者: 金額円` 形式で返す。
+   * プレイヤー台帳から表示名を解決し、`支払者 → 受取者: 金額円`（完了時は末尾 `[済]`）形式で返す。
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
    * @returns {string} 整形済み送金行テキスト
    */
@@ -147,9 +178,9 @@ export class TransferItem {
 
   /**
    * 永続化およびJSON出力用の送金精算ストアレコードへ変換する。
-   * 精算完了済み明細の保存に用いる。
+   * 精算区分を含む完了済み明細レコードを返す。
    * @param {string} sessionId 親対局セッションID
-   * @returns {{ sessionId: string, fromPlayerId: string, toPlayerId: string, amount: number }} 送金精算レコード
+   * @returns {{ sessionId: string, category: 'total'|'score'|'fee', fromPlayerId: string, toPlayerId: string, amount: number }} 送金精算レコード
    */
   toSettledRecord(sessionId) {
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
@@ -157,6 +188,7 @@ export class TransferItem {
     }
     return {
       sessionId: sessionId.trim(),
+      category: this.#category.code(),
       fromPlayerId: this.#fromPlayerId,
       toPlayerId: this.#toPlayerId,
       amount: this.#amount.value(),
