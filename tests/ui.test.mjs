@@ -7,6 +7,8 @@ import vm from 'node:vm';
 import { SingleFileHtmlBuilder } from '../scripts/build-index.mjs';
 import { JanboStore } from '../src/domain/index.js';
 import { JanboApp } from '../src/ui/JanboApp.js';
+import { MahjongHandDiagram } from '../src/ui/MahjongHandDiagram.js';
+import { MahjongTile } from '../src/ui/MahjongTile.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(currentDir, '..');
@@ -1798,6 +1800,10 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
 
     assert.equal(appEl.querySelectorAll('.card.session-card').length, 1);
     appEl.querySelector('[data-action="open-session"]').click();
+    appEl.querySelector('[data-action="open-yaku-guide"]').click();
+    assert.equal(modalEl.querySelectorAll('[data-mj-sprite]').length, 1);
+    assert.equal(modalEl.querySelectorAll('[data-mj-diagram]').length, 28);
+    modalEl.querySelector('[data-action="close-modal"]').click();
     appEl.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
     assert.deepEqual(
       appEl.querySelectorAll('[data-settlement-card]').map((el) => el.dataset.settlementCard),
@@ -1832,15 +1838,17 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     root.querySelector('[data-action="switch-screen"][data-screen="00100"]').click();
     assert.ok(root.querySelector('[data-score-guide-actions]'));
 
-    // 符計算モーダルを開き、子の点数・親の点数・符の数え方タブを切り替えられること
+    // 符計算モーダルを開き、子の点数・親の点数・符の数え方タブと牌姿SVG図解を検証する
     root.querySelector('[data-action="open-fu-guide"]').click();
     assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '符計算・点数表');
     assert.ok(modalRoot.querySelector('[data-fu-score-table="child"]'));
+    assert.equal(modalRoot.querySelector('[data-mj-sprite]'), null);
     assert.equal(modalRoot.textContent.includes('3900'), true);
     assert.equal(modalRoot.textContent.includes('1000/2000'), true);
 
     modalRoot.querySelector('[data-action="switch-fu-tab"][data-fu-tab="dealer"]').click();
     assert.ok(modalRoot.querySelector('[data-fu-score-table="dealer"]'));
+    assert.equal(modalRoot.querySelector('[data-mj-sprite]'), null);
     assert.equal(modalRoot.textContent.includes('5800'), true);
     assert.equal(modalRoot.textContent.includes('2000全'), true);
 
@@ -1849,18 +1857,104 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     assert.equal(modalRoot.textContent.includes('基本符'), true);
     assert.equal(modalRoot.textContent.includes('+20符'), true);
 
+    const fuSprites = modalRoot.querySelectorAll('[data-mj-sprite]');
+    assert.equal(fuSprites.length, 1);
+    const fuSymbolIds = new Set(
+      fuSprites[0].querySelectorAll('symbol').map((sym) => sym.id)
+    );
+    assert.equal(fuSymbolIds.size, 33);
+
+    const fuDiagrams = modalRoot.querySelectorAll('[data-fu-rule-list] [data-mj-diagram]');
+    assert.equal(fuDiagrams.length, 14);
+    assert.ok(modalRoot.querySelector('[data-fu-rule-list] .mj-tile.is-sideways'));
+    assert.ok(modalRoot.querySelector('[data-fu-rule-list] .mj-tile.is-back'));
+    assert.ok(modalRoot.querySelector('[data-fu-rule-list] .mj-tile.is-winning'));
+    const calcExample = modalRoot.querySelector('[data-fu-calc-example]');
+    assert.ok(calcExample);
+    assert.equal(calcExample.querySelectorAll('.mj-tile').length, 14);
+    assert.equal(calcExample.textContent.includes('40符'), true);
+
+    for (const useEl of modalRoot.querySelectorAll('[data-fu-rule-list] use')) {
+      const href = useEl.getAttribute('href');
+      assert.equal(href.startsWith('#mjt-'), true);
+      assert.equal(fuSymbolIds.has(href.slice(1)), true);
+    }
+
     modalRoot.querySelector('[data-action="close-modal"]').click();
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
 
-    // 役一覧モーダルを開き、飜数フィルタで絞り込みできること
+    // 役一覧モーダルを開き、手牌構成役27項目の牌姿図解（規定枚数・4枚上限・シンボル参照）と飜数フィルタを検証する
     root.querySelector('[data-action="open-yaku-guide"]').click();
     assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '役一覧');
-    const allCount = modalRoot.querySelectorAll('[data-yaku-item]').length;
-    assert.ok(allCount > 20);
+    const yakuRows = modalRoot.querySelectorAll('[data-yaku-item]');
+    const allCount = yakuRows.length;
+    assert.equal(allCount, 35);
     assert.equal(modalRoot.textContent.includes('立直（リーチ）'), true);
     assert.equal(modalRoot.textContent.includes('国士無双'), true);
 
-    modalRoot.querySelector('[data-action="filter-yaku-han"][data-yaku-group="yakuman"]').click();
+    const yakuSprites = modalRoot.querySelectorAll('[data-mj-sprite]');
+    assert.equal(yakuSprites.length, 1);
+    const yakuSymbolIds = new Set(
+      yakuSprites[0].querySelectorAll('symbol').map((sym) => sym.id)
+    );
+    assert.equal(yakuSymbolIds.size, 33);
+
+    const situationOnlyYakuNames = new Set([
+      '立直（リーチ）',
+      '一発',
+      '門前清自摸和',
+      '嶺上開花',
+      '槍槓',
+      '海底摸月 / 河底撈魚',
+      'ダブル立直',
+      '天和 / 地和',
+    ]);
+
+    let totalYakuDiagrams = 0;
+    for (const rowEl of yakuRows) {
+      const nameText = rowEl.querySelector('.guide-yaku-name').textContent;
+      const rowDiagrams = rowEl.querySelectorAll('[data-mj-diagram]');
+      if (situationOnlyYakuNames.has(nameText)) {
+        assert.equal(rowDiagrams.length, 0, `${nameText} は状況役のためダミー牌姿を持たない`);
+      } else {
+        const expectedDiagrams = nameText === '小四喜 / 大四喜' ? 2 : 1;
+        assert.equal(rowDiagrams.length, expectedDiagrams, `${nameText} の牌姿図解件数`);
+        const expectedTileCount =
+          nameText === '三槓子' ? 17 : nameText === '四槓子' ? 18 : 14;
+        for (const diagEl of rowDiagrams) {
+          totalYakuDiagrams += 1;
+          assert.equal(diagEl.getAttribute('role'), 'img');
+          assert.ok(diagEl.getAttribute('aria-label').length > 0);
+          const tileEls = diagEl.querySelectorAll('.mj-tile');
+          assert.equal(tileEls.length, expectedTileCount, `${nameText} の牌枚数`);
+          const codeCounts = new Map();
+          for (const tileEl of tileEls) {
+            const code = tileEl.getAttribute('data-tile-code');
+            if (code !== 'back') {
+              const next = (codeCounts.get(code) ?? 0) + 1;
+              assert.ok(next <= 4, `${nameText} で同一牌 ${code} が4枚以下であること`);
+              codeCounts.set(code, next);
+            }
+          }
+        }
+      }
+    }
+    assert.equal(totalYakuDiagrams, 28);
+
+    for (const useEl of modalRoot.querySelectorAll('[data-yaku-list] use')) {
+      const href = useEl.getAttribute('href');
+      assert.equal(href.startsWith('#mjt-'), true);
+      assert.equal(yakuSymbolIds.has(href.slice(1)), true);
+    }
+
+    for (const group of ['1', '2', '36', 'yakuman']) {
+      modalRoot
+        .querySelector(`[data-action="filter-yaku-han"][data-yaku-group="${group}"]`)
+        .click();
+      assert.equal(modalRoot.querySelectorAll('[data-mj-sprite]').length, 1);
+      assert.ok(modalRoot.querySelectorAll('[data-yaku-list] [data-mj-diagram]').length > 0);
+    }
+
     const yakumanCount = modalRoot.querySelectorAll('[data-yaku-item]').length;
     assert.ok(yakumanCount > 0 && yakumanCount < allCount);
     assert.equal(modalRoot.textContent.includes('国士無双'), true);
@@ -1868,6 +1962,7 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
 
     modalRoot.querySelector('[data-action="close-modal"]').click();
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(root.querySelector('[data-mj-sprite]'), null);
 
     // トップへ戻るボタン押下でスクロール位置が 0 に戻ること
     globalThis.window.scrollY = 480;
@@ -1875,6 +1970,61 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     assert.ok(scrollTopBtn);
     scrollTopBtn.click();
     assert.equal(globalThis.window.scrollY, 0);
+  });
+
+  it('MahjongTileとMahjongHandDiagramの全35牌定義・描画属性・読み上げラベル・異常系例外を検証する', () => {
+    const allTiles = Array.from(MahjongTile);
+    assert.equal(allTiles.length, 35);
+
+    let nonEmptySymbolCount = 0;
+    for (const tile of allTiles) {
+      assert.equal(MahjongTile.of(tile.code()), tile);
+      assert.equal(MahjongTile.of(tile), tile);
+      const symHtml = tile.toSymbolDefHtml();
+      if (tile.code() === '5z' || tile.code() === 'back') {
+        assert.equal(symHtml, '');
+      } else {
+        nonEmptySymbolCount += 1;
+        assert.match(symHtml, new RegExp(`^<symbol id="mjt-${tile.code()}" viewBox="0 0 300 400">`));
+        assert.equal(/<use\b/i.test(symHtml), false, 'シンボル内部にネストした <use> を含まない');
+        assert.equal(/https?:\/\//i.test(symHtml), false, '外部通信URLを含まない');
+      }
+    }
+    assert.equal(nonEmptySymbolCount, 33);
+
+    const sampleDiagram = new MahjongHandDiagram({
+      caption: '明槓と嵌張',
+      notation: '~6s 6s 6s 6s | back 7z 7z back | 4p 6p +5p',
+    });
+    assert.equal(sampleDiagram.caption(), '明槓と嵌張');
+    assert.equal(sampleDiagram.tileCount(), 11);
+    assert.equal(sampleDiagram.maxSameTileCount(), 4);
+    assert.equal(
+      sampleDiagram.ariaLabel(),
+      '明槓と嵌張: 横向き六索 六索 六索 六索 / 裏牌 中 中 裏牌 / 四筒 六筒 和了五筒'
+    );
+    const html = sampleDiagram.toHtml();
+    assert.match(html, /class="mj-tile is-sideways"/);
+    assert.match(html, /class="mj-tile is-back"/);
+    assert.match(html, /class="mj-tile is-winning"/);
+    assert.match(html, /viewBox="0 0 400 300"/);
+    assert.match(html, /viewBox="0 0 300 400"/);
+
+    // 異常系: 未定義牌・直接コンストラクタ・空記法・空グループ・重複修飾子・同一牌5枚超過・不正オプションを即例外で拒否する
+    assert.throws(() => new MahjongTile({ code: '1m', label: '一萬', svgBody: '' }), /MahjongTile\.of/);
+    assert.throws(() => MahjongTile.of('0m'), /未定義の麻雀牌コード/);
+    assert.throws(() => MahjongTile.of('8z'), /未定義の麻雀牌コード/);
+    assert.throws(() => MahjongTile.of(null), /未定義の麻雀牌コード/);
+    assert.throws(() => MahjongTile.of('1m').toTileHtml(null), /オブジェクト/);
+    assert.throws(() => MahjongTile.of('1m').toTileHtml({ sideways: 'yes' }), /真偽値/);
+    assert.throws(() => new MahjongHandDiagram(null), /オブジェクト/);
+    assert.throws(() => new MahjongHandDiagram({ notation: '   ' }), /非空文字列/);
+    assert.throws(() => new MahjongHandDiagram({ notation: '1m 2m', caption: '' }), /非空文字列/);
+    assert.throws(() => new MahjongHandDiagram({ notation: '1m 2m | | 3m' }), /空の面子グループ/);
+    assert.throws(() => new MahjongHandDiagram({ notation: '~~1m 1m 1m' }), /重複/);
+    assert.throws(() => new MahjongHandDiagram({ notation: '++1m' }), /重複/);
+    assert.throws(() => new MahjongHandDiagram({ notation: '~' }), /欠落/);
+    assert.throws(() => new MahjongHandDiagram({ notation: '1m 1m 1m 1m | 1m' }), /5枚以上/);
   });
 });
 
