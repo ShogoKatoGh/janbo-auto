@@ -1809,6 +1809,211 @@ button:focus-visible,
   color: #ffffff;
 }
 
+/* スコア表下の符計算・役一覧ボタン、モーダル内早見表、およびトップへ戻るボタン */
+.score-guide-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.modal-panel-guide {
+  gap: 10px;
+}
+
+.guide-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.guide-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+.guide-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.guide-score-table,
+.guide-mangan-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.guide-score-table th,
+.guide-score-table td,
+.guide-mangan-table th,
+.guide-mangan-table td {
+  padding: 6px 3px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.guide-score-table tr:last-child th,
+.guide-score-table tr:last-child td,
+.guide-mangan-table tr:last-child th,
+.guide-mangan-table tr:last-child td {
+  border-bottom: none;
+}
+
+.guide-score-table th:last-child,
+.guide-score-table td:last-child,
+.guide-mangan-table th:last-child,
+.guide-mangan-table td:last-child {
+  border-right: none;
+}
+
+.guide-score-table thead th,
+.guide-mangan-table thead th {
+  background: var(--surface-subtle);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.guide-fu-col {
+  width: 38px;
+  background: var(--surface-subtle);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.guide-score-cell {
+  text-align: right;
+  padding: 5px 2px !important;
+}
+
+.guide-score-ron {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.guide-score-tsumo {
+  font-size: 10px;
+  line-height: 1.2;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.guide-mangan-table {
+  table-layout: auto;
+}
+
+.guide-mangan-table th {
+  text-align: left;
+  padding: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.guide-mangan-table td {
+  text-align: right;
+  padding: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.guide-fu-row {
+  min-height: 44px;
+  padding: 6px 0;
+}
+
+.guide-fu-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.guide-fu-cat {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.guide-fu-cond {
+  font-size: 12px;
+}
+
+.guide-fu-val {
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.guide-yaku-row {
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.guide-yaku-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.guide-yaku-name {
+  font-size: 14px;
+  font-weight: 700;
+  min-width: 0;
+}
+
+.guide-yaku-han {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.guide-yaku-desc {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.scroll-top-btn {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  font-size: 13px;
+}
+
+body.is-modal-open .scroll-top-btn {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -8508,6 +8713,173 @@ class JanboStore {
 }
 
 // --- src/ui/JanboApp.js ---
+/** @type {ReadonlyArray<{ fu: string, h1: { ron: string, tsumo: string }|null, h2: { ron: string, tsumo: string }|null, h3: { ron: string, tsumo: string }|null, h4: { ron: string, tsumo: string }|null }>} */
+const CHILD_SCORE_TABLE = Object.freeze([
+  {
+    fu: '20符',
+    h1: null,
+    h2: { ron: '—', tsumo: '400/700' },
+    h3: { ron: '—', tsumo: '700/1300' },
+    h4: { ron: '—', tsumo: '1300/2600' },
+  },
+  {
+    fu: '25符',
+    h1: null,
+    h2: { ron: '1600', tsumo: '—' },
+    h3: { ron: '3200', tsumo: '800/1600' },
+    h4: { ron: '6400', tsumo: '1600/3200' },
+  },
+  {
+    fu: '30符',
+    h1: { ron: '1000', tsumo: '300/500' },
+    h2: { ron: '2000', tsumo: '500/1000' },
+    h3: { ron: '3900', tsumo: '1000/2000' },
+    h4: { ron: '7700', tsumo: '2000/3900' },
+  },
+  {
+    fu: '40符',
+    h1: { ron: '1300', tsumo: '400/700' },
+    h2: { ron: '2600', tsumo: '700/1300' },
+    h3: { ron: '5200', tsumo: '1300/2600' },
+    h4: { ron: '満貫', tsumo: '2000/4000' },
+  },
+  {
+    fu: '50符',
+    h1: { ron: '1600', tsumo: '400/800' },
+    h2: { ron: '3200', tsumo: '800/1600' },
+    h3: { ron: '6400', tsumo: '1600/3200' },
+    h4: { ron: '満貫', tsumo: '2000/4000' },
+  },
+  {
+    fu: '60符',
+    h1: { ron: '2000', tsumo: '500/1000' },
+    h2: { ron: '3900', tsumo: '1000/2000' },
+    h3: { ron: '7700', tsumo: '2000/3900' },
+    h4: { ron: '満貫', tsumo: '2000/4000' },
+  },
+  {
+    fu: '70符',
+    h1: { ron: '2300', tsumo: '600/1200' },
+    h2: { ron: '4500', tsumo: '1200/2300' },
+    h3: { ron: '満貫', tsumo: '2000/4000' },
+    h4: { ron: '満貫', tsumo: '2000/4000' },
+  },
+]);
+
+/** @type {ReadonlyArray<{ fu: string, h1: { ron: string, tsumo: string }|null, h2: { ron: string, tsumo: string }|null, h3: { ron: string, tsumo: string }|null, h4: { ron: string, tsumo: string }|null }>} */
+const DEALER_SCORE_TABLE = Object.freeze([
+  {
+    fu: '20符',
+    h1: null,
+    h2: { ron: '—', tsumo: '700全' },
+    h3: { ron: '—', tsumo: '1300全' },
+    h4: { ron: '—', tsumo: '2600全' },
+  },
+  {
+    fu: '25符',
+    h1: null,
+    h2: { ron: '2400', tsumo: '—' },
+    h3: { ron: '4800', tsumo: '1600全' },
+    h4: { ron: '9600', tsumo: '3200全' },
+  },
+  {
+    fu: '30符',
+    h1: { ron: '1500', tsumo: '500全' },
+    h2: { ron: '2900', tsumo: '1000全' },
+    h3: { ron: '5800', tsumo: '2000全' },
+    h4: { ron: '11600', tsumo: '3900全' },
+  },
+  {
+    fu: '40符',
+    h1: { ron: '2000', tsumo: '700全' },
+    h2: { ron: '3900', tsumo: '1300全' },
+    h3: { ron: '7700', tsumo: '2600全' },
+    h4: { ron: '満貫', tsumo: '4000全' },
+  },
+  {
+    fu: '50符',
+    h1: { ron: '2400', tsumo: '800全' },
+    h2: { ron: '4800', tsumo: '1600全' },
+    h3: { ron: '9600', tsumo: '3200全' },
+    h4: { ron: '満貫', tsumo: '4000全' },
+  },
+  {
+    fu: '60符',
+    h1: { ron: '2900', tsumo: '1000全' },
+    h2: { ron: '5800', tsumo: '2000全' },
+    h3: { ron: '11600', tsumo: '3900全' },
+    h4: { ron: '満貫', tsumo: '4000全' },
+  },
+  {
+    fu: '70符',
+    h1: { ron: '3400', tsumo: '1200全' },
+    h2: { ron: '6800', tsumo: '2300全' },
+    h3: { ron: '満貫', tsumo: '4000全' },
+    h4: { ron: '満貫', tsumo: '4000全' },
+  },
+]);
+
+/** @type {ReadonlyArray<{ label: string, han: string, childRon: string, childTsumo: string, dealerRon: string, dealerTsumo: string }>} */
+const MANGAN_SCORE_TABLE = Object.freeze([
+  { label: '満貫', han: '5飜', childRon: '8,000', childTsumo: '2,000/4,000', dealerRon: '12,000', dealerTsumo: '4,000オール' },
+  { label: '跳満', han: '6〜7飜', childRon: '12,000', childTsumo: '3,000/6,000', dealerRon: '18,000', dealerTsumo: '6,000オール' },
+  { label: '倍満', han: '8〜10飜', childRon: '16,000', childTsumo: '4,000/8,000', dealerRon: '24,000', dealerTsumo: '8,000オール' },
+  { label: '三倍満', han: '11〜12飜', childRon: '24,000', childTsumo: '6,000/12,000', dealerRon: '36,000', dealerTsumo: '12,000オール' },
+  { label: '役満', han: '13飜〜', childRon: '32,000', childTsumo: '8,000/16,000', dealerRon: '48,000', dealerTsumo: '16,000オール' },
+]);
+
+/** @type {ReadonlyArray<{ category: string, condition: string, fu: string }>} */
+const FU_RULE_ROWS = Object.freeze([
+  { category: '基本符', condition: '副底（全員共通）', fu: '+20符' },
+  { category: 'アガリ方', condition: '門前ロン', fu: '+10符' },
+  { category: 'アガリ方', condition: 'ツモ（平和ツモ除く）', fu: '+2符' },
+  { category: '待ち', condition: '単騎・辺張・嵌張', fu: '+2符' },
+  { category: '雀頭', condition: '役牌（三元・場風・自風）', fu: '+2符' },
+  { category: '中張牌(2〜8)', condition: '明刻 / 暗刻', fu: '+2 / +4符' },
+  { category: '中張牌(2〜8)', condition: '明槓 / 暗槓', fu: '+8 / +16符' },
+  { category: '么九牌(1・9・字)', condition: '明刻 / 暗刻', fu: '+4 / +8符' },
+  { category: '么九牌(1・9・字)', condition: '明槓 / 暗槓', fu: '+16 / +32符' },
+]);
+
+/** @type {ReadonlyArray<{ group: '1'|'2'|'36'|'yakuman', name: string, hanLabel: string, desc: string }>} */
+const YAKU_LIST_ITEMS = Object.freeze([
+  { group: '1', name: '立直（リーチ）', hanLabel: '1飜・門前', desc: '門前で聴牌し1,000点供託して宣言' },
+  { group: '1', name: '一発', hanLabel: '1飜・門前', desc: 'リーチ後、鳴きなしで1巡以内に和了' },
+  { group: '1', name: '門前清自摸和', hanLabel: '1飜・門前', desc: '門前でツモ和了' },
+  { group: '1', name: '平和（ピンフ）', hanLabel: '1飜・門前', desc: '4順子＋非役牌の雀頭＋両面待ち' },
+  { group: '1', name: '一盃口', hanLabel: '1飜・門前', desc: '同種同数の順子を2組' },
+  { group: '1', name: '断么九（タンヤオ）', hanLabel: '1飜・鳴き可', desc: '2〜8の数牌のみで構成' },
+  { group: '1', name: '役牌', hanLabel: '1飜・鳴き可', desc: '三元牌・場風・自風の刻子または槓子' },
+  { group: '1', name: '嶺上開花', hanLabel: '1飜・鳴き可', desc: '槓の補充牌でツモ和了' },
+  { group: '1', name: '槍槓', hanLabel: '1飜・鳴き可', desc: '他家の加槓牌でロン和了' },
+  { group: '1', name: '海底摸月 / 河底撈魚', hanLabel: '1飜・鳴き可', desc: '局の最後のツモ牌・捨て牌で和了' },
+  { group: '2', name: 'ダブル立直', hanLabel: '2飜・門前', desc: '第1ツモで鳴きなしのままリーチ宣言' },
+  { group: '2', name: '七対子（チートイツ）', hanLabel: '2飜・門前', desc: '異なる7種の対子で構成（固定25符）' },
+  { group: '2', name: '対々和（トイトイ）', hanLabel: '2飜・鳴き可', desc: '4面子すべてを刻子または槓子で構成' },
+  { group: '2', name: '三暗刻', hanLabel: '2飜・鳴き可', desc: '暗刻または暗槓を3組' },
+  { group: '2', name: '三色同順', hanLabel: '2飜・鳴き1飜', desc: '萬・筒・索で同じ数字の順子' },
+  { group: '2', name: '一気通貫', hanLabel: '2飜・鳴き1飜', desc: '同種で123・456・789の順子' },
+  { group: '2', name: '混全帯么九（チャンタ）', hanLabel: '2飜・鳴き1飜', desc: '全面子と雀頭に1・9・字牌を含む' },
+  { group: '2', name: '三色同刻', hanLabel: '2飜・鳴き可', desc: '萬・筒・索で同じ数字の刻子' },
+  { group: '2', name: '三槓子', hanLabel: '2飜・鳴き可', desc: '槓子を3組' },
+  { group: '2', name: '混老頭', hanLabel: '2飜・鳴き可', desc: '1・9・字牌のみで構成（対々和か七対子が複合）' },
+  { group: '2', name: '小三元', hanLabel: '2飜・鳴き可', desc: '三元牌の2刻子＋1雀頭（役牌2飜と複合）' },
+  { group: '36', name: '二盃口', hanLabel: '3飜・門前', desc: '一盃口を2組' },
+  { group: '36', name: '純全帯么九（ジュンチャン）', hanLabel: '3飜・鳴き2飜', desc: '全面子と雀頭に1・9牌を含む（字牌なし）' },
+  { group: '36', name: '混一色（ホンイツ）', hanLabel: '3飜・鳴き2飜', desc: '1種類の数牌と字牌のみで構成' },
+  { group: '36', name: '清一色（チンイツ）', hanLabel: '6飜・鳴き5飜', desc: '1種類の数牌のみで構成' },
+  { group: 'yakuman', name: '国士無双', hanLabel: '役満・門前', desc: '1・9・字牌13種すべて各1枚＋いずれか1枚' },
+  { group: 'yakuman', name: '四暗刻', hanLabel: '役満・門前', desc: '暗刻または暗槓を4組' },
+  { group: 'yakuman', name: '大三元', hanLabel: '役満・鳴き可', desc: '白・發・中すべての刻子または槓子' },
+  { group: 'yakuman', name: '字一色', hanLabel: '役満・鳴き可', desc: '字牌のみで構成' },
+  { group: 'yakuman', name: '小四喜 / 大四喜', hanLabel: '役満・鳴き可', desc: '風牌の3刻子＋1雀頭 / 4種すべての刻子・槓子' },
+  { group: 'yakuman', name: '緑一色', hanLabel: '役満・鳴き可', desc: '索子の2・3・4・6・8と發のみで構成' },
+  { group: 'yakuman', name: '清老頭', hanLabel: '役満・鳴き可', desc: '1・9の数牌のみで構成' },
+  { group: 'yakuman', name: '四槓子', hanLabel: '役満・鳴き可', desc: '槓子を4組' },
+  { group: 'yakuman', name: '九蓮宝燈', hanLabel: '役満・門前', desc: '同色1112345678999＋同色1枚' },
+  { group: 'yakuman', name: '天和 / 地和', hanLabel: '役満・門前', desc: '親の配牌和了 / 子の鳴きなし第1ツモ和了' },
+]);
+
 /**
  * 雀簿Autoの2階層画面（対局一覧・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
  * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUIと固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
@@ -9380,6 +9752,7 @@ class JanboApp {
         <main class="main-content" id="main-content">
           ${bodyHtml}
         </main>
+        <button type="button" class="btn scroll-top-btn" data-action="scroll-to-top" aria-label="ページのトップへ戻る">↑ トップへ戻る</button>
       </div>
     `;
 
@@ -9734,6 +10107,10 @@ class JanboApp {
           </table>
         </div>
       </section>
+      <div class="score-guide-actions" data-score-guide-actions>
+        <button type="button" class="btn" data-action="open-fu-guide">符計算</button>
+        <button type="button" class="btn" data-action="open-yaku-guide">役一覧</button>
+      </div>
     `;
   }
 
@@ -10726,6 +11103,10 @@ class JanboApp {
           <button type="button" class="btn btn-danger" data-action="open-confirm-init">全データ初期化</button>
         </div>
       </section>
+      <div class="score-guide-actions" data-score-guide-actions>
+        <button type="button" class="btn" data-action="open-fu-guide">符計算</button>
+        <button type="button" class="btn" data-action="open-yaku-guide">役一覧</button>
+      </div>
     `;
   }
 
@@ -10792,6 +11173,10 @@ class JanboApp {
       innerHtml = this.renderHalfGameModalContent(modal);
     } else if (modal.type === 'chip') {
       innerHtml = this.renderChipModalContent(modal);
+    } else if (modal.type === 'fuGuide') {
+      innerHtml = this.renderFuGuideModalContent(modal);
+    } else if (modal.type === 'yakuGuide') {
+      innerHtml = this.renderYakuGuideModalContent(modal);
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
@@ -10800,6 +11185,7 @@ class JanboApp {
       isInputModal ? 'modal-panel-input' : '',
       modal.type === 'halfGame' ? 'modal-panel-halfgame' : '',
       modal.type === 'chip' ? 'modal-panel-chip' : '',
+      modal.type === 'fuGuide' || modal.type === 'yakuGuide' ? 'modal-panel-guide' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -10836,6 +11222,199 @@ class JanboApp {
       if (this.#keypadActivePlayerId) {
         this.activateKeypadField(this.#keypadActivePlayerId, { triggerAutoFill: false, focusDom: true });
       }
+    }
+  }
+
+  /**
+   * 符計算・点数早見表モーダルの内部HTMLを組み立てる。
+   * 子の点数・親の点数・符の数え方の3タブ構成とし、満貫以上の点数表と符の切り上げ基本ルールを併記する。
+   * @param {{ tab: 'child'|'dealer'|'fu' }} modal 符計算モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderFuGuideModalContent(modal) {
+    const activeTab = modal.tab ?? 'child';
+    const tabs = [
+      { id: 'child', label: '子の点数' },
+      { id: 'dealer', label: '親の点数' },
+      { id: 'fu', label: '符の数え方' },
+    ];
+
+    const renderScoreCell = (cell) => {
+      if (!cell) {
+        return '<td class="guide-score-cell muted">—</td>';
+      }
+      return `
+        <td class="guide-score-cell num">
+          <div class="guide-score-ron">${this.escapeHtml(cell.ron)}</div>
+          <div class="guide-score-tsumo muted">${this.escapeHtml(cell.tsumo)}</div>
+        </td>
+      `;
+    };
+
+    let tabBodyHtml = '';
+    if (activeTab === 'child' || activeTab === 'dealer') {
+      const isDealer = activeTab === 'dealer';
+      const rows = isDealer ? DEALER_SCORE_TABLE : CHILD_SCORE_TABLE;
+      const rowsHtml = rows
+        .map(
+          (row) => `
+            <tr>
+              <th scope="row" class="guide-fu-col num">${this.escapeHtml(row.fu)}</th>
+              ${renderScoreCell(row.h1)}
+              ${renderScoreCell(row.h2)}
+              ${renderScoreCell(row.h3)}
+              ${renderScoreCell(row.h4)}
+            </tr>
+          `
+        )
+        .join('');
+
+      const manganRowsHtml = MANGAN_SCORE_TABLE.map(
+        (m) => `
+          <tr>
+            <th scope="row" class="guide-mangan-name">${this.escapeHtml(m.label)} <span class="muted num">${this.escapeHtml(m.han)}</span></th>
+            <td class="num">${this.escapeHtml(isDealer ? m.dealerRon : m.childRon)}</td>
+            <td class="num muted">${this.escapeHtml(isDealer ? m.dealerTsumo : m.childTsumo)}</td>
+          </tr>
+        `
+      ).join('');
+
+      tabBodyHtml = `
+        <p class="guide-note muted">上段: ロン / 下段: ツモ（${isDealer ? '全＝オール' : '子払い/親払い'}）</p>
+        <div class="guide-table-wrap">
+          <table class="guide-score-table" data-fu-score-table="${activeTab}">
+            <thead>
+              <tr>
+                <th scope="col" class="guide-fu-col">符</th>
+                <th scope="col">1飜</th>
+                <th scope="col">2飜</th>
+                <th scope="col">3飜</th>
+                <th scope="col">4飜</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+        <h3 class="section-subtitle">満貫以上（${isDealer ? '親' : '子'}）</h3>
+        <div class="guide-table-wrap">
+          <table class="guide-mangan-table">
+            <thead>
+              <tr>
+                <th scope="col">区分</th>
+                <th scope="col">ロン</th>
+                <th scope="col">ツモ</th>
+              </tr>
+            </thead>
+            <tbody>${manganRowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    } else {
+      const fuRowsHtml = FU_RULE_ROWS.map(
+        (item) => `
+          <div class="flat-row guide-fu-row">
+            <div class="guide-fu-main">
+              <span class="guide-fu-cat">${this.escapeHtml(item.category)}</span>
+              <span class="guide-fu-cond muted">${this.escapeHtml(item.condition)}</span>
+            </div>
+            <strong class="guide-fu-val num">${this.escapeHtml(item.fu)}</strong>
+          </div>
+        `
+      ).join('');
+
+      tabBodyHtml = `
+        <p class="guide-note muted">合計符は1の位を切り上げ（例: 32符→40符）。平和ツモは20符、七対子は25符固定。</p>
+        <div class="flat-list" data-fu-rule-list>${fuRowsHtml}</div>
+      `;
+    }
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">符計算・点数表</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="guide-tabs" role="tablist" aria-label="符計算表示切替">
+        ${tabs
+          .map(
+            (tab) =>
+              `<button type="button" class="tab-btn" role="tab" data-action="switch-fu-tab" data-fu-tab="${tab.id}" aria-selected="${activeTab === tab.id ? 'true' : 'false'}" ${activeTab === tab.id ? 'aria-current="page"' : ''}>${this.escapeHtml(tab.label)}</button>`
+          )
+          .join('')}
+      </div>
+      <div class="guide-body">${tabBodyHtml}</div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-action="close-modal">閉じる</button>
+      </div>
+    `;
+  }
+
+  /**
+   * 役一覧モーダルの内部HTMLを組み立てる。
+   * 飜数フィルタボタンとフラットな水平区切り線一覧で、門前・鳴き区分および成立条件を表示する。
+   * @param {{ group: 'all'|'1'|'2'|'36'|'yakuman' }} modal 役一覧モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderYakuGuideModalContent(modal) {
+    const activeGroup = modal.group ?? 'all';
+    const filters = [
+      { id: 'all', label: 'すべて' },
+      { id: '1', label: '1飜' },
+      { id: '2', label: '2飜' },
+      { id: '36', label: '3・6飜' },
+      { id: 'yakuman', label: '役満' },
+    ];
+    const items =
+      activeGroup === 'all'
+        ? YAKU_LIST_ITEMS
+        : YAKU_LIST_ITEMS.filter((item) => item.group === activeGroup);
+
+    const rowsHtml = items
+      .map(
+        (item) => `
+          <div class="flat-row-wrap guide-yaku-row" data-yaku-item>
+            <div class="guide-yaku-head">
+              <strong class="guide-yaku-name">${this.escapeHtml(item.name)}</strong>
+              <span class="guide-yaku-han muted num">${this.escapeHtml(item.hanLabel)}</span>
+            </div>
+            <div class="guide-yaku-desc muted">${this.escapeHtml(item.desc)}</div>
+          </div>
+        `
+      )
+      .join('');
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">役一覧</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="preset-row" role="group" aria-label="飜数絞り込み">
+        ${filters
+          .map(
+            (f) =>
+              `<button type="button" class="toggle-pill" data-action="filter-yaku-han" data-yaku-group="${f.id}" aria-pressed="${activeGroup === f.id ? 'true' : 'false'}">${this.escapeHtml(f.label)}</button>`
+          )
+          .join('')}
+      </div>
+      <div class="flat-list guide-yaku-list" data-yaku-list>${rowsHtml}</div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-action="close-modal">閉じる</button>
+      </div>
+    `;
+  }
+
+  /**
+   * ページの最上部へスクロールする。
+   * 視差・モーション軽減設定（`prefers-reduced-motion`）を尊重し、軽減指定時および非対応環境では即時スクロールを行う。
+   */
+  scrollToTop() {
+    if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
+    const hasMatchMedia = typeof window.matchMedia === 'function';
+    const prefersReduced =
+      hasMatchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (hasMatchMedia && !prefersReduced) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      window.scrollTo(0, 0);
     }
   }
 
@@ -11317,6 +11896,12 @@ class JanboApp {
         this.openNewHalfGameModal();
       } else if (action === 'open-chip-modal') {
         this.openChipModal(target.dataset.playerId || null);
+      } else if (action === 'open-fu-guide') {
+        this.openModal({ type: 'fuGuide', tab: 'child' });
+      } else if (action === 'open-yaku-guide') {
+        this.openModal({ type: 'yakuGuide', group: 'all' });
+      } else if (action === 'scroll-to-top') {
+        this.scrollToTop();
       } else if (action === 'edit-game') {
         this.startInlineEditGame(target.dataset.gameId);
       } else if (action === 'set-rate-preset') {
@@ -11775,6 +12360,20 @@ class JanboApp {
     try {
       if (action === 'close-modal') {
         this.closeModal();
+      } else if (action === 'switch-fu-tab' && this.#activeModal.type === 'fuGuide') {
+        const nextTab = target.dataset.fuTab;
+        if (!['child', 'dealer', 'fu'].includes(nextTab)) {
+          throw new Error(`未定義の符計算タブである: ${String(nextTab)}`);
+        }
+        this.#activeModal.tab = nextTab;
+        this.renderModal();
+      } else if (action === 'filter-yaku-han' && this.#activeModal.type === 'yakuGuide') {
+        const nextGroup = target.dataset.yakuGroup;
+        if (!['all', '1', '2', '36', 'yakuman'].includes(nextGroup)) {
+          throw new Error(`未定義の役一覧区分である: ${String(nextGroup)}`);
+        }
+        this.#activeModal.group = nextGroup;
+        this.renderModal();
       } else if (action === 'confirm-modal-ok') {
         const handler = this.#activeModal.onConfirm;
         this.closeModal();

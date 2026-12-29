@@ -1802,6 +1802,211 @@ button:focus-visible,
   color: #ffffff;
 }
 
+/* スコア表下の符計算・役一覧ボタン、モーダル内早見表、およびトップへ戻るボタン */
+.score-guide-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.modal-panel-guide {
+  gap: 10px;
+}
+
+.guide-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.guide-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+.guide-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.guide-score-table,
+.guide-mangan-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.guide-score-table th,
+.guide-score-table td,
+.guide-mangan-table th,
+.guide-mangan-table td {
+  padding: 6px 3px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.guide-score-table tr:last-child th,
+.guide-score-table tr:last-child td,
+.guide-mangan-table tr:last-child th,
+.guide-mangan-table tr:last-child td {
+  border-bottom: none;
+}
+
+.guide-score-table th:last-child,
+.guide-score-table td:last-child,
+.guide-mangan-table th:last-child,
+.guide-mangan-table td:last-child {
+  border-right: none;
+}
+
+.guide-score-table thead th,
+.guide-mangan-table thead th {
+  background: var(--surface-subtle);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.guide-fu-col {
+  width: 38px;
+  background: var(--surface-subtle);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.guide-score-cell {
+  text-align: right;
+  padding: 5px 2px !important;
+}
+
+.guide-score-ron {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.guide-score-tsumo {
+  font-size: 10px;
+  line-height: 1.2;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.guide-mangan-table {
+  table-layout: auto;
+}
+
+.guide-mangan-table th {
+  text-align: left;
+  padding: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.guide-mangan-table td {
+  text-align: right;
+  padding: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.guide-fu-row {
+  min-height: 44px;
+  padding: 6px 0;
+}
+
+.guide-fu-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.guide-fu-cat {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.guide-fu-cond {
+  font-size: 12px;
+}
+
+.guide-fu-val {
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.guide-yaku-row {
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.guide-yaku-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.guide-yaku-name {
+  font-size: 14px;
+  font-weight: 700;
+  min-width: 0;
+}
+
+.guide-yaku-han {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.guide-yaku-desc {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.scroll-top-btn {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  font-size: 13px;
+}
+
+body.is-modal-open .scroll-top-btn {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
