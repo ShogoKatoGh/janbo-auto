@@ -811,9 +811,10 @@ describe('UI検証: 初回自分登録モーダル・4人未満新規対局起�
     modalRoot.querySelector('[data-action="close-modal"]').click();
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
 
-    // 3. 0人状態で「＋ 新規対局」を開き、4人未満確定拒否を確認する
+    // 3. 0人・対局0件状態で「＋ 新規対局」を開くと計算ルール初期値は先頭ルールであり、4人未満確定拒否を確認する
     root.querySelector('[data-action="open-new-session"]').click();
     assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '新規対局');
+    assert.equal(modalRoot.querySelector('#session-rule-input').value, 'rule-one-three');
     assert.equal(modalRoot.querySelector('[data-session-selected-count]').textContent, '参加メンバー（0人）');
     assert.equal(modalRoot.querySelector('#session-title-input'), null);
     modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
@@ -851,21 +852,29 @@ describe('UI検証: 初回自分登録モーダル・4人未満新規対局起�
     );
     assert.ok(modalRoot.querySelector('form[data-modal-form="session"]'));
 
-    // 4人目を入力欄の Enter キーで即時追加し、作成確定すると 00100 スコア帳画面へ遷移する
+    // 4人目を入力欄の Enter キーで即時追加し、計算ルールを Mリーグルール に変更して作成確定すると 00100 スコア帳画面へ遷移する
     quickInput.value = '高橋';
     const enterAddEv = pressPhysicalKey(quickInput, 'Enter');
     assert.equal(enterAddEv.defaultPrevented, true);
     assert.equal(modalRoot.querySelector('[data-session-selected-count]').textContent, '参加メンバー（4人）');
+    modalRoot.querySelector('#session-rule-input').value = 'rule-mleague';
 
     modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
     assert.equal(root.querySelector('.session-header-title').textContent, '2026-06-01');
+    assert.equal(
+      root.querySelector('.session-header-sub').textContent,
+      '0半荘 / Mリーグルール (0.1pt・トビなし)'
+    );
     assert.equal(root.querySelector('[data-action="toggle-self-player"]'), null);
 
-    // 6. 00400 プレイヤー台帳1箇所での「自分」切替・解除・未対局自分削除連動解除・全データ0人初期化の検証
+    // 6. 00500 に戻って再度「＋ 新規対局」を開くと直近対局の計算ルール（Mリーグルール）が初期選択されること、および 00400 プレイヤー台帳1箇所での「自分」切替・解除の検証
     root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
+    root.querySelector('[data-action="open-new-session"]').click();
+    assert.equal(modalRoot.querySelector('#session-rule-input').value, 'rule-mleague');
+    modalRoot.querySelector('[data-action="close-modal"]').click();
     const selfPlayerId = JSON.parse(storage.getItem('janbo_auto_state_v1')).selfPlayerId;
     assert.ok(selfPlayerId);
     assert.ok(root.querySelector('[data-session-self]'));
@@ -1151,7 +1160,37 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
       assert.ok(trigger.closest('tfoot tr.chip-row'), 'チップ起動要素はすべて表フッターのチップ行内に集約される');
     }
 
-    // レート・チップ単価設定セクション（標準数値入力欄・アプリ内キーパッド非適用・プリセット一覧）
+    // レート・チップ単価設定欄（見出し・プリセットなし、多重枠なしの常時横並び2列、左上ラベル・中央標準数値入力・右下単位、枠内クリックフォーカス）
+    const unitPriceSection = root.querySelector('[data-unit-price-card]');
+    assert.ok(unitPriceSection);
+    assert.equal(unitPriceSection.classList.contains('card'), false);
+    assert.equal(unitPriceSection.querySelector('h2'), null);
+    assert.equal(unitPriceSection.querySelectorAll('button').length, 0);
+    assert.equal(root.querySelectorAll('[data-action="set-rate-preset"]').length, 0);
+    assert.equal(root.querySelectorAll('[data-action="set-chip-price-preset"]').length, 0);
+    assert.equal(unitPriceSection.children.length, 2);
+
+    const rateBox = unitPriceSection.querySelector('[data-unit-price-box="rate"]');
+    const chipPriceBox = unitPriceSection.querySelector('[data-unit-price-box="chip-price"]');
+    assert.ok(rateBox);
+    assert.ok(chipPriceBox);
+    assert.equal(unitPriceSection.children[0], rateBox);
+    assert.equal(unitPriceSection.children[1], chipPriceBox);
+    assert.deepEqual(
+      rateBox.children.map((el) => el.tagName),
+      ['LABEL', 'INPUT', 'SPAN']
+    );
+    assert.deepEqual(
+      chipPriceBox.children.map((el) => el.tagName),
+      ['LABEL', 'INPUT', 'SPAN']
+    );
+    assert.equal(rateBox.children[0].getAttribute('for'), 'rate-input');
+    assert.equal(rateBox.children[0].textContent.trim(), 'レート');
+    assert.equal(rateBox.children[2].textContent.trim(), '円/pt');
+    assert.equal(chipPriceBox.children[0].getAttribute('for'), 'chip-price-input');
+    assert.equal(chipPriceBox.children[0].textContent.trim(), 'チップ単価');
+    assert.equal(chipPriceBox.children[2].textContent.trim(), '円/枚');
+
     const rateInput = root.querySelector('#rate-input');
     const chipPriceInput = root.querySelector('#chip-price-input');
     assert.ok(rateInput);
@@ -1162,39 +1201,24 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     assert.equal(chipPriceInput.value, '200');
     assert.equal(root.querySelector('[data-numeric-keypad]'), null);
 
-    assert.deepEqual(
-      root.querySelectorAll('[data-action="set-rate-preset"]').map((btn) => ({
-        label: btn.textContent.trim(),
-        pressed: btn.getAttribute('aria-pressed'),
-      })),
-      [
-        { label: '0円', pressed: 'false' },
-        { label: '20円', pressed: 'false' },
-        { label: '30円', pressed: 'false' },
-        { label: '50円', pressed: 'true' },
-        { label: '100円', pressed: 'false' },
-      ]
-    );
-    assert.deepEqual(
-      root.querySelectorAll('[data-action="set-chip-price-preset"]').map((btn) => ({
-        label: btn.textContent.trim(),
-        pressed: btn.getAttribute('aria-pressed'),
-      })),
-      [
-        { label: '0円', pressed: 'false' },
-        { label: '100円', pressed: 'false' },
-        { label: '200円', pressed: 'true' },
-        { label: '500円', pressed: 'false' },
-      ]
-    );
+    // 枠内（枠本体・左上ラベル・右下単位）クリックで対応する標準数値入力欄へフォーカスすること
+    rateBox.click();
+    assert.equal(root.ownerDocument.activeElement, rateInput);
+    chipPriceBox.children[2].click();
+    assert.equal(root.ownerDocument.activeElement, chipPriceInput);
+    rateBox.children[0].click();
+    assert.equal(root.ownerDocument.activeElement, rateInput);
+    chipPriceBox.click();
+    assert.equal(root.ownerDocument.activeElement, chipPriceInput);
 
-    // 非負整数以外の打鍵抑止・プリセット切替・標準数値入力変更・空欄エラー拒否の検証
+    // 非負整数以外の打鍵抑止・標準数値入力変更・空欄エラー拒否の検証
     const blockedMinus = pressPhysicalKey(rateInput, '-');
     assert.equal(blockedMinus.defaultPrevented, true);
     const blockedAlpha = pressPhysicalKey(chipPriceInput, 'x');
     assert.equal(blockedAlpha.defaultPrevented, true);
 
-    root.querySelector('[data-action="set-rate-preset"][data-value="100"]').click();
+    rateInput.value = '100';
+    rateInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     assert.equal(root.querySelector('#rate-input').value, '100');
     assert.equal(root.querySelector('[data-score-footer-balance="p1"]').textContent, '+3,500');
 
@@ -1210,7 +1234,9 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     assert.equal(root.querySelector('#rate-input').value, '50');
     assert.equal(root.querySelector('[data-score-footer-balance="p1"]').textContent, '+1,750');
 
-    root.querySelector('[data-action="set-chip-price-preset"][data-value="500"]').click();
+    const chipPriceChange = root.querySelector('#chip-price-input');
+    chipPriceChange.value = '500';
+    chipPriceChange.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     assert.equal(root.querySelector('#chip-price-input').value, '500');
     const chipPriceRestore = root.querySelector('#chip-price-input');
     chipPriceRestore.value = '200';
@@ -1477,14 +1503,18 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
 
     // 00100 でチップ単価を 0円 に変更するとチップ合計不一致でも抑止が解除される
     root.querySelector('[data-action="switch-screen"][data-screen="00100"]').click();
-    root.querySelector('[data-action="set-chip-price-preset"][data-value="0"]').click();
+    const chipZeroInput = root.querySelector('#chip-price-input');
+    chipZeroInput.value = '0';
+    chipZeroInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
     assert.equal(root.querySelector('[data-transfer-suppressed]'), null);
     assert.equal(root.querySelector('[data-action="copy-settlement-text"]').disabled, false);
 
     // さらに 00100 でレートを 0円、00200 で立替場代を 0円 にすると全員精算差額0円となり送金なし案内になる
     root.querySelector('[data-action="switch-screen"][data-screen="00100"]').click();
-    root.querySelector('[data-action="set-rate-preset"][data-value="0"]').click();
+    const rateZeroInput = root.querySelector('#rate-input');
+    rateZeroInput.value = '0';
+    rateZeroInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
     const feeP2 = root.querySelector('#fee-paid-p2');
     feeP2.value = '0';
@@ -1493,7 +1523,9 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
 
     // 6. 旧精算区分レコード（score/fee除外・total保持）の互換読込、未定義区分エラー停止、および重複送金ペアエラー停止（RULE-CMN-001）
     root.querySelector('[data-action="switch-screen"][data-screen="00100"]').click();
-    root.querySelector('[data-action="set-rate-preset"][data-value="50"]').click();
+    const rateResetInput = root.querySelector('#rate-input');
+    rateResetInput.value = '50';
+    rateResetInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     const basePayload = JSON.parse(storage.getItem('janbo_auto_state_v1'));
 
     // 6-a: 旧 total/score/fee 混在データは score/fee を除外し total の完了チェックを保持して互換起動する
@@ -2054,6 +2086,8 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
       const href = useEl.getAttribute('href');
       assert.equal(href.startsWith('#mjt-'), true);
       assert.equal(fuSymbolIds.has(href.slice(1)), true);
+      assert.equal(useEl.getAttribute('width'), '300');
+      assert.equal(useEl.getAttribute('height'), '400');
     }
 
     modalRoot.querySelector('[data-action="close-modal"]').click();
@@ -2121,6 +2155,8 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
       const href = useEl.getAttribute('href');
       assert.equal(href.startsWith('#mjt-'), true);
       assert.equal(yakuSymbolIds.has(href.slice(1)), true);
+      assert.equal(useEl.getAttribute('width'), '300');
+      assert.equal(useEl.getAttribute('height'), '400');
     }
 
     for (const group of ['1', '2', '36', 'yakuman']) {
@@ -2154,13 +2190,29 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
       assert.equal(MahjongTile.of(tile.code()), tile);
       assert.equal(MahjongTile.of(tile), tile);
       const symHtml = tile.toSymbolDefHtml();
+      const uprightHtml = tile.toTileHtml();
+      const sidewaysHtml = tile.toTileHtml({ sideways: true });
       if (tile.code() === '5z' || tile.code() === 'back') {
         assert.equal(symHtml, '');
+        assert.equal(/<use\b/i.test(uprightHtml), false);
+        assert.equal(/<use\b/i.test(sidewaysHtml), false);
       } else {
         nonEmptySymbolCount += 1;
         assert.match(symHtml, new RegExp(`^<symbol id="mjt-${tile.code()}" viewBox="0 0 300 400">`));
         assert.equal(/<use\b/i.test(symHtml), false);
         assert.equal(/https?:\/\//i.test(symHtml), false);
+        assert.equal(
+          uprightHtml.includes(
+            `<g transform="translate(12,6) scale(0.92)"><use href="#mjt-${tile.code()}" width="300" height="400"/></g>`
+          ),
+          true
+        );
+        assert.equal(
+          sidewaysHtml.includes(
+            `<g transform="translate(200,141) rotate(-90) scale(0.88) translate(-150,-200)"><use href="#mjt-${tile.code()}" width="300" height="400"/></g>`
+          ),
+          true
+        );
       }
     }
     assert.equal(nonEmptySymbolCount, 33);
@@ -3928,5 +3980,46 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
       cssSource,
       /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.session-card-actions\s*\{\s*transition:\s*opacity/
     );
+
+    const unitPriceRowBlock = cssSource.match(/\.unit-price-row\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(unitPriceRowBlock, /display:\s*grid;/);
+    assert.match(unitPriceRowBlock, /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/);
+    const unitGapPx = Number(unitPriceRowBlock.match(/gap:\s*(\d+)px;/)?.[1]);
+    assert.equal(unitGapPx, 8);
+
+    const unitPriceBoxBlock = cssSource.match(/\.unit-price-box\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(unitPriceBoxBlock, /display:\s*grid;/);
+    assert.match(unitPriceBoxBlock, /grid-template-columns:\s*auto\s+minmax\(44px,\s*1fr\)\s+auto;/);
+    assert.match(unitPriceBoxBlock, /align-items:\s*center;/);
+    assert.match(unitPriceBoxBlock, /column-gap:\s*4px;/);
+    assert.match(unitPriceBoxBlock, /padding:\s*4px\s+10px;/);
+    assert.match(unitPriceBoxBlock, /border-radius:\s*var\(--radius-md\);/);
+
+    const unitPriceFocusBlock = cssSource.match(/\.unit-price-box:focus-within\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(unitPriceFocusBlock, /border-color:\s*var\(--primary\);/);
+    assert.match(unitPriceFocusBlock, /box-shadow:/);
+
+    const unitPriceLabelBlock = cssSource.match(/\.unit-price-label\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(unitPriceLabelBlock, /align-self:\s*start;/);
+    assert.match(unitPriceLabelBlock, /padding-top:\s*2px;/);
+    assert.match(unitPriceLabelBlock, /font-size:\s*11px;/);
+    assert.match(unitPriceLabelBlock, /white-space:\s*nowrap;/);
+
+    const unitPriceInputBlock = cssSource.match(/\.unit-price-input\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(unitPriceInputBlock, /border:\s*none;/);
+    assert.match(unitPriceInputBlock, /font-weight:\s*800;/);
+    assert.match(unitPriceInputBlock, /text-align:\s*center;/);
+    const inputMinWidth = Number(unitPriceInputBlock.match(/min-width:\s*(\d+)px;/)?.[1]);
+    const inputMinHeight = Number(unitPriceInputBlock.match(/min-height:\s*(\d+)px;/)?.[1]);
+    const inputFontSize = Number(unitPriceInputBlock.match(/font-size:\s*(\d+)px;/)?.[1]);
+    assert.ok(inputMinWidth >= 44);
+    assert.ok(inputMinHeight >= 44);
+    assert.ok(inputFontSize >= 16);
+
+    const unitPriceUnitBlock = cssSource.match(/\.unit-price-unit\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(unitPriceUnitBlock, /align-self:\s*end;/);
+    assert.match(unitPriceUnitBlock, /padding-bottom:\s*2px;/);
+    assert.match(unitPriceUnitBlock, /font-size:\s*11px;/);
+    assert.match(unitPriceUnitBlock, /white-space:\s*nowrap;/);
   });
 });

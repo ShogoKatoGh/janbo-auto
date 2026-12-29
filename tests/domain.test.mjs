@@ -375,7 +375,8 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
 
-    // 登録0人でもドラフト生成可能（参加メンバー空配列・先頭ルール・初期単価）
+    // 登録0人・対局0件でもドラフト生成可能（参加メンバー空配列・先頭ルール・初期単価）
+    assert.equal(store.sessions().latestRuleIdOrNull(), null);
     const draftZero = store.createDefaultSessionDraft(new Date(2026, 8, 5));
     assert.equal('title' in draftZero, false);
     assert.deepEqual(draftZero, {
@@ -455,6 +456,55 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       feeSplitMode: 'games',
     });
     assert.equal(session.feeSplitMode(), 'games');
+
+    // 対局作成後の新規対局ドラフトは RULE-00500-001 基準の直近対局の適用計算ルールを引き継ぐ
+    assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-one-three');
+    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 6)).ruleId, 'rule-one-three');
+
+    store.duplicateRule('rule-mleague', 'rule-custom-recent', '直近カスタムM');
+    store.createSession({
+      id: 's-recent-day1',
+      date: '2026-09-10',
+      ruleId: 'rule-gotto',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-gotto');
+    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 11)).ruleId, 'rule-gotto');
+
+    // 後から古い日付の対局を追加しても、直近対局（2026-09-10）のルールが維持される
+    store.createSession({
+      id: 's-older-added-later',
+      date: '2026-09-01',
+      ruleId: 'rule-mleague',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-gotto');
+    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 11)).ruleId, 'rule-gotto');
+
+    // 同日に2件目の対局を追加すると、同日の新しい登録順である2件目のルールが引き継がれる
+    store.createSession({
+      id: 's-recent-day1-second',
+      date: '2026-09-10',
+      ruleId: 'rule-custom-recent',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-custom-recent');
+    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 11)).ruleId, 'rule-custom-recent');
+
+    // 直近対局を削除すると次に新しい対局のルールへ切り替わる
+    store.removeSession('s-recent-day1-second');
+    assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-gotto');
+    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 11)).ruleId, 'rule-gotto');
+    store.removeSession('s-recent-day1');
+    store.removeSession('s-older-added-later');
+    store.removeRule('rule-custom-recent');
+    assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-one-three');
 
     // 人数範囲外・重複・存在しないルールID・負単価・不正日付の拒否
     assert.throws(
@@ -2805,6 +2855,7 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
   it('RULE-00500-001: 旧同日グループ化メソッドを廃止し、対局一覧を日付降順・同日新しい登録順の一覧クラスとして整列できることを検証する', () => {
     assert.equal('groupByDateDesc' in GameSessionList.prototype, false);
     const emptyList = new GameSessionList();
+    assert.equal(emptyList.latestRuleIdOrNull(), null);
     const sortedEmpty = emptyList.sortByDateDesc();
     assert.equal(sortedEmpty instanceof GameSessionList, true);
     assert.equal(Array.isArray(sortedEmpty), false);
@@ -2825,7 +2876,7 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
     store.createSession({
       id: 's-day2-first',
       date: '2026-04-10',
-      ruleId: 'rule-one-three',
+      ruleId: 'rule-one-two',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
       rate: 50,
       chipPrice: 200,
@@ -2833,19 +2884,21 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
     store.createSession({
       id: 's-day2-second',
       date: '2026-04-10',
-      ruleId: 'rule-one-three',
+      ruleId: 'rule-gotto',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
       rate: 50,
       chipPrice: 200,
     });
+    assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-gotto');
     store.createSession({
       id: 's-latest',
       date: '2026-04-20',
-      ruleId: 'rule-one-three',
+      ruleId: 'rule-mleague',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
       rate: 50,
       chipPrice: 200,
     });
+    assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-mleague');
 
     const sorted = store.sessions().sortByDateDesc();
     assert.equal(sorted instanceof GameSessionList, true);
