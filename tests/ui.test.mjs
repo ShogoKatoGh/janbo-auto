@@ -1897,7 +1897,7 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
   it('単一HTMLビルド成果物 index.html が外部依存なしで実行起動し、初回自分登録・0人からの対局作成・00100単価設定・牌姿図解・単一最終精算・通算成績を描画できることを検証する', () => {
     const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
     assert.equal(/<script[^>]+src\s*=/i.test(html), false);
-    const scriptMatch = html.match(/<script id="janbo-app-bundle">\n([\s\S]*?)\n  <\/script>/);
+    const scriptMatch = html.match(/<script id="janbo-app-bundle">\r?\n([\s\S]*?)\r?\n  <\/script>/);
     assert.ok(scriptMatch, '結合済みスクリプトタグが存在する');
 
     const doc = new FakeDocument();
