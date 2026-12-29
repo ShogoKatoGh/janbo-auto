@@ -2,6 +2,7 @@ import { GameDate } from './GameDate.js';
 import { HalfGame } from './HalfGame.js';
 import { RawScore } from './RawScore.js';
 import { ScoringRule } from './ScoringRule.js';
+import { SettlementCategory } from './SettlementCategory.js';
 import { SettlementResult } from './SettlementResult.js';
 import { TransferItem } from './TransferItem.js';
 import { YenAmount } from './YenAmount.js';
@@ -182,7 +183,14 @@ export class GameSession {
     }
     const seenPairKeys = new Set();
     this.#settledTransfers = settledTransfers.map((item) => {
-      const transfer = item instanceof TransferItem ? item.withSettled(true) : new TransferItem({ ...item, settled: true });
+      const transfer =
+        item instanceof TransferItem
+          ? item.withSettled(true)
+          : new TransferItem({
+              ...item,
+              category: SettlementCategory.fromSettledRecord(item),
+              settled: true,
+            });
       if (!seenPlayers.has(transfer.fromPlayerId()) || !seenPlayers.has(transfer.toPlayerId())) {
         throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
       }
@@ -1176,35 +1184,36 @@ export class GameSession {
   }
 
   /**
-   * 最新の精算送金明細と照合し、送金ペアまたは金額が変化した精算完了状態を消去する。
-   * 同一送金ペアかつ同一送金金額が維持されている完了明細のみ保持する。
+   * 最新の3区分精算送金明細と照合し、各精算区分において送金ペア・金額が変化または不一致抑止となった精算完了状態を消去する。
+   * 同一精算区分かつ同一送金ペア・同一送金金額が維持されている完了明細のみ保持する。
    * @param {ScoringRule} rule 適用計算ルール
    */
   syncSettledTransfers(rule) {
     const result = this.settle(rule);
-    if (result.isTransferSuppressed()) {
-      this.#settledTransfers = [];
-      return;
-    }
     this.#settledTransfers = this.#settledTransfers.filter((saved) => result.hasMatchingTransfer(saved));
   }
 
   /**
-   * 指定された送金ペアの精算完了チェック状態を切り替える。
-   * 送金抑止中または現在の送金明細に存在しないペアが指定された場合はエラーを送出して操作を抑止する。
+   * 指定された精算区分における送金ペアの精算完了チェック状態を切り替える。
+   * 未定義の精算区分値、当該区分の送金抑止中、または現在の送金明細に存在しないペアが指定された場合はエラーを送出して停止する。
+   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
    * @param {string} fromPlayerId 支払者ID
    * @param {string} toPlayerId 受取者ID
    * @param {ScoringRule} rule 適用計算ルール
    * @returns {boolean} 切替後の完了状態（完了なら `true`）
    */
-  toggleTransferSettled(fromPlayerId, toPlayerId, rule) {
+  toggleTransferSettled(category, fromPlayerId, toPlayerId, rule) {
+    const parsedCategory = SettlementCategory.of(category);
     const result = this.settle(rule);
-    if (result.isTransferSuppressed()) {
-      throw new Error(`不一致が未解消のため完了チェックを更新できない: ${result.warningMessage()}`);
+    const categoryResult = result.categorySettlement(parsedCategory);
+    if (categoryResult.isSuppressed()) {
+      throw new Error(`不一致が未解消のため完了チェックを更新できない: ${categoryResult.warningMessage()}`);
     }
-    const current = result.findTransfer(fromPlayerId, toPlayerId);
+    const current = categoryResult.findTransfer(fromPlayerId, toPlayerId);
     if (!current) {
-      throw new Error(`対象の送金明細が存在しない: ${String(fromPlayerId)}->${String(toPlayerId)}`);
+      throw new Error(
+        `対象の送金明細が存在しない: ${parsedCategory.code()}:${String(fromPlayerId)}->${String(toPlayerId)}`
+      );
     }
     const existingIndex = this.#settledTransfers.findIndex((saved) => saved.matches(current));
     if (existingIndex !== -1) {

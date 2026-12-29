@@ -289,12 +289,7 @@ button:focus-visible,
   width: 100%;
 }
 
-/* 00500: 対局一覧画面（左右2カラム・縦4行着順回数・多重枠なし水平区切り線構成） */
-.session-date-card {
-  gap: 4px;
-  padding: 12px 14px;
-}
-
+/* 00500: 対局一覧画面（1対局1独立カード・上部対局日・下部左右2カラム・多重枠なし水平区切り線構成） */
 .self-unset-banner {
   background: var(--surface);
 }
@@ -306,25 +301,48 @@ button:focus-visible,
   color: var(--muted);
 }
 
-.session-date-heading {
-  margin: 0;
-  padding-bottom: 4px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--muted);
-  border-bottom: 1px solid var(--border);
+.session-card {
+  padding: 0;
+  gap: 0;
 }
 
-.flat-session-row {
+.session-card-body {
   width: 100%;
-  min-height: 52px;
-  padding: 8px 4px;
+  min-height: 64px;
+  padding: 12px 14px;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--fg);
   text-align: left;
   cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  transition: background-color 0.15s ease;
+}
+
+.session-card-body:hover {
+  background: var(--surface-subtle);
+}
+
+.session-card-body:active {
+  opacity: 0.85;
+}
+
+.session-card-date {
+  display: block;
+  padding-bottom: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.session-card-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 16px;
@@ -332,31 +350,22 @@ button:focus-visible,
   align-items: stretch;
   min-width: 0;
   max-width: 100%;
-  transition: background-color 0.15s ease;
 }
 
-.flat-session-row:hover {
-  background: var(--surface-subtle);
-}
-
-.flat-session-row:active {
-  opacity: 0.85;
-}
-
-.flat-session-left {
+.session-card-left {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
-.flat-session-right {
+.session-card-right {
   display: flex;
   flex-direction: column;
   min-width: 84px;
   flex-shrink: 0;
 }
 
-.flat-session-members {
+.session-card-members {
   display: block;
   height: 24px;
   line-height: 24px;
@@ -366,7 +375,7 @@ button:focus-visible,
   max-width: 100%;
 }
 
-.flat-session-games {
+.session-card-games {
   display: flex;
   align-items: baseline;
   justify-content: flex-end;
@@ -376,19 +385,19 @@ button:focus-visible,
   text-align: right;
 }
 
-.flat-session-games-num {
+.session-card-games-num {
   font-size: 18px;
   font-weight: 800;
   line-height: 1;
 }
 
-.flat-session-games-unit {
+.session-card-games-unit {
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
 }
 
-.flat-session-self-metrics {
+.session-self-metrics {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -429,7 +438,7 @@ button:focus-visible,
   text-overflow: ellipsis;
 }
 
-.flat-session-self-ranks {
+.session-self-ranks {
   display: grid;
   grid-template-columns: auto minmax(2ch, 1fr) auto;
   column-gap: 4px;
@@ -1368,6 +1377,12 @@ button:focus-visible,
   text-align: right;
 }
 
+.transfer-empty {
+  margin: 0;
+  padding: 4px 0 2px;
+  font-size: 14px;
+}
+
 .transfer-row {
   display: flex;
   align-items: center;
@@ -1437,7 +1452,7 @@ button:focus-visible,
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  min-width: 740px;
+  min-width: 820px;
 }
 
 .data-table th,

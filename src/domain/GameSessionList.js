@@ -147,33 +147,19 @@ export class GameSessionList {
   }
 
   /**
-   * 対局セッションを対局日の新しい日付順・同日は新しい登録順で日付ごとにグループ化して返す。
-   * 対局一覧画面（`00500`）の日付別一覧描画および直近参加メンバー抽出の共通基準として用いる。
-   * @returns {Array<{ date: import('./GameDate.js').GameDate, sessions: GameSessionList }>} 日付降順の対局グループ配列
+   * 対局セッションを対局日の新しい日付順・同日は新しい登録順で整列した新しい対局セッション一覧を返す。
+   * 対局一覧画面（`00500`）の1対局1独立カード一覧描画および直近参加メンバー抽出の共通基準として用いる。
+   * @returns {GameSessionList} 日付降順・同日新登録順の対局セッション一覧
    */
-  groupByDateDesc() {
+  sortByDateDesc() {
     const ordered = this.#sessions
       .map((session, regIdx) => ({ session, regIdx }))
       .sort((a, b) => {
         const dateCmp = b.session.gameDate().compareTo(a.session.gameDate());
         return dateCmp !== 0 ? dateCmp : b.regIdx - a.regIdx;
-      });
-
-    /** @type {Array<{ date: import('./GameDate.js').GameDate, sessions: GameSessionList }>} */
-    const groups = [];
-    /** @type {Map<string, { date: import('./GameDate.js').GameDate, sessions: GameSessionList }>} */
-    const groupByDateKey = new Map();
-    for (const { session } of ordered) {
-      const dateKey = session.date();
-      let group = groupByDateKey.get(dateKey);
-      if (!group) {
-        group = { date: session.gameDate(), sessions: new GameSessionList() };
-        groupByDateKey.set(dateKey, group);
-        groups.push(group);
-      }
-      group.sessions.add(session);
-    }
-    return groups;
+      })
+      .map((item) => item.session);
+    return new GameSessionList(ordered);
   }
 
   /**
@@ -184,13 +170,11 @@ export class GameSessionList {
   recentParticipantIds() {
     const seen = new Set();
     const result = [];
-    for (const group of this.groupByDateDesc()) {
-      for (const session of group.sessions) {
-        for (const pid of session.participantIdsIterable()) {
-          if (!seen.has(pid)) {
-            seen.add(pid);
-            result.push(pid);
-          }
+    for (const session of this.sortByDateDesc()) {
+      for (const pid of session.participantIdsIterable()) {
+        if (!seen.has(pid)) {
+          seen.add(pid);
+          result.push(pid);
         }
       }
     }

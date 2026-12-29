@@ -6,6 +6,7 @@ import { HalfGameEntry } from './HalfGameEntry.js';
 import { PlayerList } from './PlayerList.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
+import { SettlementCategory } from './SettlementCategory.js';
 import { TransferItem } from './TransferItem.js';
 
 /**
@@ -519,17 +520,18 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションの送金明細完了チェックを切り替え、即時保存する。
-   * 参照先セッションが存在しない場合や送金抑止中の場合はエラーを送出する。
+   * 指定対局セッション・指定精算区分の送金明細完了チェックを切り替え、即時保存する。
+   * 参照先セッション不在、未定義の精算区分値、または該当区分の送金抑止時はエラーを送出して停止する。
    * @param {string} sessionId 対象セッションID
+   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
    * @param {string} fromPlayerId 支払者ID
    * @param {string} toPlayerId 受取者ID
    * @returns {boolean} 切替後の完了状態
    */
-  toggleTransferSettled(sessionId, fromPlayerId, toPlayerId) {
+  toggleTransferSettled(sessionId, category, fromPlayerId, toPlayerId) {
     const session = this.#sessions.getById(sessionId);
     const rule = this.#rules.getById(session.ruleId());
-    const settled = session.toggleTransferSettled(fromPlayerId, toPlayerId, rule);
+    const settled = session.toggleTransferSettled(category, fromPlayerId, toPlayerId, rule);
     this.save();
     return settled;
   }
@@ -767,17 +769,19 @@ export class JanboStore {
       settledBySession.set(sid, []);
     }
     for (const trRec of parsed.settledTransfers) {
-      if (!trRec || typeof trRec !== 'object') {
+      if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
         throw new Error('送金精算レコードが不正である');
       }
       if (!sessionIdSet.has(trRec.sessionId)) {
         throw new Error(`送金精算が参照するセッションが存在しない: ${String(trRec.sessionId)}`);
       }
+      const parsedCategory = SettlementCategory.fromSettledRecord(trRec);
       if (!nextPlayers.has(trRec.fromPlayerId) || !nextPlayers.has(trRec.toPlayerId)) {
         throw new Error('送金精算が参照するプレイヤーが存在しない');
       }
       settledBySession.get(trRec.sessionId).push(
         new TransferItem({
+          category: parsedCategory,
           fromPlayerId: trRec.fromPlayerId,
           toPlayerId: trRec.toPlayerId,
           amount: trRec.amount,
