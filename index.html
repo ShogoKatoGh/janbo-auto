@@ -33,6 +33,11 @@
   --success-border: #15803d;
   --success-fg: #14532d;
   --focus-ring: #1d4d8f;
+  --chart-rank-1: #14171c;
+  --chart-rank-2: #434c59;
+  --chart-rank-3: #737e8e;
+  --chart-rank-4: #9aa4b2;
+  --chart-track: #edf0f4;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-lg: 0 14px 32px rgba(15, 23, 42, 0.2);
   --radius-sm: 6px;
@@ -64,6 +69,11 @@
     --success-border: #34d399;
     --success-fg: #bbf7d0;
     --focus-ring: #7aaeff;
+    --chart-rank-1: #edf0f5;
+    --chart-rank-2: #b8c1d1;
+    --chart-rank-3: #838e9f;
+    --chart-rank-4: #556072;
+    --chart-track: #21262e;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
     --shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.55);
   }
@@ -1465,7 +1475,348 @@ button:focus-visible,
 .kv-pair {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 6px;
+  min-width: 0;
+}
+
+.kv-pair > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-pair .num {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* 00600・00700: 通算成績ランキング・プレイヤー通算詳細・SVGグラフ */
+.flat-breakdown-player {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.flat-breakdown-player .ranking-rank-badge {
+  margin-right: 0;
+}
+
+.player-games-suffix {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.detail-header-title {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.form-grid-3 {
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 640px) {
+  .form-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.stats-filter-member-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.player-label-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.self-label-suffix {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ranking-rank-badge {
+  display: inline-block;
+  min-width: 32px;
+  margin-right: 6px;
+  font-weight: 800;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.interactive-table-row {
+  cursor: pointer;
+}
+
+.interactive-table-row:hover td,
+.interactive-table-row:hover th {
+  background: var(--surface-subtle);
+}
+
+.data-table th.sticky-action-cell {
+  padding: 4px 8px;
+  max-width: 210px;
+}
+
+.table-row-link-btn {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  width: 100%;
+  padding: 4px 4px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.table-row-link-btn:active {
+  opacity: 0.85;
+}
+
+.data-table th.is-active-metric,
+.data-table td.is-active-metric {
+  font-weight: 800;
+}
+
+.flat-card-row-btn {
+  width: 100%;
+  min-height: 52px;
+  min-width: 44px;
+  padding: 8px 4px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.flat-card-row-btn:hover {
+  background: var(--surface-subtle);
+}
+
+.flat-card-row-btn:active {
+  opacity: 0.85;
+}
+
+.career-highlight-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (min-width: 480px) {
+  .career-highlight-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+.career-highlight-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+@media (min-width: 480px) {
+  .career-highlight-item {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 2px;
+  }
+}
+
+.career-highlight-value {
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.career-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+@media (min-width: 768px) {
+  .career-summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.career-summary-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  min-width: 0;
+}
+
+.career-rank-breakdown {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+  padding-top: 2px;
+}
+
+@media (min-width: 640px) {
+  .career-rank-breakdown {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.stats-svg-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.stats-svg-chart {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+.svg-axis-label {
+  fill: var(--fg);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.svg-axis-tick {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.svg-value-label {
+  fill: var(--fg);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.svg-value-label.tone-zero,
+.svg-value-label .tone-zero {
+  fill: var(--muted);
+}
+
+.svg-value-label.tone-positive,
+.svg-value-label .tone-positive {
+  fill: var(--fg);
+}
+
+.svg-value-label.tone-negative,
+.svg-value-label .tone-negative {
+  fill: var(--negative);
+}
+
+.svg-bar-track {
+  fill: var(--chart-track);
+}
+
+.svg-rank-fill-1 {
+  fill: var(--chart-rank-1);
+}
+
+.svg-rank-fill-2 {
+  fill: var(--chart-rank-2);
+}
+
+.svg-rank-fill-3 {
+  fill: var(--chart-rank-3);
+}
+
+.svg-rank-fill-4 {
+  fill: var(--chart-rank-4);
+}
+
+.svg-zero-line {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.svg-frame-line {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.svg-trend-line {
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 2.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.svg-trend-line.is-zero {
+  stroke: var(--muted);
+}
+
+.svg-trend-line.is-negative {
+  stroke: var(--negative);
+}
+
+.svg-trend-dot {
+  fill: var(--fg);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.svg-trend-dot.is-zero {
+  fill: var(--muted);
+}
+
+.svg-trend-dot.is-negative {
+  fill: var(--negative);
+}
+
+.trend-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 13px;
 }
 
 /* 00400: 設定・台帳管理・検索・メンバーピッカー */
@@ -11472,8 +11823,8 @@ class JanboStore {
 
 // --- src/ui/JanboApp.js ---
 /**
- * 雀簿Autoの2階層画面（対局一覧・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
- * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUIと固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
+ * 雀簿Autoの2階層画面（対局一覧・通算成績ランキング・プレイヤー通算詳細・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
+ * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUI・外部依存ゼロのSVGグラフ・固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
  */
 class JanboApp {
   /** @type {HTMLElement} */
@@ -11486,8 +11837,33 @@ class JanboApp {
   #storage;
   /** @type {JanboStore} */
   #store;
-  /** @type {'00500'|'00100'|'00200'|'00400'} */
+  /** @type {'00500'|'00600'|'00700'|'00100'|'00200'|'00400'} */
   #activeScreen;
+  /** @type {'00500'|'00600'} */
+  #lastFirstTierScreen;
+  /** @type {() => Date|string} */
+  #referenceDateResolver;
+  /**
+   * @type {{
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string,
+   *   endDate: string,
+   *   ruleId: string,
+   *   participantIds: string[],
+   *   memberQuery: string,
+   *   startDateBadInput: boolean,
+   *   endDateBadInput: boolean
+   * }}
+   */
+  #statsFilter;
+  /** @type {1|5|10|20|50} */
+  #rankingMinGames;
+  /** @type {'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'} */
+  #rankingMetric;
+  /** @type {string|null} */
+  #detailPlayerId;
+  /** @type {'netProfit'|'totalPoints'} */
+  #detailTrendMetric;
   /** @type {number|null} */
   #lockedScrollY;
   /** @type {string|null} */
@@ -11524,7 +11900,8 @@ class JanboApp {
    *   root: HTMLElement,
    *   modalRoot: HTMLElement,
    *   toastRoot: HTMLElement,
-   *   storage?: Storage|null
+   *   storage?: Storage|null,
+   *   referenceDate?: Date|string|(() => Date|string)
    * }} options アプリケーション初期化オプション
    */
   constructor(options) {
@@ -11537,6 +11914,18 @@ class JanboApp {
     this.#storage = options.storage ?? null;
     this.#store = new JanboStore({ storage: this.#storage });
     this.#activeScreen = '00500';
+    this.#lastFirstTierScreen = '00500';
+    this.#referenceDateResolver =
+      typeof options.referenceDate === 'function'
+        ? options.referenceDate
+        : options.referenceDate !== undefined
+          ? () => options.referenceDate
+          : () => new Date();
+    this.#statsFilter = this.createInitialStatsFilter();
+    this.#rankingMinGames = 1;
+    this.#rankingMetric = 'netProfit';
+    this.#detailPlayerId = null;
+    this.#detailTrendMetric = 'netProfit';
     this.#lockedScrollY = null;
     this.#bootError = null;
     this.#inlineBannerError = null;
@@ -11767,6 +12156,11 @@ class JanboApp {
       this.#playerLedgerQuery = String(target.value ?? '');
       this.#playerLedgerLimit = 20;
       this.syncLedgerPlayerListDom();
+      return;
+    }
+    if (target?.dataset?.action === 'search-stats-members') {
+      this.#statsFilter.memberQuery = String(target.value ?? '');
+      this.syncStatsMemberPickerDom();
       return;
     }
     const mode = target?.dataset?.numericMode;
@@ -12268,13 +12662,55 @@ class JanboApp {
   }
 
   /**
-   * 表示対象の画面IDを切り替え、遷移先画面の段階表示上限を初期値へ一元リセットする。
-   * 設定画面（`00400`）へ遷移した際はプレイヤー台帳の表示上限を初期値 `20` 件へ戻す。
-   * @param {'00500'|'00100'|'00200'|'00400'} screenId 遷移先の画面ID
+   * 通算成績・通算詳細画面で共有する対局セッション絞り込み条件の初期状態オブジェクトを生成して返す。
+   * 初期表示時、条件リセット操作時、およびデータ一括初期化・復元時の共通初期値として用いる。
+   * @returns {{
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string,
+   *   endDate: string,
+   *   ruleId: string,
+   *   participantIds: string[],
+   *   memberQuery: string,
+   *   startDateBadInput: boolean,
+   *   endDateBadInput: boolean
+   * }} 共通絞り込み条件の初期状態
+   */
+  createInitialStatsFilter() {
+    return {
+      period: 'all',
+      startDate: '',
+      endDate: '',
+      ruleId: '',
+      participantIds: [],
+      memberQuery: '',
+      startDateBadInput: false,
+      endDateBadInput: false,
+    };
+  }
+
+  /**
+   * 通算成績・通算詳細画面の絞り込み条件と指標・選択プレイヤー状態をすべて初期値へ戻す。
+   * サンプルデータ復元、全データ初期化、およびJSONバックアップ上書き復元時に呼び出す。
+   */
+  resetAllStatsState() {
+    this.#statsFilter = this.createInitialStatsFilter();
+    this.#rankingMinGames = 1;
+    this.#rankingMetric = 'netProfit';
+    this.#detailPlayerId = null;
+    this.#detailTrendMetric = 'netProfit';
+  }
+
+  /**
+   * 表示対象の画面IDを切り替え、第1階層戻り先および段階表示上限を更新する。
+   * 第1階層画面（`00500`・`00600`）への遷移時は設定画面（`00400`）からの戻り先として記録し、`00400` へ遷移した際はプレイヤー台帳の表示上限を初期値 `20` 件へ戻す。
+   * @param {'00500'|'00600'|'00700'|'00100'|'00200'|'00400'} screenId 遷移先の画面ID
    */
   setActiveScreen(screenId) {
-    if (!['00500', '00100', '00200', '00400'].includes(screenId)) {
+    if (!['00500', '00600', '00700', '00100', '00200', '00400'].includes(screenId)) {
       throw new Error(`未定義の画面IDである: ${String(screenId)}`);
+    }
+    if (screenId === '00500' || screenId === '00600') {
+      this.#lastFirstTierScreen = screenId;
     }
     this.#activeScreen = screenId;
     if (screenId === '00400') {
@@ -12313,6 +12749,10 @@ class JanboApp {
 
       if (this.#activeScreen === '00500') {
         bodyHtml = this.renderSessionListScreen();
+      } else if (this.#activeScreen === '00600') {
+        bodyHtml = this.renderRankingScreen();
+      } else if (this.#activeScreen === '00700') {
+        bodyHtml = this.renderPlayerDetailScreen();
       } else if (this.#activeScreen === '00100') {
         bodyHtml = this.renderScoreLedgerScreen();
       } else if (this.#activeScreen === '00200') {
@@ -12388,30 +12828,64 @@ class JanboApp {
 
   /**
    * 現在の画面階層に応じた単一 `<h1>` を含む共通ヘッダーHTMLを組み立てる。
-   * 対局一覧画面（`00500`）は `＋ 新規対局`・`設定`、1日の対局画面（`00100`・`00200`）は左上 `← 対局一覧`・右上 `対局設定` と現在ルール名・2タブ、設定画面（`00400`）は `← 対局一覧` のみを配置する。
+   * 第1階層（`00500`・`00600`）は切替ナビゲーションと `設定`（`00500` は `＋ 新規対局` を併設）、設定画面（`00400`）は直前の第1階層画面への戻りボタン、プレイヤー通算詳細画面（`00700`）は `← 通算成績` と対象プレイヤー名見出し、1日の対局画面（`00100`・`00200`）は `← 対局一覧`・`対局設定`・2タブを配置する。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
-    if (this.#activeScreen === '00500') {
+    if (this.#activeScreen === '00500' || this.#activeScreen === '00600') {
+      const firstTierItems = [
+        { id: '00500', label: '対局一覧' },
+        { id: '00600', label: '通算成績' },
+      ];
       return `
         <header class="app-header">
           <div class="header-top">
             <h1 class="app-title">雀簿Auto</h1>
             <div class="header-actions">
-              <button type="button" class="btn btn-primary" data-action="open-new-session">＋ 新規対局</button>
+              ${
+                this.#activeScreen === '00500'
+                  ? '<button type="button" class="btn btn-primary" data-action="open-new-session">＋ 新規対局</button>'
+                  : ''
+              }
               <button type="button" class="btn" data-action="switch-screen" data-screen="00400">設定</button>
             </div>
           </div>
+          <nav class="nav-tabs" aria-label="第1階層ナビゲーション">
+            ${firstTierItems
+              .map(
+                (item) =>
+                  `<button type="button" class="tab-btn" data-action="switch-screen" data-screen="${item.id}" ${this.#activeScreen === item.id ? 'aria-current="page"' : ''}>${item.label}</button>`
+              )
+              .join('')}
+          </nav>
         </header>
       `;
     }
 
     if (this.#activeScreen === '00400') {
+      const backScreen = this.#lastFirstTierScreen;
+      const backLabel = backScreen === '00600' ? '← 通算成績' : '← 対局一覧';
       return `
         <header class="app-header">
           <div class="header-top">
-            <button type="button" class="btn" data-action="switch-screen" data-screen="00500">← 対局一覧</button>
+            <button type="button" class="btn" data-action="switch-screen" data-screen="${backScreen}">${backLabel}</button>
             <h1 class="app-title">設定・台帳管理</h1>
+          </div>
+        </header>
+      `;
+    }
+
+    if (this.#activeScreen === '00700') {
+      if (!this.#detailPlayerId) {
+        throw new Error('表示対象のプレイヤーが選択されていない状態でプレイヤー通算詳細ヘッダーを描画できない');
+      }
+      const targetPlayer = this.#store.players().getById(this.#detailPlayerId);
+      const isSelf = this.#store.players().isSelf(targetPlayer.id());
+      return `
+        <header class="app-header">
+          <div class="header-top">
+            <button type="button" class="btn" data-action="switch-screen" data-screen="00600">← 通算成績</button>
+            <h1 class="app-title detail-header-title" data-detail-player-heading>${this.escapeHtml(targetPlayer.name())}${isSelf ? '<span class="self-label-suffix">（自分）</span>' : ''}</h1>
           </div>
         </header>
       `;
@@ -12557,6 +13031,963 @@ class JanboApp {
         </div>
         <div class="flat-session-self-ranks">${rankItemsHtml}</div>
       </div>
+    `;
+  }
+
+  /**
+   * プレイヤー名に「自分」設定時の無彩色テキスト識別を併記したHTML断片を返す。
+   * 最大16文字の長名でもプレイヤー名を省略表示しつつ「（自分）」識別を見切れさせずに描画する。
+   * @param {string} playerName プレイヤー名
+   * @param {boolean} isSelf 自分プレイヤーであれば `true`
+   * @returns {string} プレイヤー名表示HTML
+   */
+  renderPlayerNameWithSelfHtml(playerName, isSelf) {
+    const escaped = this.escapeHtml(playerName);
+    const suffixHtml = isSelf ? '<span class="self-label-suffix">（自分）</span>' : '';
+    return `<span class="player-label-wrap" title="${escaped}${isSelf ? '（自分）' : ''}"><span class="ellipsis-text">${escaped}</span>${suffixHtml}</span>`;
+  }
+
+  /**
+   * 共通絞り込み条件（および `00600` の規定半荘数）が初期値から変更されているかを判定する。
+   * 条件リセットボタンの活性・表示判定に用いる。
+   * @param {{ includeMinGames?: boolean }} [options] 規定半荘数を含めるかの判定オプション
+   * @returns {boolean} 初期値から変更されていれば `true`
+   */
+  hasActiveStatsFilter(options = {}) {
+    const includeMinGames = Boolean(options?.includeMinGames);
+    return (
+      this.#statsFilter.period !== 'all' ||
+      this.#statsFilter.ruleId !== '' ||
+      this.#statsFilter.participantIds.length > 0 ||
+      (includeMinGames && this.#rankingMinGames !== 1)
+    );
+  }
+
+  /**
+   * 現在の画面絞り込み状態から `JanboStore` の共通絞り込み条件オブジェクトを組み立てて返す。
+   * `期間指定` の日付入力欄にブラウザの不正入力状態がある場合は暗黙空欄化せず入力検証エラーを送出する。
+   * @returns {{
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string|null,
+   *   endDate: string|null,
+   *   ruleId: string|null,
+   *   participantIds: string[],
+   *   referenceDate: Date|string
+   * }} 共通絞り込み条件オブジェクト
+   */
+  buildStatsFilterCriteria() {
+    if (
+      this.#statsFilter.period === 'custom' &&
+      (this.#statsFilter.startDateBadInput || this.#statsFilter.endDateBadInput)
+    ) {
+      throw new Error('期間指定の日付入力が不正です。実在する日付を指定してください。');
+    }
+    return {
+      period: this.#statsFilter.period,
+      startDate:
+        this.#statsFilter.period === 'custom' && this.#statsFilter.startDate !== ''
+          ? this.#statsFilter.startDate
+          : null,
+      endDate:
+        this.#statsFilter.period === 'custom' && this.#statsFilter.endDate !== ''
+          ? this.#statsFilter.endDate
+          : null,
+      ruleId: this.#statsFilter.ruleId !== '' ? this.#statsFilter.ruleId : null,
+      participantIds: [...this.#statsFilter.participantIds],
+      referenceDate: this.#referenceDateResolver(),
+    };
+  }
+
+  /**
+   * 共通絞り込み条件で選択済みの同卓参加メンバー固定表示エリアHTMLを生成する。
+   * 選択中のメンバーを上部に固定表示し、タップで選択解除できるようにする。
+   * @returns {string} 選択済み同卓参加メンバーHTML
+   */
+  renderStatsSelectedMembersHtml() {
+    if (this.#statsFilter.participantIds.length === 0) {
+      return '<p class="muted member-picker-empty">指定なし（全対局）</p>';
+    }
+    return `
+      <div class="preset-row">
+        ${this.#statsFilter.participantIds
+          .map((pid) => {
+            const label = this.#store.players().has(pid)
+              ? this.#store.players().getById(pid).name()
+              : pid;
+            return `
+              <button
+                type="button"
+                class="toggle-pill"
+                data-action="toggle-stats-participant"
+                data-player-id="${this.escapeHtml(pid)}"
+                aria-pressed="true"
+                title="${this.escapeHtml(label)}を絞り込みから解除"
+              >
+                <span class="ellipsis-text">${this.escapeHtml(label)}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  /**
+   * 共通絞り込み条件の同卓参加メンバー候補エリアHTMLを検索語・直近参加履歴に基づき生成する。
+   * 空欄時は直近対局メンバー優先で上限8人、検索語入力時は部分一致で上限12件を `JanboStore` へ委譲して表示する。
+   * @returns {string} 同卓参加メンバー候補HTML
+   */
+  renderStatsCandidateAreaHtml() {
+    const result = this.#store.searchPlayerCandidates({ query: this.#statsFilter.memberQuery });
+    const hasRecentHistory = this.#store.sessions().recentParticipantIds().length > 0;
+    const selectedSet = new Set(this.#statsFilter.participantIds);
+
+    let hintText = '';
+    if (result.isQueryEmpty) {
+      const baseLabel = hasRecentHistory ? '直近の対局メンバー' : '登録メンバー';
+      hintText =
+        result.remainingCount > 0 ? `${baseLabel}（他 ${result.remainingCount}人）` : baseLabel;
+    } else if (result.totalMatched === 0) {
+      hintText = `「${result.query}」に一致なし`;
+    } else if (result.remainingCount > 0) {
+      hintText = `一致 ${result.totalMatched}人（上位${result.limit}件を表示）`;
+    } else {
+      hintText = `一致 ${result.totalMatched}人`;
+    }
+
+    const candidatesHtml =
+      result.players.count() === 0
+        ? '<p class="muted member-picker-empty">一致するメンバーがいません。</p>'
+        : `
+          <div class="preset-row">
+            ${[...result.players]
+              .map((p) => {
+                const selected = selectedSet.has(p.id());
+                return `
+                  <button
+                    type="button"
+                    class="toggle-pill"
+                    data-action="toggle-stats-participant"
+                    data-player-id="${this.escapeHtml(p.id())}"
+                    aria-pressed="${selected ? 'true' : 'false'}"
+                    title="${this.escapeHtml(p.name())}"
+                  >
+                    <span class="ellipsis-text">${this.escapeHtml(p.name())}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+
+    return `
+      <div class="member-picker-hint muted num">${this.escapeHtml(hintText)}</div>
+      ${candidatesHtml}
+    `;
+  }
+
+  /**
+   * 共通絞り込み条件の同卓メンバー検索時に候補領域とクリアボタンのみをDOM差分更新する。
+   * 画面全体の再描画を避け、検索入力欄のフォーカスおよびIME入力状態を維持する。
+   */
+  syncStatsMemberPickerDom() {
+    const candidateEl = this.#root.querySelector('[data-stats-candidate-area]');
+    if (candidateEl) {
+      candidateEl.innerHTML = this.renderStatsCandidateAreaHtml();
+    }
+    const clearBtn = this.#root.querySelector('[data-action="clear-stats-member-search"]');
+    if (clearBtn) {
+      clearBtn.disabled = this.#statsFilter.memberQuery.trim().length === 0;
+    }
+  }
+
+  /**
+   * 通算成績・ランキング画面（`00600`）およびプレイヤー通算詳細画面（`00700`）で共有する対局セッション絞り込みカードHTMLを組み立てる。
+   * 期間5区分（`期間指定` 時は開始日・終了日を展開）、計算ルール、同卓参加メンバー検索選択、および `00600` 固有の規定半荘数フィルタを提供する。
+   * @param {{ includeMinGames: boolean }} options 規定半荘数フィルタ表示オプション
+   * @returns {string} 絞り込み条件カードHTML
+   */
+  renderStatsFilterCard(options) {
+    const includeMinGames = Boolean(options?.includeMinGames);
+    const periods = [
+      { id: 'all', label: '全期間' },
+      { id: 'thisMonth', label: '今月' },
+      { id: 'lastMonth', label: '先月' },
+      { id: 'thisYear', label: '今年' },
+      { id: 'custom', label: '期間指定' },
+    ];
+    const minGamesOptions = [1, 5, 10, 20, 50];
+    const hasFilter = this.hasActiveStatsFilter({ includeMinGames });
+
+    const ruleOptionsHtml = [
+      `<option value="" ${this.#statsFilter.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
+      ...[...this.#store.rules()].map(
+        (r) =>
+          `<option value="${this.escapeHtml(r.id())}" ${this.#statsFilter.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+      ),
+    ].join('');
+
+    const customDateFieldsHtml =
+      this.#statsFilter.period === 'custom'
+        ? `
+          <div class="form-grid form-grid-2" data-stats-custom-dates>
+            <div class="field">
+              <label for="stats-filter-start-date" class="field-label">開始日</label>
+              <input
+                id="stats-filter-start-date"
+                type="date"
+                data-action="change-stats-start-date"
+                value="${this.escapeHtml(this.#statsFilter.startDate)}"
+              />
+            </div>
+            <div class="field">
+              <label for="stats-filter-end-date" class="field-label">終了日</label>
+              <input
+                id="stats-filter-end-date"
+                type="date"
+                data-action="change-stats-end-date"
+                value="${this.escapeHtml(this.#statsFilter.endDate)}"
+              />
+            </div>
+          </div>
+        `
+        : '';
+
+    const minGamesFieldHtml = includeMinGames
+      ? `
+        <div class="field">
+          <label for="stats-filter-min-games" class="field-label">規定半荘数</label>
+          <select id="stats-filter-min-games" data-action="change-ranking-min-games">
+            ${minGamesOptions
+              .map(
+                (count) =>
+                  `<option value="${count}" ${this.#rankingMinGames === count ? 'selected' : ''}>${count}戦以上</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+      `
+      : '';
+
+    const selectedCountLabel =
+      this.#statsFilter.participantIds.length > 0
+        ? `同卓参加メンバー（${this.#statsFilter.participantIds.length}人指定）`
+        : '同卓参加メンバー';
+
+    return `
+      <section class="card" aria-label="絞り込み条件" data-stats-filter-card>
+        <div class="card-header">
+          <h2 class="card-title">絞り込み条件</h2>
+          ${
+            hasFilter
+              ? '<button type="button" class="btn flat-row-btn" data-action="reset-stats-filter">条件をリセット</button>'
+              : ''
+          }
+        </div>
+        <div class="form-grid ${includeMinGames ? 'form-grid-3' : 'form-grid-2'}">
+          <div class="field">
+            <label for="stats-filter-period" class="field-label">期間</label>
+            <select id="stats-filter-period" data-action="change-stats-period">
+              ${periods
+                .map(
+                  (p) =>
+                    `<option value="${p.id}" ${this.#statsFilter.period === p.id ? 'selected' : ''}>${p.label}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="stats-filter-rule" class="field-label">計算ルール</label>
+            <select id="stats-filter-rule" data-action="change-stats-rule">${ruleOptionsHtml}</select>
+          </div>
+          ${minGamesFieldHtml}
+        </div>
+        ${customDateFieldsHtml}
+        <div class="stats-filter-member-box">
+          <span class="field-label" data-stats-selected-count>${this.escapeHtml(selectedCountLabel)}</span>
+          <div data-stats-selected-list>${this.renderStatsSelectedMembersHtml()}</div>
+          <div class="field">
+            <label for="stats-member-search" class="field-label">同卓メンバー検索</label>
+            <div class="member-picker-search-row">
+              <input
+                id="stats-member-search"
+                type="search"
+                data-action="search-stats-members"
+                value="${this.escapeHtml(this.#statsFilter.memberQuery)}"
+                placeholder="名前で検索"
+                autocomplete="off"
+              />
+              <button
+                type="button"
+                class="btn"
+                data-action="clear-stats-member-search"
+                ${this.#statsFilter.memberQuery.trim().length === 0 ? 'disabled' : ''}
+              >クリア</button>
+            </div>
+          </div>
+          <div data-stats-candidate-area>${this.renderStatsCandidateAreaHtml()}</div>
+        </div>
+      </section>
+    `;
+  }
+
+  /**
+   * 通算成績・ランキング画面（`00600`）のHTMLを組み立てる。
+   * 期間逆転等の絞り込み検証エラー時はエラー通知を表示して集計描画を抑止し、正常時は7指標切替とレスポンシブランキング一覧を描画する。
+   * @returns {string} 画面 `00600` HTML
+   */
+  renderRankingScreen() {
+    const filterCardHtml = this.renderStatsFilterCard({ includeMinGames: true });
+
+    let criteria;
+    try {
+      criteria = this.buildStatsFilterCriteria();
+      this.#store.filterSessions(criteria);
+    } catch (filterErr) {
+      const msg = filterErr instanceof Error ? filterErr.message : String(filterErr);
+      return `
+        ${filterCardHtml}
+        <div class="banner banner-error" role="alert" data-stats-filter-error>
+          <span>${this.escapeHtml(msg)}</span>
+        </div>
+      `;
+    }
+
+    const rankingList = this.#store.playerRankings({
+      ...criteria,
+      minGames: this.#rankingMinGames,
+      metric: this.#rankingMetric,
+    });
+
+    const metricItems = [
+      { id: 'netProfit', label: '実質収支' },
+      { id: 'totalPoints', label: '合計pt' },
+      { id: 'averageRank', label: '平均着順' },
+      { id: 'topRate', label: 'トップ率' },
+      { id: 'rentaiRate', label: '連対率' },
+      { id: 'lastAvoidanceRate', label: 'ラス回避率' },
+      { id: 'gamesPlayed', label: '参加半荘数' },
+    ];
+    const activeMetricItem =
+      metricItems.find((item) => item.id === this.#rankingMetric) ?? metricItems[0];
+
+    const metricTabsHtml = `
+      <div class="preset-row" role="group" aria-label="ランキング指標切替">
+        ${metricItems
+          .map(
+            (m) =>
+              `<button type="button" class="toggle-pill" data-action="select-ranking-metric" data-metric="${m.id}" aria-pressed="${this.#rankingMetric === m.id ? 'true' : 'false'}">${m.label}</button>`
+          )
+          .join('')}
+      </div>
+    `;
+
+    let rankingBodyHtml = '';
+    if (rankingList.isEmpty()) {
+      rankingBodyHtml = `
+        <div class="empty-state" data-ranking-empty>
+          <p>条件に一致するプレイヤーがいません。</p>
+        </div>
+      `;
+    } else {
+      const desktopRowsHtml = [...rankingList]
+        .map((entry) => {
+          const metricCellsHtml = metricItems
+            .map((m) => {
+              const tone = entry.metricTone(m.id);
+              const activeCls = this.#rankingMetric === m.id ? 'is-active-metric' : '';
+              return `<td class="num tone-${tone} ${activeCls}" data-ranking-cell="${m.id}">${this.escapeHtml(entry.formatMetric(m.id))}</td>`;
+            })
+            .join('');
+          return `
+            <tr
+              class="interactive-table-row"
+              data-ranking-row="${this.escapeHtml(entry.playerId())}"
+              data-action="open-player-detail"
+              data-player-id="${this.escapeHtml(entry.playerId())}"
+            >
+              <th scope="row" class="sticky-col sticky-action-cell">
+                <button
+                  type="button"
+                  class="table-row-link-btn"
+                  data-action="open-player-detail"
+                  data-player-id="${this.escapeHtml(entry.playerId())}"
+                >
+                  <span class="ranking-rank-badge num" data-ranking-rank>${entry.rank()}位</span>
+                  ${this.renderPlayerNameWithSelfHtml(entry.playerName(), entry.isSelf())}
+                </button>
+              </th>
+              ${metricCellsHtml}
+            </tr>
+          `;
+        })
+        .join('');
+
+      const mobileCardsHtml = [...rankingList]
+        .map((entry) => {
+          const primaryTone = entry.metricTone(this.#rankingMetric);
+          const primaryText = entry.formatMetric(this.#rankingMetric);
+          return `
+            <div class="flat-row-wrap" data-ranking-card="${this.escapeHtml(entry.playerId())}">
+              <button
+                type="button"
+                class="flat-card-row-btn"
+                data-action="open-player-detail"
+                data-player-id="${this.escapeHtml(entry.playerId())}"
+              >
+                <div class="flat-breakdown-head">
+                  <span class="flat-breakdown-player" data-mobile-player-head>
+                    <span class="ranking-rank-badge num" data-mobile-ranking-rank>${entry.rank()}位</span>${this.renderPlayerNameWithSelfHtml(entry.playerName(), entry.isSelf())}<span class="player-games-suffix muted num" data-mobile-games-suffix>(${entry.gamesPlayed()}戦)</span>
+                  </span>
+                  <span class="flat-breakdown-metric num tone-${primaryTone}" data-ranking-primary-value>${this.escapeHtml(activeMetricItem.label)} ${this.escapeHtml(primaryText)}</span>
+                </div>
+                <div class="flat-breakdown-grid">
+                  <div class="kv-pair"><span class="muted">実質収支</span><span class="num tone-${entry.metricTone('netProfit')}">${this.escapeHtml(entry.formatMetric('netProfit'))}</span></div>
+                  <div class="kv-pair"><span class="muted">合計pt</span><span class="num tone-${entry.metricTone('totalPoints')}">${this.escapeHtml(entry.formatMetric('totalPoints'))}</span></div>
+                  <div class="kv-pair"><span class="muted">平均着順</span><span class="num tone-${entry.metricTone('averageRank')}">${this.escapeHtml(entry.formatMetric('averageRank'))}</span></div>
+                  <div class="kv-pair"><span class="muted">トップ率</span><span class="num tone-${entry.metricTone('topRate')}">${this.escapeHtml(entry.formatMetric('topRate'))}</span></div>
+                  <div class="kv-pair"><span class="muted">連対率</span><span class="num tone-${entry.metricTone('rentaiRate')}">${this.escapeHtml(entry.formatMetric('rentaiRate'))}</span></div>
+                  <div class="kv-pair"><span class="muted">ラス回避率</span><span class="num tone-${entry.metricTone('lastAvoidanceRate')}">${this.escapeHtml(entry.formatMetric('lastAvoidanceRate'))}</span></div>
+                </div>
+              </button>
+            </div>
+          `;
+        })
+        .join('');
+
+      rankingBodyHtml = `
+        <div class="desktop-table-wrap">
+          <table class="data-table" data-ranking-desktop-table>
+            <thead>
+              <tr>
+                <th scope="col" class="sticky-col">プレイヤー</th>
+                ${metricItems
+                  .map(
+                    (m) =>
+                      `<th scope="col" class="${this.#rankingMetric === m.id ? 'is-active-metric' : ''}">${m.label}</th>`
+                  )
+                  .join('')}
+              </tr>
+            </thead>
+            <tbody>${desktopRowsHtml}</tbody>
+          </table>
+        </div>
+        <div class="mobile-breakdown-list flat-list" data-ranking-mobile-list>${mobileCardsHtml}</div>
+      `;
+    }
+
+    return `
+      ${filterCardHtml}
+      <section class="card" aria-label="通算成績ランキング" data-ranking-list-card>
+        <div class="card-header">
+          <h2 class="card-title">通算成績ランキング</h2>
+          <span class="muted num" data-ranking-meta>対象 ${rankingList.sessionCount()}対局 / ${rankingList.count()}人</span>
+        </div>
+        ${metricTabsHtml}
+        ${rankingBodyHtml}
+      </section>
+    `;
+  }
+
+  /**
+   * 外部依存ゼロのSVG着順分布グラフHTMLを組み立てる。
+   * 参加半荘数が0戦のときはデータなし案内を表示し、1戦以上のときは無彩色4階調で1着〜4着の獲得回数と構成比を描画する。
+   * @param {import('../domain/PlayerCareerDetail.js').PlayerCareerDetail} detail プレイヤー通算詳細オブジェクト
+   * @returns {string} 着順分布グラフまたは空状態HTML
+   */
+  renderRankDistributionSvgHtml(detail) {
+    if (detail.gamesPlayed() === 0) {
+      return `
+        <div class="empty-state" data-rank-chart-empty>
+          <p>表示対象の半荘データがありません。</p>
+        </div>
+      `;
+    }
+
+    const barStartX = 40;
+    const barMaxWidth = 172;
+    const rowsSvg = [1, 2, 3, 4]
+      .map((rank) => {
+        const rowY = 8 + (rank - 1) * 32;
+        const countText = detail.rankCounts().formatOf(rank, { withUnit: true });
+        const countTone = detail.rankCounts().displayToneOf(rank, 'unsigned');
+        const shareRate = detail.rankShareRateOf(rank);
+        const shareText = detail.rankShareTextOf(rank, { withUnit: true });
+        const shareTone = detail.rankShareToneOf(rank, 'unsigned');
+        const tenths = shareRate ? shareRate.tenths() : 0;
+        const fillWidth = Number(((tenths / 1000) * barMaxWidth).toFixed(2));
+        const fillRectSvg =
+          fillWidth > 0
+            ? `<rect x="${barStartX}" y="${rowY + 4}" width="${fillWidth}" height="18" rx="3" class="svg-rank-fill-${rank}" data-rank-bar="${rank}" />`
+            : '';
+        return `
+          <g data-rank-chart-row="${rank}">
+            <text x="4" y="${rowY + 17}" class="svg-axis-label">${rank}着</text>
+            <rect x="${barStartX}" y="${rowY + 4}" width="${barMaxWidth}" height="18" rx="3" class="svg-bar-track" />
+            ${fillRectSvg}
+            <text x="316" y="${rowY + 17}" text-anchor="end" class="svg-value-label num" data-rank-chart-value="${rank}"><tspan class="tone-${countTone}">${this.escapeHtml(countText)}</tspan> <tspan class="tone-${shareTone}">(${this.escapeHtml(shareText)})</tspan></text>
+          </g>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="stats-svg-wrap">
+        <svg
+          class="stats-svg-chart"
+          viewBox="0 0 320 138"
+          role="img"
+          aria-label="${this.escapeHtml(detail.playerName())}の着順分布グラフ"
+          data-rank-dist-svg
+        >
+          ${rowsSvg}
+        </svg>
+      </div>
+    `;
+  }
+
+  /**
+   * 外部依存ゼロのSVG累積推移切替折れ線グラフHTMLを組み立てる。
+   * 参加対局が0件のときはデータなし案内を表示し、1件以上のときは時系列順の累積実質収支または累積合計ptを無彩色基調と正負強調トーンで描画する。
+   * @param {import('../domain/CumulativeTrendList.js').CumulativeTrendList} trends 累積推移一覧オブジェクト
+   * @returns {string} 累積推移折れ線グラフまたは空状態HTML
+   */
+  renderCumulativeTrendSvgHtml(trends) {
+    if (trends.isEmpty()) {
+      return `
+        <div class="empty-state" data-trend-chart-empty>
+          <p>表示対象の対局推移データがありません。</p>
+        </div>
+      `;
+    }
+
+    const metric = trends.metric();
+    const range = trends.valueRange(metric);
+    const count = trends.count();
+    const firstPoint = trends.at(0);
+    const lastPoint = trends.at(count - 1);
+    const finalTone = lastPoint.metricTone(metric);
+
+    const plotLeft = 66;
+    const plotRight = 308;
+    const plotTop = 18;
+    const plotBottom = 142;
+    const plotWidth = plotRight - plotLeft;
+    const plotHeight = plotBottom - plotTop;
+
+    const axisMin = Math.min(0, range.min);
+    const axisMax = Math.max(0, range.max);
+    const toY = (val) => {
+      if (axisMax === axisMin) {
+        return Number(((plotTop + plotBottom) / 2).toFixed(2));
+      }
+      const ratio = (val - axisMin) / (axisMax - axisMin);
+      return Number((plotBottom - ratio * plotHeight).toFixed(2));
+    };
+    const toX = (idx) => {
+      if (count === 1) {
+        return Number(((plotLeft + plotRight) / 2).toFixed(2));
+      }
+      return Number((plotLeft + (idx / (count - 1)) * plotWidth).toFixed(2));
+    };
+
+    const formatAxisTick = (val) => {
+      if (metric === 'netProfit') {
+        return new YenAmount(val).format({ signed: true, withUnit: false });
+      }
+      return `${new PointValue(val).format({ signed: true })}pt`;
+    };
+
+    const zeroY = toY(0);
+    const coords = [];
+    const circlesSvg = [];
+    let idx = 0;
+    for (const pt of trends) {
+      const cx = toX(idx);
+      const cy = toY(pt.metricNumericValue(metric));
+      coords.push(`${cx},${cy}`);
+      circlesSvg.push(
+        `<circle cx="${cx}" cy="${cy}" r="3.5" class="svg-trend-dot is-${pt.metricTone(metric)}" data-trend-dot="${pt.sequenceNumber()}" />`
+      );
+      idx += 1;
+    }
+
+    const polylineSvg =
+      coords.length >= 2
+        ? `<polyline points="${coords.join(' ')}" class="svg-trend-line is-${finalTone}" data-trend-polyline />`
+        : '';
+
+    const topTickSvg =
+      axisMax > 0
+        ? `<text x="${plotLeft - 6}" y="${plotTop + 4}" text-anchor="end" class="svg-axis-tick num">${this.escapeHtml(formatAxisTick(axisMax))}</text>`
+        : '';
+    const bottomTickSvg =
+      axisMin < 0
+        ? `<text x="${plotLeft - 6}" y="${plotBottom + 3}" text-anchor="end" class="svg-axis-tick num">${this.escapeHtml(formatAxisTick(axisMin))}</text>`
+        : '';
+    const xAxisLabelsSvg =
+      count === 1
+        ? `<text x="${toX(0)}" y="166" text-anchor="middle" class="svg-axis-tick num">${this.escapeHtml(firstPoint.date())}</text>`
+        : `
+          <text x="${plotLeft}" y="166" text-anchor="start" class="svg-axis-tick num">${this.escapeHtml(firstPoint.date())}</text>
+          <text x="${plotRight}" y="166" text-anchor="end" class="svg-axis-tick num">${this.escapeHtml(lastPoint.date())}</text>
+        `;
+
+    const metricLabel = metric === 'netProfit' ? '累積実質収支' : '累積合計pt';
+
+    return `
+      <div class="trend-summary-bar">
+        <span class="muted num" data-trend-point-count>対象 ${count}対局</span>
+        <span>
+          <span class="muted">${metricLabel}</span>
+          <strong class="num tone-${finalTone}" data-trend-current-value>${this.escapeHtml(lastPoint.formatMetric(metric))}</strong>
+        </span>
+      </div>
+      <div class="stats-svg-wrap">
+        <svg
+          class="stats-svg-chart"
+          viewBox="0 0 320 176"
+          role="img"
+          aria-label="${metricLabel}推移折れ線グラフ"
+          data-trend-line-svg
+        >
+          <line x1="${plotLeft}" y1="${plotTop}" x2="${plotLeft}" y2="${plotBottom}" class="svg-frame-line" />
+          <line x1="${plotLeft}" y1="${plotBottom}" x2="${plotRight}" y2="${plotBottom}" class="svg-frame-line" />
+          <line x1="${plotLeft}" y1="${zeroY}" x2="${plotRight}" y2="${zeroY}" class="svg-zero-line" />
+          ${topTickSvg}
+          <text x="${plotLeft - 6}" y="${zeroY + 4}" text-anchor="end" class="svg-axis-tick num">0</text>
+          ${bottomTickSvg}
+          ${polylineSvg}
+          ${circlesSvg.join('')}
+          ${xAxisLabelsSvg}
+        </svg>
+      </div>
+    `;
+  }
+
+  /**
+   * プレイヤー通算詳細画面（`00700`）のHTMLを組み立てる。
+   * 共通絞り込み条件、通算成績サマリー・収支3内訳・着順構成比・各率・トビ・最高素点、外部依存ゼロのSVGグラフ2種、月別集計一覧、および対戦相手別同卓成績一覧と相手切替を描画する。
+   * @returns {string} 画面 `00700` HTML
+   */
+  renderPlayerDetailScreen() {
+    if (!this.#detailPlayerId) {
+      throw new Error('表示対象のプレイヤーIDが指定されていない');
+    }
+    this.#store.players().getById(this.#detailPlayerId);
+
+    const filterCardHtml = this.renderStatsFilterCard({ includeMinGames: false });
+
+    let criteria;
+    try {
+      criteria = this.buildStatsFilterCriteria();
+      this.#store.filterSessions(criteria);
+    } catch (filterErr) {
+      const msg = filterErr instanceof Error ? filterErr.message : String(filterErr);
+      return `
+        ${filterCardHtml}
+        <div class="banner banner-error" role="alert" data-stats-filter-error>
+          <span>${this.escapeHtml(msg)}</span>
+        </div>
+      `;
+    }
+
+    const detail = this.#store.playerCareerDetail({
+      ...criteria,
+      playerId: this.#detailPlayerId,
+      trendMetric: this.#detailTrendMetric,
+    });
+
+    const rankBreakdownItemsHtml = [1, 2, 3, 4]
+      .map((rank) => {
+        const countTone = detail.rankCounts().displayToneOf(rank, 'unsigned');
+        const countText = detail.rankCounts().formatOf(rank, { withUnit: true });
+        const shareTone = detail.rankShareToneOf(rank, 'unsigned');
+        const shareText = detail.rankShareTextOf(rank, { withUnit: true });
+        return `
+          <div class="career-summary-item">
+            <span class="muted">${rank}着</span>
+            <span class="num">
+              <strong class="tone-${countTone}" data-summary-rank-count="${rank}">${this.escapeHtml(countText)}</strong>
+              <span class="tone-${shareTone}" data-summary-rank-share="${rank}">(${this.escapeHtml(shareText)})</span>
+            </span>
+          </div>
+        `;
+      })
+      .join('');
+
+    const summaryCardHtml = `
+      <section class="card" aria-label="通算成績サマリー" data-career-summary-card>
+        <h2 class="card-title">通算成績サマリー</h2>
+        <div class="career-highlight-row">
+          <div class="career-highlight-item">
+            <span class="muted">実質収支</span>
+            <span class="career-highlight-value num tone-${detail.netProfit().displayTone('signed')}" data-summary-field="netProfit">${this.escapeHtml(detail.netProfit().format({ signed: true, withUnit: true }))}</span>
+          </div>
+          <div class="career-highlight-item">
+            <span class="muted">合計pt</span>
+            <span class="career-highlight-value num tone-${detail.totalPoints().displayTone('signed')}" data-summary-field="totalPoints">${this.escapeHtml(`${detail.totalPoints().format({ signed: true })}pt`)}</span>
+          </div>
+          <div class="career-highlight-item">
+            <span class="muted">平均着順</span>
+            <span class="career-highlight-value num tone-${detail.averageRankTone('unsigned')}" data-summary-field="averageRank">${this.escapeHtml(detail.averageRankText())}</span>
+          </div>
+        </div>
+        <div class="career-summary-grid">
+          <div class="career-summary-item">
+            <span class="muted">参加対局数</span>
+            <strong class="num tone-${detail.sessionsPlayedTone('unsigned')}" data-summary-field="sessionsPlayed">${detail.sessionsPlayed()}対局</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">参加半荘数</span>
+            <strong class="num tone-${detail.gamesPlayedTone('unsigned')}" data-summary-field="gamesPlayed">${detail.gamesPlayed()}戦</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">ポイント収支</span>
+            <strong class="num tone-${detail.pointMoney().displayTone('signed')}" data-summary-field="pointMoney">${this.escapeHtml(detail.pointMoney().format({ signed: true, withUnit: true }))}</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">チップ収支</span>
+            <strong class="num tone-${detail.chipMoney().displayTone('signed')}" data-summary-field="chipMoney">${this.escapeHtml(detail.chipMoney().format({ signed: true, withUnit: true }))}</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">場代負担</span>
+            <strong class="num tone-${detail.feeShare().displayTone('unsigned')}" data-summary-field="feeShare">${this.escapeHtml(detail.feeShare().format({ signed: false, withUnit: true }))}</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">通算チップ枚数</span>
+            <strong class="num tone-${detail.totalChipsTone('signed')}" data-summary-field="totalChips">${this.escapeHtml(detail.formatTotalChips({ withUnit: true }))}</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">トップ率</span>
+            <strong class="num tone-${detail.topRateTone('unsigned')}" data-summary-field="topRate">${this.escapeHtml(detail.topRateText({ withUnit: true }))}</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">連対率</span>
+            <strong class="num tone-${detail.rentaiRateTone('unsigned')}" data-summary-field="rentaiRate">${this.escapeHtml(detail.rentaiRateText({ withUnit: true }))}</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">ラス回避率</span>
+            <strong class="num tone-${detail.lastAvoidanceRateTone('unsigned')}" data-summary-field="lastAvoidanceRate">${this.escapeHtml(detail.lastAvoidanceRateText({ withUnit: true }))}</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">トビ回数</span>
+            <strong class="num tone-${detail.tobiCountTone('unsigned')}" data-summary-field="tobiCount">${this.escapeHtml(detail.formatTobiCount({ withUnit: true }))}</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">トビ率</span>
+            <strong class="num tone-${detail.tobiRateTone('unsigned')}" data-summary-field="tobiRate">${this.escapeHtml(detail.tobiRateText({ withUnit: true }))}</strong>
+          </div>
+          <div class="career-summary-item">
+            <span class="muted">最高素点</span>
+            <strong class="num tone-${detail.highestRawScoreTone('unsigned')}" data-summary-field="highestRawScore">${this.escapeHtml(detail.highestRawScoreText())}</strong>
+          </div>
+        </div>
+        <div class="career-rank-breakdown">${rankBreakdownItemsHtml}</div>
+      </section>
+    `;
+
+    const rankChartCardHtml = `
+      <section class="card" aria-label="着順分布" data-rank-chart-card>
+        <h2 class="card-title">着順分布</h2>
+        ${this.renderRankDistributionSvgHtml(detail)}
+      </section>
+    `;
+
+    const trendMetrics = [
+      { id: 'netProfit', label: '累積実質収支' },
+      { id: 'totalPoints', label: '累積合計pt' },
+    ];
+    const trendChartCardHtml = `
+      <section class="card" aria-label="累積推移" data-trend-chart-card>
+        <div class="card-header">
+          <h2 class="card-title">累積推移</h2>
+          <div class="preset-row" role="group" aria-label="累積推移指標切替">
+            ${trendMetrics
+              .map(
+                (tm) =>
+                  `<button type="button" class="toggle-pill" data-action="select-trend-metric" data-metric="${tm.id}" aria-pressed="${this.#detailTrendMetric === tm.id ? 'true' : 'false'}">${tm.label}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        ${this.renderCumulativeTrendSvgHtml(detail.cumulativeTrends())}
+      </section>
+    `;
+
+    const monthlyStats = detail.monthlyStats();
+    let monthlyBodyHtml = '';
+    if (monthlyStats.isEmpty()) {
+      monthlyBodyHtml = `
+        <div class="empty-state" data-monthly-empty>
+          <p>表示対象の月別集計データがありません。</p>
+        </div>
+      `;
+    } else {
+      const monthlyDesktopRows = [...monthlyStats]
+        .map((mStat) => {
+          const gamesTone = mStat.averageRankTone('unsigned');
+          return `
+            <tr data-monthly-row="${this.escapeHtml(mStat.yearMonth())}">
+              <th scope="row" class="sticky-col num">${this.escapeHtml(mStat.yearMonth())}</th>
+              <td class="num tone-positive" data-monthly-sessions>${mStat.sessionsPlayed()}対局</td>
+              <td class="num tone-${gamesTone}" data-monthly-games>${mStat.gamesPlayed()}戦</td>
+              <td class="num tone-${mStat.averageRankTone('unsigned')}" data-monthly-avg>${this.escapeHtml(mStat.averageRankText())}</td>
+              <td class="num tone-${mStat.totalPoints().displayTone('signed')}" data-monthly-points>${this.escapeHtml(`${mStat.totalPoints().format({ signed: true })}pt`)}</td>
+              <td class="num tone-${mStat.netProfit().displayTone('signed')}" data-monthly-profit>${this.escapeHtml(mStat.netProfit().format({ signed: true, withUnit: true }))}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      const monthlyMobileCards = [...monthlyStats]
+        .map((mStat) => {
+          const gamesTone = mStat.averageRankTone('unsigned');
+          return `
+            <article class="flat-breakdown-row" data-monthly-card="${this.escapeHtml(mStat.yearMonth())}">
+              <div class="flat-breakdown-head">
+                <span class="flat-breakdown-name num">${this.escapeHtml(mStat.yearMonth())}</span>
+                <span class="flat-breakdown-metric num tone-${mStat.netProfit().displayTone('signed')}">${this.escapeHtml(mStat.netProfit().format({ signed: true, withUnit: true }))}</span>
+              </div>
+              <div class="flat-breakdown-grid">
+                <div class="kv-pair"><span class="muted">参加対局数</span><span class="num tone-positive">${mStat.sessionsPlayed()}対局</span></div>
+                <div class="kv-pair"><span class="muted">参加半荘数</span><span class="num tone-${gamesTone}">${mStat.gamesPlayed()}戦</span></div>
+                <div class="kv-pair"><span class="muted">平均着順</span><span class="num tone-${mStat.averageRankTone('unsigned')}" data-mobile-monthly-avg>${this.escapeHtml(mStat.averageRankText())}</span></div>
+                <div class="kv-pair"><span class="muted">合計pt</span><span class="num tone-${mStat.totalPoints().displayTone('signed')}">${this.escapeHtml(`${mStat.totalPoints().format({ signed: true })}pt`)}</span></div>
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+
+      monthlyBodyHtml = `
+        <div class="desktop-table-wrap">
+          <table class="data-table" data-monthly-desktop-table>
+            <thead>
+              <tr>
+                <th scope="col" class="sticky-col">対局年月</th>
+                <th scope="col">参加対局数</th>
+                <th scope="col">参加半荘数</th>
+                <th scope="col">平均着順</th>
+                <th scope="col">合計pt</th>
+                <th scope="col">実質収支</th>
+              </tr>
+            </thead>
+            <tbody>${monthlyDesktopRows}</tbody>
+          </table>
+        </div>
+        <div class="mobile-breakdown-list flat-list" data-monthly-mobile-list>${monthlyMobileCards}</div>
+      `;
+    }
+
+    const monthlyCardHtml = `
+      <section class="card" aria-label="月別集計" data-monthly-stats-card>
+        <h2 class="card-title">月別集計</h2>
+        ${monthlyBodyHtml}
+      </section>
+    `;
+
+    const opponentStats = detail.opponentStats();
+    let opponentBodyHtml = '';
+    if (opponentStats.isEmpty()) {
+      opponentBodyHtml = `
+        <div class="empty-state" data-opponent-empty>
+          <p>同卓した対戦相手のデータがありません。</p>
+        </div>
+      `;
+    } else {
+      const opponentDesktopRows = [...opponentStats]
+        .map((opp) => {
+          return `
+            <tr
+              class="interactive-table-row"
+              data-opponent-row="${this.escapeHtml(opp.opponentId())}"
+              data-action="switch-detail-player"
+              data-player-id="${this.escapeHtml(opp.opponentId())}"
+            >
+              <th scope="row" class="sticky-col sticky-action-cell">
+                <button
+                  type="button"
+                  class="table-row-link-btn"
+                  data-action="switch-detail-player"
+                  data-player-id="${this.escapeHtml(opp.opponentId())}"
+                >
+                  ${this.renderPlayerNameWithSelfHtml(opp.opponentName(), opp.opponentIsSelf())}
+                </button>
+              </th>
+              <td class="num tone-${opp.coGamesPlayedTone('unsigned')}" data-opp-games>${opp.coGamesPlayed()}戦</td>
+              <td class="num tone-${opp.averageRank().displayTone('unsigned')}" data-opp-avg>${this.escapeHtml(opp.averageRank().format())}</td>
+              <td class="num tone-${opp.totalPoints().displayTone('signed')}" data-opp-points>${this.escapeHtml(`${opp.totalPoints().format({ signed: true })}pt`)}</td>
+              <td class="num tone-${opp.directPointDiff().displayTone('signed')}" data-opp-diff>${this.escapeHtml(`${opp.directPointDiff().format({ signed: true })}pt`)}</td>
+              <td class="num tone-${opp.aheadCountTone('unsigned')}" data-opp-ahead-count>${this.escapeHtml(opp.formatAheadCount({ withUnit: true }))}</td>
+              <td class="num tone-${opp.aheadRate().displayTone('unsigned')}" data-opp-ahead-rate>${this.escapeHtml(opp.aheadRate().format({ withUnit: true }))}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      const opponentMobileCards = [...opponentStats]
+        .map((opp) => {
+          return `
+            <div class="flat-row-wrap" data-opponent-card="${this.escapeHtml(opp.opponentId())}">
+              <button
+                type="button"
+                class="flat-card-row-btn"
+                data-action="switch-detail-player"
+                data-player-id="${this.escapeHtml(opp.opponentId())}"
+              >
+                <div class="flat-breakdown-head">
+                  <span class="flat-breakdown-player" data-mobile-opponent-head>${this.renderPlayerNameWithSelfHtml(opp.opponentName(), opp.opponentIsSelf())}<span class="player-games-suffix muted num" data-mobile-games-suffix>(${opp.coGamesPlayed()}戦)</span></span>
+                  <span class="flat-breakdown-metric num tone-${opp.directPointDiff().displayTone('signed')}" data-mobile-opp-diff>直接pt差 ${this.escapeHtml(`${opp.directPointDiff().format({ signed: true })}pt`)}</span>
+                </div>
+                <div class="flat-breakdown-grid">
+                  <div class="kv-pair"><span class="muted">同卓時平均着順</span><span class="num tone-${opp.averageRank().displayTone('unsigned')}">${this.escapeHtml(opp.averageRank().format())}</span></div>
+                  <div class="kv-pair"><span class="muted">同卓時合計pt</span><span class="num tone-${opp.totalPoints().displayTone('signed')}">${this.escapeHtml(`${opp.totalPoints().format({ signed: true })}pt`)}</span></div>
+                  <div class="kv-pair"><span class="muted">先着回数</span><span class="num tone-${opp.aheadCountTone('unsigned')}">${this.escapeHtml(opp.formatAheadCount({ withUnit: true }))}</span></div>
+                  <div class="kv-pair"><span class="muted">先着率</span><span class="num tone-${opp.aheadRate().displayTone('unsigned')}">${this.escapeHtml(opp.aheadRate().format({ withUnit: true }))}</span></div>
+                </div>
+              </button>
+            </div>
+          `;
+        })
+        .join('');
+
+      opponentBodyHtml = `
+        <div class="desktop-table-wrap">
+          <table class="data-table" data-opponent-desktop-table>
+            <thead>
+              <tr>
+                <th scope="col" class="sticky-col">プレイヤー</th>
+                <th scope="col">同卓半荘数</th>
+                <th scope="col">同卓時平均着順</th>
+                <th scope="col">同卓時合計pt</th>
+                <th scope="col">直接pt差</th>
+                <th scope="col">先着回数</th>
+                <th scope="col">先着率</th>
+              </tr>
+            </thead>
+            <tbody>${opponentDesktopRows}</tbody>
+          </table>
+        </div>
+        <div class="mobile-breakdown-list flat-list" data-opponent-mobile-list>${opponentMobileCards}</div>
+      `;
+    }
+
+    const opponentCardHtml = `
+      <section class="card" aria-label="対戦相手別同卓成績" data-opponent-stats-card>
+        <h2 class="card-title">対戦相手別同卓成績</h2>
+        ${opponentBodyHtml}
+      </section>
+    `;
+
+    return `
+      ${filterCardHtml}
+      ${summaryCardHtml}
+      ${rankChartCardHtml}
+      ${trendChartCardHtml}
+      ${monthlyCardHtml}
+      ${opponentCardHtml}
     `;
   }
 
@@ -14210,6 +15641,52 @@ class JanboApp {
       } else if (action === 'switch-screen') {
         this.setActiveScreen(target.dataset.screen);
         this.render();
+      } else if (action === 'reset-stats-filter') {
+        this.#statsFilter = this.createInitialStatsFilter();
+        if (this.#activeScreen === '00600') {
+          this.#rankingMinGames = 1;
+        }
+        this.render();
+      } else if (action === 'clear-stats-member-search') {
+        this.#statsFilter.memberQuery = '';
+        const searchInput = this.#root.querySelector('#stats-member-search');
+        if (searchInput) {
+          searchInput.value = '';
+          searchInput.focus();
+        }
+        this.syncStatsMemberPickerDom();
+      } else if (action === 'toggle-stats-participant') {
+        const pid = String(target.dataset.playerId ?? '').trim();
+        if (!pid) return;
+        const idx = this.#statsFilter.participantIds.indexOf(pid);
+        if (idx !== -1) {
+          this.#statsFilter.participantIds.splice(idx, 1);
+        } else {
+          this.#store.players().getById(pid);
+          this.#statsFilter.participantIds.push(pid);
+        }
+        this.render();
+      } else if (action === 'select-ranking-metric') {
+        const nextMetric = String(target.dataset.metric ?? '');
+        this.#store.playerRankings({ metric: nextMetric });
+        this.#rankingMetric = nextMetric;
+        this.render();
+      } else if (action === 'open-player-detail') {
+        const targetPlayer = this.#store.players().getById(target.dataset.playerId);
+        this.#detailPlayerId = targetPlayer.id();
+        this.setActiveScreen('00700');
+        this.render();
+      } else if (action === 'select-trend-metric') {
+        const nextMetric = String(target.dataset.metric ?? '');
+        if (nextMetric !== 'netProfit' && nextMetric !== 'totalPoints') {
+          throw new Error(`未定義の推移グラフ指標区分である: ${nextMetric}`);
+        }
+        this.#detailTrendMetric = nextMetric;
+        this.render();
+      } else if (action === 'switch-detail-player') {
+        const opponent = this.#store.players().getById(target.dataset.playerId);
+        this.#detailPlayerId = opponent.id();
+        this.render();
       } else if (action === 'open-session') {
         this.#store.selectSession(target.dataset.sessionId);
         this.resetInlineDraftForCurrentSession();
@@ -14298,6 +15775,12 @@ class JanboApp {
           danger: true,
           onConfirm: () => {
             this.#store.removePlayer(player.id());
+            this.#statsFilter.participantIds = this.#statsFilter.participantIds.filter(
+              (pid) => pid !== player.id()
+            );
+            if (this.#detailPlayerId === player.id()) {
+              this.#detailPlayerId = null;
+            }
             this.showToast(`「${player.name()}」を削除しました。`);
             this.render();
           },
@@ -14338,6 +15821,9 @@ class JanboApp {
           danger: true,
           onConfirm: () => {
             this.#store.removeRule(rule.id());
+            if (this.#statsFilter.ruleId === rule.id()) {
+              this.#statsFilter.ruleId = '';
+            }
             this.showToast(`「${rule.name()}」を削除しました。`);
             this.render();
           },
@@ -14367,6 +15853,7 @@ class JanboApp {
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.#playerLedgerLimit = 20;
+            this.resetAllStatsState();
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
               this.setActiveScreen('00500');
@@ -14388,6 +15875,7 @@ class JanboApp {
             this.#bootError = null;
             this.#playerLedgerQuery = '';
             this.#playerLedgerLimit = 20;
+            this.resetAllStatsState();
             this.resetInlineDraftForCurrentSession();
             if (wasBootError) {
               this.setActiveScreen('00500');
@@ -14419,7 +15907,39 @@ class JanboApp {
       this.#inlineBannerError = null;
       const session = this.#store.currentSession();
 
-      if (action === 'change-rate') {
+      if (action === 'change-stats-period') {
+        const nextPeriod = String(target.value ?? '');
+        if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(nextPeriod)) {
+          throw new Error(`未定義の期間区分である: ${nextPeriod}`);
+        }
+        this.#statsFilter.period = nextPeriod;
+        if (nextPeriod !== 'custom') {
+          this.#statsFilter.startDateBadInput = false;
+          this.#statsFilter.endDateBadInput = false;
+        }
+        this.render();
+      } else if (action === 'change-stats-start-date') {
+        this.#statsFilter.startDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#statsFilter.startDate = String(target.value ?? '').trim();
+        this.render();
+      } else if (action === 'change-stats-end-date') {
+        this.#statsFilter.endDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#statsFilter.endDate = String(target.value ?? '').trim();
+        this.render();
+      } else if (action === 'change-stats-rule') {
+        const nextRuleId = String(target.value ?? '').trim();
+        if (nextRuleId !== '') {
+          this.#store.rules().getById(nextRuleId);
+        }
+        this.#statsFilter.ruleId = nextRuleId;
+        this.render();
+      } else if (action === 'change-ranking-min-games') {
+        const raw = String(target.value ?? '').trim();
+        const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
+        this.#store.playerRankings({ minGames: num });
+        this.#rankingMinGames = num;
+        this.render();
+      } else if (action === 'change-rate') {
         const raw = String(target.value).trim();
         const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionRate(session.id(), num);
@@ -14467,6 +15987,7 @@ class JanboApp {
                 this.#bootError = null;
                 this.#playerLedgerQuery = '';
                 this.#playerLedgerLimit = 20;
+                this.resetAllStatsState();
                 this.resetInlineDraftForCurrentSession();
                 if (wasBootError) {
                   this.setActiveScreen('00500');

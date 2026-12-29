@@ -26,6 +26,11 @@
   --success-border: #15803d;
   --success-fg: #14532d;
   --focus-ring: #1d4d8f;
+  --chart-rank-1: #14171c;
+  --chart-rank-2: #434c59;
+  --chart-rank-3: #737e8e;
+  --chart-rank-4: #9aa4b2;
+  --chart-track: #edf0f4;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-lg: 0 14px 32px rgba(15, 23, 42, 0.2);
   --radius-sm: 6px;
@@ -57,6 +62,11 @@
     --success-border: #34d399;
     --success-fg: #bbf7d0;
     --focus-ring: #7aaeff;
+    --chart-rank-1: #edf0f5;
+    --chart-rank-2: #b8c1d1;
+    --chart-rank-3: #838e9f;
+    --chart-rank-4: #556072;
+    --chart-track: #21262e;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
     --shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.55);
   }
@@ -1458,7 +1468,348 @@ button:focus-visible,
 .kv-pair {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 6px;
+  min-width: 0;
+}
+
+.kv-pair > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-pair .num {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* 00600・00700: 通算成績ランキング・プレイヤー通算詳細・SVGグラフ */
+.flat-breakdown-player {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.flat-breakdown-player .ranking-rank-badge {
+  margin-right: 0;
+}
+
+.player-games-suffix {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.detail-header-title {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.form-grid-3 {
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 640px) {
+  .form-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.stats-filter-member-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.player-label-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.self-label-suffix {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ranking-rank-badge {
+  display: inline-block;
+  min-width: 32px;
+  margin-right: 6px;
+  font-weight: 800;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.interactive-table-row {
+  cursor: pointer;
+}
+
+.interactive-table-row:hover td,
+.interactive-table-row:hover th {
+  background: var(--surface-subtle);
+}
+
+.data-table th.sticky-action-cell {
+  padding: 4px 8px;
+  max-width: 210px;
+}
+
+.table-row-link-btn {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  width: 100%;
+  padding: 4px 4px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.table-row-link-btn:active {
+  opacity: 0.85;
+}
+
+.data-table th.is-active-metric,
+.data-table td.is-active-metric {
+  font-weight: 800;
+}
+
+.flat-card-row-btn {
+  width: 100%;
+  min-height: 52px;
+  min-width: 44px;
+  padding: 8px 4px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.flat-card-row-btn:hover {
+  background: var(--surface-subtle);
+}
+
+.flat-card-row-btn:active {
+  opacity: 0.85;
+}
+
+.career-highlight-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (min-width: 480px) {
+  .career-highlight-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+.career-highlight-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+@media (min-width: 480px) {
+  .career-highlight-item {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 2px;
+  }
+}
+
+.career-highlight-value {
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.career-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+@media (min-width: 768px) {
+  .career-summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.career-summary-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  min-width: 0;
+}
+
+.career-rank-breakdown {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+  padding-top: 2px;
+}
+
+@media (min-width: 640px) {
+  .career-rank-breakdown {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.stats-svg-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.stats-svg-chart {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+.svg-axis-label {
+  fill: var(--fg);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.svg-axis-tick {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.svg-value-label {
+  fill: var(--fg);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.svg-value-label.tone-zero,
+.svg-value-label .tone-zero {
+  fill: var(--muted);
+}
+
+.svg-value-label.tone-positive,
+.svg-value-label .tone-positive {
+  fill: var(--fg);
+}
+
+.svg-value-label.tone-negative,
+.svg-value-label .tone-negative {
+  fill: var(--negative);
+}
+
+.svg-bar-track {
+  fill: var(--chart-track);
+}
+
+.svg-rank-fill-1 {
+  fill: var(--chart-rank-1);
+}
+
+.svg-rank-fill-2 {
+  fill: var(--chart-rank-2);
+}
+
+.svg-rank-fill-3 {
+  fill: var(--chart-rank-3);
+}
+
+.svg-rank-fill-4 {
+  fill: var(--chart-rank-4);
+}
+
+.svg-zero-line {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.svg-frame-line {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.svg-trend-line {
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 2.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.svg-trend-line.is-zero {
+  stroke: var(--muted);
+}
+
+.svg-trend-line.is-negative {
+  stroke: var(--negative);
+}
+
+.svg-trend-dot {
+  fill: var(--fg);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.svg-trend-dot.is-zero {
+  fill: var(--muted);
+}
+
+.svg-trend-dot.is-negative {
+  fill: var(--negative);
+}
+
+.trend-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 13px;
 }
 
 /* 00400: 設定・台帳管理・検索・メンバーピッカー */
