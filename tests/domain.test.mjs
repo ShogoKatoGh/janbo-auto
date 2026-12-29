@@ -65,7 +65,7 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.equal(store.rules().count(), 5);
     assert.equal(store.players().count(), 5);
     assert.equal(store.selfPlayerId(), 'p1');
-    assert.equal(store.selfPlayer().name(), '田中');
+    assert.equal(store.selfPlayer().name(), '祥吾');
     assert.equal(store.sessions().count(), 1);
     assert.equal(store.currentSessionId(), 'sess-sample-1');
     assert.equal('title' in GameSession.prototype, false);
@@ -202,10 +202,11 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     });
 
     // プレイヤー4人未満のとき初期値生成を拒否
+    store.removePlayer('p5');
     store.removePlayer('p4');
     assert.throws(() => store.createDefaultSessionDraft(), /4人以上/);
-    store.addPlayer({ id: 'p4', name: 'プレイヤー4' });
-    store.addPlayer({ id: 'p5', name: 'プレイヤー5' });
+    store.addPlayer({ id: 'p4', name: '恵一' });
+    store.addPlayer({ id: 'p5', name: '黒瀬' });
     store.addPlayer({ id: 'p6', name: 'プレイヤー6' });
     store.addPlayer({ id: 'p7', name: 'プレイヤー7' });
 
@@ -504,12 +505,12 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
 
-    // 合計100人になるよう追加（既存4人 + 96人、うち Alice 系16人を含む）
+    // 合計100人になるよう追加（既存5人 + 95人、うち Alice 系16人を含む）
     for (let i = 1; i <= 15; i += 1) {
       store.addPlayer({ id: `pa-${i}`, name: `Alice${String(i).padStart(2, '0')}` });
     }
     store.addPlayer({ id: 'pa-16', name: 'alice16' });
-    for (let i = 1; i <= 80; i += 1) {
+    for (let i = 2; i <= 80; i += 1) {
       store.addPlayer({ id: `pm-${i}`, name: `メンバー${String(i).padStart(3, '0')}` });
     }
     assert.equal(store.players().count(), 100);
@@ -525,7 +526,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.equal(emptyHistory.remainingCount, 92);
     assert.deepEqual(
       [...emptyHistory.players].map((p) => p.id()),
-      ['p1', 'p2', 'p3', 'p4', 'pa-1', 'pa-2', 'pa-3', 'pa-4']
+      ['p1', 'p2', 'p3', 'p4', 'p5', 'pa-1', 'pa-2', 'pa-3']
     );
 
     // 複数セッションを登録（古い日付・新しい日付・同日の後発セッション）
@@ -1682,9 +1683,9 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.equal('changePlayerColor' in JanboStore.prototype, false);
     assert.equal('colorIdx' in store.players().getById('p1').toRecord(), false);
 
-    // サンプル初期状態では「田中」(p1) が自分に指定されていること
+    // サンプル初期状態では「祥吾」(p1) が自分に指定されていること
     assert.equal(store.selfPlayerId(), 'p1');
-    assert.equal(store.selfPlayer().name(), '田中');
+    assert.equal(store.selfPlayer().name(), '祥吾');
     assert.equal(store.players().isSelf('p1'), true);
     assert.equal(store.players().isSelf('p2'), false);
 
@@ -1706,7 +1707,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     // 空文字・17文字・同名重複の拒否
     assert.throws(() => store.addPlayer({ id: 'px1', name: '   ' }), /1文字以上16文字以下/);
     assert.throws(() => store.addPlayer({ id: 'px2', name: 'あいうえおかきくけこさしすせそたち' }), /1文字以上16文字以下/);
-    assert.throws(() => store.addPlayer({ id: 'px3', name: ' 田中 ' }), /同名/);
+    assert.throws(() => store.addPlayer({ id: 'px3', name: ' 祥吾 ' }), /同名/);
 
     // 16文字ちょうどは登録可能・改名可能・未参照の自分プレイヤー削除時は null へ連動解除される
     const added = store.addPlayer({ id: 'p6', name: ' 1234567890123456 ' });
@@ -1726,8 +1727,8 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       ['p7', 'p8']
     );
     assert.deepEqual(
-      [...store.players().filterByName('藤')].map((p) => p.name()),
-      ['佐藤']
+      [...store.players().filterByName('亀')].map((p) => p.name()),
+      ['亀井']
     );
     assert.equal(store.players().filterByName('存在しない名前').count(), 0);
     assert.throws(() => store.players().filterByName(123), /文字列である必要がある/);
@@ -1861,6 +1862,8 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     // 確認未承認時は検証のみ行い既存データを上書きしない
     const targetStore = new JanboStore({ storage: new MemoryStorage() });
     targetStore.initializeEmpty({ confirmed: true });
+    assert.equal(targetStore.selfPlayerId(), 'p1');
+    targetStore.setSelfPlayer(null);
     assert.equal(targetStore.sessions().count(), 0);
     const dryRes = targetStore.importJson(jsonText, { confirmed: false });
     assert.deepEqual(dryRes, { validated: true, restored: false });
@@ -1955,23 +1958,24 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.equal(targetStore.selfPlayerId(), 'p1');
     assert.equal(targetStore.resetToSample({ confirmed: false }), false);
 
-    // 承認時の全データ初期化（プリセット5種＋プレイヤー1〜4＋自分未設定 null＋対局0件）
+    // 承認時の全データ初期化（プリセット5種＋初期メンバー5人＋自分: 祥吾 p1＋対局0件）
     assert.equal(targetStore.initializeEmpty({ confirmed: true }), true);
     assert.equal(targetStore.rules().count(), 5);
     assert.deepEqual(
       [...targetStore.players()].map((p) => p.name()),
-      ['プレイヤー1', 'プレイヤー2', 'プレイヤー3', 'プレイヤー4']
+      ['祥吾', 'ふじ', '亀井', '恵一', '黒瀬']
     );
-    assert.equal(targetStore.selfPlayerId(), null);
+    assert.equal(targetStore.selfPlayerId(), 'p1');
+    assert.equal(targetStore.selfPlayer().name(), '祥吾');
     assert.equal(targetStore.sessions().count(), 0);
     assert.equal(targetStore.currentSessionId(), null);
 
-    // 承認時のサンプルデータ復元（プリセット5種＋サンプル5人＋自分: 田中 p1＋サンプル対局1件）
+    // 承認時のサンプルデータ復元（プリセット5種＋初期メンバー5人＋自分: 祥吾 p1＋サンプル対局1件）
     assert.equal(targetStore.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 20) }), true);
     assert.equal(targetStore.rules().count(), 5);
     assert.equal(targetStore.players().count(), 5);
     assert.equal(targetStore.selfPlayerId(), 'p1');
-    assert.equal(targetStore.selfPlayer().name(), '田中');
+    assert.equal(targetStore.selfPlayer().name(), '祥吾');
     assert.equal(targetStore.sessions().count(), 1);
     assert.equal(targetStore.currentSession().date(), '2026-04-20');
   });
@@ -2460,11 +2464,11 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     // 精算コピー用テキストの先頭見出しが対局日に統一され、小数第2位固定・符号なし、および0戦の「—」が出力されること
     const shareText = settled.formatShareText(store.players());
     assert.equal(shareText.split('\n')[0], '【雀簿Auto 精算】2026-04-15');
-    assert.ok(shareText.includes('・田中: 平均着順 1.83 / '));
-    assert.ok(shareText.includes('・佐藤: 平均着順 2.17 / '));
-    assert.ok(shareText.includes('・鈴木: 平均着順 2.33 / '));
-    assert.ok(shareText.includes('・高橋: 平均着順 4.00 / '));
-    assert.ok(shareText.includes('・渡辺: 平均着順 3.00 / '));
+    assert.ok(shareText.includes('・祥吾: 平均着順 1.83 / '));
+    assert.ok(shareText.includes('・ふじ: 平均着順 2.17 / '));
+    assert.ok(shareText.includes('・亀井: 平均着順 2.33 / '));
+    assert.ok(shareText.includes('・恵一: 平均着順 4.00 / '));
+    assert.ok(shareText.includes('・黒瀬: 平均着順 3.00 / '));
     assert.ok(shareText.includes('・伊藤: 平均着順 — / 0pt / 実質 0円'));
 
     // 各メンバーの着順獲得回数（4順位合計＝参加半荘数）も整合していること
@@ -2575,10 +2579,12 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
   it('RULE-00500-002: 旧通算平均着順メソッド撤去と参加対局別「自分」成績算出（未設定・不参加・1戦以上・0戦抜け番）を検証する', () => {
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
-    store.addPlayer({ id: 'p5', name: 'プレイヤー5' });
+    store.setSelfPlayer(null);
 
-    // 旧「全対局通算平均着順」メソッドが撤去されていること
+    // 旧「全対局通算平均着順」メソッドおよび重複旧初期台帳メソッドが撤去されていること
     assert.equal('playerAverageRanks' in JanboStore.prototype, false);
+    assert.equal('loadSampleDefaults' in PlayerList.prototype, false);
+    assert.equal('loadEmptyDefaults' in PlayerList.prototype, false);
 
     // セッション1: p1 参加（同点折半・5人回し・場代按分・チップあり）
     store.createSession({

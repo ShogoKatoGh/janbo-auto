@@ -714,10 +714,10 @@ function mountTestApp(seedFn) {
 }
 
 describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対局一覧画面 (00500) の参加対局別自分成績表示', () => {
-  it('初回起動時は田中が「自分」に初期設定され、00400プレイヤー台帳1箇所での切替・解除・未対局自分削除連動解除が動作する', () => {
+  it('初回起動時は祥吾が「自分」に初期設定され、00400プレイヤー台帳1箇所での切替・解除・未対局自分削除連動解除が動作する', () => {
     const { root, modalRoot } = mountTestApp();
 
-    // 旧「全対局通算平均着順」セクションが存在せず、初回サンプル対局（田中参加）に自分成績が表示されること
+    // 旧「全対局通算平均着順」セクションが存在せず、初回サンプル対局（祥吾参加）に自分成績が表示されること
     assert.equal(root.querySelector('[data-average-rank-section]'), null);
     assert.equal(root.querySelector('[data-self-unset-guide]'), null);
     assert.equal(root.querySelectorAll('[data-action="toggle-self-player"]').length, 0);
@@ -741,19 +741,23 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
     assert.equal(root.querySelector('[data-action="toggle-self-player"]'), null);
     root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
 
-    // 00400 設定画面を開き、田中(p1)のみ aria-pressed="true" であることを確認
+    // 00400 設定画面を開き、初期メンバー5人一覧と祥吾(p1)のみ aria-pressed="true" であることを確認
     root.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(root.querySelector('[data-numeric-keypad]'), null);
+    assert.deepEqual(
+      root.querySelectorAll('[data-ledger-player-list] .flat-row-name').map((el) => el.textContent),
+      ['祥吾', 'ふじ', '亀井', '恵一', '黒瀬']
+    );
     const selfBtnOf = (pid) => root.querySelector(`[data-action="toggle-self-player"][data-player-id="${pid}"]`);
     assert.equal(selfBtnOf('p1').getAttribute('aria-pressed'), 'true');
     assert.equal(selfBtnOf('p2').getAttribute('aria-pressed'), 'false');
 
-    // 佐藤(p2)の「自分」を押すと p2 のみ選択状態へ切り替わる
+    // ふじ(p2)の「自分」を押すと p2 のみ選択状態へ切り替わる
     selfBtnOf('p2').click();
     assert.equal(selfBtnOf('p1').getAttribute('aria-pressed'), 'false');
     assert.equal(selfBtnOf('p2').getAttribute('aria-pressed'), 'true');
 
-    // 再度 佐藤(p2)の「自分」を押すと未設定(null)へ解除され、00500へ戻ると単一案内導線が表示される
+    // 再度 ふじ(p2)の「自分」を押すと未設定(null)へ解除され、00500へ戻ると単一案内導線が表示される
     selfBtnOf('p2').click();
     assert.equal(selfBtnOf('p2').getAttribute('aria-pressed'), 'false');
     root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
@@ -782,12 +786,57 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
 
     root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     assert.ok(root.querySelector('[data-self-unset-guide]'));
+
+    // 全データ初期化の確認モーダル文言と承認後の台帳5人・自分=祥吾(p1)・対局0件・未設定案内非表示を検証
+    root.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
+    root.querySelector('#new-player-name').value = '一時追加者';
+    root.querySelector('form[data-form="add-player"]').dispatchEvent(new FakeEvent('submit', { bubbles: true, cancelable: true }));
+    root.querySelector('[data-action="open-confirm-init"]').click();
+    assert.equal(
+      modalRoot.querySelector('.modal-message').textContent,
+      'すべての対局・カスタムルール・追加メンバーを削除し、プリセット5種と初期メンバー5人（祥吾・ふじ・亀井・恵一・黒瀬／自分: 祥吾）・対局0件へ初期化します。よろしいですか？'
+    );
+    modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    assert.deepEqual(
+      root.querySelectorAll('[data-ledger-player-list] .flat-row-name').map((el) => el.textContent),
+      ['祥吾', 'ふじ', '亀井', '恵一', '黒瀬']
+    );
+    assert.equal(selfBtnOf('p1').getAttribute('aria-pressed'), 'true');
+    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    assert.equal(root.querySelectorAll('.flat-session-row').length, 0);
+    assert.equal(root.querySelector('[data-self-unset-guide]'), null);
+
+    // サンプルデータ復元の確認モーダル文言と承認後の台帳5人・自分=祥吾(p1)・サンプル対局1件・自分成績表示を検証
+    root.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
+    selfBtnOf('p1').click();
+    assert.equal(selfBtnOf('p1').getAttribute('aria-pressed'), 'false');
+    root.querySelector('[data-action="open-confirm-sample"]').click();
+    assert.equal(
+      modalRoot.querySelector('.modal-message').textContent,
+      '現在の保存データを上書きし、プリセット5種・初期メンバー5人（祥吾・ふじ・亀井・恵一・黒瀬／自分: 祥吾）・サンプル対局1件を復元します。よろしいですか？'
+    );
+    modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    assert.deepEqual(
+      root.querySelectorAll('[data-ledger-player-list] .flat-row-name').map((el) => el.textContent),
+      ['祥吾', 'ふじ', '亀井', '恵一', '黒瀬']
+    );
+    assert.equal(selfBtnOf('p1').getAttribute('aria-pressed'), 'true');
+    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    assert.equal(root.querySelectorAll('.flat-session-row').length, 1);
+    assert.equal(root.querySelector('[data-self-unset-guide]'), null);
+    assert.ok(root.querySelector('[data-session-self]'));
   });
 
   it('00500の左右2カラム・縦4行3列着順回数表示、対局タイトル廃止、共通ヘッダー対局日統一、および対局削除確認文言を検証する', () => {
-    // 1. 全データ初期化状態（対局0件・自分未設定）でも単一案内導線が表示されること
+    // 1. 全データ初期化時は初期メンバー5人・自分=祥吾(p1)となり、自分を解除(null)した状態では単一案内導線が表示されること
+    const initEnv = mountTestApp((store) => {
+      store.initializeEmpty({ confirmed: true });
+    });
+    assert.equal(initEnv.root.querySelector('[data-self-unset-guide]'), null);
+
     const emptyEnv = mountTestApp((store) => {
       store.initializeEmpty({ confirmed: true });
+      store.setSelfPlayer(null);
     });
     assert.ok(emptyEnv.root.querySelector('[data-self-unset-guide]'));
     assert.equal(emptyEnv.root.querySelectorAll('.btn-primary').length, 1);
@@ -827,7 +876,6 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
     // 2. 複数対局（1戦以上プラス収支・参加メンバーだが0戦・自分不参加）の左右2カラム・縦4行3列表示検証
     const { root } = mountTestApp((store) => {
       store.initializeEmpty({ confirmed: true });
-      store.addPlayer({ id: 'p5', name: 'プレイヤー5' });
       store.setSelfPlayer('p1');
 
       // s-win: p1 参加・2戦（同点折半トップ1.5位=1着、単独3位=3着 -> 平均 2.25、実質収支 +150円）
@@ -900,7 +948,7 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
     assert.ok(absentCard.querySelector('.flat-session-left'));
     assert.ok(absentCard.querySelector('.flat-session-right'));
     const absentMembers = absentCard.querySelector('.flat-session-left .flat-session-members');
-    assert.equal(absentMembers.textContent, 'プレイヤー2・プレイヤー3・プレイヤー4・プレイヤー5');
+    assert.equal(absentMembers.textContent, 'ふじ・亀井・恵一・黒瀬');
     assert.equal(absentMembers.classList.contains('ellipsis-text'), true);
     assert.equal(absentMembers.classList.contains('muted'), false);
     const absentGamesNum = absentCard.querySelector('.flat-session-right .flat-session-games-num');
@@ -1003,7 +1051,6 @@ describe('UI検証: 対局精算画面 (00200) の平均着順表示とスコア
   it('精算画面のデスクトップ表・モバイルカード双方に平均着順（1戦以上は小数第2位標準色、0戦は—補助色）を表示し、スコア帳には表示しない', () => {
     const { root, modalRoot } = mountTestApp((store) => {
       store.initializeEmpty({ confirmed: true });
-      store.addPlayer({ id: 'p5', name: '抜け番メンバー' });
       store.createSession({
         id: 's-settle',
         date: '2026-05-12',
