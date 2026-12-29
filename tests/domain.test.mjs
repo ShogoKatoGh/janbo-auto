@@ -4199,4 +4199,703 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
       /1〜4の整数/
     );
   });
+
+  it('ドメイン小粒・一覧・通算集計クラスの境界値・不正型入力検証・同日複数対局登録順・ルール更新同期を網羅検証する', () => {
+    // 1. GameDate: 同値判定の偽側境界・紀元1年1月の先月下限エラー・期間オプション型検証・isWithinRange直接境界
+    const gdA = new GameDate('2026-04-05');
+    const gdB = new GameDate('2026-04-20');
+    assert.equal(gdA.equals(gdB), false);
+    assert.equal(gdA.equals('2026-04-05'), false);
+    assert.equal(gdA.equals(null), false);
+
+    const yearOneJan = new GameDate('0001-01-15');
+    assert.equal(yearOneJan.toIsoString(), '0001-01-15');
+    assert.throws(() => yearOneJan.resolvePeriodRange({ period: 'lastMonth' }), /先月の年が許容範囲外である/);
+    for (const badOpt of [null, 123, 'all', []]) {
+      assert.throws(() => gdA.resolvePeriodRange(badOpt), /期間条件オプションはオブジェクトである必要がある/);
+    }
+    assert.throws(() => gdA.isWithinRange('2026-04-01', null), /開始日は GameDate インスタンスまたは null/);
+    assert.throws(() => gdA.isWithinRange(null, '2026-04-30'), /終了日は GameDate インスタンスまたは null/);
+    assert.throws(() => gdA.isWithinRange(gdB, gdA), /開始日が終了日より後/);
+    assert.equal(gdA.isWithinRange(gdA, gdA), true);
+    assert.equal(gdA.isWithinRange(gdB, null), false);
+    assert.equal(gdA.isWithinRange(null, new GameDate('2026-04-04')), false);
+    assert.equal(gdA.isWithinRange(), true);
+
+    // 2. JanboStore & GameSessionList: ストレージ検証・firstOrNull・ルール更新時の精算完了同期・未承認インポート・絞り込み不正型
+    assert.throws(
+      () => new JanboStore({ storage: { getItem: () => null } }),
+      /getItem および setItem メソッドを持つ必要がある/
+    );
+    assert.throws(
+      () => new JanboStore({ storage: { setItem: () => {} } }),
+      /getItem および setItem メソッドを持つ必要がある/
+    );
+    assert.throws(() => new JanboStore({ storageKey: '   ' }), /ストレージキーは非空文字列である必要がある/);
+    assert.throws(() => new JanboStore({ storageKey: 123 }), /ストレージキーは非空文字列である必要がある/);
+
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+    assert.equal(store.currentSession(), null);
+    assert.equal(store.sessions().firstOrNull(), null);
+    assert.throws(() => store.createSession(null), /対局セッション作成パラメータが必須である/);
+    assert.throws(() => store.createSession(123), /対局セッション作成パラメータが必須である/);
+
+    const customRule1 = store.addRule({
+      id: 'rule-c1',
+      name: 'カスタム1',
+      startPoints: 25000,
+      returnPoints: 30000,
+      uma: [30, 10, -10, -30],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    const customRule2 = store.addRule({
+      id: 'rule-c2',
+      name: 'カスタム2',
+      startPoints: 25000,
+      returnPoints: 30000,
+      uma: [20, 10, -10, -20],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    assert.equal(customRule1.isPreset(), false);
+    assert.equal(customRule2.isPreset(), false);
+
+    store.createSession({
+      id: 'sc1',
+      title: 'カスタム1対局',
+      date: '2026-04-10',
+      ruleId: 'rule-c1',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    store.addHalfGame('sc1', {
+      id: 'sc1-g1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+    store.createSession({
+      id: 's13',
+      title: 'ワンスリー対局',
+      date: '2026-04-11',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    store.addHalfGame('s13', {
+      id: 's13-g1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+    store.createSession({
+      id: 'sc2-empty',
+      title: 'カスタム2未対局',
+      date: '2026-04-12',
+      ruleId: 'rule-c2',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+
+    assert.equal(store.sessions().firstOrNull().id(), 'sc1');
+    assert.equal(store.sessions().hasGamesUsingRule('rule-c1'), true);
+    assert.equal(store.sessions().hasGamesUsingRule('rule-c2'), false);
+
+    // 他ルールに半荘登録済みセッションが存在しても、半荘0件のカスタム2は持ち点変更が可能
+    const updatedC2 = store.updateRule('rule-c2', {
+      ...customRule2.toRecord(),
+      startPoints: 30000,
+      returnPoints: 30000,
+    });
+    assert.equal(updatedC2.startPoints().value(), 30000);
+
+    // sc1 と s13 の双方で送金明細を精算完了にした後、rule-c1 のウマのみ変更すると sc1 だけ完了状態がクリアされ s13 は維持される
+    const sc1TransferBefore = store.settleSession('sc1').transferAt(0);
+    const s13TransferBefore = store.settleSession('s13').transferAt(0);
+    assert.equal(
+      store.toggleTransferSettled('sc1', sc1TransferBefore.fromPlayerId(), sc1TransferBefore.toPlayerId()),
+      true
+    );
+    assert.equal(
+      store.toggleTransferSettled('s13', s13TransferBefore.fromPlayerId(), s13TransferBefore.toPlayerId()),
+      true
+    );
+    store.updateRule('rule-c1', {
+      ...customRule1.toRecord(),
+      uma: [40, 20, -20, -40],
+    });
+    assert.equal(store.settleSession('sc1').transferAt(0).isSettled(), false);
+    assert.equal(store.settleSession('s13').transferAt(0).isSettled(), true);
+
+    // 非選択セッション削除時は選択中IDを維持し、選択中セッション削除時は残存先頭セッションへ切り替わる
+    assert.equal(store.currentSessionId(), 'sc2-empty');
+    store.removeSession('s13');
+    assert.equal(store.currentSessionId(), 'sc2-empty');
+    store.removeSession('sc2-empty');
+    assert.equal(store.currentSessionId(), 'sc1');
+
+    // confirmed 省略（既定 false）の importJson は検証のみ行い既存データを上書きしない
+    const backupJson = store.exportJson();
+    store.addPlayer({ id: 'p-temp', name: '一時メンバー' });
+    const dryImport = store.importJson(backupJson);
+    assert.deepEqual(dryImport, { validated: true, restored: false });
+    assert.equal(store.players().has('p-temp'), true);
+
+    const catalog = { rules: store.rules(), players: store.players() };
+    for (const badCriteria of [null, 123, 'all', []]) {
+      assert.throws(() => store.sessions().filter(badCriteria, catalog), /絞り込み条件はオブジェクトである必要がある/);
+    }
+    for (const badCatalog of [null, 123, 'cat', []]) {
+      assert.throws(
+        () => store.sessions().filter({}, badCatalog),
+        /絞り込み検証用の台帳指定はオブジェクトである必要がある/
+      );
+    }
+    assert.equal(store.filterSessions({ ruleId: '' }).count(), 1);
+    assert.throws(() => store.filterSessions({ ruleId: 123 }), /計算ルールIDが不正である/);
+    assert.throws(() => store.filterSessions({ participantIds: [123] }), /同卓参加メンバーIDが不正である/);
+    assert.throws(() => store.playerRankings(123), /通算成績ランキングの集計条件はオブジェクトである必要がある/);
+    assert.throws(() => store.playerRankings([]), /通算成績ランキングの集計条件はオブジェクトである必要がある/);
+    assert.throws(() => store.playerCareerDetail(123), /プレイヤー通算詳細の集計条件はオブジェクトである必要がある/);
+    assert.throws(() => store.playerCareerDetail([]), /プレイヤー通算詳細の集計条件はオブジェクトである必要がある/);
+    assert.throws(() => store.playerCareerDetail({ playerId: '   ' }), /表示対象のプレイヤーIDは非空文字列/);
+    assert.throws(() => store.playerCareerDetail({ playerId: 123 }), /表示対象のプレイヤーIDは非空文字列/);
+
+    // 3. PercentageRate & RankCounts: 非整数・安全整数上限超過・エラー文言内数値・addRank全順位
+    assert.throws(() => new PercentageRate({ numerator: 1, denominator: 1.5 }), /分母は1以上の整数である必要がある/);
+    assert.throws(() => new PercentageRate({ numerator: 1, denominator: '4' }), /分母は1以上の整数である必要がある/);
+    assert.throws(
+      () => new PercentageRate({ numerator: 0, denominator: Number.MAX_SAFE_INTEGER }),
+      /整数演算が安全範囲を超過している/
+    );
+    assert.throws(
+      () => new PercentageRate({ numerator: 5_000_000_000_000, denominator: 10_000_000_000_000 }),
+      /整数演算が安全範囲を超過している/
+    );
+    assert.throws(() => new PercentageRate(50, 123), /百分率の生成オプションはオブジェクトである必要がある/);
+    assert.throws(() => new PercentageRate(50, []), /百分率の生成オプションはオブジェクトである必要がある/);
+    assert.throws(() => new PercentageRate('50'), /百分率の値が不正である/);
+    assert.throws(() => new PercentageRate(Infinity), /百分率の値が不正である/);
+    assert.throws(() => new PercentageRate(100.1), /許容範囲外である: 100\.1%/);
+    assert.throws(() => new PercentageRate(-0.1), /許容範囲外である: -0\.1%/);
+    assert.throws(() => new PercentageRate(50).format(123), /百分率の書式オプションはオブジェクトである必要がある/);
+    assert.throws(() => new PercentageRate(50).format([]), /百分率の書式オプションはオブジェクトである必要がある/);
+
+    for (const badRc of [null, 123, []]) {
+      assert.throws(() => new RankCounts(badRc), /着順獲得回数の定義はオブジェクトである必要がある/);
+    }
+    assert.throws(() => new RankCounts({ first: 1.5 }), /0以上の整数である必要がある/);
+    assert.throws(() => new RankCounts({ second: '1' }), /0以上の整数である必要がある/);
+    assert.throws(
+      () => new RankCounts({ first: Number.MAX_SAFE_INTEGER, second: 1 }),
+      /着順獲得回数の合計が安全な整数範囲を超過している/
+    );
+    const rcBuilt = new RankCounts().addRank(1).addRank(2).addRank(3).addRank(4);
+    assert.equal(rcBuilt.equals(new RankCounts({ first: 1, second: 1, third: 1, fourth: 1 })), true);
+    assert.throws(() => rcBuilt.validateTotalGames(1.5), /参加半荘数は0以上の整数である必要がある/);
+    assert.throws(() => rcBuilt.validateTotalGames(-1), /参加半荘数は0以上の整数である必要がある/);
+    assert.throws(() => rcBuilt.validateTotalGames('4'), /参加半荘数は0以上の整数である必要がある/);
+    assert.throws(() => rcBuilt.shareRateOf(1, 3), /獲得回数合計が参加半荘数と一致しない/);
+
+    // 4. CumulativeTrendPoint & CumulativeTrendList: 正数・ゼロ書式トーン・連番/日付逆順エラーメッセージ・非整数インデックス
+    for (const badPt of [null, 123, []]) {
+      assert.throws(() => new CumulativeTrendPoint(badPt), /累積推移データ点の定義はオブジェクトである必要がある/);
+    }
+    const basePtParams = {
+      sequenceNumber: 1,
+      sessionId: 'st-1',
+      sessionTitle: '第1節',
+      date: '2026-04-10',
+      gamesPlayed: 2,
+      sessionNetProfit: 2500,
+      cumulativeNetProfit: 2500,
+      sessionPoints: 35.5,
+      cumulativePoints: 35.5,
+    };
+    for (const badSeq of [1.5, 0, '1']) {
+      assert.throws(
+        () => new CumulativeTrendPoint({ ...basePtParams, sequenceNumber: badSeq }),
+        /時系列順番号は1以上の整数である必要がある/
+      );
+    }
+    for (const badSid of ['   ', 123]) {
+      assert.throws(
+        () => new CumulativeTrendPoint({ ...basePtParams, sessionId: badSid }),
+        /セッションIDは非空文字列である必要がある/
+      );
+    }
+    for (const badTitle of ['   ', 123]) {
+      assert.throws(
+        () => new CumulativeTrendPoint({ ...basePtParams, sessionTitle: badTitle }),
+        /対局タイトルは非空文字列である必要がある/
+      );
+    }
+    for (const badGames of [1.5, -1, '2']) {
+      assert.throws(
+        () => new CumulativeTrendPoint({ ...basePtParams, gamesPlayed: badGames }),
+        /参加半荘数は0以上の整数である必要がある/
+      );
+    }
+
+    const ptPos = new CumulativeTrendPoint(basePtParams);
+    const ptZero = new CumulativeTrendPoint({
+      ...basePtParams,
+      sequenceNumber: 2,
+      sessionId: 'st-2',
+      date: '2026-04-12',
+      sessionNetProfit: -2500,
+      cumulativeNetProfit: 0,
+      sessionPoints: -35.5,
+      cumulativePoints: 0,
+    });
+    assert.equal(ptPos.formatMetric('netProfit'), '+2,500円');
+    assert.equal(ptPos.formatMetric('netProfit', { withUnit: false }), '+2,500');
+    assert.equal(ptPos.formatMetric('totalPoints'), '+35.5pt');
+    assert.equal(ptPos.formatMetric('totalPoints', { withUnit: false }), '+35.5');
+    assert.equal(ptPos.metricTone('netProfit'), 'positive');
+    assert.equal(ptPos.metricTone('totalPoints'), 'positive');
+    assert.equal(ptZero.metricTone('netProfit'), 'zero');
+    assert.equal(ptZero.metricTone('totalPoints'), 'zero');
+    for (const badFmtOpt of [null, 123, []]) {
+      assert.throws(
+        () => ptPos.formatMetric('netProfit', badFmtOpt),
+        /推移指標の書式オプションはオブジェクトである必要がある/
+      );
+    }
+    assert.throws(
+      () => ptPos.formatMetric('netProfit', { withUnit: 'yes' }),
+      /withUnit オプションは真偽値である必要がある/
+    );
+
+    for (const badList of [null, 123, []]) {
+      assert.throws(() => new CumulativeTrendList(badList), /累積推移一覧の定義はオブジェクトである必要がある/);
+    }
+    assert.throws(() => new CumulativeTrendList({ points: 'bad' }), /配列である必要がある/);
+    assert.throws(() => new CumulativeTrendList({ points: [{}] }), /CumulativeTrendPoint インスタンス/);
+    assert.throws(
+      () => new CumulativeTrendList({ points: [ptZero] }),
+      /時系列順番号が1からの連番になっていない: 期待=1, 実際=2/
+    );
+    const ptDupId = new CumulativeTrendPoint({ ...basePtParams, sequenceNumber: 2 });
+    assert.throws(() => new CumulativeTrendList({ points: [ptPos, ptDupId] }), /セッションIDが重複している/);
+    const ptEarlierDate = new CumulativeTrendPoint({
+      ...basePtParams,
+      sequenceNumber: 2,
+      sessionId: 'st-prev',
+      date: '2026-04-05',
+    });
+    assert.throws(
+      () => new CumulativeTrendList({ points: [ptPos, ptEarlierDate] }),
+      /累積推移の対局日が昇順になっていない: 前=2026-04-10, 次=2026-04-05/
+    );
+    const validTrends = new CumulativeTrendList({ points: [ptPos, ptZero] });
+    for (const badIdx of [0.5, -1, 2, '0']) {
+      assert.throws(() => validTrends.at(badIdx), /累積推移インデックスが範囲外である/);
+    }
+
+    // 5. MonthlyPlayerStat & MonthlyPlayerStatList: 境界値・非整数・トーン異常系・findByYearMonth非文字列
+    for (const badMp of [null, 123, []]) {
+      assert.throws(() => new MonthlyPlayerStat(badMp), /月別集計の定義はオブジェクトである必要がある/);
+    }
+    assert.throws(
+      () =>
+        new MonthlyPlayerStat({
+          yearMonth: 202604,
+          sessionsPlayed: 1,
+          gamesPlayed: 0,
+          totalPoints: 0,
+          netProfit: 0,
+        }),
+      /YYYY-MM 形式である必要がある/
+    );
+    for (const badSess of [1.5, 0, '1']) {
+      assert.throws(
+        () =>
+          new MonthlyPlayerStat({
+            yearMonth: '2026-04',
+            sessionsPlayed: badSess,
+            gamesPlayed: 0,
+            totalPoints: 0,
+            netProfit: 0,
+          }),
+        /月別集計の参加対局数は1以上の整数である必要がある/
+      );
+    }
+    for (const badGames of [1.5, -1, '0']) {
+      assert.throws(
+        () =>
+          new MonthlyPlayerStat({
+            yearMonth: '2026-04',
+            sessionsPlayed: 1,
+            gamesPlayed: badGames,
+            totalPoints: 0,
+            netProfit: 0,
+          }),
+        /月別集計の参加半荘数は0以上の整数である必要がある/
+      );
+    }
+    assert.throws(
+      () =>
+        new MonthlyPlayerStat({
+          yearMonth: '2026-04',
+          sessionsPlayed: 1,
+          gamesPlayed: 0,
+          totalPoints: 5,
+          netProfit: 0,
+        }),
+      /0戦のとき合計ptは0である必要がある/
+    );
+    assert.throws(
+      () =>
+        new MonthlyPlayerStat({
+          yearMonth: '2026-04',
+          sessionsPlayed: 1,
+          gamesPlayed: 1,
+          averageRank: null,
+          totalPoints: 0,
+          netProfit: 0,
+        }),
+      /1戦以上のとき平均着順が必須である/
+    );
+    const mpApr = new MonthlyPlayerStat({
+      yearMonth: '2026-04',
+      sessionsPlayed: 1,
+      gamesPlayed: 2,
+      averageRank: 2.0,
+      totalPoints: 10,
+      netProfit: 500,
+    });
+    const mpMar = new MonthlyPlayerStat({
+      yearMonth: '2026-03',
+      sessionsPlayed: 1,
+      gamesPlayed: 0,
+      totalPoints: 0,
+      netProfit: -500,
+    });
+    assert.throws(() => mpApr.averageRankTone('signed'), /非損益項目/);
+    assert.throws(() => mpApr.averageRankTone('unknown'), /未定義の表示区分値/);
+    assert.throws(() => mpApr.compareByYearMonthDesc({}), /MonthlyPlayerStat インスタンス/);
+    const mpList = new MonthlyPlayerStatList([mpMar, mpApr]);
+    for (const badIdx of [0.5, -1, 2, '0']) {
+      assert.throws(() => mpList.at(badIdx), /月別集計インデックスが範囲外である/);
+    }
+    assert.equal(mpList.findByYearMonth(null), null);
+    assert.equal(mpList.findByYearMonth(123), null);
+    assert.equal(mpList.findByYearMonth('   '), null);
+
+    // 6. OpponentStat & OpponentStatList: 既定false・非整数検証・先着率明示整合・トーン/書式異常系・findByOpponentId非文字列
+    for (const badOpp of [null, 123, []]) {
+      assert.throws(() => new OpponentStat(badOpp), /対戦相手別同卓成績の定義はオブジェクトである必要がある/);
+    }
+    const baseOppParams = {
+      opponentId: 'p2',
+      opponentName: '佐藤',
+      registrationIndex: 1,
+      coGamesPlayed: 4,
+      averageRank: 2.0,
+      totalPoints: 30,
+      opponentTotalPoints: -10,
+      directPointDiff: 40,
+      aheadCount: 4,
+      aheadRate: 100.0,
+    };
+    const validOpp = new OpponentStat(baseOppParams);
+    assert.equal(validOpp.opponentIsSelf(), false);
+    assert.equal(validOpp.aheadRate().format(), '100.0%');
+    assert.equal(validOpp.formatAheadCount(), '4');
+    assert.throws(() => validOpp.coGamesPlayedTone('signed'), /非損益項目/);
+    assert.throws(() => validOpp.coGamesPlayedTone('unknown'), /未定義の表示区分値/);
+    assert.throws(() => validOpp.aheadCountTone('signed'), /非損益項目/);
+    assert.throws(() => validOpp.aheadCountTone('unknown'), /未定義の表示区分値/);
+    for (const badFmtOpt of [null, 123, []]) {
+      assert.throws(() => validOpp.formatAheadCount(badFmtOpt), /先着回数の書式オプションはオブジェクトである必要がある/);
+    }
+    assert.throws(() => validOpp.formatAheadCount({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
+    assert.throws(() => validOpp.compareForDisplay({}), /OpponentStat インスタンス/);
+
+    for (const badId of ['   ', 123]) {
+      assert.throws(
+        () => new OpponentStat({ ...baseOppParams, opponentId: badId }),
+        /対戦相手のプレイヤーIDは非空文字列である必要がある/
+      );
+    }
+    for (const badName of ['   ', 123]) {
+      assert.throws(
+        () => new OpponentStat({ ...baseOppParams, opponentName: badName }),
+        /対戦相手のプレイヤー名は非空文字列である必要がある/
+      );
+    }
+    assert.throws(
+      () => new OpponentStat({ ...baseOppParams, opponentIsSelf: 'yes' }),
+      /真偽値である必要がある/
+    );
+    for (const badReg of [1.5, -1, '1']) {
+      assert.throws(
+        () => new OpponentStat({ ...baseOppParams, registrationIndex: badReg }),
+        /台帳登録順インデックスは0以上の整数である必要がある/
+      );
+    }
+    for (const badCo of [1.5, 0, '4']) {
+      assert.throws(
+        () => new OpponentStat({ ...baseOppParams, coGamesPlayed: badCo }),
+        /同卓半荘数は1以上の整数である必要がある/
+      );
+    }
+    for (const badAhead of [1.5, -1, '2']) {
+      assert.throws(
+        () => new OpponentStat({ ...baseOppParams, aheadCount: badAhead }),
+        /先着回数は0以上の整数である必要がある/
+      );
+    }
+    assert.throws(
+      () =>
+        new OpponentStat({
+          opponentId: 'p2',
+          opponentName: '佐藤',
+          registrationIndex: 1,
+          coGamesPlayed: 4,
+          averageRank: 2.0,
+          totalPoints: 30,
+          aheadCount: 2,
+        }),
+      /相手の同卓時合計ptまたは直接pt差のいずれかが必須である/
+    );
+    assert.throws(
+      () => new OpponentStat({ ...baseOppParams, aheadRate: 50.0 }),
+      /先着率が先着回数と同卓半荘数と整合しない/
+    );
+
+    const validOpp2 = new OpponentStat({
+      ...baseOppParams,
+      opponentId: 'p3',
+      opponentName: '鈴木',
+      registrationIndex: 2,
+      aheadCount: 2,
+      aheadRate: new PercentageRate(50.0),
+    });
+    const validOppList = new OpponentStatList([validOpp2, validOpp]);
+    for (const badIdx of [0.5, -1, 2, '0']) {
+      assert.throws(() => validOppList.at(badIdx), /対戦相手別同卓成績インデックスが範囲外である/);
+    }
+    assert.equal(validOppList.findByOpponentId(null), null);
+    assert.equal(validOppList.findByOpponentId(123), null);
+    assert.equal(validOppList.findByOpponentId('   '), null);
+
+    // 7. PlayerRankingEntry & PlayerRankingList: 既定false・非整数検証・各率明示整合・sessionCount境界・findByPlayerId非文字列
+    for (const badEntry of [null, 123, []]) {
+      assert.throws(() => new PlayerRankingEntry(badEntry), /ランキング明細の定義はオブジェクトである必要がある/);
+    }
+    const baseEntryParams = {
+      rank: 1,
+      playerId: 'p1',
+      playerName: '田中',
+      registrationIndex: 0,
+      gamesPlayed: 4,
+      netProfit: 1000,
+      totalPoints: 20,
+      averageRank: 2.5,
+      rankCounts: { first: 1, second: 1, third: 1, fourth: 1 },
+      topRate: 25.0,
+      rentaiRate: 50.0,
+      lastAvoidanceRate: 75.0,
+    };
+    const validRankEntry = new PlayerRankingEntry(baseEntryParams);
+    assert.equal(validRankEntry.isSelf(), false);
+    for (const badRank of [1.5, 0, '1']) {
+      assert.throws(
+        () => new PlayerRankingEntry({ ...baseEntryParams, rank: badRank }),
+        /ランキング順位番号は1以上の整数である必要がある/
+      );
+    }
+    for (const badPid of ['   ', 123]) {
+      assert.throws(
+        () => new PlayerRankingEntry({ ...baseEntryParams, playerId: badPid }),
+        /プレイヤーIDは非空文字列である必要がある/
+      );
+    }
+    for (const badPname of ['   ', 123]) {
+      assert.throws(
+        () => new PlayerRankingEntry({ ...baseEntryParams, playerName: badPname }),
+        /プレイヤー名は非空文字列である必要がある/
+      );
+    }
+    assert.throws(
+      () => new PlayerRankingEntry({ ...baseEntryParams, isSelf: 'yes' }),
+      /真偽値である必要がある/
+    );
+    for (const badReg of [1.5, -1, '0']) {
+      assert.throws(
+        () => new PlayerRankingEntry({ ...baseEntryParams, registrationIndex: badReg }),
+        /登録順インデックスは0以上の整数である必要がある/
+      );
+    }
+    for (const badGames of [1.5, 0, '4']) {
+      assert.throws(
+        () => new PlayerRankingEntry({ ...baseEntryParams, gamesPlayed: badGames }),
+        /ランキング対象の参加半荘数は1以上の整数である必要がある/
+      );
+    }
+    assert.throws(
+      () => new PlayerRankingEntry({ ...baseEntryParams, rentaiRate: 75.0 }),
+      /連対率が1着・2着獲得回数と整合しない/
+    );
+    assert.throws(
+      () => new PlayerRankingEntry({ ...baseEntryParams, lastAvoidanceRate: 50.0 }),
+      /ラス回避率が4着獲得回数と整合しない/
+    );
+    for (const badFmtOpt of [null, 123, []]) {
+      assert.throws(
+        () => validRankEntry.formatMetric('netProfit', badFmtOpt),
+        /指標書式オプションはオブジェクトである必要がある/
+      );
+    }
+    assert.throws(
+      () => validRankEntry.formatMetric('netProfit', { withUnit: 'yes' }),
+      /withUnit オプションは真偽値である必要がある/
+    );
+    assert.throws(() => validRankEntry.comparePrimaryMetric({}, 'netProfit'), /PlayerRankingEntry インスタンス/);
+
+    for (const badRl of [null, 123, []]) {
+      assert.throws(() => new PlayerRankingList(badRl), /通算成績ランキングの生成パラメータはオブジェクトである必要がある/);
+    }
+    assert.throws(() => new PlayerRankingList({ minGames: 1.5 }), /未定義の規定半荘数区分/);
+    for (const badSc of [1.5, -1, '0']) {
+      assert.throws(
+        () => new PlayerRankingList({ entries: [], sessionCount: badSc }),
+        /対象対局セッション件数が不正である/
+      );
+    }
+    const validRankEntry2 = new PlayerRankingEntry({
+      ...baseEntryParams,
+      playerId: 'p2',
+      playerName: '佐藤',
+      registrationIndex: 1,
+    });
+    const validRankList = new PlayerRankingList({ entries: [validRankEntry, validRankEntry2], sessionCount: 2 });
+    for (const badIdx of [0.5, -1, 2, '0']) {
+      assert.throws(() => validRankList.at(badIdx), /ランキング明細インデックスが範囲外である/);
+    }
+    assert.equal(validRankList.findByPlayerId(null), null);
+    assert.equal(validRankList.findByPlayerId(123), null);
+    assert.equal(validRankList.findByPlayerId('   '), null);
+
+    // 8. PlayerCareerDetail: 前後日付を挟む同日3対局の登録順昇順ソートと直接生成時の境界・型検証
+    const trendStore = new JanboStore();
+    trendStore.initializeEmpty({ confirmed: true });
+    for (const [sid, dateText, p1Score, p4Score] of [
+      ['s-future', '2026-05-01', 40000, 10000],
+      ['s-same-1', '2026-04-10', 45000, 5000],
+      ['s-past', '2026-03-01', 30000, 20000],
+      ['s-same-2', '2026-04-10', 15000, 35000],
+      ['s-same-3', '2026-04-10', 50000, 0],
+    ]) {
+      trendStore.createSession({
+        id: sid,
+        title: sid,
+        date: dateText,
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 50,
+        chipPrice: 200,
+      });
+      trendStore.addHalfGame(sid, {
+        id: `${sid}-g1`,
+        entries: [
+          { playerId: 'p1', seatOrder: 0, rawScore: p1Score },
+          { playerId: 'p2', seatOrder: 1, rawScore: 25000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 25000 },
+          { playerId: 'p4', seatOrder: 3, rawScore: p4Score },
+        ],
+      });
+    }
+    const orderedTrends = trendStore.playerCareerDetail({ playerId: 'p1' }).cumulativeTrends();
+    assert.deepEqual(
+      [...orderedTrends].map((pt) => [pt.sequenceNumber(), pt.sessionId(), pt.date()]),
+      [
+        [1, 's-past', '2026-03-01'],
+        [2, 's-same-1', '2026-04-10'],
+        [3, 's-same-2', '2026-04-10'],
+        [4, 's-same-3', '2026-04-10'],
+        [5, 's-future', '2026-05-01'],
+      ]
+    );
+
+    for (const badCd of [null, 123, []]) {
+      assert.throws(
+        () => new PlayerCareerDetail(badCd),
+        /プレイヤー通算詳細の生成パラメータはオブジェクトである必要がある/
+      );
+    }
+    for (const badPid of ['   ', 123]) {
+      assert.throws(
+        () =>
+          new PlayerCareerDetail({
+            playerId: badPid,
+            sessions: trendStore.sessions(),
+            players: trendStore.players(),
+            rules: trendStore.rules(),
+          }),
+        /表示対象のプレイヤーIDは非空文字列である必要がある/
+      );
+      assert.throws(
+        () => new PlayerCareerDetail({ playerId: badPid, playerName: '田中' }),
+        /表示対象のプレイヤーIDは非空文字列である必要がある/
+      );
+    }
+    for (const badPname of ['   ', 123]) {
+      assert.throws(
+        () => new PlayerCareerDetail({ playerId: 'p1', playerName: badPname }),
+        /表示対象のプレイヤー名は非空文字列である必要がある/
+      );
+    }
+    const directSummary = new PlayerCareerDetail({ playerId: 'p1', playerName: '田中' });
+    assert.equal(directSummary.isSelf(), false);
+    assert.throws(
+      () => new PlayerCareerDetail({ playerId: 'p1', playerName: '田中', isSelf: 'yes' }),
+      /自分プレイヤー該当区分は真偽値である必要がある/
+    );
+    for (const badFc of [1.5, -1, '0']) {
+      assert.throws(
+        () => new PlayerCareerDetail({ playerId: 'p1', playerName: '田中', filteredSessionCount: badFc }),
+        /対象対局セッション総数は0以上の整数である必要がある/
+      );
+    }
+    for (const badSp of [1.5, -1, '0', 3]) {
+      assert.throws(
+        () =>
+          new PlayerCareerDetail({
+            playerId: 'p1',
+            playerName: '田中',
+            filteredSessionCount: 2,
+            sessionsPlayed: badSp,
+          }),
+        /参加対局数が不正である/
+      );
+    }
+  });
 });
