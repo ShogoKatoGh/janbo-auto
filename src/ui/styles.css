@@ -16,6 +16,10 @@
   --primary-hover: #173f76;
   --primary-fg: #ffffff;
   --negative: #b91c1c;
+  --swipe-delete-bg: #b91c1c;
+  --swipe-delete-hover-bg: #991b1b;
+  --swipe-delete-active-bg: #7f1d1d;
+  --swipe-delete-fg: #ffffff;
   --warning-bg: #fef7e6;
   --warning-border: #d97706;
   --warning-fg: #7c3f00;
@@ -52,6 +56,10 @@
     --primary-hover: #3b7be5;
     --primary-fg: #0b1220;
     --negative: #f87171;
+    --swipe-delete-bg: #dc2626;
+    --swipe-delete-hover-bg: #b91c1c;
+    --swipe-delete-active-bg: #991b1b;
+    --swipe-delete-fg: #ffffff;
     --warning-bg: #2b2111;
     --warning-border: #f59e0b;
     --warning-fg: #fde68a;
@@ -312,17 +320,91 @@ button:focus-visible,
 }
 
 .session-card {
+  position: relative;
+  overflow: hidden;
   padding: 0;
   gap: 0;
 }
 
+.session-card-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  width: calc(80px + var(--radius-lg));
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  background: var(--swipe-delete-bg);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.session-card-actions.is-visible,
+.session-card.is-swipe-open .session-card-actions {
+  opacity: 1;
+}
+
+.session-card.is-swipe-open .session-card-actions {
+  pointer-events: auto;
+}
+
+.session-card-delete-btn {
+  width: 80px;
+  min-width: 44px;
+  min-height: 44px;
+  height: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  background: var(--swipe-delete-bg);
+  color: var(--swipe-delete-fg);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  pointer-events: none;
+  transition: background-color 0.12s ease, opacity 0.15s ease;
+}
+
+.session-card.is-swipe-open .session-card-delete-btn {
+  pointer-events: auto;
+}
+
+.session-card-delete-btn:hover:not(:disabled) {
+  background: var(--swipe-delete-hover-bg);
+}
+
+.session-card-delete-btn:active:not(:disabled) {
+  background: var(--swipe-delete-active-bg);
+}
+
+.session-card-delete-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--swipe-delete-bg), inset 0 0 0 4px var(--swipe-delete-fg);
+}
+
+.session-card-delete-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .session-card-body {
+  position: relative;
+  z-index: 1;
   width: 100%;
   min-height: 64px;
   padding: 12px 14px;
   border: none;
   border-radius: var(--radius-lg);
-  background: transparent;
+  background: var(--surface);
   color: var(--fg);
   text-align: left;
   cursor: pointer;
@@ -331,6 +413,10 @@ button:focus-visible,
   gap: 8px;
   min-width: 0;
   max-width: 100%;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform;
   transition: background-color 0.15s ease;
 }
 
@@ -339,7 +425,7 @@ button:focus-visible,
 }
 
 .session-card-body:active {
-  opacity: 0.85;
+  background: var(--surface-hover);
 }
 
 .session-card-date {
@@ -2366,5 +2452,9 @@ body.is-modal-open .scroll-top-btn {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .session-card-actions {
+    transition: opacity 0.16s ease !important;
   }
 }

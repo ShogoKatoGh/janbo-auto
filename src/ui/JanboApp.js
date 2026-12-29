@@ -174,6 +174,26 @@ const YAKU_LIST_ITEMS = Object.freeze([
   { group: 'yakuman', name: '天和 / 地和', hanLabel: '役満・門前', desc: '親の配牌和了 / 子の鳴きなし第1ツモ和了' },
 ]);
 
+/** @type {Readonly<{ REVEAL_WIDTH: number, ACTION_OVERLAP_PX: number, HYSTERESIS_PX: number, DECELERATION_RATE: number, RUBBERBAND_CONSTANT: number, RIGHT_RUBBERBAND_CONSTANT: number, SPRING_RESPONSE: number, SPRING_DAMPING_CRITICAL: number, SPRING_DAMPING_MOMENTUM: number, MOMENTUM_VELOCITY_THRESHOLD: number, VELOCITY_WINDOW_MS: number, VELOCITY_STALE_MS: number, MAX_VELOCITY_PX_PER_SEC: number, SETTLE_DISTANCE_PX: number, SETTLE_VELOCITY_PX_PER_SEC: number, CLICK_SUPPRESS_TTL_MS: number }>} */
+const SWIPE_CARD_CONFIG = Object.freeze({
+  REVEAL_WIDTH: 80,
+  ACTION_OVERLAP_PX: 16,
+  HYSTERESIS_PX: 10,
+  DECELERATION_RATE: 0.992,
+  RUBBERBAND_CONSTANT: 0.55,
+  RIGHT_RUBBERBAND_CONSTANT: 0.2,
+  SPRING_RESPONSE: 0.32,
+  SPRING_DAMPING_CRITICAL: 1.0,
+  SPRING_DAMPING_MOMENTUM: 0.82,
+  MOMENTUM_VELOCITY_THRESHOLD: 250,
+  VELOCITY_WINDOW_MS: 100,
+  VELOCITY_STALE_MS: 80,
+  MAX_VELOCITY_PX_PER_SEC: 4000,
+  SETTLE_DISTANCE_PX: 0.4,
+  SETTLE_VELOCITY_PX_PER_SEC: 8,
+  CLICK_SUPPRESS_TTL_MS: 320,
+});
+
 /**
  * 雀簿Autoの2階層画面（対局一覧・通算成績ランキング・プレイヤー通算詳細・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
  * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUI・外部依存ゼロのSVGグラフ・固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
@@ -250,6 +270,27 @@ export class JanboApp {
   #keypadActivePlayerId;
   /** @type {boolean} */
   #keypadOverwriteNext;
+  /** @type {string|null} */
+  #openSwipeSessionId;
+  /** @type {Map<string, { currentX: number, velocity: number, targetX: number, rafId: number|null, lastFrameTime: number|null }>} */
+  #swipeMotions;
+  /**
+   * @type {{
+   *   pointerId: number,
+   *   sessionId: string,
+   *   startX: number,
+   *   startY: number,
+   *   startOffsetX: number,
+   *   hadOpenCardAtStart: boolean,
+   *   wasMidFlightInterrupt: boolean,
+   *   intent: 'pending'|'horizontal'|'vertical',
+   *   samples: Array<{ x: number, t: number }>,
+   *   currentX: number
+   * }|null}
+   */
+  #activeSwipeGesture;
+  /** @type {{ sessionId: string, mode: 'opened'|'closed', expiresAt: number }|null} */
+  #suppressOpenClick;
   /** @type {number} */
   #idCounter;
 
@@ -315,6 +356,10 @@ export class JanboApp {
     this.#playerLedgerLimit = 20;
     this.#keypadActivePlayerId = null;
     this.#keypadOverwriteNext = false;
+    this.#openSwipeSessionId = null;
+    this.#swipeMotions = new Map();
+    this.#activeSwipeGesture = null;
+    this.#suppressOpenClick = null;
     this.#idCounter = 1;
   }
 
@@ -424,6 +469,7 @@ export class JanboApp {
    * イベント委譲により画面遷移・入力文字制御・アプリ内数値キーパッド操作・精算更新・モーダル操作を一元処理する。
    */
   bindEvents() {
+    this.#root.addEventListener('pointerdown', (event) => this.handleRootPointerDown(event));
     this.#root.addEventListener('click', (event) => this.handleRootClick(event));
     this.#root.addEventListener('keydown', (event) => this.handleNumericKeyDown(event));
     this.#root.addEventListener('input', (event) => this.handleRootInput(event));
@@ -438,10 +484,21 @@ export class JanboApp {
     this.#modalRoot.addEventListener('change', (event) => this.handleModalInput(event));
     this.#modalRoot.addEventListener('submit', (event) => this.handleModalSubmit(event));
 
+    document.addEventListener('pointermove', (event) => this.handleDocumentPointerMove(event));
+    document.addEventListener('pointerup', (event) => this.handleDocumentPointerUp(event));
+    document.addEventListener('pointercancel', (event) => this.handleDocumentPointerCancel(event));
+
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.#activeModal !== null) {
         event.preventDefault();
         this.closeModal();
+      } else if (
+        event.key === 'Escape' &&
+        this.#activeScreen === '00500' &&
+        this.#openSwipeSessionId !== null
+      ) {
+        event.preventDefault();
+        this.closeAllSwipeSessionCards();
       }
     });
   }
@@ -970,6 +1027,10 @@ export class JanboApp {
    * @param {object} modalState モーダル定義状態
    */
   openModal(modalState) {
+    if (this.#activeScreen === '00500') {
+      this.#activeSwipeGesture = null;
+      this.closeAllSwipeSessionCards();
+    }
     this.#activeModal = modalState;
     this.lockBodyScroll();
     this.renderModal();
@@ -1159,16 +1220,20 @@ export class JanboApp {
     this.#rankingMetric = 'netProfit';
     this.#detailPlayerId = null;
     this.#detailTrendMetric = 'netProfit';
+    this.resetSwipeState();
   }
 
   /**
-   * 表示対象の画面IDを切り替え、第1階層戻り先および段階表示上限を更新する。
-   * 第1階層画面（`00500`・`00600`）への遷移時は設定画面（`00400`）からの戻り先として記録し、`00400` へ遷移した際はプレイヤー台帳の表示上限を初期値 `20` 件へ戻す。
+   * 表示対象の画面IDを切り替え、第1階層戻り先・スワイプ露出状態・段階表示上限を更新する。
+   * 第1階層画面（`00500`・`00600`）への遷移時は設定画面（`00400`）からの戻り先として記録し、`00500` 以外へ遷移する際はスワイプ露出状態をリセットし、`00400` へ遷移した際はプレイヤー台帳の表示上限を初期値 `20` 件へ戻す。
    * @param {'00500'|'00600'|'00700'|'00100'|'00200'|'00400'} screenId 遷移先の画面ID
    */
   setActiveScreen(screenId) {
     if (!['00500', '00600', '00700', '00100', '00200', '00400'].includes(screenId)) {
       throw new Error(`未定義の画面IDである: ${String(screenId)}`);
+    }
+    if (screenId !== '00500') {
+      this.resetSwipeState();
     }
     if (screenId === '00500' || screenId === '00600') {
       this.#lastFirstTierScreen = screenId;
@@ -1247,6 +1312,10 @@ export class JanboApp {
         <button type="button" class="btn scroll-top-btn" data-action="scroll-to-top" aria-label="ページのトップへ戻る">↑ トップへ戻る</button>
       </div>
     `;
+
+    if (this.#activeScreen === '00500') {
+      this.syncAllSwipeCardsDom();
+    }
 
     if (!skipModal) {
       this.renderModal();
@@ -1394,6 +1463,12 @@ export class JanboApp {
    * @returns {string} 画面 `00500` HTML
    */
   renderSessionListScreen() {
+    if (
+      this.#openSwipeSessionId !== null &&
+      !this.#store.sessions().has(this.#openSwipeSessionId)
+    ) {
+      this.resetSwipeState();
+    }
     const selfPlayer = this.#store.selfPlayer();
     const sortedSessions = this.#store.sessions().sortByDateDesc();
     const unsetGuideHtml =
@@ -1424,18 +1499,27 @@ export class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）の1対局分の独立カードHTMLを組み立てる。
-   * 上部に対局日、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・実質収支、右カラムに半荘数と自分参加時の縦4行着順獲得回数）を描画する。
+   * 対局一覧画面（`00500`）の1対局分の独立カードHTMLを背面スワイプ削除ボタン付きで組み立てる。
+   * 背面に非露出時は誤Tabフォーカスを抑止した `44x44px` 以上の `削除` ボタンを配置し、前面本体の上部に対局日、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・実質収支、右カラムに半荘数と自分参加時の縦4行着順獲得回数）を描画する。
    * @param {import('../domain/GameSession.js').GameSession} session 描画対象の対局セッション
    * @returns {string} 1対局独立カードのHTML
    */
   renderSessionCardHtml(session) {
+    const sessionId = session.id();
+    const isSwipeOpen = this.#openSwipeSessionId === sessionId;
+    const motion = this.#swipeMotions.get(sessionId);
+    const offsetX = motion
+      ? motion.currentX
+      : isSwipeOpen
+        ? -SWIPE_CARD_CONFIG.REVEAL_WIDTH
+        : 0;
+    const isDeleteVisible = isSwipeOpen || offsetX < -0.5;
     const memberNames = [...session.participantIdsIterable()]
       .map((pid) => this.#store.players().getById(pid).name())
       .join('・');
     const gameCount = session.gameCount();
     const gamesTone = gameCount > 0 ? 'tone-positive' : 'tone-zero';
-    const selfStat = this.#store.selfSessionStat(session.id());
+    const selfStat = this.#store.selfSessionStat(sessionId);
 
     let leftSelfHtml = '';
     let rightSelfHtml = '';
@@ -1481,12 +1565,30 @@ export class JanboApp {
     }
 
     return `
-      <article class="card session-card" data-session-card="${this.escapeHtml(session.id())}">
+      <article
+        class="card session-card${isSwipeOpen ? ' is-swipe-open' : ''}"
+        data-session-card="${this.escapeHtml(sessionId)}"
+        data-swipe-open="${isSwipeOpen ? 'true' : 'false'}"
+      >
+        <div
+          class="session-card-actions${isDeleteVisible ? ' is-visible' : ''}"
+          data-session-card-actions="${this.escapeHtml(sessionId)}"
+        >
+          <button
+            type="button"
+            class="session-card-delete-btn"
+            data-action="confirm-delete-session"
+            data-session-id="${this.escapeHtml(sessionId)}"
+            aria-label="${this.escapeHtml(session.date())}の対局を削除"
+            tabindex="${isSwipeOpen ? '0' : '-1'}"
+            ${isSwipeOpen ? '' : 'aria-hidden="true"'}
+          >削除</button>
+        </div>
         <button
           type="button"
           class="session-card-body"
           data-action="open-session"
-          data-session-id="${this.escapeHtml(session.id())}"
+          data-session-id="${this.escapeHtml(sessionId)}"
         >
           <span class="session-card-date num" data-session-date>${this.escapeHtml(session.date())}</span>
           <span class="session-card-columns">
@@ -3885,19 +3987,634 @@ export class JanboApp {
   }
 
   /**
+   * OSまたはブラウザの視差・モーション軽減設定（`prefers-reduced-motion: reduce`）が有効かを判定する。
+   * スクロール動作および対局カードの横スワイプ開閉で、移動・バウンスアニメーションを抑止して即時切替へ適応させるために用いる。
+   * @returns {boolean} モーション軽減が有効であれば `true`
+   */
+  prefersReducedMotion() {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches)
+    );
+  }
+
+  /**
    * ページの最上部へスクロールする。
    * 視差・モーション軽減設定（`prefers-reduced-motion`）を尊重し、軽減指定時および非対応環境では即時スクロールを行う。
    */
   scrollToTop() {
     if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
     const hasMatchMedia = typeof window.matchMedia === 'function';
-    const prefersReduced =
-      hasMatchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (hasMatchMedia && !prefersReduced) {
+    if (hasMatchMedia && !this.prefersReducedMotion()) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
       window.scrollTo(0, 0);
     }
+  }
+
+  /**
+   * ポインタイベント間の経過時間および離脱速度を算出するための基準時刻ミリ秒を解決して返す。
+   * イベントに有限数値の `timeStamp` が付与されていれば優先採用し、未設定時は `performance.now` または `Date.now` を返す。
+   * @param {Event} [event] 対象イベント
+   * @returns {number} 基準時刻（ミリ秒）
+   */
+  resolveGestureTimestamp(event) {
+    if (event && typeof event.timeStamp === 'number' && Number.isFinite(event.timeStamp)) {
+      return event.timeStamp;
+    }
+    if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
+  /**
+   * 対局カードの可動範囲（`-80px`〜`0px`）を超えたドラッグに対して境界ラバーバンド抵抗を適用した表示オフセットを算出する。
+   * 可動範囲内はポインタ移動量に1対1で追従させ、左端または右端を超過した領域では超過距離に応じて追従率を漸減させる。
+   * @param {number} unboundedOffsetX 境界減衰前の水平オフセット（px）
+   * @returns {number} ラバーバンド減衰適用後の表示オフセット（px）
+   */
+  computeSwipeRubberbandOffset(unboundedOffsetX) {
+    const minBound = -SWIPE_CARD_CONFIG.REVEAL_WIDTH;
+    if (unboundedOffsetX >= minBound && unboundedOffsetX <= 0) {
+      return unboundedOffsetX;
+    }
+    const dim = SWIPE_CARD_CONFIG.REVEAL_WIDTH;
+    if (unboundedOffsetX < minBound) {
+      const overshoot = unboundedOffsetX - minBound;
+      const c = SWIPE_CARD_CONFIG.RUBBERBAND_CONSTANT;
+      const damped = (overshoot * dim * c) / (dim + c * Math.abs(overshoot));
+      return minBound + damped;
+    }
+    const cRight = SWIPE_CARD_CONFIG.RIGHT_RUBBERBAND_CONSTANT;
+    return (unboundedOffsetX * dim * cRight) / (dim + cRight * Math.abs(unboundedOffsetX));
+  }
+
+  /**
+   * スワイプ解除時の現在位置と離脱速度から指数減衰モデルによる到達予測オフセットを算出する。
+   * 短い高速フリックでも運動量方向にスナップ先を決定できるようにする。
+   * @param {number} currentOffsetX 解除時点の水平オフセット（px）
+   * @param {number} velocityPxPerSec 解除時点の水平速度（px/s）
+   * @returns {number} 運動量投影後の予測終端オフセット（px）
+   */
+  projectSwipeEndpoint(currentOffsetX, velocityPxPerSec) {
+    const d = SWIPE_CARD_CONFIG.DECELERATION_RATE;
+    const projectedDelta = ((velocityPxPerSec / 1000) * d) / (1 - d);
+    return currentOffsetX + projectedDelta;
+  }
+
+  /**
+   * 指定対局セッションカードの現在の画面表示オフセット（px）を返す。
+   * スプリングアニメーション途中の割り込み捕捉時に、ジャンプなく現在位置から1対1追従を再開するために用いる。
+   * @param {string} sessionId 対象対局セッションID
+   * @returns {number} 現在の水平表示オフセット（px）
+   */
+  liveSwipeOffsetOf(sessionId) {
+    const motion = this.#swipeMotions.get(sessionId);
+    if (motion) {
+      return motion.currentX;
+    }
+    return this.#openSwipeSessionId === sessionId ? -SWIPE_CARD_CONFIG.REVEAL_WIDTH : 0;
+  }
+
+  /**
+   * 指定対局セッションカードで進行中の `requestAnimationFrame` スプリング更新を停止する。
+   * ポインタ押下による途中割り込みまたは状態リセット時にフレーム予約を解除する。
+   * @param {string} sessionId 対象対局セッションID
+   */
+  cancelSwipeAnimationFrame(sessionId) {
+    const motion = this.#swipeMotions.get(sessionId);
+    if (!motion) return;
+    if (
+      motion.rafId !== null &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelAnimationFrame === 'function'
+    ) {
+      window.cancelAnimationFrame(motion.rafId);
+    }
+    motion.rafId = null;
+    motion.lastFrameTime = null;
+  }
+
+  /**
+   * 対局カードの露出状態に合わせてカード要素および背面 `削除` ボタンのフォーカス可否・ARIA属性を同期する。
+   * 非露出時は `tabindex="-1"` と `aria-hidden="true"` で誤Tabフォーカスを抑止し、露出時は `tabindex="0"` と `aria-hidden` 解除で操作可能にする。
+   * @param {string} sessionId 対象対局セッションID
+   */
+  syncSwipeCardAccessibilityDom(sessionId) {
+    const cardEl = this.#root.querySelector(`[data-session-card="${CSS.escape(sessionId)}"]`);
+    if (!cardEl) return;
+    const isOpen = this.#openSwipeSessionId === sessionId;
+    cardEl.classList.toggle('is-swipe-open', isOpen);
+    cardEl.setAttribute('data-swipe-open', isOpen ? 'true' : 'false');
+    const deleteBtn = cardEl.querySelector('.session-card-delete-btn');
+    if (deleteBtn) {
+      deleteBtn.setAttribute('tabindex', isOpen ? '0' : '-1');
+      if (isOpen) {
+        deleteBtn.removeAttribute('aria-hidden');
+      } else {
+        deleteBtn.setAttribute('aria-hidden', 'true');
+      }
+    }
+  }
+
+  /**
+   * 対局カード前面本体の `transform` と背面削除領域の可視クラス・幅をDOMへ反映する。
+   * `0px` 静止時は `transform` を空にして背面を非表示とし、ラバーバンド超過時は背面赤色領域の幅を連動拡張して隙間を防ぐ。
+   * @param {string} sessionId 対象対局セッションID
+   * @param {number} offsetX 適用する水平オフセット（px）
+   */
+  applySwipeCardTransformDom(sessionId, offsetX) {
+    const cardEl = this.#root.querySelector(`[data-session-card="${CSS.escape(sessionId)}"]`);
+    if (!cardEl) return;
+    const bodyEl = cardEl.querySelector('.session-card-body');
+    const actionsEl = cardEl.querySelector('.session-card-actions');
+    const rounded = Math.abs(offsetX) < 0.05 ? 0 : Number(offsetX.toFixed(2));
+    if (bodyEl) {
+      bodyEl.style.transform = rounded === 0 ? '' : `translate3d(${rounded}px, 0, 0)`;
+    }
+    if (actionsEl) {
+      const isVisible = this.#openSwipeSessionId === sessionId || rounded < -0.5;
+      actionsEl.classList.toggle('is-visible', isVisible);
+      if (rounded < -SWIPE_CARD_CONFIG.REVEAL_WIDTH) {
+        actionsEl.style.width = `${Math.ceil(-rounded + SWIPE_CARD_CONFIG.ACTION_OVERLAP_PX)}px`;
+      } else {
+        actionsEl.style.width = '';
+      }
+    }
+  }
+
+  /**
+   * 対局一覧画面の再描画直後に、露出中またはアニメーション中の全カードへDOM変形とARIA属性を同期する。
+   * HTML再構築後も現在の露出・変位状態を欠落なくDOM要素へ反映する。
+   */
+  syncAllSwipeCardsDom() {
+    const ids = new Set(this.#swipeMotions.keys());
+    if (this.#openSwipeSessionId !== null) {
+      ids.add(this.#openSwipeSessionId);
+    }
+    for (const sessionId of ids) {
+      this.syncSwipeCardAccessibilityDom(sessionId);
+      this.applySwipeCardTransformDom(sessionId, this.liveSwipeOffsetOf(sessionId));
+    }
+  }
+
+  /**
+   * 指定対局セッションカードを目標オフセット（`-80px` 露出または `0px` 閉鎖）へ遷移させ、排他状態とスプリング物理アニメーションを更新する。
+   * 新規露出時は既存の他露出カードを閉鎖して同時露出上限 `1件` を維持し、モーション軽減環境または `requestAnimationFrame` 非対応環境では即時切替を行う。
+   * @param {string} sessionId 対象対局セッションID
+   * @param {number} targetX 目標水平オフセット（`-80` または `0`）
+   * @param {{ initialVelocity?: number, immediate?: boolean }} [options] 初速度および即時切替オプション
+   */
+  animateSwipeCardTo(sessionId, targetX, options = {}) {
+    const { immediate = false } = options;
+    const isOpening = targetX < 0;
+    const wasOpen = this.#openSwipeSessionId === sessionId;
+
+    if (isOpening) {
+      if (this.#openSwipeSessionId !== null && this.#openSwipeSessionId !== sessionId) {
+        const prevOpenId = this.#openSwipeSessionId;
+        this.animateSwipeCardTo(prevOpenId, 0, { immediate });
+      }
+      this.#openSwipeSessionId = sessionId;
+    } else if (wasOpen) {
+      this.#openSwipeSessionId = null;
+    }
+
+    this.syncSwipeCardAccessibilityDom(sessionId);
+
+    const existing = this.#swipeMotions.get(sessionId);
+    const startX = existing
+      ? existing.currentX
+      : wasOpen
+        ? -SWIPE_CARD_CONFIG.REVEAL_WIDTH
+        : 0;
+    const carriedVelocity =
+      options.initialVelocity !== undefined
+        ? options.initialVelocity
+        : existing && existing.rafId !== null
+          ? existing.velocity
+          : 0;
+    this.cancelSwipeAnimationFrame(sessionId);
+
+    const canRunSpring =
+      !immediate &&
+      !this.prefersReducedMotion() &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function';
+
+    if (
+      !canRunSpring ||
+      (Math.abs(startX - targetX) <= SWIPE_CARD_CONFIG.SETTLE_DISTANCE_PX &&
+        Math.abs(carriedVelocity) <= SWIPE_CARD_CONFIG.SETTLE_VELOCITY_PX_PER_SEC)
+    ) {
+      if (targetX === 0) {
+        this.#swipeMotions.delete(sessionId);
+      } else {
+        this.#swipeMotions.set(sessionId, {
+          currentX: targetX,
+          velocity: 0,
+          targetX,
+          rafId: null,
+          lastFrameTime: null,
+        });
+      }
+      this.applySwipeCardTransformDom(sessionId, targetX);
+      return;
+    }
+
+    const hasMomentum =
+      Math.abs(carriedVelocity) >= SWIPE_CARD_CONFIG.MOMENTUM_VELOCITY_THRESHOLD;
+    const dampingRatio = hasMomentum
+      ? SWIPE_CARD_CONFIG.SPRING_DAMPING_MOMENTUM
+      : SWIPE_CARD_CONFIG.SPRING_DAMPING_CRITICAL;
+    const omega = (2 * Math.PI) / SWIPE_CARD_CONFIG.SPRING_RESPONSE;
+
+    const motionState = {
+      currentX: startX,
+      velocity: carriedVelocity,
+      targetX,
+      rafId: null,
+      lastFrameTime: null,
+    };
+    this.#swipeMotions.set(sessionId, motionState);
+    this.applySwipeCardTransformDom(sessionId, motionState.currentX);
+
+    const step = (frameTime) => {
+      const currentMotion = this.#swipeMotions.get(sessionId);
+      if (!currentMotion || currentMotion !== motionState) return;
+
+      const now =
+        typeof frameTime === 'number' && Number.isFinite(frameTime)
+          ? frameTime
+          : this.resolveGestureTimestamp();
+      const rawDtSec =
+        motionState.lastFrameTime === null ? 1 / 60 : (now - motionState.lastFrameTime) / 1000;
+      motionState.lastFrameTime = now;
+      const dtSec = Math.min(0.064, Math.max(0.001, rawDtSec));
+
+      const maxSubStep = 1 / 240;
+      const subSteps = Math.max(1, Math.ceil(dtSec / maxSubStep));
+      const h = dtSec / subSteps;
+      for (let i = 0; i < subSteps; i += 1) {
+        const displacement = motionState.currentX - motionState.targetX;
+        const accel =
+          -omega * omega * displacement - 2 * dampingRatio * omega * motionState.velocity;
+        motionState.velocity += accel * h;
+        motionState.currentX += motionState.velocity * h;
+      }
+
+      if (
+        Math.abs(motionState.currentX - motionState.targetX) <=
+          SWIPE_CARD_CONFIG.SETTLE_DISTANCE_PX &&
+        Math.abs(motionState.velocity) <= SWIPE_CARD_CONFIG.SETTLE_VELOCITY_PX_PER_SEC
+      ) {
+        motionState.currentX = motionState.targetX;
+        motionState.velocity = 0;
+        motionState.rafId = null;
+        motionState.lastFrameTime = null;
+        if (motionState.targetX === 0) {
+          this.#swipeMotions.delete(sessionId);
+        }
+        this.applySwipeCardTransformDom(sessionId, motionState.targetX);
+        return;
+      }
+
+      this.applySwipeCardTransformDom(sessionId, motionState.currentX);
+      motionState.rafId = window.requestAnimationFrame(step);
+    };
+
+    motionState.rafId = window.requestAnimationFrame(step);
+  }
+
+  /**
+   * 対局一覧画面で露出中または変位中のすべての対局カードを閉鎖位置（`0px`）へ戻す。
+   * 露出中カードが存在する状態でのカード選択時、右スワイプ閉鎖時、`Escape` 押下時、およびモーダル起動時に用いる。
+   * @param {{ immediate?: boolean }} [options] 即時切替オプション
+   */
+  closeAllSwipeSessionCards(options = {}) {
+    const targetIds = new Set(this.#swipeMotions.keys());
+    if (this.#openSwipeSessionId !== null) {
+      targetIds.add(this.#openSwipeSessionId);
+    }
+    for (const sessionId of targetIds) {
+      this.animateSwipeCardTo(sessionId, 0, options);
+    }
+  }
+
+  /**
+   * 進行中の全スプリングフレーム・ポインタ追跡・露出状態・クリック抑止フラグを初期状態へ破棄する。
+   * 画面切替時・対局削除完了時・データ初期化またはバックアップ復元時に呼び出す。
+   */
+  resetSwipeState() {
+    for (const sessionId of this.#swipeMotions.keys()) {
+      this.cancelSwipeAnimationFrame(sessionId);
+    }
+    this.#swipeMotions.clear();
+    this.#openSwipeSessionId = null;
+    this.#activeSwipeGesture = null;
+    this.#suppressOpenClick = null;
+  }
+
+  /**
+   * スワイプ終了直後または露出閉鎖タップ直後に発火したクリックが `00100` 遷移抑止対象であるかを判定し、該当時はフラグを消費する。
+   * 左スワイプ露出確定直後のブラウザ互換クリック（`detail >= 1`）では露出状態を維持し、閉鎖直後の後続クリックでは `00100` 誤遷移を遮断する。
+   * @param {string} sessionId クリックされた対局セッションID
+   * @param {MouseEvent} event クリックイベント
+   * @returns {boolean} クリックを消費して遷移を抑止すべきであれば `true`
+   */
+  consumeSuppressedOpenClick(sessionId, event) {
+    const pending = this.#suppressOpenClick;
+    if (!pending) return false;
+    this.#suppressOpenClick = null;
+    const now = this.resolveGestureTimestamp(event);
+    if (pending.sessionId !== sessionId || now > pending.expiresAt) {
+      return false;
+    }
+    if (pending.mode === 'opened') {
+      return (event?.detail ?? 0) >= 1;
+    }
+    return true;
+  }
+
+  /**
+   * 対局一覧画面の対局カード本体に対する `pointerdown` を捕捉し、アニメーション途中割り込みとスワイプ追跡を開始する。
+   * 現在表示中のライブオフセットから捕捉することでジャンプのない割り込み・逆転操作を可能にする。
+   * @param {PointerEvent} event ポインタ押下イベント
+   */
+  handleRootPointerDown(event) {
+    this.#suppressOpenClick = null;
+    if (this.#activeScreen !== '00500' || this.#activeModal !== null) return;
+    if (event.isPrimary === false) return;
+    if (typeof event.button === 'number' && event.button !== 0) return;
+    if (this.#activeSwipeGesture !== null) return;
+
+    const bodyEl = event.target?.closest?.('.session-card-body[data-action="open-session"]');
+    if (!bodyEl) return;
+    const sessionId = String(bodyEl.dataset?.sessionId ?? '').trim();
+    if (!sessionId) return;
+
+    const existingMotion = this.#swipeMotions.get(sessionId);
+    const wasAnimating = Boolean(existingMotion && existingMotion.rafId !== null);
+    const liveOffset = this.liveSwipeOffsetOf(sessionId);
+    if (wasAnimating) {
+      this.cancelSwipeAnimationFrame(sessionId);
+    }
+
+    const now = this.resolveGestureTimestamp(event);
+    const startX = Number(event.clientX ?? 0);
+    const startY = Number(event.clientY ?? 0);
+    const hadOpenCardAtStart = this.#openSwipeSessionId !== null;
+    const wasMidFlightInterrupt =
+      wasAnimating || (Math.abs(liveOffset) > 1 && this.#openSwipeSessionId !== sessionId);
+
+    this.#activeSwipeGesture = {
+      pointerId: event.pointerId ?? 1,
+      sessionId,
+      startX,
+      startY,
+      startOffsetX: liveOffset,
+      hadOpenCardAtStart,
+      wasMidFlightInterrupt,
+      intent: 'pending',
+      samples: [{ x: startX, t: now }],
+      currentX: liveOffset,
+    };
+  }
+
+  /**
+   * ポインタ移動時に `10px` ヒステリシスで水平/垂直意図を判定し、水平スワイプ時の排他閉鎖・1対1追従・ラバーバンド抵抗・速度標本記録を実行する。
+   * 垂直移動優勢時は縦スクロールを一切阻害せず追跡を解放し、別カードの水平スワイプ開始時は既存の露出カードを直ちに閉鎖する。
+   * @param {PointerEvent} event ポインタ移動イベント
+   */
+  handleDocumentPointerMove(event) {
+    const gesture = this.#activeSwipeGesture;
+    if (!gesture) return;
+    const pointerId = event.pointerId ?? 1;
+    if (pointerId !== gesture.pointerId) return;
+    if (gesture.intent === 'vertical') return;
+
+    const clientX = Number(event.clientX ?? 0);
+    const clientY = Number(event.clientY ?? 0);
+    const dx = clientX - gesture.startX;
+    const dy = clientY - gesture.startY;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+
+    if (gesture.intent === 'pending') {
+      if (absDx < SWIPE_CARD_CONFIG.HYSTERESIS_PX && absDy < SWIPE_CARD_CONFIG.HYSTERESIS_PX) {
+        return;
+      }
+      if (absDy >= SWIPE_CARD_CONFIG.HYSTERESIS_PX && absDy > absDx) {
+        gesture.intent = 'vertical';
+        if (gesture.wasMidFlightInterrupt) {
+          const restTarget =
+            this.#openSwipeSessionId === gesture.sessionId ? -SWIPE_CARD_CONFIG.REVEAL_WIDTH : 0;
+          this.animateSwipeCardTo(gesture.sessionId, restTarget);
+        }
+        return;
+      }
+      gesture.intent = 'horizontal';
+      const cardBodyEl = this.#root.querySelector(
+        `.session-card-body[data-session-id="${CSS.escape(gesture.sessionId)}"]`
+      );
+      if (
+        cardBodyEl &&
+        event.isTrusted !== false &&
+        typeof cardBodyEl.setPointerCapture === 'function'
+      ) {
+        cardBodyEl.setPointerCapture(gesture.pointerId);
+      }
+      if (
+        this.#openSwipeSessionId !== null &&
+        this.#openSwipeSessionId !== gesture.sessionId
+      ) {
+        this.animateSwipeCardTo(this.#openSwipeSessionId, 0);
+      }
+      for (const otherId of [...this.#swipeMotions.keys()]) {
+        if (otherId !== gesture.sessionId) {
+          this.animateSwipeCardTo(otherId, 0);
+        }
+      }
+    }
+
+    if (event.cancelable) {
+      event.preventDefault();
+    }
+
+    const now = this.resolveGestureTimestamp(event);
+    gesture.samples.push({ x: clientX, t: now });
+    const cutoff = now - SWIPE_CARD_CONFIG.VELOCITY_WINDOW_MS;
+    while (gesture.samples.length > 2 && gesture.samples[1].t < cutoff) {
+      gesture.samples.shift();
+    }
+
+    const effectiveDx =
+      absDx <= SWIPE_CARD_CONFIG.HYSTERESIS_PX
+        ? 0
+        : dx - Math.sign(dx) * SWIPE_CARD_CONFIG.HYSTERESIS_PX;
+    const unboundedX = gesture.startOffsetX + effectiveDx;
+
+    if (this.prefersReducedMotion()) {
+      gesture.currentX = Math.max(-SWIPE_CARD_CONFIG.REVEAL_WIDTH, Math.min(0, unboundedX));
+      return;
+    }
+
+    const displayX = this.computeSwipeRubberbandOffset(unboundedX);
+    gesture.currentX = displayX;
+    this.#swipeMotions.set(gesture.sessionId, {
+      currentX: displayX,
+      velocity: 0,
+      targetX: displayX,
+      rafId: null,
+      lastFrameTime: null,
+    });
+    this.applySwipeCardTransformDom(gesture.sessionId, displayX);
+  }
+
+  /**
+   * ポインタ解除時に離脱速度と運動量投影から露出確定または閉鎖スナップを実行し、`RULE-00500-001` の `00100` 遷移抑止を制御する。
+   * 水平スワイプ未発生のタップであっても、開始時に露出中または途中変位中のカードが存在していた場合は閉鎖のみを行い `00100` 遷移を抑止する。
+   * @param {PointerEvent} event ポインタ解除イベント
+   */
+  handleDocumentPointerUp(event) {
+    const gesture = this.#activeSwipeGesture;
+    if (!gesture) return;
+    const pointerId = event.pointerId ?? 1;
+    if (pointerId !== gesture.pointerId) return;
+    this.#activeSwipeGesture = null;
+
+    const now = this.resolveGestureTimestamp(event);
+
+    if (gesture.intent === 'vertical') {
+      this.#suppressOpenClick = {
+        sessionId: gesture.sessionId,
+        mode: 'closed',
+        expiresAt: now + SWIPE_CARD_CONFIG.CLICK_SUPPRESS_TTL_MS,
+      };
+      return;
+    }
+
+    if (gesture.intent === 'pending') {
+      if (
+        gesture.hadOpenCardAtStart ||
+        gesture.wasMidFlightInterrupt ||
+        this.#openSwipeSessionId !== null
+      ) {
+        this.closeAllSwipeSessionCards();
+        this.#suppressOpenClick = {
+          sessionId: gesture.sessionId,
+          mode: 'closed',
+          expiresAt: now + SWIPE_CARD_CONFIG.CLICK_SUPPRESS_TTL_MS,
+        };
+      }
+      return;
+    }
+
+    const cardBodyEl = this.#root.querySelector(
+      `.session-card-body[data-session-id="${CSS.escape(gesture.sessionId)}"]`
+    );
+    if (
+      cardBodyEl &&
+      typeof cardBodyEl.hasPointerCapture === 'function' &&
+      typeof cardBodyEl.releasePointerCapture === 'function' &&
+      cardBodyEl.hasPointerCapture(gesture.pointerId)
+    ) {
+      cardBodyEl.releasePointerCapture(gesture.pointerId);
+    }
+
+    let releaseVelocity = 0;
+    const lastSample = gesture.samples[gesture.samples.length - 1];
+    if (lastSample && now - lastSample.t <= SWIPE_CARD_CONFIG.VELOCITY_STALE_MS) {
+      const endX = Number.isFinite(event.clientX) ? Number(event.clientX) : lastSample.x;
+      const cutoff = now - SWIPE_CARD_CONFIG.VELOCITY_WINDOW_MS;
+      let anchorSample = gesture.samples[0];
+      for (const sample of gesture.samples) {
+        if (sample.t >= cutoff) {
+          anchorSample = sample;
+          break;
+        }
+        anchorSample = sample;
+      }
+      const dtMs = now - anchorSample.t;
+      if (dtMs > 0) {
+        const rawVelocity = ((endX - anchorSample.x) / dtMs) * 1000;
+        releaseVelocity = Math.max(
+          -SWIPE_CARD_CONFIG.MAX_VELOCITY_PX_PER_SEC,
+          Math.min(SWIPE_CARD_CONFIG.MAX_VELOCITY_PX_PER_SEC, rawVelocity)
+        );
+      }
+    }
+
+    const midpoint = -SWIPE_CARD_CONFIG.REVEAL_WIDTH / 2;
+    const startedOpen = gesture.startOffsetX <= midpoint;
+    const projectedEndpoint = this.projectSwipeEndpoint(gesture.currentX, releaseVelocity);
+
+    let shouldOpen;
+    if (startedOpen && gesture.currentX > gesture.startOffsetX && releaseVelocity >= 0) {
+      shouldOpen = false;
+    } else {
+      shouldOpen = projectedEndpoint <= midpoint;
+    }
+
+    const targetX = shouldOpen ? -SWIPE_CARD_CONFIG.REVEAL_WIDTH : 0;
+    this.animateSwipeCardTo(gesture.sessionId, targetX, {
+      initialVelocity: releaseVelocity,
+    });
+    this.#suppressOpenClick = {
+      sessionId: gesture.sessionId,
+      mode: shouldOpen ? 'opened' : 'closed',
+      expiresAt: now + SWIPE_CARD_CONFIG.CLICK_SUPPRESS_TTL_MS,
+    };
+  }
+
+  /**
+   * ブラウザによる縦スクロール奪取等で `pointercancel` が発生した際にスワイプ追跡を終了し、対象カードを論理静止位置へ復帰させる。
+   * キャンセル直後の誤クリック遷移もあわせて抑止する。
+   * @param {PointerEvent} event ポインタキャンセルイベント
+   */
+  handleDocumentPointerCancel(event) {
+    const gesture = this.#activeSwipeGesture;
+    if (!gesture) return;
+    const pointerId = event.pointerId ?? 1;
+    if (pointerId !== gesture.pointerId) return;
+    this.#activeSwipeGesture = null;
+
+    const now = this.resolveGestureTimestamp(event);
+    const restTarget =
+      this.#openSwipeSessionId === gesture.sessionId ? -SWIPE_CARD_CONFIG.REVEAL_WIDTH : 0;
+    this.animateSwipeCardTo(gesture.sessionId, restTarget);
+    this.#suppressOpenClick = {
+      sessionId: gesture.sessionId,
+      mode: restTarget < 0 ? 'opened' : 'closed',
+      expiresAt: now + SWIPE_CARD_CONFIG.CLICK_SUPPRESS_TTL_MS,
+    };
+  }
+
+  /**
+   * 対局セッション削除の共通確認モーダル（`RULE-00100-014`）を開き、承認時に対象対局と関連5ストアを一括削除して `00500` を再描画する。
+   * 対局一覧画面 `00500` の横スワイプ `削除` ボタンと `対局設定` モーダル内 `対局を削除` ボタンの双方から呼び出され、キャンセル時は既存データを保持する。
+   * @param {string} sessionId 削除対象の対局セッションID
+   */
+  openConfirmDeleteSessionModal(sessionId) {
+    const session = this.#store.sessions().getById(sessionId);
+    this.closeAllSwipeSessionCards();
+    this.openModal({
+      type: 'confirm',
+      title: '対局セッションを削除',
+      message: `「${session.date()}」の対局とすべての半荘・精算記録を削除します。よろしいですか？`,
+      confirmLabel: '対局を削除する',
+      danger: true,
+      onConfirm: () => {
+        this.resetSwipeState();
+        this.#store.removeSession(sessionId);
+        this.resetInlineDraftForCurrentSession();
+        this.setActiveScreen('00500');
+        this.showToast('対局セッションを削除しました。');
+        this.render();
+      },
+    });
   }
 
   /**
@@ -4394,10 +5111,27 @@ export class JanboApp {
         this.#detailPlayerId = opponent.id();
         this.render();
       } else if (action === 'open-session') {
-        this.#store.selectSession(target.dataset.sessionId);
+        const sessionId = target.dataset.sessionId;
+        if (this.#activeSwipeGesture?.intent === 'horizontal') {
+          return;
+        }
+        if (this.consumeSuppressedOpenClick(sessionId, event)) {
+          return;
+        }
+        if (this.#openSwipeSessionId !== null) {
+          this.closeAllSwipeSessionCards();
+          return;
+        }
+        this.#store.selectSession(sessionId);
         this.resetInlineDraftForCurrentSession();
         this.setActiveScreen('00100');
         this.render();
+      } else if (action === 'confirm-delete-session') {
+        const sessionId = target.dataset.sessionId;
+        if (this.#openSwipeSessionId !== sessionId) {
+          return;
+        }
+        this.openConfirmDeleteSessionModal(sessionId);
       } else if (action === 'open-new-session') {
         const draft = this.#store.createDefaultSessionDraft();
         this.openModal({
@@ -5075,22 +5809,7 @@ export class JanboApp {
         this.showToast(`「${added.name()}」を追加しました。`);
         this.syncSessionMemberPickerDom();
       } else if (action === 'confirm-delete-session') {
-        const sessionId = target.dataset.sessionId;
-        const session = this.#store.sessions().getById(sessionId);
-        this.openModal({
-          type: 'confirm',
-          title: '対局セッションを削除',
-          message: `「${session.date()}」の対局とすべての半荘・精算記録を削除します。よろしいですか？`,
-          confirmLabel: '対局を削除する',
-          danger: true,
-          onConfirm: () => {
-            this.#store.removeSession(sessionId);
-            this.resetInlineDraftForCurrentSession();
-            this.setActiveScreen('00500');
-            this.showToast('対局セッションを削除しました。');
-            this.render();
-          },
-        });
+        this.openConfirmDeleteSessionModal(target.dataset.sessionId);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
