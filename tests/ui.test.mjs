@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { JanboStore } from '../src/domain/index.js';
 import { JanboApp } from '../src/ui/JanboApp.js';
 
@@ -803,7 +804,7 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
     );
     assert.equal(selfBtnOf('p1').getAttribute('aria-pressed'), 'true');
     root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
-    assert.equal(root.querySelectorAll('.flat-session-row').length, 0);
+    assert.equal(root.querySelectorAll('.session-card').length, 0);
     assert.equal(root.querySelector('[data-self-unset-guide]'), null);
 
     // サンプルデータ復元の確認モーダル文言と承認後の台帳5人・自分=祥吾(p1)・サンプル対局1件・自分成績表示を検証
@@ -822,12 +823,12 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
     );
     assert.equal(selfBtnOf('p1').getAttribute('aria-pressed'), 'true');
     root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
-    assert.equal(root.querySelectorAll('.flat-session-row').length, 1);
+    assert.equal(root.querySelectorAll('.session-card').length, 1);
     assert.equal(root.querySelector('[data-self-unset-guide]'), null);
     assert.ok(root.querySelector('[data-session-self]'));
   });
 
-  it('00500の左右2カラム・縦4行3列着順回数表示、対局タイトル廃止、共通ヘッダー対局日統一、および対局削除確認文言を検証する', () => {
+  it('00500の同日複数対局を含む1対局1独立カード分離・左右2カラム・縦4行3列着順回数表示・共通ヘッダー対局日統一を検証する', () => {
     // 1. 全データ初期化時は初期メンバー5人・自分=祥吾(p1)となり、自分を解除(null)した状態では単一案内導線が表示されること
     const initEnv = mountTestApp((store) => {
       store.initializeEmpty({ confirmed: true });
@@ -871,14 +872,14 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
       '「2026-06-02」の対局とすべての半荘・精算記録を削除します。よろしいですか？'
     );
     emptyEnv.modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
-    assert.equal(emptyEnv.root.querySelectorAll('.flat-session-row').length, 0);
+    assert.equal(emptyEnv.root.querySelectorAll('.session-card').length, 0);
 
-    // 2. 複数対局（1戦以上プラス収支・参加メンバーだが0戦・自分不参加）の左右2カラム・縦4行3列表示検証
+    // 2. 同日複数対局を含む1対局1独立カード分離と左右2カラム・縦4行3列表示検証
     const { root } = mountTestApp((store) => {
       store.initializeEmpty({ confirmed: true });
       store.setSelfPlayer('p1');
 
-      // s-win: p1 参加・2戦（同点折半トップ1.5位=1着、単独3位=3着 -> 平均 2.25、実質収支 +150円）
+      // s-win: 2026-05-10（先登録）・p1 参加・2戦（平均 2.25、実質収支 +150円）
       store.createSession({
         id: 's-win',
         date: '2026-05-10',
@@ -907,6 +908,16 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
       });
       store.updateSessionChips('s-win', { p1: 2, p2: -2, p3: 0, p4: 0, p5: 0 });
       store.updateSessionFeePayment('s-win', 'p2', 4000);
+
+      // s-same-day-2: 同日 2026-05-10（後登録）・p1 不参加 -> 同日まとめ枠にせず別々の独立カードに分離されること
+      store.createSession({
+        id: 's-same-day-2',
+        date: '2026-05-10',
+        ruleId: 'rule-gotto',
+        playerIds: ['p2', 'p3', 'p4', 'p5'],
+        rate: 50,
+        chipPrice: 200,
+      });
 
       // s-bench: p1 参加メンバーだが0戦（全員均等割り場代8,000円 -> 平均着順「—」補助色、実質収支 -2,000円 赤字、1〜4着すべて0回補助色）
       store.createSession({
@@ -940,28 +951,52 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
     });
 
     assert.equal(root.querySelector('[data-self-unset-guide]'), null);
-    assert.equal(root.querySelector('.flat-session-title'), null);
+    assert.equal(root.querySelector('.session-date-card'), null);
+    assert.equal(root.querySelector('.session-date-heading'), null);
+    assert.equal(root.querySelector('.flat-session-row'), null);
 
-    // s-absent: 左右2カラム上段（左: 標準色メンバー名、右: 太字半荘数）のみを表示し、自分成績欄は左右とも表示しない
+    // 4対局すべてが1対局1独立カード（.card.session-card）として新しい日付順・同日新しい登録順で並び、各カード上部に対局日を持つこと
+    const sessionCards = root.querySelectorAll('.card.session-card');
+    assert.equal(sessionCards.length, 4);
+    assert.deepEqual(
+      sessionCards.map((card) => ({
+        id: card.dataset.sessionCard,
+        date: card.querySelector('[data-session-date]')?.textContent,
+      })),
+      [
+        { id: 's-absent', date: '2026-05-12' },
+        { id: 's-bench', date: '2026-05-11' },
+        { id: 's-same-day-2', date: '2026-05-10' },
+        { id: 's-win', date: '2026-05-10' },
+      ]
+    );
+    // 各カード内部に別の .card や .empty-state のような多重枠入れ子が存在しないこと
+    for (const card of sessionCards) {
+      assert.equal(card.querySelectorAll('.card').length, 0);
+    }
+
+    // s-absent: 上部に対局日、下部左右2カラム上段（左: 標準色メンバー名、右: 太字半荘数）のみを表示し、自分成績欄は左右とも表示しない
     const absentCard = root.querySelector('[data-action="open-session"][data-session-id="s-absent"]');
     assert.ok(absentCard);
-    assert.ok(absentCard.querySelector('.flat-session-left'));
-    assert.ok(absentCard.querySelector('.flat-session-right'));
-    const absentMembers = absentCard.querySelector('.flat-session-left .flat-session-members');
+    assert.equal(absentCard.querySelector('[data-session-date]').textContent, '2026-05-12');
+    assert.ok(absentCard.querySelector('.session-card-left'));
+    assert.ok(absentCard.querySelector('.session-card-right'));
+    const absentMembers = absentCard.querySelector('.session-card-left .session-card-members');
     assert.equal(absentMembers.textContent, 'ふじ・亀井・恵一・黒瀬');
     assert.equal(absentMembers.classList.contains('ellipsis-text'), true);
     assert.equal(absentMembers.classList.contains('muted'), false);
-    const absentGamesNum = absentCard.querySelector('.flat-session-right .flat-session-games-num');
+    const absentGamesNum = absentCard.querySelector('.session-card-right .session-card-games-num');
     assert.equal(absentGamesNum.textContent, '1');
     assert.equal(absentGamesNum.classList.contains('tone-positive'), true);
-    assert.equal(absentCard.querySelector('.flat-session-right .flat-session-games').textContent, '1半荘');
+    assert.equal(absentCard.querySelector('.session-card-right .session-card-games').textContent, '1半荘');
     assert.equal(absentCard.querySelector('[data-session-self]'), null);
     assert.equal(absentCard.querySelector('[data-session-self-ranks]'), null);
 
     // s-win: 左カラム下段2行（平均着順 2.25・実質収支 +150円）と右カラム下段縦4行3列（1着1回・2着0回・3着1回・4着0回）
     const winCard = root.querySelector('[data-action="open-session"][data-session-id="s-win"]');
-    const winLeftSelf = winCard.querySelector('.flat-session-left [data-session-self]');
-    const winRightRanks = winCard.querySelector('.flat-session-right [data-session-self-ranks]');
+    assert.equal(winCard.querySelector('[data-session-date]').textContent, '2026-05-10');
+    const winLeftSelf = winCard.querySelector('.session-card-left [data-session-self]');
+    const winRightRanks = winCard.querySelector('.session-card-right [data-session-self-ranks]');
     assert.ok(winLeftSelf);
     assert.ok(winRightRanks);
     assert.equal(winLeftSelf.querySelectorAll('.session-self-metric-row').length, 2);
@@ -995,10 +1030,10 @@ describe('UI検証: 設定画面 (00400) の「自分」単一設定箇所と対
 
     // s-bench: 0半荘は tone-zero、0戦時の平均着順「—」（tone-zero）、実質収支 -2,000円（tone-negative）、1〜4着すべて 0（tone-zero）
     const benchCard = root.querySelector('[data-action="open-session"][data-session-id="s-bench"]');
-    assert.equal(benchCard.querySelector('.flat-session-games-num').textContent, '0');
-    assert.equal(benchCard.querySelector('.flat-session-games-num').classList.contains('tone-zero'), true);
-    const benchSelf = benchCard.querySelector('.flat-session-left [data-session-self]');
-    const benchRanks = benchCard.querySelector('.flat-session-right [data-session-self-ranks]');
+    assert.equal(benchCard.querySelector('.session-card-games-num').textContent, '0');
+    assert.equal(benchCard.querySelector('.session-card-games-num').classList.contains('tone-zero'), true);
+    const benchSelf = benchCard.querySelector('.session-card-left [data-session-self]');
+    const benchRanks = benchCard.querySelector('.session-card-right [data-session-self-ranks]');
     assert.ok(benchSelf);
     assert.ok(benchRanks);
     const benchAvg = benchSelf.querySelector('[data-session-self-avg]');
@@ -1092,6 +1127,7 @@ describe('UI検証: 対局精算画面 (00200) の平均着順表示とスコア
       '点棒+チップ',
       '場代負担',
       '場代立替',
+      '場代精算',
       '実質収支',
       '精算受取/支払',
     ]);
@@ -1127,6 +1163,179 @@ describe('UI検証: 対局精算画面 (00200) の平均着順表示とスコア
     const copyTextarea = modalRoot.querySelector('[data-copy-textarea]');
     assert.ok(copyTextarea);
     assert.equal(copyTextarea.value.split('\n')[0], '【雀簿Auto 精算】2026-05-12');
+  });
+
+  it('00200の3区分独立カード同時表示・単一プライマリコピーボタン・区分別不一致抑止・区分別完了チェック・場代精算内訳・未定義精算区分エラー停止を検証する', () => {
+    const { root, modalRoot, storage } = mountTestApp((store) => {
+      store.initializeEmpty({ confirmed: true });
+      store.createSession({
+        id: 's-3ui',
+        date: '2026-05-22',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+        rate: 50,
+        chipPrice: 200,
+      });
+      // 第1戦: p1=40000(+50pt=+2500), p2=30000(+10pt=+500), p3=20000(-20pt=-1000), p4=10000(-40pt=-2000), p5抜け番0戦
+      store.addHalfGame('s-3ui', {
+        id: 'g1',
+        entries: [
+          { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+          { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+          { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+        ],
+      });
+      // 場代: p2が4000円立替、参加半荘数按分（p1..p4各1000円負担、p5は0円負担 -> 場代精算: p2=+3000, p1/p3/p4=-1000, p5=0）
+      store.updateSessionFeePayment('s-3ui', 'p2', 4000);
+    });
+
+    root.querySelector('[data-action="open-session"][data-session-id="s-3ui"]').click();
+    root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+
+    // 1. 3つの独立カードが縦順（total -> score -> fee）で同時表示され、多重枠入れ子を持たず、プライマリボタンは画面内1箇所のみ
+    const settlementCards = root.querySelectorAll('[data-settlement-card]');
+    assert.equal(settlementCards.length, 3);
+    assert.deepEqual(
+      settlementCards.map((el) => ({
+        category: el.dataset.settlementCard,
+        title: el.querySelector('.card-title')?.textContent.trim(),
+      })),
+      [
+        { category: 'total', title: '合計の精算' },
+        { category: 'score', title: '点数の精算（点棒＋チップ）' },
+        { category: 'fee', title: '場代の精算' },
+      ]
+    );
+    for (const card of settlementCards) {
+      assert.equal(card.querySelectorAll('.card').length, 0);
+      assert.equal(card.querySelectorAll('.empty-state').length, 0);
+    }
+    const primaryBtns = root.querySelectorAll('.btn-primary');
+    assert.equal(primaryBtns.length, 1);
+    assert.equal(primaryBtns[0].dataset.action, 'copy-settlement-text');
+    assert.equal(primaryBtns[0].disabled, false);
+
+    // 2. デスクトップ表・モバイルカードの双方で「場代精算」（+3,000円 標準色 / -1,000円 赤字 / 0円 補助色）が表示されること
+    const p2DesktopFee = root.querySelector('[data-settlement-fee-settlement="p2"]');
+    const p1DesktopFee = root.querySelector('[data-settlement-fee-settlement="p1"]');
+    const p5DesktopFee = root.querySelector('[data-settlement-fee-settlement="p5"]');
+    assert.equal(p2DesktopFee.textContent, '+3,000円');
+    assert.equal(p2DesktopFee.classList.contains('tone-positive'), true);
+    assert.equal(p1DesktopFee.textContent, '-1,000円');
+    assert.equal(p1DesktopFee.classList.contains('tone-negative'), true);
+    assert.equal(p5DesktopFee.textContent, '0円');
+    assert.equal(p5DesktopFee.classList.contains('tone-zero'), true);
+
+    const p2MobileFee = root.querySelector('[data-mobile-fee-settlement="p2"]');
+    const p1MobileFee = root.querySelector('[data-mobile-fee-settlement="p1"]');
+    const p5MobileFee = root.querySelector('[data-mobile-fee-settlement="p5"]');
+    assert.equal(p2MobileFee.textContent, '+3,000円');
+    assert.equal(p2MobileFee.classList.contains('tone-positive'), true);
+    assert.equal(p1MobileFee.textContent, '-1,000円');
+    assert.equal(p1MobileFee.classList.contains('tone-negative'), true);
+    assert.equal(p5MobileFee.textContent, '0円');
+    assert.equal(p5MobileFee.classList.contains('tone-zero'), true);
+
+    // 3. 3区分それぞれの送金明細をタップして区分別に完了チェックを記録・永続化できること
+    const scoreFirstBtn = root.querySelector('[data-settlement-card="score"] [data-action="toggle-transfer-settled"]');
+    const feeFirstBtn = root.querySelector('[data-settlement-card="fee"] [data-action="toggle-transfer-settled"]');
+    assert.equal(scoreFirstBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(feeFirstBtn.getAttribute('aria-pressed'), 'false');
+
+    scoreFirstBtn.click();
+    root.querySelector('[data-settlement-card="fee"] [data-action="toggle-transfer-settled"]').click();
+
+    assert.equal(
+      root.querySelector('[data-settlement-card="score"] [data-action="toggle-transfer-settled"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    assert.equal(
+      root.querySelector('[data-settlement-card="fee"] [data-action="toggle-transfer-settled"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    assert.equal(
+      root.querySelector('[data-settlement-card="total"] [data-action="toggle-transfer-settled"]').getAttribute('aria-pressed'),
+      'false'
+    );
+
+    // 単一プライマリ「精算テキストをコピー」から3区分すべての送金リストとメンバー収支が出力されること
+    root.querySelector('[data-action="copy-settlement-text"]').click();
+    const copyText = modalRoot.querySelector('[data-copy-textarea]').value;
+    assert.match(copyText, /^【雀簿Auto 精算】2026-05-22/);
+    assert.ok(copyText.includes('■ 合計の精算'));
+    assert.ok(copyText.includes('■ 点数の精算（点棒＋チップ）'));
+    assert.ok(copyText.includes('■ 場代の精算'));
+    assert.ok(copyText.includes('[済]'));
+    assert.ok(copyText.includes('■ メンバー収支'));
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 4. 手動場代不一致時: total と fee が抑止案内となりコピーボタンが disabled になる一方、score は表示され完了チェックを維持・操作できること
+    const splitSelect = root.querySelector('#fee-split-select');
+    splitSelect.value = 'manual';
+    splitSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+
+    assert.ok(root.querySelector('[data-transfer-suppressed="total"]'));
+    assert.ok(root.querySelector('[data-transfer-suppressed="fee"]'));
+    assert.equal(root.querySelector('[data-transfer-suppressed="score"]'), null);
+    assert.equal(root.querySelector('[data-action="copy-settlement-text"]').disabled, true);
+    const scoreBtnDuringFeeMismatch = root.querySelector('[data-settlement-card="score"] [data-action="toggle-transfer-settled"]');
+    assert.ok(scoreBtnDuringFeeMismatch);
+    assert.equal(scoreBtnDuringFeeMismatch.getAttribute('aria-pressed'), 'true');
+
+    // 場代方式を参加半荘数按分に戻すと全区分が整合復帰し、抑止されていた fee の完了はクリアされ score の完了は保持されていること
+    const splitSelectBack = root.querySelector('#fee-split-select');
+    splitSelectBack.value = 'games';
+    splitSelectBack.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    assert.equal(root.querySelector('[data-action="copy-settlement-text"]').disabled, false);
+    assert.equal(
+      root.querySelector('[data-settlement-card="score"] [data-action="toggle-transfer-settled"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    assert.equal(
+      root.querySelector('[data-settlement-card="fee"] [data-action="toggle-transfer-settled"]').getAttribute('aria-pressed'),
+      'false'
+    );
+
+    // 5. チップ合計不一致時: total と score が抑止される一方、fee は表示されて完了チェック操作が可能であること
+    root.querySelector('[data-action="switch-screen"][data-screen="00100"]').click();
+    root.querySelector('[data-action="open-chip-modal"][data-player-id="p1"]').click();
+    modalRoot.querySelector('[data-action="toggle-chip-autocalc"]').click();
+    modalRoot.querySelector('[data-keypad-key="3"]').click();
+    modalRoot.querySelector('[data-keypad-key="submit"]').click();
+    root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+
+    assert.ok(root.querySelector('[data-transfer-suppressed="total"]'));
+    assert.ok(root.querySelector('[data-transfer-suppressed="score"]'));
+    assert.equal(root.querySelector('[data-transfer-suppressed="fee"]'), null);
+    assert.equal(root.querySelector('[data-action="copy-settlement-text"]').disabled, true);
+    const feeBtnDuringChipMismatch = root.querySelector('[data-settlement-card="fee"] [data-action="toggle-transfer-settled"]');
+    assert.ok(feeBtnDuringChipMismatch);
+    feeBtnDuringChipMismatch.click();
+    assert.equal(
+      root.querySelector('[data-settlement-card="fee"] [data-action="toggle-transfer-settled"]').getAttribute('aria-pressed'),
+      'true'
+    );
+
+    // 6. 保存データに未定義の精算区分値が混入していた場合、起動時に暗黙上書きせず整合性エラー画面で停止すること
+    const savedPayload = JSON.parse(storage.getItem('janbo_auto_state_v1'));
+    savedPayload.settledTransfers[0].category = 'corrupted-category';
+    const corruptedRaw = JSON.stringify(savedPayload);
+    storage.setItem('janbo_auto_state_v1', corruptedRaw);
+
+    const errDoc = new FakeDocument();
+    const errRoot = errDoc.createElement('div');
+    const errModal = errDoc.createElement('div');
+    const errToast = errDoc.createElement('div');
+    errDoc.body.appendChild(errRoot);
+    errDoc.body.appendChild(errModal);
+    errDoc.body.appendChild(errToast);
+    globalThis.document = errDoc;
+    const errApp = new JanboApp({ root: errRoot, modalRoot: errModal, toastRoot: errToast, storage });
+    errApp.mount();
+    assert.match(errRoot.textContent, /データ整合性エラー/);
+    assert.match(errRoot.textContent, /未定義の精算区分値/);
+    assert.equal(storage.getItem('janbo_auto_state_v1'), corruptedRaw);
   });
 });
 
@@ -1386,28 +1595,34 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     assert.equal(jsSource.includes('visualViewport'), false);
     assert.equal(cssSource.includes('--vv-height'), false);
 
-    // 旧「全対局通算平均着順」および旧対局タイトル・旧横並び着順スタイルが完全に撤去されていること
+    // 旧「全対局通算平均着順」・旧対局タイトル・旧同日まとめ枠スタイルが完全に撤去されていること
     assert.equal(jsSource.includes('playerAverageRanks'), false);
     assert.equal(jsSource.includes('averageRankLimit'), false);
     assert.equal(jsSource.includes('session-title-input'), false);
+    assert.equal(jsSource.includes('renderSessionRowHtml'), false);
     assert.equal(cssSource.includes('.avg-rank-'), false);
-    assert.equal(cssSource.includes('.flat-session-title'), false);
-    assert.equal(cssSource.includes('.flat-session-head'), false);
+    assert.equal(cssSource.includes('.session-date-card'), false);
+    assert.equal(cssSource.includes('.session-date-heading'), false);
+    assert.equal(cssSource.includes('.flat-session-'), false);
     assert.equal(cssSource.includes('.session-rank-item'), false);
 
-    // 00500 左右2カラム・縦4行3列構成が多重枠・縦罫線を持たず水平区切り線のみで幅360pxに収容されること
-    const sessionRowBlock = cssSource.match(/\.flat-session-row\s*\{([^}]*)\}/)?.[1] ?? '';
-    const sessionLeftBlock = cssSource.match(/\.flat-session-left\s*\{([^}]*)\}/)?.[1] ?? '';
-    const sessionRightBlock = cssSource.match(/\.flat-session-right\s*\{([^}]*)\}/)?.[1] ?? '';
-    const sessionMembersBlock = cssSource.match(/\.flat-session-members\s*\{([^}]*)\}/)?.[1] ?? '';
-    const sessionGamesNumBlock = cssSource.match(/\.flat-session-games-num\s*\{([^}]*)\}/)?.[1] ?? '';
-    const sessionMetricsBlock = cssSource.match(/\.flat-session-self-metrics\s*\{([^}]*)\}/)?.[1] ?? '';
+    // 00500 1対局1独立カード（上部対局日・下部左右2カラム・縦4行3列構成）が多重枠・縦罫線を持たず水平区切り線のみで幅360pxに収容されること
+    const sessionCardBodyBlock = cssSource.match(/\.session-card-body\s*\{([^}]*)\}/)?.[1] ?? '';
+    const sessionCardDateBlock = cssSource.match(/\.session-card-date\s*\{([^}]*)\}/)?.[1] ?? '';
+    const sessionColsBlock = cssSource.match(/\.session-card-columns\s*\{([^}]*)\}/)?.[1] ?? '';
+    const sessionLeftBlock = cssSource.match(/\.session-card-left\s*\{([^}]*)\}/)?.[1] ?? '';
+    const sessionRightBlock = cssSource.match(/\.session-card-right\s*\{([^}]*)\}/)?.[1] ?? '';
+    const sessionMembersBlock = cssSource.match(/\.session-card-members\s*\{([^}]*)\}/)?.[1] ?? '';
+    const sessionGamesNumBlock = cssSource.match(/\.session-card-games-num\s*\{([^}]*)\}/)?.[1] ?? '';
+    const sessionMetricsBlock = cssSource.match(/\.session-self-metrics\s*\{([^}]*)\}/)?.[1] ?? '';
     const sessionMetricRowBlock = cssSource.match(/\.session-self-metric-row\s*\{([^}]*)\}/)?.[1] ?? '';
     const sessionMetricValBlock = cssSource.match(/\.session-self-value\s*\{([^}]*)\}/)?.[1] ?? '';
-    const sessionRanksBlock = cssSource.match(/\.flat-session-self-ranks\s*\{([^}]*)\}/)?.[1] ?? '';
+    const sessionRanksBlock = cssSource.match(/\.session-self-ranks\s*\{([^}]*)\}/)?.[1] ?? '';
     const sessionRankCountBlock = cssSource.match(/\.session-rank-count\s*\{([^}]*)\}/)?.[1] ?? '';
 
-    assert.match(sessionRowBlock, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/);
+    assert.match(sessionCardBodyBlock, /border:\s*none;/);
+    assert.match(sessionCardDateBlock, /border-bottom:\s*1px\s+solid/);
+    assert.match(sessionColsBlock, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/);
     assert.equal(/border-(?:left|right)\s*:/.test(sessionLeftBlock), false);
     assert.equal(/border-(?:left|right)\s*:/.test(sessionRightBlock), false);
     assert.equal(/border\s*:/.test(sessionMetricsBlock), false);
@@ -1427,11 +1642,11 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     assert.ok(rankCountFont >= 15 && rankCountFont <= 16, '着順回数数値が15〜16pxであること');
     assert.match(sessionRankCountBlock, /text-align:\s*right;/);
 
-    const sessionRowPadX = Number(sessionRowBlock.match(/padding:\s*\d+px\s+(\d+)px;/)?.[1]);
-    const sessionColGap = Number(sessionRowBlock.match(/column-gap:\s*(\d+)px;/)?.[1]);
+    const sessionBodyPadX = Number(sessionCardBodyBlock.match(/padding:\s*\d+px\s+(\d+)px;/)?.[1]);
+    const sessionColGap = Number(sessionColsBlock.match(/column-gap:\s*(\d+)px;/)?.[1]);
     const rightColMinW = Number(sessionRightBlock.match(/min-width:\s*(\d+)px;/)?.[1]);
-    const cardInnerWidth360 = 360 - 12 * 2 - 1 * 2 - 14 * 2;
-    const leftColWidth360 = cardInnerWidth360 - sessionRowPadX * 2 - sessionColGap - rightColMinW;
+    const cardInnerWidth360 = 360 - 12 * 2 - 1 * 2 - sessionBodyPadX * 2;
+    const leftColWidth360 = cardInnerWidth360 - sessionColGap - rightColMinW;
     assert.ok(leftColWidth360 >= 180, '幅360pxでも左カラムに180px以上が確保され横はみ出ししない');
 
     const rowActionsBlock = cssSource.match(/\.flat-row-actions\s*\{([^}]*)\}/)?.[1] ?? '';
@@ -1498,5 +1713,56 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     assert.equal(perMemberColWidth, 52);
     assert.equal(adjacentTapGap, 8);
     assert.equal(wrapOuterWidth, 44);
+  });
+
+  it('単一HTMLビルド成果物 index.html が外部依存なしで実行起動し、00500独立カードと00200の3区分精算を描画できることを検証する', () => {
+    const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
+    assert.equal(/<script[^>]+src\s*=/i.test(html), false);
+    const scriptMatch = html.match(/<script id="janbo-app-bundle">\n([\s\S]*?)\n  <\/script>/);
+    assert.ok(scriptMatch, '結合済みスクリプトタグが存在する');
+
+    const doc = new FakeDocument();
+    const appEl = doc.createElement('div');
+    appEl.id = 'app';
+    const modalEl = doc.createElement('div');
+    modalEl.id = 'modal-root';
+    const toastEl = doc.createElement('div');
+    toastEl.id = 'toast-root';
+    doc.body.appendChild(appEl);
+    doc.body.appendChild(modalEl);
+    doc.body.appendChild(toastEl);
+    doc.readyState = 'complete';
+    doc.getElementById = (id) => doc.body.querySelector(`#${id}`);
+
+    const storage = new MemoryStorage();
+    const win = {
+      localStorage: storage,
+      scrollY: 0,
+      scrollTo() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+    };
+    const context = vm.createContext({
+      window: win,
+      document: doc,
+      localStorage: storage,
+      CSS: {
+        escape(value) {
+          return String(value).replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+        },
+      },
+      navigator: {},
+      FormData: globalThis.FormData,
+    });
+
+    vm.runInContext(scriptMatch[1], context);
+
+    assert.equal(appEl.querySelectorAll('.card.session-card').length, 1);
+    appEl.querySelector('[data-action="open-session"]').click();
+    appEl.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    assert.deepEqual(
+      appEl.querySelectorAll('[data-settlement-card]').map((el) => el.dataset.settlementCard),
+      ['total', 'score', 'fee']
+    );
   });
 });
