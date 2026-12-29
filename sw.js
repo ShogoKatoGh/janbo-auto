@@ -2,7 +2,7 @@
  * 雀簿Autoのアプリ資産一式を相対パス基準でオフラインキャッシュするService Workerである。
  * サブパス配備に対応する相対資産プリキャッシュ、キャッシュ優先応答、およびキャッシュ障害時のクライアント明示通知を担う。
  */
-const CACHE_NAME = 'janbo-auto-shell-v1';
+const CACHE_NAME = 'janbo-auto-shell-edf04cc20122';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -42,7 +42,10 @@ self.addEventListener('install', (event) => {
     (async () => {
       try {
         const cache = await caches.open(CACHE_NAME);
-        await cache.addAll(APP_SHELL_ASSETS);
+        const precacheRequests = APP_SHELL_ASSETS.map(
+          (asset) => new Request(new URL(asset, self.location.href).href, { cache: 'reload' })
+        );
+        await cache.addAll(precacheRequests);
         if (typeof self.skipWaiting === 'function') {
           await self.skipWaiting();
         }
