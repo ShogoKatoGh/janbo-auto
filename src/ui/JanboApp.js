@@ -6,6 +6,8 @@ import {
   ScoringRule,
   YenAmount,
 } from '../domain/index.js';
+import { MahjongTile } from './MahjongTile.js';
+import { MahjongHandDiagram } from './MahjongHandDiagram.js';
 
 /** @type {ReadonlyArray<{ fu: string, h1: { ron: string, tsumo: string }|null, h2: { ron: string, tsumo: string }|null, h3: { ron: string, tsumo: string }|null, h4: { ron: string, tsumo: string }|null }>} */
 const CHILD_SCORE_TABLE = Object.freeze([
@@ -122,56 +124,332 @@ const MANGAN_SCORE_TABLE = Object.freeze([
   { label: '役満', han: '13飜〜', childRon: '32,000', childTsumo: '8,000/16,000', dealerRon: '48,000', dealerTsumo: '16,000オール' },
 ]);
 
-/** @type {ReadonlyArray<{ category: string, condition: string, fu: string }>} */
+/** @type {ReadonlyArray<{ category: string, condition: string, fu: string, diagrams: ReadonlyArray<MahjongHandDiagram> }>} */
 const FU_RULE_ROWS = Object.freeze([
-  { category: '基本符', condition: '副底（全員共通）', fu: '+20符' },
-  { category: 'アガリ方', condition: '門前ロン', fu: '+10符' },
-  { category: 'アガリ方', condition: 'ツモ（平和ツモ除く）', fu: '+2符' },
-  { category: '待ち', condition: '単騎・辺張・嵌張', fu: '+2符' },
-  { category: '雀頭', condition: '役牌（三元・場風・自風）', fu: '+2符' },
-  { category: '中張牌(2〜8)', condition: '明刻 / 暗刻', fu: '+2 / +4符' },
-  { category: '中張牌(2〜8)', condition: '明槓 / 暗槓', fu: '+8 / +16符' },
-  { category: '么九牌(1・9・字)', condition: '明刻 / 暗刻', fu: '+4 / +8符' },
-  { category: '么九牌(1・9・字)', condition: '明槓 / 暗槓', fu: '+16 / +32符' },
+  { category: '基本符', condition: '副底（全員共通）', fu: '+20符', diagrams: Object.freeze([]) },
+  { category: 'アガリ方', condition: '門前ロン', fu: '+10符', diagrams: Object.freeze([]) },
+  { category: 'アガリ方', condition: 'ツモ（平和ツモ除く）', fu: '+2符', diagrams: Object.freeze([]) },
+  {
+    category: '待ち',
+    condition: '単騎・辺張・嵌張（両面・双碰は0符）',
+    fu: '+2符',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ caption: '単騎', notation: '4z +4z' }),
+      new MahjongHandDiagram({ caption: '辺張', notation: '1m 2m +3m' }),
+      new MahjongHandDiagram({ caption: '嵌張', notation: '4p 6p +5p' }),
+    ]),
+  },
+  {
+    category: '雀頭',
+    condition: '役牌（三元・場風・自風）',
+    fu: '+2符',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ caption: '三元牌', notation: '5z 5z | 6z 6z | 7z 7z' }),
+      new MahjongHandDiagram({ caption: '場風・自風', notation: '1z 1z' }),
+    ]),
+  },
+  {
+    category: '中張牌(2〜8)',
+    condition: '明刻 / 暗刻',
+    fu: '+2 / +4符',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ caption: '明刻 (+2符)', notation: '~4p 4p 4p' }),
+      new MahjongHandDiagram({ caption: '暗刻 (+4符)', notation: '4p 4p 4p' }),
+    ]),
+  },
+  {
+    category: '中張牌(2〜8)',
+    condition: '明槓 / 暗槓',
+    fu: '+8 / +16符',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ caption: '明槓 (+8符)', notation: '~6s 6s 6s 6s' }),
+      new MahjongHandDiagram({ caption: '暗槓 (+16符)', notation: 'back 6s 6s back' }),
+    ]),
+  },
+  {
+    category: '么九牌(1・9・字)',
+    condition: '明刻 / 暗刻',
+    fu: '+4 / +8符',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ caption: '明刻 (+4符)', notation: '~1m 1m 1m' }),
+      new MahjongHandDiagram({ caption: '暗刻 (+8符)', notation: '1z 1z 1z' }),
+    ]),
+  },
+  {
+    category: '么九牌(1・9・字)',
+    condition: '明槓 / 暗槓',
+    fu: '+16 / +32符',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ caption: '明槓 (+16符)', notation: '~9p 9p 9p 9p' }),
+      new MahjongHandDiagram({ caption: '暗槓 (+32符)', notation: 'back 7z 7z back' }),
+    ]),
+  },
 ]);
 
-/** @type {ReadonlyArray<{ group: '1'|'2'|'36'|'yakuman', name: string, hanLabel: string, desc: string }>} */
+/** @type {{ title: string, breakdown: string, resultFu: string, diagram: MahjongHandDiagram }} */
+const FU_CALC_EXAMPLE = Object.freeze({
+  title: '計算例（鳴きツモ和了）',
+  breakdown: '副底20 ＋ ツモ2 ＋ 嵌張2 ＋ 中張明刻2 ＋ 么九暗刻8 ＝ 34符',
+  resultFu: '40符',
+  diagram: new MahjongHandDiagram({
+    notation: '2m 3m 4m | 5m 5m | ~7s 7s 7s | 7z 7z 7z | 4p 6p +5p',
+  }),
+});
+
+/** @type {ReadonlyArray<{ group: '1'|'2'|'36'|'yakuman', name: string, hanLabel: string, desc: string, diagrams: ReadonlyArray<MahjongHandDiagram> }>} */
 const YAKU_LIST_ITEMS = Object.freeze([
-  { group: '1', name: '立直（リーチ）', hanLabel: '1飜・門前', desc: '門前で聴牌し1,000点供託して宣言' },
-  { group: '1', name: '一発', hanLabel: '1飜・門前', desc: 'リーチ後、鳴きなしで1巡以内に和了' },
-  { group: '1', name: '門前清自摸和', hanLabel: '1飜・門前', desc: '門前でツモ和了' },
-  { group: '1', name: '平和（ピンフ）', hanLabel: '1飜・門前', desc: '4順子＋非役牌の雀頭＋両面待ち' },
-  { group: '1', name: '一盃口', hanLabel: '1飜・門前', desc: '同種同数の順子を2組' },
-  { group: '1', name: '断么九（タンヤオ）', hanLabel: '1飜・鳴き可', desc: '2〜8の数牌のみで構成' },
-  { group: '1', name: '役牌', hanLabel: '1飜・鳴き可', desc: '三元牌・場風・自風の刻子または槓子' },
-  { group: '1', name: '嶺上開花', hanLabel: '1飜・鳴き可', desc: '槓の補充牌でツモ和了' },
-  { group: '1', name: '槍槓', hanLabel: '1飜・鳴き可', desc: '他家の加槓牌でロン和了' },
-  { group: '1', name: '海底摸月 / 河底撈魚', hanLabel: '1飜・鳴き可', desc: '局の最後のツモ牌・捨て牌で和了' },
-  { group: '2', name: 'ダブル立直', hanLabel: '2飜・門前', desc: '第1ツモで鳴きなしのままリーチ宣言' },
-  { group: '2', name: '七対子（チートイツ）', hanLabel: '2飜・門前', desc: '異なる7種の対子で構成（固定25符）' },
-  { group: '2', name: '対々和（トイトイ）', hanLabel: '2飜・鳴き可', desc: '4面子すべてを刻子または槓子で構成' },
-  { group: '2', name: '三暗刻', hanLabel: '2飜・鳴き可', desc: '暗刻または暗槓を3組' },
-  { group: '2', name: '三色同順', hanLabel: '2飜・鳴き1飜', desc: '萬・筒・索で同じ数字の順子' },
-  { group: '2', name: '一気通貫', hanLabel: '2飜・鳴き1飜', desc: '同種で123・456・789の順子' },
-  { group: '2', name: '混全帯么九（チャンタ）', hanLabel: '2飜・鳴き1飜', desc: '全面子と雀頭に1・9・字牌を含む' },
-  { group: '2', name: '三色同刻', hanLabel: '2飜・鳴き可', desc: '萬・筒・索で同じ数字の刻子' },
-  { group: '2', name: '三槓子', hanLabel: '2飜・鳴き可', desc: '槓子を3組' },
-  { group: '2', name: '混老頭', hanLabel: '2飜・鳴き可', desc: '1・9・字牌のみで構成（対々和か七対子が複合）' },
-  { group: '2', name: '小三元', hanLabel: '2飜・鳴き可', desc: '三元牌の2刻子＋1雀頭（役牌2飜と複合）' },
-  { group: '36', name: '二盃口', hanLabel: '3飜・門前', desc: '一盃口を2組' },
-  { group: '36', name: '純全帯么九（ジュンチャン）', hanLabel: '3飜・鳴き2飜', desc: '全面子と雀頭に1・9牌を含む（字牌なし）' },
-  { group: '36', name: '混一色（ホンイツ）', hanLabel: '3飜・鳴き2飜', desc: '1種類の数牌と字牌のみで構成' },
-  { group: '36', name: '清一色（チンイツ）', hanLabel: '6飜・鳴き5飜', desc: '1種類の数牌のみで構成' },
-  { group: 'yakuman', name: '国士無双', hanLabel: '役満・門前', desc: '1・9・字牌13種すべて各1枚＋いずれか1枚' },
-  { group: 'yakuman', name: '四暗刻', hanLabel: '役満・門前', desc: '暗刻または暗槓を4組' },
-  { group: 'yakuman', name: '大三元', hanLabel: '役満・鳴き可', desc: '白・發・中すべての刻子または槓子' },
-  { group: 'yakuman', name: '字一色', hanLabel: '役満・鳴き可', desc: '字牌のみで構成' },
-  { group: 'yakuman', name: '小四喜 / 大四喜', hanLabel: '役満・鳴き可', desc: '風牌の3刻子＋1雀頭 / 4種すべての刻子・槓子' },
-  { group: 'yakuman', name: '緑一色', hanLabel: '役満・鳴き可', desc: '索子の2・3・4・6・8と發のみで構成' },
-  { group: 'yakuman', name: '清老頭', hanLabel: '役満・鳴き可', desc: '1・9の数牌のみで構成' },
-  { group: 'yakuman', name: '四槓子', hanLabel: '役満・鳴き可', desc: '槓子を4組' },
-  { group: 'yakuman', name: '九蓮宝燈', hanLabel: '役満・門前', desc: '同色1112345678999＋同色1枚' },
-  { group: 'yakuman', name: '天和 / 地和', hanLabel: '役満・門前', desc: '親の配牌和了 / 子の鳴きなし第1ツモ和了' },
+  { group: '1', name: '立直（リーチ）', hanLabel: '1飜・門前', desc: '門前で聴牌し1,000点供託して宣言', diagrams: Object.freeze([]) },
+  { group: '1', name: '一発', hanLabel: '1飜・門前', desc: 'リーチ後、鳴きなしで1巡以内に和了', diagrams: Object.freeze([]) },
+  { group: '1', name: '門前清自摸和', hanLabel: '1飜・門前', desc: '門前でツモ和了', diagrams: Object.freeze([]) },
+  {
+    group: '1',
+    name: '平和（ピンフ）',
+    hanLabel: '1飜・門前',
+    desc: '4順子＋非役牌の雀頭＋両面待ち',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1m 2m 3m | 4p 5p 6p | 6s 7s 8s | 9p 9p | 2s 3s +4s' }),
+    ]),
+  },
+  {
+    group: '1',
+    name: '一盃口',
+    hanLabel: '1飜・門前',
+    desc: '同種同数の順子を2組',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2m 3m 4m | 2m 3m 4m | 5p 6p 7p | 6s 7s 8s | 1z 1z' }),
+    ]),
+  },
+  {
+    group: '1',
+    name: '断么九（タンヤオ）',
+    hanLabel: '1飜・鳴き可',
+    desc: '2〜8の数牌のみで構成',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2m 3m 4m | 4p 4p 4p | 3s 4s 5s | 6s 6s | ~6p 7p 8p' }),
+    ]),
+  },
+  {
+    group: '1',
+    name: '役牌',
+    hanLabel: '1飜・鳴き可',
+    desc: '三元牌・場風・自風の刻子または槓子',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2m 3m 4m | 5p 6p 7p | 3s 4s 5s | 8p 8p | ~7z 7z 7z' }),
+    ]),
+  },
+  { group: '1', name: '嶺上開花', hanLabel: '1飜・鳴き可', desc: '槓の補充牌でツモ和了', diagrams: Object.freeze([]) },
+  { group: '1', name: '槍槓', hanLabel: '1飜・鳴き可', desc: '他家の加槓牌でロン和了', diagrams: Object.freeze([]) },
+  { group: '1', name: '海底摸月 / 河底撈魚', hanLabel: '1飜・鳴き可', desc: '局の最後のツモ牌・捨て牌で和了', diagrams: Object.freeze([]) },
+  { group: '2', name: 'ダブル立直', hanLabel: '2飜・門前', desc: '第1ツモで鳴きなしのままリーチ宣言', diagrams: Object.freeze([]) },
+  {
+    group: '2',
+    name: '七対子（チートイツ）',
+    hanLabel: '2飜・門前',
+    desc: '異なる7種の対子で構成（固定25符）',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1m 1m | 5m 5m | 2p 2p | 8p 8p | 4s 4s | 1z 1z | 6z 6z' }),
+    ]),
+  },
+  {
+    group: '2',
+    name: '対々和（トイトイ）',
+    hanLabel: '2飜・鳴き可',
+    desc: '4面子すべてを刻子または槓子で構成',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2m 2m 2m | 8s 8s 8s | 3z 3z | ~5p 5p 5p | ~9p 9p 9p' }),
+    ]),
+  },
+  {
+    group: '2',
+    name: '三暗刻',
+    hanLabel: '2飜・鳴き可',
+    desc: '暗刻または暗槓を3組',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '3m 3m 3m | 6p 6p 6p | 4s 4s 4s | 7s 8s 9s | 2p 2p' }),
+    ]),
+  },
+  {
+    group: '2',
+    name: '三色同順',
+    hanLabel: '2飜・鳴き1飜',
+    desc: '萬・筒・索で同じ数字の順子',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2m 3m 4m | 2p 3p 4p | 2s 3s 4s | 7p 8p 9p | 1z 1z' }),
+    ]),
+  },
+  {
+    group: '2',
+    name: '一気通貫',
+    hanLabel: '2飜・鳴き1飜',
+    desc: '同種で123・456・789の順子',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1m 2m 3m | 4m 5m 6m | 7m 8m 9m | 3p 4p 5p | 2z 2z' }),
+    ]),
+  },
+  {
+    group: '2',
+    name: '混全帯么九（チャンタ）',
+    hanLabel: '2飜・鳴き1飜',
+    desc: '全面子と雀頭に1・9・字牌を含む',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1m 2m 3m | 7p 8p 9p | 1s 1s 1s | 1z 1z 1z | 9m 9m' }),
+    ]),
+  },
+  {
+    group: '2',
+    name: '三色同刻',
+    hanLabel: '2飜・鳴き可',
+    desc: '萬・筒・索で同じ数字の刻子',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '7m 7m 7m | 7p 7p 7p | 2s 3s 4s | 9m 9m | ~7s 7s 7s' }),
+    ]),
+  },
+  {
+    group: '2',
+    name: '三槓子',
+    hanLabel: '2飜・鳴き可',
+    desc: '槓子を3組',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2m 3m 4m | 8p 8p | back 3p 3p back | ~6s 6s 6s 6s | ~1z 1z 1z 1z' }),
+    ]),
+  },
+  {
+    group: '2',
+    name: '混老頭',
+    hanLabel: '2飜・鳴き可',
+    desc: '1・9・字牌のみで構成（対々和か七対子が複合）',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1m 1m 1m | 9p 9p 9p | 2z 2z | ~9s 9s 9s | ~5z 5z 5z' }),
+    ]),
+  },
+  {
+    group: '2',
+    name: '小三元',
+    hanLabel: '2飜・鳴き可',
+    desc: '三元牌の2刻子＋1雀頭（役牌2飜と複合）',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2m 3m 4m | 4p 5p 6p | 5z 5z 5z | 6z 6z 6z | 7z 7z' }),
+    ]),
+  },
+  {
+    group: '36',
+    name: '二盃口',
+    hanLabel: '3飜・門前',
+    desc: '一盃口を2組',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2m 3m 4m | 2m 3m 4m | 6p 7p 8p | 6p 7p 8p | 3s 3s' }),
+    ]),
+  },
+  {
+    group: '36',
+    name: '純全帯么九（ジュンチャン）',
+    hanLabel: '3飜・鳴き2飜',
+    desc: '全面子と雀頭に1・9牌を含む（字牌なし）',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1m 2m 3m | 7m 8m 9m | 1p 1p 1p | 7s 8s 9s | 9s 9s' }),
+    ]),
+  },
+  {
+    group: '36',
+    name: '混一色（ホンイツ）',
+    hanLabel: '3飜・鳴き2飜',
+    desc: '1種類の数牌と字牌のみで構成',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1p 2p 3p | 5p 6p 7p | 8p 8p 8p | 1z 1z 1z | 6z 6z' }),
+    ]),
+  },
+  {
+    group: '36',
+    name: '清一色（チンイツ）',
+    hanLabel: '6飜・鳴き5飜',
+    desc: '1種類の数牌のみで構成',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1s 2s 3s | 3s 4s 5s | 5s 6s 7s | 8s 8s 8s | 9s 9s' }),
+    ]),
+  },
+  {
+    group: 'yakuman',
+    name: '国士無双',
+    hanLabel: '役満・門前',
+    desc: '1・9・字牌13種すべて各1枚＋いずれか1枚',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1m 9m 1p 9p 1s 9s 1z 2z 3z 4z 5z 6z 7z | +7z' }),
+    ]),
+  },
+  {
+    group: 'yakuman',
+    name: '四暗刻',
+    hanLabel: '役満・門前',
+    desc: '暗刻または暗槓を4組',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2m 2m 2m | 7m 7m 7m | 5p 5p 5p | 8s 8s 8s | 3z 3z' }),
+    ]),
+  },
+  {
+    group: 'yakuman',
+    name: '大三元',
+    hanLabel: '役満・鳴き可',
+    desc: '白・發・中すべての刻子または槓子',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '3m 4m 5m | 2p 2p | 5z 5z 5z | 6z 6z 6z | ~7z 7z 7z' }),
+    ]),
+  },
+  {
+    group: 'yakuman',
+    name: '字一色',
+    hanLabel: '役満・鳴き可',
+    desc: '字牌のみで構成',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1z 1z 1z | 2z 2z 2z | 5z 5z 5z | 7z 7z | ~3z 3z 3z' }),
+    ]),
+  },
+  {
+    group: 'yakuman',
+    name: '小四喜 / 大四喜',
+    hanLabel: '役満・鳴き可',
+    desc: '風牌の3刻子＋1雀頭 / 4種すべての刻子・槓子',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ caption: '小四喜', notation: '1z 1z 1z | 2z 2z 2z | 3z 3z 3z | 4z 4z | 2m 3m 4m' }),
+      new MahjongHandDiagram({ caption: '大四喜', notation: '1z 1z 1z | 2z 2z 2z | 3z 3z 3z | 4z 4z 4z | 5p 5p' }),
+    ]),
+  },
+  {
+    group: 'yakuman',
+    name: '緑一色',
+    hanLabel: '役満・鳴き可',
+    desc: '索子の2・3・4・6・8と發のみで構成',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '2s 3s 4s | 2s 3s 4s | 6s 6s 6s | 8s 8s 8s | 6z 6z' }),
+    ]),
+  },
+  {
+    group: 'yakuman',
+    name: '清老頭',
+    hanLabel: '役満・鳴き可',
+    desc: '1・9の数牌のみで構成',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1m 1m 1m | 9m 9m 9m | 1p 1p 1p | 1s 1s | ~9s 9s 9s' }),
+    ]),
+  },
+  {
+    group: 'yakuman',
+    name: '四槓子',
+    hanLabel: '役満・鳴き可',
+    desc: '槓子を4組',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '5m 5m | back 2m 2m back | ~4p 4p 4p 4p | ~7s 7s 7s 7s | ~1z 1z 1z 1z' }),
+    ]),
+  },
+  {
+    group: 'yakuman',
+    name: '九蓮宝燈',
+    hanLabel: '役満・門前',
+    desc: '同色1112345678999＋同色1枚',
+    diagrams: Object.freeze([
+      new MahjongHandDiagram({ notation: '1m 1m 1m 2m 3m 4m 5m 6m 7m 8m 9m 9m 9m | +5m' }),
+    ]),
+  },
+  { group: 'yakuman', name: '天和 / 地和', hanLabel: '役満・門前', desc: '親の配牌和了 / 子の鳴きなし第1ツモ和了', diagrams: Object.freeze([]) },
 ]);
 
 /**
@@ -3708,8 +3986,20 @@ export class JanboApp {
   }
 
   /**
+   * モーダル内で再利用する麻雀牌34種のSVG `<symbol>` 定義スプライトHTMLを生成する。
+   * 通常画面のDOM肥大化を防ぐため、牌姿図解を表示するガイドモーダル内にのみ1回出力する。
+   * @returns {string} 非表示 `<svg><defs>...</defs></svg>` 文字列
+   */
+  renderMahjongTileSpriteHtml() {
+    const symbolsHtml = Array.from(MahjongTile)
+      .map((tile) => tile.toSymbolDefHtml())
+      .join('');
+    return `<svg class="mj-svg-defs" aria-hidden="true" focusable="false" data-mj-sprite><defs>${symbolsHtml}</defs></svg>`;
+  }
+
+  /**
    * 符計算・点数早見表モーダルの内部HTMLを組み立てる。
-   * 子の点数・親の点数・符の数え方の3タブ構成とし、満貫以上の点数表と符の切り上げ基本ルールを併記する。
+   * 子の点数・親の点数・符の数え方の3タブ構成とし、満貫以上の点数表、符条件別の牌姿図解、および切り上げ計算例を併記する。
    * @param {{ tab: 'child'|'dealer'|'fu' }} modal 符計算モーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -3721,34 +4011,26 @@ export class JanboApp {
       { id: 'fu', label: '符の数え方' },
     ];
 
-    const renderScoreCell = (cell) => {
-      if (!cell) {
-        return '<td class="guide-score-cell muted">—</td>';
-      }
-      return `
-        <td class="guide-score-cell num">
-          <div class="guide-score-ron">${this.escapeHtml(cell.ron)}</div>
-          <div class="guide-score-tsumo muted">${this.escapeHtml(cell.tsumo)}</div>
-        </td>
-      `;
-    };
-
     let tabBodyHtml = '';
     if (activeTab === 'child' || activeTab === 'dealer') {
       const isDealer = activeTab === 'dealer';
       const rows = isDealer ? DEALER_SCORE_TABLE : CHILD_SCORE_TABLE;
       const rowsHtml = rows
-        .map(
-          (row) => `
+        .map((row) => {
+          const cellsHtml = [row.h1, row.h2, row.h3, row.h4]
+            .map((cell) =>
+              cell
+                ? `<td class="guide-score-cell num"><div class="guide-score-ron">${this.escapeHtml(cell.ron)}</div><div class="guide-score-tsumo muted">${this.escapeHtml(cell.tsumo)}</div></td>`
+                : '<td class="guide-score-cell muted">—</td>'
+            )
+            .join('');
+          return `
             <tr>
               <th scope="row" class="guide-fu-col num">${this.escapeHtml(row.fu)}</th>
-              ${renderScoreCell(row.h1)}
-              ${renderScoreCell(row.h2)}
-              ${renderScoreCell(row.h3)}
-              ${renderScoreCell(row.h4)}
+              ${cellsHtml}
             </tr>
-          `
-        )
+          `;
+        })
         .join('');
 
       const manganRowsHtml = MANGAN_SCORE_TABLE.map(
@@ -3792,21 +4074,42 @@ export class JanboApp {
         </div>
       `;
     } else {
-      const fuRowsHtml = FU_RULE_ROWS.map(
-        (item) => `
-          <div class="flat-row guide-fu-row">
-            <div class="guide-fu-main">
-              <span class="guide-fu-cat">${this.escapeHtml(item.category)}</span>
-              <span class="guide-fu-cond muted">${this.escapeHtml(item.condition)}</span>
+      const fuRowsHtml = FU_RULE_ROWS.map((item) => {
+        const diagramsHtml =
+          item.diagrams.length > 0
+            ? `<div class="mj-diagram-list mj-diagram-list-inline">${item.diagrams.map((d) => d.toHtml()).join('')}</div>`
+            : '';
+        return `
+          <div class="flat-row-wrap guide-fu-row" data-fu-rule-item>
+            <div class="guide-fu-head">
+              <div class="guide-fu-main">
+                <span class="guide-fu-cat">${this.escapeHtml(item.category)}</span>
+                <span class="guide-fu-cond muted">${this.escapeHtml(item.condition)}</span>
+              </div>
+              <strong class="guide-fu-val num">${this.escapeHtml(item.fu)}</strong>
             </div>
-            <strong class="guide-fu-val num">${this.escapeHtml(item.fu)}</strong>
+            ${diagramsHtml}
           </div>
-        `
-      ).join('');
+        `;
+      }).join('');
+
+      const exampleRowHtml = `
+        <div class="flat-row-wrap guide-fu-row" data-fu-calc-example>
+          <div class="guide-fu-head">
+            <div class="guide-fu-main">
+              <span class="guide-fu-cat">${this.escapeHtml(FU_CALC_EXAMPLE.title)}</span>
+              <span class="guide-fu-cond muted">${this.escapeHtml(FU_CALC_EXAMPLE.breakdown)}</span>
+            </div>
+            <strong class="guide-fu-val num">${this.escapeHtml(FU_CALC_EXAMPLE.resultFu)}</strong>
+          </div>
+          <div class="mj-diagram-list">${FU_CALC_EXAMPLE.diagram.toHtml()}</div>
+        </div>
+      `;
 
       tabBodyHtml = `
-        <p class="guide-note muted">合計符は1の位を切り上げ（例: 32符→40符）。平和ツモは20符、七対子は25符固定。</p>
-        <div class="flat-list" data-fu-rule-list>${fuRowsHtml}</div>
+        ${this.renderMahjongTileSpriteHtml()}
+        <p class="guide-note muted">合計符は1の位を切り上げ（例: 34符→40符）。平和ツモは20符、七対子は25符固定。</p>
+        <div class="flat-list" data-fu-rule-list>${fuRowsHtml}${exampleRowHtml}</div>
       `;
     }
 
@@ -3832,7 +4135,7 @@ export class JanboApp {
 
   /**
    * 役一覧モーダルの内部HTMLを組み立てる。
-   * 飜数フィルタボタンとフラットな水平区切り線一覧で、門前・鳴き区分および成立条件を表示する。
+   * 飜数フィルタボタンとフラットな水平区切り線一覧で、門前・鳴き区分、成立条件、および手牌構成役の成立牌姿図解を表示する。
    * @param {{ group: 'all'|'1'|'2'|'36'|'yakuman' }} modal 役一覧モーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -3850,21 +4153,30 @@ export class JanboApp {
         ? YAKU_LIST_ITEMS
         : YAKU_LIST_ITEMS.filter((item) => item.group === activeGroup);
 
+    const hasDiagrams = items.some((item) => item.diagrams.length > 0);
+    const spriteHtml = hasDiagrams ? this.renderMahjongTileSpriteHtml() : '';
+
     const rowsHtml = items
-      .map(
-        (item) => `
+      .map((item) => {
+        const diagramsHtml =
+          item.diagrams.length > 0
+            ? `<div class="mj-diagram-list">${item.diagrams.map((d) => d.toHtml()).join('')}</div>`
+            : '';
+        return `
           <div class="flat-row-wrap guide-yaku-row" data-yaku-item>
             <div class="guide-yaku-head">
               <strong class="guide-yaku-name">${this.escapeHtml(item.name)}</strong>
               <span class="guide-yaku-han muted num">${this.escapeHtml(item.hanLabel)}</span>
             </div>
             <div class="guide-yaku-desc muted">${this.escapeHtml(item.desc)}</div>
+            ${diagramsHtml}
           </div>
-        `
-      )
+        `;
+      })
       .join('');
 
     return `
+      ${spriteHtml}
       <div class="modal-header">
         <h2 id="janbo-modal-title" class="modal-title">役一覧</h2>
         <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
@@ -3882,6 +4194,19 @@ export class JanboApp {
         <button type="button" class="btn" data-action="close-modal">閉じる</button>
       </div>
     `;
+  }
+
+  /**
+   * OSまたはブラウザの視差・モーション軽減設定（`prefers-reduced-motion: reduce`）が有効かを判定する。
+   * スクロール動作および対局カードの横スワイプ開閉で、移動・バウンスアニメーションを抑止して即時切替へ適応させるために用いる。
+   * @returns {boolean} モーション軽減が有効であれば `true`
+   */
+  prefersReducedMotion() {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches)
+    );
   }
 
   /**

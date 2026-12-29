@@ -49,6 +49,8 @@ export class SingleFileHtmlBuilder {
       'src/domain/OpponentStatList.js',
       'src/domain/PlayerCareerDetail.js',
       'src/domain/JanboStore.js',
+      'src/ui/MahjongTile.js',
+      'src/ui/MahjongHandDiagram.js',
       'src/ui/JanboApp.js',
     ];
   }

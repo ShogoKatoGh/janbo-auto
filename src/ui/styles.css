@@ -31,6 +31,13 @@
   --chart-rank-3: #737e8e;
   --chart-rank-4: #9aa4b2;
   --chart-track: #edf0f4;
+  --tile-face: #fcfaf5;
+  --tile-shadow: #d4cab8;
+  --tile-stroke: #6e6659;
+  --tile-back-face: #d89628;
+  --tile-back-shadow: #9a6510;
+  --tile-back-stroke: #5e3e0c;
+  --tile-back-inner: rgba(255, 244, 214, 0.6);
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-lg: 0 14px 32px rgba(15, 23, 42, 0.2);
   --radius-sm: 6px;
@@ -67,6 +74,13 @@
     --chart-rank-3: #838e9f;
     --chart-rank-4: #556072;
     --chart-track: #21262e;
+    --tile-face: #f3efe6;
+    --tile-shadow: #b5aa96;
+    --tile-stroke: #8c8272;
+    --tile-back-face: #c8871e;
+    --tile-back-shadow: #82530a;
+    --tile-back-stroke: #e2b35e;
+    --tile-back-inner: rgba(255, 240, 200, 0.5);
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
     --shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.55);
   }
@@ -2279,8 +2293,18 @@ button:focus-visible,
 }
 
 .guide-fu-row {
-  min-height: 44px;
-  padding: 6px 0;
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.guide-fu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
 
 .guide-fu-main {
@@ -2312,7 +2336,7 @@ button:focus-visible,
   padding: 8px 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .guide-yaku-head {
@@ -2339,6 +2363,172 @@ button:focus-visible,
 .guide-yaku-desc {
   font-size: 12px;
   line-height: 1.4;
+}
+
+/* 符計算・役一覧モーダル内のインライン麻雀牌姿図解（CC0ベクター図案・360px幅収容） */
+.mj-svg-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.mj-diagram-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mj-diagram-list-inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 12px;
+}
+
+.mj-diagram {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mj-diagram-caption {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mj-hand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 3px 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mj-meld {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1px;
+  max-width: 100%;
+}
+
+.mj-win-unit {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  margin-left: 2px;
+}
+
+.mj-win-plus {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 24px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.mj-tile {
+  display: inline-flex;
+  width: 18px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.mj-tile.is-sideways {
+  width: 24px;
+  height: 18px;
+}
+
+.mj-tile.is-winning .mj-tile-stroke {
+  stroke: var(--fg);
+  stroke-width: 20;
+}
+
+.mj-tile-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mj-tile-face {
+  fill: var(--tile-face);
+}
+
+.mj-tile-shadow {
+  fill: var(--tile-shadow);
+}
+
+.mj-tile-stroke {
+  stroke: var(--tile-stroke);
+}
+
+.mj-tile-back-face {
+  fill: var(--tile-back-face);
+}
+
+.mj-tile-back-shadow {
+  fill: var(--tile-back-shadow);
+}
+
+.mj-tile-back-stroke {
+  stroke: var(--tile-back-stroke);
+}
+
+.mj-tile-back-inner {
+  stroke: var(--tile-back-inner);
+}
+
+@media (min-width: 420px) {
+  .mj-tile {
+    width: 21px;
+    height: 28px;
+  }
+
+  .mj-tile.is-sideways {
+    width: 28px;
+    height: 21px;
+  }
+
+  .mj-win-plus {
+    line-height: 28px;
+  }
+
+  .mj-hand {
+    gap: 4px 5px;
+  }
+}
+
+@media (min-width: 520px) {
+  .mj-tile {
+    width: 24px;
+    height: 32px;
+  }
+
+  .mj-tile.is-sideways {
+    width: 32px;
+    height: 24px;
+  }
+
+  .mj-win-plus {
+    font-size: 12px;
+    line-height: 32px;
+  }
+
+  .mj-hand {
+    gap: 4px 6px;
+  }
 }
 
 .scroll-top-btn {
