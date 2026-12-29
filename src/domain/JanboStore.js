@@ -4,6 +4,7 @@ import { GameSessionList } from './GameSessionList.js';
 import { HalfGame } from './HalfGame.js';
 import { HalfGameEntry } from './HalfGameEntry.js';
 import { PlayerList } from './PlayerList.js';
+import { PlayerCareerDetail } from './PlayerCareerDetail.js';
 import { PlayerRankingList } from './PlayerRankingList.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
@@ -635,6 +636,59 @@ export class JanboStore {
       rules: this.#rules,
       minGames,
       metric,
+    });
+  }
+
+  /**
+   * 共通絞り込み条件に基づき、指定プレイヤーの通算詳細サマリー・累積推移・月別集計・相手別同卓成績を算出して返す。
+   * 対象プレイヤーまたは切替先相手プレイヤーが台帳に存在しない場合、期間逆転、および未定義の推移グラフ指標区分はエラーを送出して停止する。
+   * @param {{
+   *   playerId: string,
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   ruleId?: string|null,
+   *   participantIds?: string[],
+   *   referenceDate?: string|Date|GameDate,
+   *   trendMetric?: 'netProfit'|'totalPoints'
+   * }} options 対象プレイヤーID・共通絞り込み条件・推移グラフ指標オプション
+   * @returns {PlayerCareerDetail} プレイヤー通算詳細オブジェクト
+   */
+  playerCareerDetail(options) {
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('プレイヤー通算詳細の集計条件はオブジェクトである必要がある');
+    }
+    const {
+      playerId,
+      period = 'all',
+      startDate = null,
+      endDate = null,
+      ruleId = null,
+      participantIds = [],
+      referenceDate = new Date(),
+      trendMetric = 'netProfit',
+    } = options;
+
+    if (typeof playerId !== 'string' || playerId.trim().length === 0) {
+      throw new Error('表示対象のプレイヤーIDは非空文字列である必要がある');
+    }
+    const targetPlayer = this.#players.getById(playerId.trim());
+
+    const filteredSessions = this.filterSessions({
+      period,
+      startDate,
+      endDate,
+      ruleId,
+      participantIds,
+      referenceDate,
+    });
+
+    return new PlayerCareerDetail({
+      playerId: targetPlayer.id(),
+      sessions: filteredSessions,
+      players: this.#players,
+      rules: this.#rules,
+      trendMetric,
     });
   }
 

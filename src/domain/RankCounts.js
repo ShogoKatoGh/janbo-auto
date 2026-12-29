@@ -174,6 +174,25 @@ export class RankCounts {
   }
 
   /**
+   * 指定した順位番号（1〜4）の獲得回数を参加半荘数で割った構成比（`各着順回数 ÷ 参加半荘数 × 100`）を0.1%単位の百分率として返す。
+   * `gamesPlayed` 指定時は4順位合計との一致を検証し、参加半荘数が0戦または順位番号が範囲外の場合はエラーを送出する。
+   * @param {1|2|3|4} rank 順位番号（1〜4）
+   * @param {number} [gamesPlayed] 検証用の参加半荘数（1以上の整数）
+   * @returns {PercentageRate} 0.1%単位の着順構成比
+   */
+  shareRateOf(rank, gamesPlayed) {
+    const count = this.countOf(rank);
+    if (gamesPlayed !== undefined) {
+      this.validateTotalGames(gamesPlayed);
+    }
+    const total = this.totalGames();
+    if (total < 1) {
+      throw new Error('着順構成比算出の参加半荘数は1以上の整数である必要がある: 0');
+    }
+    return new PercentageRate({ numerator: count, denominator: total });
+  }
+
+  /**
    * 1着獲得回数を参加半荘数で割ったトップ率（`1着回数 ÷ 参加半荘数 × 100`）を0.1%単位の百分率オブジェクトとして返す。
    * `gamesPlayed` 指定時は4順位合計との一致を検証し、参加半荘数が0戦の場合は算出エラーを送出する。
    * @param {number} [gamesPlayed] 検証用の参加半荘数（1以上の整数）

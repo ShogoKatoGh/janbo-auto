@@ -76,6 +76,15 @@ export class GameDate {
   }
 
   /**
+   * `YYYY-MM` 形式の対局年月文字列を返す。
+   * プレイヤー通算詳細画面 `00700` における月別集計のグルーピングキーおよび年月表示に用いる。
+   * @returns {string} `YYYY-MM` 文字列
+   */
+  toYearMonthString() {
+    return `${String(this.#year).padStart(4, '0')}-${String(this.#month).padStart(2, '0')}`;
+  }
+
+  /**
    * 当該日付に基づく新規対局セッションの既定タイトル（`MM/DD セット対局`）を返す。
    * 新規対局モーダル起動時の初期タイトル設定に用いる。
    * @returns {string} 既定の対局タイトル

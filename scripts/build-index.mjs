@@ -39,6 +39,13 @@ class SingleFileHtmlBuilder {
       'src/domain/GameSessionList.js',
       'src/domain/PlayerRankingEntry.js',
       'src/domain/PlayerRankingList.js',
+      'src/domain/CumulativeTrendPoint.js',
+      'src/domain/CumulativeTrendList.js',
+      'src/domain/MonthlyPlayerStat.js',
+      'src/domain/MonthlyPlayerStatList.js',
+      'src/domain/OpponentStat.js',
+      'src/domain/OpponentStatList.js',
+      'src/domain/PlayerCareerDetail.js',
       'src/domain/JanboStore.js',
       'src/ui/JanboApp.js',
     ];
