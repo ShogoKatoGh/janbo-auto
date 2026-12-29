@@ -2728,7 +2728,10 @@ function createServiceWorkerHarness(options = {}) {
     skipWaitingCount: 0,
     claimCount: 0,
     inFetchPhase: false,
+    addAllCacheModes: [],
   };
+
+  const swBaseHref = new URL('./', swLocation.href).href;
 
   const resolveAssetKey = (reqOrUrl, matchOptions = {}) => {
     const rawUrl = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
@@ -2737,6 +2740,14 @@ function createServiceWorkerHarness(options = {}) {
       u.search = '';
     }
     return u.href;
+  };
+
+  const resolveRelativeLabel = (reqOrUrl) => {
+    if (typeof reqOrUrl === 'string') {
+      return reqOrUrl;
+    }
+    const href = new URL(reqOrUrl.url, swLocation.href).href;
+    return href.startsWith(swBaseHref) ? `./${href.slice(swBaseHref.length)}` : href;
   };
 
   const cachesApi = {
@@ -2753,8 +2764,10 @@ function createServiceWorkerHarness(options = {}) {
           if (failAddAll) {
             throw new Error('プリキャッシュ対象資産の取得に失敗しました');
           }
-          for (const rel of urls) {
-            const key = resolveAssetKey(rel);
+          for (const entry of urls) {
+            state.addAllCacheModes.push(typeof entry === 'string' ? 'default' : entry.cache);
+            const key = resolveAssetKey(entry);
+            const rel = resolveRelativeLabel(entry);
             store.set(key, {
               ok: true,
               status: 200,
@@ -2819,6 +2832,7 @@ function createServiceWorkerHarness(options = {}) {
     caches: cachesApi,
     fetch: (req) => networkFetch(req),
     URL,
+    Request,
   });
   new vm.Script(swSource, { filename: 'sw.js' }).runInContext(context);
 
@@ -3072,11 +3086,24 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
       },
     });
 
+    const builder = new SingleFileHtmlBuilder(rootDir);
+    const expectedCacheName = builder.computeCacheName(builder.buildHtmlString());
+    assert.match(expectedCacheName, /^janbo-auto-shell-[0-9a-f]{12}$/);
+    const cacheNameMatch = swSource.match(/^const CACHE_NAME = '(janbo-auto-shell-[0-9a-f]{12})';$/m);
+    assert.ok(cacheNameMatch, 'sw.js の CACHE_NAME が12桁SHA-256ハッシュ形式であること');
+    assert.equal(
+      cacheNameMatch[1],
+      expectedCacheName,
+      'sw.js の CACHE_NAME が現在のビルド出力ハッシュと完全一致していること'
+    );
+
     sw.cachesMap.set('janbo-auto-shell-legacy', new Map([['old', {}]]));
+    sw.cachesMap.set('janbo-auto-shell-v1', new Map([['https://example.local/janbo-subpath/index.html', { body: 'stale-v1' }]]));
     await sw.dispatchInstall();
     assert.equal(sw.state.skipWaitingCount, 1);
+    assert.deepEqual(sw.state.addAllCacheModes, ['reload', 'reload', 'reload', 'reload']);
 
-    const activeCache = sw.cachesMap.get('janbo-auto-shell-v1');
+    const activeCache = sw.cachesMap.get(expectedCacheName);
     assert.ok(activeCache);
     assert.deepEqual(
       [...activeCache.keys()],
@@ -3090,7 +3117,8 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
 
     await sw.dispatchActivate();
     assert.equal(sw.cachesMap.has('janbo-auto-shell-legacy'), false);
-    assert.equal(sw.cachesMap.has('janbo-auto-shell-v1'), true);
+    assert.equal(sw.cachesMap.has('janbo-auto-shell-v1'), false);
+    assert.equal(sw.cachesMap.has(expectedCacheName), true);
     assert.equal(sw.state.claimCount, 1);
 
     // オフライン状態でもプリキャッシュ資産一式とクエリ付きスタンドアロン起動ナビゲーションがキャッシュから応答される
@@ -3151,7 +3179,8 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
     assert.match(iconSvg, /^<svg[\s>]/);
     assert.equal(/https?:\/\/(?!www\.w3\.org\/2000\/svg)/i.test(iconSvg), false, 'アイコンSVGに外部通信URLを含まない');
 
-    const builtHtml = new SingleFileHtmlBuilder(rootDir).buildHtmlString();
+    const builder = new SingleFileHtmlBuilder(rootDir);
+    const builtHtml = builder.buildHtmlString();
     assert.equal(/<script[^>]+src\s*=/i.test(builtHtml), false, '外部 script src を含まない');
     assert.match(builtHtml, /<link\s+rel="manifest"\s+href="\.\/manifest\.webmanifest"\s*\/>/);
     assert.match(builtHtml, /<link\s+rel="icon"\s+href="\.\/icon\.svg"\s+type="image\/svg\+xml"\s*\/>/);
@@ -3159,5 +3188,28 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
     assert.match(builtHtml, /<meta\s+name="theme-color"/);
     assert.match(builtHtml, /location:\s*window\.location/);
     assert.match(builtHtml, /navigator:\s*window\.navigator/);
+
+    // ビルド連動キャッシュ名算出の決定論性・改行コード非依存・差分連動・異常系例外を検証する
+    const cacheA = builder.computeCacheName(builtHtml);
+    const cacheCrlf = builder.computeCacheName(builtHtml.replace(/\r?\n/g, '\r\n'));
+    const cacheLf = builder.computeCacheName(builtHtml.replace(/\r\n/g, '\n'));
+    const cacheChanged = builder.computeCacheName(`${builtHtml}<!-- rev -->`);
+    assert.equal(cacheA, cacheCrlf);
+    assert.equal(cacheA, cacheLf);
+    assert.notEqual(cacheA, cacheChanged);
+    assert.match(cacheChanged, /^janbo-auto-shell-[0-9a-f]{12}$/);
+
+    const updatedSw = builder.buildServiceWorkerString(
+      cacheChanged,
+      "const CACHE_NAME = 'janbo-auto-shell-v1';\r\nconst APP_SHELL_ASSETS = [];\r\n"
+    );
+    assert.equal(updatedSw.includes(`const CACHE_NAME = '${cacheChanged}';`), true);
+
+    assert.throws(() => builder.computeCacheName(''), /HTML文字列が空/);
+    assert.throws(() => builder.buildServiceWorkerString('invalid-cache'), /不正なService Workerキャッシュ名形式/);
+    assert.throws(
+      () => builder.buildServiceWorkerString(cacheA, '// CACHE_NAME missing'),
+      /単一の CACHE_NAME 定数宣言が見つからない/
+    );
   });
 });
