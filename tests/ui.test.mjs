@@ -192,6 +192,18 @@ class FakeEvent {
     this.metaKey = Boolean(init.metaKey);
     this.altKey = Boolean(init.altKey);
     this.shiftKey = Boolean(init.shiftKey);
+    this.pointerId = init.pointerId ?? 1;
+    this.clientX = init.clientX ?? 0;
+    this.clientY = init.clientY ?? 0;
+    this.button = init.button ?? 0;
+    this.isPrimary = init.isPrimary ?? true;
+    this.detail = init.detail ?? 0;
+    if (init.isTrusted !== undefined) {
+      this.isTrusted = Boolean(init.isTrusted);
+    }
+    if (init.timeStamp !== undefined) {
+      this.timeStamp = init.timeStamp;
+    }
   }
 
   /**
@@ -285,10 +297,13 @@ class FakeElement {
     this.classList = new FakeClassList(this);
     this.style = {
       top: '',
+      transform: '',
+      width: '',
       setProperty(prop, val) {
         this[prop] = val;
       },
     };
+    this._capturedPointers = new Set();
     this.validity = { badInput: false };
     this.files = null;
     this._value = '';
@@ -389,6 +404,18 @@ class FakeElement {
   setSelectionRange(start, end) {
     this.selectionStart = start;
     this.selectionEnd = end;
+  }
+
+  setPointerCapture(pointerId) {
+    this._capturedPointers.add(pointerId);
+  }
+
+  releasePointerCapture(pointerId) {
+    this._capturedPointers.delete(pointerId);
+  }
+
+  hasPointerCapture(pointerId) {
+    return this._capturedPointers.has(pointerId);
   }
 
   select() {
@@ -3009,5 +3036,729 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
     assert.match(builtHtml, /<meta\s+name="theme-color"/);
     assert.match(builtHtml, /location:\s*window\.location/);
     assert.match(builtHtml, /navigator:\s*window\.navigator/);
+  });
+});
+
+/**
+ * `translate3d(Xpx, 0, 0)` 文字列から水平オフセット数値（px）を抽出する。
+ * 空文字（静止位置）は `0` として返す。
+ * @param {string} transformText `element.style.transform` 文字列
+ * @returns {number} 水平オフセット（px）
+ */
+function parseTranslateX(transformText) {
+  const raw = String(transformText ?? '').trim();
+  if (raw === '') return 0;
+  const matched = raw.match(/translate3d\(\s*(-?\d+(?:\.\d+)?)px/);
+  assert.ok(matched, `想定外の transform 文字列である: ${raw}`);
+  return Number(matched[1]);
+}
+
+describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ削除・排他状態遷移・物理挙動・アクセシビリティ (RULE-00500-001 / RULE-00100-014 / SCN-MJA-007 / SCN-MJA-008)', () => {
+  it('RULE-00500-001の縦スクロール非阻害ヒステリシス・同時露出上限1件・右スワイプ閉鎖・露出中カード存在時の誤遷移抑止・非露出時の誤Tab抑止を検証する', () => {
+    const { doc, root, modalRoot } = mountTestApp((store) => {
+      store.initializeEmpty({ confirmed: true });
+      store.createSession({
+        id: 's-card-1',
+        date: '2026-06-12',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 50,
+        chipPrice: 200,
+      });
+      store.createSession({
+        id: 's-card-2',
+        date: '2026-06-11',
+        ruleId: 'rule-one-two',
+        playerIds: ['p1', 'p2', 'p3', 'p5'],
+        rate: 50,
+        chipPrice: 200,
+      });
+      store.createSession({
+        id: 's-card-3',
+        date: '2026-06-10',
+        ruleId: 'rule-gotto',
+        playerIds: ['p2', 'p3', 'p4', 'p5'],
+        rate: 50,
+        chipPrice: 200,
+      });
+    });
+
+    const cardOf = (id) => root.querySelector(`[data-session-card="${id}"]`);
+    const bodyOf = (id) => root.querySelector(`.session-card-body[data-session-id="${id}"]`);
+    const deleteBtnOf = (id) => cardOf(id).querySelector('.session-card-delete-btn');
+    const openCardIds = () =>
+      root
+        .querySelectorAll('.session-card[data-swipe-open="true"]')
+        .map((el) => el.dataset.sessionCard);
+
+    // 1. 初期非露出状態では全削除ボタンが tabindex="-1" かつ aria-hidden="true" で誤Tabフォーカスを抑止し、非露出クリックも無視する
+    assert.deepEqual(openCardIds(), []);
+    for (const id of ['s-card-1', 's-card-2', 's-card-3']) {
+      const btn = deleteBtnOf(id);
+      assert.equal(btn.textContent.trim(), '削除');
+      assert.equal(btn.getAttribute('tabindex'), '-1');
+      assert.equal(btn.getAttribute('aria-hidden'), 'true');
+      assert.equal(parseTranslateX(bodyOf(id).style.transform), 0);
+    }
+    deleteBtnOf('s-card-1').click();
+    assert.equal(modalRoot.innerHTML, '');
+    assert.equal(root.querySelectorAll('.session-card').length, 3);
+
+    // 2. 10px未満の微小移動および垂直優勢移動（縦スクロール）では水平スワイプをロックせず preventDefault も発火しない
+    const b1 = bodyOf('s-card-1');
+    b1.dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 240, clientY: 40, pointerId: 11, timeStamp: 100 })
+    );
+    const smallMove = new FakeEvent('pointermove', {
+      clientX: 233,
+      clientY: 45,
+      pointerId: 11,
+      timeStamp: 116,
+    });
+    b1.dispatchEvent(smallMove);
+    assert.equal(smallMove.defaultPrevented, false);
+    assert.equal(b1.hasPointerCapture(11), false);
+    assert.equal(parseTranslateX(b1.style.transform), 0);
+
+    const verticalMove = new FakeEvent('pointermove', {
+      clientX: 228,
+      clientY: 76,
+      pointerId: 11,
+      timeStamp: 132,
+    });
+    b1.dispatchEvent(verticalMove);
+    assert.equal(verticalMove.defaultPrevented, false, '縦スクロール時は preventDefault しない');
+    assert.equal(b1.hasPointerCapture(11), false);
+    assert.equal(parseTranslateX(b1.style.transform), 0);
+    b1.dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 228, clientY: 76, pointerId: 11, timeStamp: 150 })
+    );
+    b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 151 }));
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto', '縦スクロール解除後に00100へ誤遷移しない');
+    assert.deepEqual(openCardIds(), []);
+
+    // 3. 未成立の浅い水平移動（18px・低速停止）では操作中および解除直後の 00100 遷移を抑止し、閉鎖のみを行う
+    b1.dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 240, clientY: 40, pointerId: 12, timeStamp: 200 })
+    );
+    const shallowHorizontal = new FakeEvent('pointermove', {
+      clientX: 212,
+      clientY: 42,
+      pointerId: 12,
+      timeStamp: 420,
+    });
+    b1.dispatchEvent(shallowHorizontal);
+    assert.equal(shallowHorizontal.defaultPrevented, true);
+    assert.equal(b1.hasPointerCapture(12), true);
+    assert.equal(parseTranslateX(b1.style.transform), -18);
+    // 水平スワイプ操作中のクリックでも 00100 へ遷移しない
+    b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 450 }));
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+
+    b1.dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 212, clientY: 42, pointerId: 12, timeStamp: 540 })
+    );
+    assert.equal(b1.hasPointerCapture(12), false);
+    b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 542 }));
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto', '未成立水平スワイプ解除直後に00100へ遷移しない');
+    assert.deepEqual(openCardIds(), []);
+    assert.equal(parseTranslateX(b1.style.transform), 0);
+    assert.equal(deleteBtnOf('s-card-1').getAttribute('tabindex'), '-1');
+    assert.equal(deleteBtnOf('s-card-1').getAttribute('aria-hidden'), 'true');
+
+    // 4. 左スワイプ成立時は露出確定のみを行い、終了直後の互換クリックでも露出維持かつ 00100 遷移を抑止し、削除ボタンをフォーカス可能にする
+    const swipeLeftOpen = (id, startTime) => {
+      const targetBody = bodyOf(id);
+      targetBody.dispatchEvent(
+        new FakeEvent('pointerdown', {
+          clientX: 250,
+          clientY: 40,
+          pointerId: 20,
+          timeStamp: startTime,
+        })
+      );
+      targetBody.dispatchEvent(
+        new FakeEvent('pointermove', {
+          clientX: 160,
+          clientY: 42,
+          pointerId: 20,
+          timeStamp: startTime + 80,
+        })
+      );
+      targetBody.dispatchEvent(
+        new FakeEvent('pointerup', {
+          clientX: 160,
+          clientY: 42,
+          pointerId: 20,
+          timeStamp: startTime + 120,
+        })
+      );
+      targetBody.dispatchEvent(
+        new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: startTime + 121 })
+      );
+    };
+
+    swipeLeftOpen('s-card-1', 1000);
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+    assert.deepEqual(openCardIds(), ['s-card-1']);
+    assert.equal(parseTranslateX(bodyOf('s-card-1').style.transform), -80);
+    assert.equal(deleteBtnOf('s-card-1').getAttribute('tabindex'), '0');
+    assert.equal(deleteBtnOf('s-card-1').getAttribute('aria-hidden'), null);
+
+    // 5. 別カード（s-card-2）を左スワイプしたときは、既存の露出カード（s-card-1）を閉鎖したうえで s-card-2 のみ露出する（同時上限1件）
+    const b2 = bodyOf('s-card-2');
+    b2.dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 250, clientY: 40, pointerId: 21, timeStamp: 1300 })
+    );
+    b2.dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 220, clientY: 41, pointerId: 21, timeStamp: 1330 })
+    );
+    // s-card-2 の水平ロック時点で既に s-card-1 は閉鎖される
+    assert.equal(cardOf('s-card-1').getAttribute('data-swipe-open'), 'false');
+    assert.equal(parseTranslateX(bodyOf('s-card-1').style.transform), 0);
+    assert.equal(deleteBtnOf('s-card-1').getAttribute('tabindex'), '-1');
+    assert.equal(deleteBtnOf('s-card-1').getAttribute('aria-hidden'), 'true');
+
+    b2.dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 155, clientY: 41, pointerId: 21, timeStamp: 1380 })
+    );
+    b2.dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 155, clientY: 41, pointerId: 21, timeStamp: 1410 })
+    );
+    b2.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 1412 }));
+    assert.deepEqual(openCardIds(), ['s-card-2']);
+    assert.equal(parseTranslateX(bodyOf('s-card-2').style.transform), -80);
+    assert.equal(deleteBtnOf('s-card-2').getAttribute('tabindex'), '0');
+    assert.equal(deleteBtnOf('s-card-2').getAttribute('aria-hidden'), null);
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+
+    // 6. 露出中カード（s-card-2）の右スワイプ時は 00100 遷移を抑止して閉鎖のみを行う
+    b2.dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 150, clientY: 40, pointerId: 22, timeStamp: 1600 })
+    );
+    b2.dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 195, clientY: 40, pointerId: 22, timeStamp: 1700 })
+    );
+    b2.dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 195, clientY: 40, pointerId: 22, timeStamp: 1760 })
+    );
+    b2.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 1762 }));
+    assert.deepEqual(openCardIds(), []);
+    assert.equal(parseTranslateX(bodyOf('s-card-2').style.transform), 0);
+    assert.equal(deleteBtnOf('s-card-2').getAttribute('tabindex'), '-1');
+    assert.equal(deleteBtnOf('s-card-2').getAttribute('aria-hidden'), 'true');
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+
+    // 7. 露出中カードが存在する状態で露出中カード本体を選択したときは 00100 遷移を抑止して閉鎖のみを行う
+    swipeLeftOpen('s-card-1', 2000);
+    assert.deepEqual(openCardIds(), ['s-card-1']);
+    bodyOf('s-card-1').dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 180, clientY: 40, pointerId: 23, timeStamp: 2300 })
+    );
+    bodyOf('s-card-1').dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 180, clientY: 40, pointerId: 23, timeStamp: 2330 })
+    );
+    bodyOf('s-card-1').dispatchEvent(
+      new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 2331 })
+    );
+    assert.deepEqual(openCardIds(), []);
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+
+    // 8. 露出中カード（s-card-1）が存在する状態で別カード本体（s-card-3）を選択したときも 00100 遷移を抑止して閉鎖のみを行う（合成 click 単独発火を含む）
+    swipeLeftOpen('s-card-1', 2500);
+    assert.deepEqual(openCardIds(), ['s-card-1']);
+    bodyOf('s-card-3').dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 180, clientY: 40, pointerId: 24, timeStamp: 2800 })
+    );
+    bodyOf('s-card-3').dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 180, clientY: 40, pointerId: 24, timeStamp: 2830 })
+    );
+    bodyOf('s-card-3').dispatchEvent(
+      new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 2831 })
+    );
+    assert.deepEqual(openCardIds(), []);
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+
+    swipeLeftOpen('s-card-1', 2850);
+    bodyOf('s-card-1').click();
+    assert.deepEqual(openCardIds(), []);
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+
+    // 8b. pointercancel 発生時は論理静止位置（非露出時は 0px、露出中は -80px）へ復帰し 00100 誤遷移も抑止する
+    b1.dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 240, clientY: 40, pointerId: 28, timeStamp: 2900 })
+    );
+    b1.dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 205, clientY: 40, pointerId: 28, timeStamp: 2920 })
+    );
+    assert.equal(parseTranslateX(b1.style.transform), -25);
+    b1.dispatchEvent(new FakeEvent('pointercancel', { pointerId: 28, timeStamp: 2930 }));
+    b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 2931 }));
+    assert.equal(parseTranslateX(b1.style.transform), 0);
+    assert.deepEqual(openCardIds(), []);
+    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+
+    swipeLeftOpen('s-card-1', 2940);
+    b1.dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 160, clientY: 40, pointerId: 29, timeStamp: 2970 })
+    );
+    b1.dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 185, clientY: 40, pointerId: 29, timeStamp: 2980 })
+    );
+    b1.dispatchEvent(new FakeEvent('pointercancel', { pointerId: 29, timeStamp: 2990 }));
+    assert.equal(parseTranslateX(b1.style.transform), -80);
+    assert.deepEqual(openCardIds(), ['s-card-1']);
+    b1.click();
+    assert.deepEqual(openCardIds(), []);
+
+    // 9. Escape キー押下でも露出中カードを閉鎖できること
+    swipeLeftOpen('s-card-2', 3000);
+    assert.deepEqual(openCardIds(), ['s-card-2']);
+    const escEv = new FakeEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    doc.body.dispatchEvent(escEv);
+    assert.equal(escEv.defaultPrevented, true);
+    assert.deepEqual(openCardIds(), []);
+
+    // 10. 露出カード不在かつ非スワイプのカード選択時のみ、当該対局の 00100 スコア帳画面へ遷移する
+    bodyOf('s-card-3').dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 180, clientY: 40, pointerId: 25, timeStamp: 3400 })
+    );
+    bodyOf('s-card-3').dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 180, clientY: 40, pointerId: 25, timeStamp: 3430 })
+    );
+    bodyOf('s-card-3').dispatchEvent(
+      new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 3431 })
+    );
+    assert.equal(root.querySelector('.session-header-title').textContent, '2026-06-10');
+  });
+
+  it('1:1追従・境界ラバーバンド抵抗・高速フリック運動量投影スナップ・スプリング速度引き継ぎと途中割り込み・prefers-reduced-motion適応を検証する', () => {
+    const { root } = mountTestApp((store) => {
+      store.initializeEmpty({ confirmed: true });
+      store.createSession({
+        id: 's-phys-1',
+        date: '2026-06-15',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 50,
+        chipPrice: 200,
+      });
+    });
+
+    // 決定論的な requestAnimationFrame キューを構築
+    let nextRafId = 1;
+    let rafNow = 5000;
+    /** @type {Map<number, (t: number) => void>} */
+    const rafQueue = new Map();
+    globalThis.window.requestAnimationFrame = (cb) => {
+      const id = nextRafId;
+      nextRafId += 1;
+      rafQueue.set(id, cb);
+      return id;
+    };
+    globalThis.window.cancelAnimationFrame = (id) => {
+      rafQueue.delete(id);
+    };
+    let reducedMotion = false;
+    globalThis.window.matchMedia = (query) => ({
+      matches: query.includes('prefers-reduced-motion: reduce') ? reducedMotion : false,
+    });
+
+    const stepFrames = (count, dtMs = 16) => {
+      const history = [];
+      for (let i = 0; i < count; i += 1) {
+        if (rafQueue.size === 0) break;
+        rafNow += dtMs;
+        const entries = [...rafQueue.entries()];
+        rafQueue.clear();
+        for (const [, fn] of entries) {
+          fn(rafNow);
+        }
+        history.push(parseTranslateX(bodyEl().style.transform));
+      }
+      return history;
+    };
+
+    const cardEl = () => root.querySelector('[data-session-card="s-phys-1"]');
+    const bodyEl = () => root.querySelector('.session-card-body[data-session-id="s-phys-1"]');
+    const actionsEl = () => cardEl().querySelector('.session-card-actions');
+
+    // 1. 可動域内の1:1追従と左境界（-80px超過）・右境界（0px超過）の双方でのラバーバンド減衰検証
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 300, clientY: 30, pointerId: 1, timeStamp: 100 })
+    );
+    // dx = -40 -> ヒステリシス10px差し引き後 -30px の1:1追従
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 260, clientY: 30, pointerId: 1, timeStamp: 120 })
+    );
+    assert.equal(parseTranslateX(bodyEl().style.transform), -30);
+    // dx = -75 -> -65px の1:1追従（35px移動に対し正確に35px追従）
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 225, clientY: 30, pointerId: 1, timeStamp: 140 })
+    );
+    assert.equal(parseTranslateX(bodyEl().style.transform), -65);
+
+    // 左端超過: dx = -150 (effectiveDx = -140, -80pxを60px超過) -> ラバーバンド減衰で -80 より小さく -140 より大きい (-103.36px)
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 150, clientY: 30, pointerId: 1, timeStamp: 160 })
+    );
+    const leftRubberX = parseTranslateX(bodyEl().style.transform);
+    assert.ok(leftRubberX < -80 && leftRubberX > -115, `左ラバーバンド減衰値: ${leftRubberX}`);
+    assert.equal(actionsEl().classList.contains('is-visible'), true);
+    assert.ok(Number.parseInt(actionsEl().style.width, 10) >= 119, '背面赤色領域が超過幅に追従拡張される');
+
+    // 右端超過: dx = +50 (effectiveDx = +40, 0pxを40px超過) -> 右ラバーバンド抵抗 (+7.27px) かつ背面赤色領域は非表示
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 350, clientY: 30, pointerId: 1, timeStamp: 280 })
+    );
+    const rightRubberX = parseTranslateX(bodyEl().style.transform);
+    assert.ok(rightRubberX > 0 && rightRubberX < 12, `右ラバーバンド減衰値: ${rightRubberX}`);
+    assert.equal(actionsEl().classList.contains('is-visible'), false);
+
+    // 静止解除するとスプリングで 0px へ滑らかに収束する
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 350, clientY: 30, pointerId: 1, timeStamp: 380 })
+    );
+    assert.ok(rafQueue.size > 0);
+    stepFrames(40);
+    assert.equal(rafQueue.size, 0);
+    assert.equal(parseTranslateX(bodyEl().style.transform), 0);
+
+    // 2. 短い高速左フリック（移動位置 -18px > 中間点 -40px だが高初速）での運動量投影オープンと速度引き継ぎバウンス検証
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 250, clientY: 30, pointerId: 2, timeStamp: 500 })
+    );
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 222, clientY: 30, pointerId: 2, timeStamp: 520 })
+    );
+    assert.equal(parseTranslateX(bodyEl().style.transform), -18);
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 222, clientY: 30, pointerId: 2, timeStamp: 525 })
+    );
+    // 離脱位置 -18px でも運動量投影によりオープン確定となる
+    assert.equal(cardEl().getAttribute('data-swipe-open'), 'true');
+    const flickOpenFrames = stepFrames(45);
+    assert.equal(rafQueue.size, 0);
+    assert.ok(
+      flickOpenFrames.some((x) => x < -80),
+      '高速フリック時は離脱速度を引き継いだスプリングの微小オーバーシュートが発生する'
+    );
+    assert.equal(parseTranslateX(bodyEl().style.transform), -80);
+
+    // 3. スプリングアニメーション途中の割り込み捕捉（ジャンプなし）と逆方向への引き戻し検証
+    // 露出状態(-80px)からタップで閉鎖スプリングを開始し、3フレーム後の途中位置で pointerdown 割り込み
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 160, clientY: 30, pointerId: 3, timeStamp: 1000 })
+    );
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 160, clientY: 30, pointerId: 3, timeStamp: 1020 })
+    );
+    stepFrames(3);
+    const midFlightX = parseTranslateX(bodyEl().style.transform);
+    assert.ok(midFlightX < -15 && midFlightX > -75, `閉鎖途中のライブ位置: ${midFlightX}`);
+    assert.ok(rafQueue.size > 0);
+
+    // 途中位置で掴むと即座にスプリングが停止し、ターゲット値(0)へジャンプせず midFlightX を維持する
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 200, clientY: 30, pointerId: 4, timeStamp: 1080 })
+    );
+    assert.equal(rafQueue.size, 0);
+    assert.equal(parseTranslateX(bodyEl().style.transform), midFlightX);
+
+    // そのまま左へ -30px (effectiveDx = -20px) 引き戻すと midFlightX - 20px に1:1追従し、離すと再度 -80px へ開く
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 170, clientY: 30, pointerId: 4, timeStamp: 1110 })
+    );
+    assert.equal(
+      Math.abs(parseTranslateX(bodyEl().style.transform) - (midFlightX - 20)) < 0.05,
+      true
+    );
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 170, clientY: 30, pointerId: 4, timeStamp: 1200 })
+    );
+    assert.equal(cardEl().getAttribute('data-swipe-open'), 'true');
+    stepFrames(40);
+    assert.equal(parseTranslateX(bodyEl().style.transform), -80);
+
+    // 露出中カードへの短い高速右フリックによる運動量投影クローズ検証
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 150, clientY: 30, pointerId: 5, timeStamp: 1400 })
+    );
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 174, clientY: 30, pointerId: 5, timeStamp: 1420 })
+    );
+    assert.equal(parseTranslateX(bodyEl().style.transform), -66);
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 174, clientY: 30, pointerId: 5, timeStamp: 1424 })
+    );
+    assert.equal(cardEl().getAttribute('data-swipe-open'), 'false');
+    stepFrames(45);
+    assert.equal(parseTranslateX(bodyEl().style.transform), 0);
+
+    // 4. prefers-reduced-motion: reduce 環境ではドラッグ中のスライド・バウンスおよびスプリングRAFを実行せず即時切替する
+    reducedMotion = true;
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 250, clientY: 30, pointerId: 6, timeStamp: 2000 })
+    );
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 140, clientY: 30, pointerId: 6, timeStamp: 2050 })
+    );
+    assert.equal(
+      parseTranslateX(bodyEl().style.transform),
+      0,
+      'モーション軽減時はドラッグ途中の連続スライド移動を行わない'
+    );
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 140, clientY: 30, pointerId: 6, timeStamp: 2080 })
+    );
+    assert.equal(rafQueue.size, 0, 'モーション軽減時はスプリングアニメーションを起動しない');
+    assert.equal(cardEl().getAttribute('data-swipe-open'), 'true');
+    assert.equal(parseTranslateX(bodyEl().style.transform), -80);
+
+    // モーション軽減時の右スワイプ閉鎖もスプリングなしで即時切替される
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerdown', { clientX: 140, clientY: 30, pointerId: 7, timeStamp: 2200 })
+    );
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointermove', { clientX: 200, clientY: 30, pointerId: 7, timeStamp: 2250 })
+    );
+    bodyEl().dispatchEvent(
+      new FakeEvent('pointerup', { clientX: 200, clientY: 30, pointerId: 7, timeStamp: 2280 })
+    );
+    assert.equal(rafQueue.size, 0);
+    assert.equal(cardEl().getAttribute('data-swipe-open'), 'false');
+    assert.equal(parseTranslateX(bodyEl().style.transform), 0);
+  });
+
+  it('スワイプ削除と対局設定モーダル削除の共通確認モーダル集約・キャンセル時データ維持・5ストア一括削除・00100特例機能の維持を検証する', () => {
+    const { storage, root, modalRoot, toastRoot } = mountTestApp((store) => {
+      store.initializeEmpty({ confirmed: true });
+
+      // 削除検証用セッション1（5人・半荘2戦・チップ・立替場代・3区分精算完了チェックすべて保持）
+      store.createSession({
+        id: 's-del-swipe',
+        date: '2026-05-20',
+        memo: 'スワイプ削除対象',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+        rate: 50,
+        chipPrice: 200,
+      });
+      store.addHalfGame('s-del-swipe', {
+        id: 'g-sw-1',
+        entries: [
+          { playerId: 'p1', seatOrder: 0, rawScore: 45000 },
+          { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 15000 },
+          { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+        ],
+      });
+      store.addHalfGame('s-del-swipe', {
+        id: 'g-sw-2',
+        entries: [
+          { playerId: 'p2', seatOrder: 0, rawScore: 40000 },
+          { playerId: 'p3', seatOrder: 1, rawScore: 28000 },
+          { playerId: 'p5', seatOrder: 2, rawScore: 22000 },
+          { playerId: 'p1', seatOrder: 3, rawScore: 10000 },
+        ],
+      });
+      store.updateSessionChips('s-del-swipe', { p1: 3, p2: -1, p3: -2, p4: 0, p5: 0 });
+      store.updateSessionFeePayment('s-del-swipe', 'p1', 5000);
+      const swSettlement = store.settleSession('s-del-swipe');
+      for (const cat of ['total', 'score', 'fee']) {
+        const catRes = swSettlement.categorySettlement(cat);
+        for (const item of catRes) {
+          store.toggleTransferSettled('s-del-swipe', cat, item.fromPlayerId(), item.toPlayerId());
+          break;
+        }
+      }
+
+      // 削除検証用セッション2（対局設定モーダル削除導線 & 残存データ非破壊の検証用）
+      store.createSession({
+        id: 's-del-modal',
+        date: '2026-05-18',
+        memo: 'モーダル削除対象',
+        ruleId: 'rule-gotto',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 50,
+        chipPrice: 200,
+      });
+      store.addHalfGame('s-del-modal', {
+        id: 'g-md-1',
+        entries: [
+          { playerId: 'p1', seatOrder: 0, rawScore: 38000 },
+          { playerId: 'p2', seatOrder: 1, rawScore: 27000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+          { playerId: 'p4', seatOrder: 3, rawScore: 15000 },
+        ],
+      });
+      store.updateSessionFeePayment('s-del-modal', 'p2', 4000);
+      const mdTotalFirst = [...store.settleSession('s-del-modal').categorySettlement('total')][0];
+      store.toggleTransferSettled(
+        's-del-modal',
+        'total',
+        mdTotalFirst.fromPlayerId(),
+        mdTotalFirst.toPlayerId()
+      );
+    });
+
+    const snapshotBeforeCancel = storage.getItem('janbo_auto_state_v1');
+    const parsedBefore = JSON.parse(snapshotBeforeCancel);
+    assert.equal(parsedBefore.sessions.length, 2);
+    assert.equal(
+      parsedBefore.sessionParticipants.filter((p) => p.sessionId === 's-del-swipe').length,
+      5
+    );
+    assert.equal(
+      parsedBefore.halfGames.filter((g) => g.sessionId === 's-del-swipe').length,
+      2
+    );
+    assert.equal(
+      parsedBefore.halfGameEntries.filter(
+        (e) => e.halfGameId === 'g-sw-1' || e.halfGameId === 'g-sw-2'
+      ).length,
+      8
+    );
+    assert.equal(
+      parsedBefore.settledTransfers.filter((t) => t.sessionId === 's-del-swipe').length,
+      3
+    );
+
+    const revealBySwipe = (sessionId) => {
+      const body = root.querySelector(`.session-card-body[data-session-id="${sessionId}"]`);
+      body.dispatchEvent(
+        new FakeEvent('pointerdown', { clientX: 260, clientY: 36, pointerId: 31, timeStamp: 100 })
+      );
+      body.dispatchEvent(
+        new FakeEvent('pointermove', { clientX: 150, clientY: 36, pointerId: 31, timeStamp: 180 })
+      );
+      body.dispatchEvent(
+        new FakeEvent('pointerup', { clientX: 150, clientY: 36, pointerId: 31, timeStamp: 220 })
+      );
+    };
+
+    // 1. 左スワイプから削除ボタン押下 -> 共通確認モーダル表示 -> キャンセル時は5ストア全データが完全維持されること
+    revealBySwipe('s-del-swipe');
+    const swipeDeleteBtn = root.querySelector(
+      '[data-session-card="s-del-swipe"] .session-card-delete-btn'
+    );
+    swipeDeleteBtn.click();
+    assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '対局セッションを削除');
+    assert.equal(
+      modalRoot.querySelector('.modal-message').textContent,
+      '「2026-05-20」の対局とすべての半荘・精算記録を削除します。よろしいですか？'
+    );
+    assert.equal(
+      modalRoot.querySelector('[data-action="confirm-modal-ok"]').textContent,
+      '対局を削除する'
+    );
+
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+    assert.equal(modalRoot.innerHTML, '');
+    assert.equal(root.querySelectorAll('.session-card').length, 2);
+    assert.equal(storage.getItem('janbo_auto_state_v1'), snapshotBeforeCancel);
+
+    // キャンセル直後にカード本体を通常タップすると 00100 へ遷移でき、特例の符計算・役一覧・トップへ戻るボタンも正常動作する
+    root.querySelector('.session-card-body[data-session-id="s-del-swipe"]').click();
+    assert.equal(root.querySelector('.session-header-title').textContent, '2026-05-20');
+    assert.ok(root.querySelector('[data-score-guide-actions]'));
+    root.querySelector('[data-action="open-fu-guide"]').click();
+    assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '符計算・点数表');
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+    root.querySelector('[data-action="open-yaku-guide"]').click();
+    assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '役一覧');
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+    globalThis.window.scrollY = 180;
+    root.querySelector('[data-action="scroll-to-top"]').click();
+    assert.equal(globalThis.window.scrollY, 0);
+
+    // 00500へ戻り、再度左スワイプ -> 削除 -> 承認で対象対局と関連5ストア（セッション・参加者・半荘・半荘明細・送金精算）を一括削除
+    root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
+    revealBySwipe('s-del-swipe');
+    root.querySelector('[data-session-card="s-del-swipe"] .session-card-delete-btn').click();
+    modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+
+    assert.match(toastRoot.textContent, /対局セッションを削除しました/);
+    assert.deepEqual(
+      root.querySelectorAll('.session-card').map((el) => el.dataset.sessionCard),
+      ['s-del-modal']
+    );
+    const afterSwipeDel = JSON.parse(storage.getItem('janbo_auto_state_v1'));
+    assert.deepEqual(
+      afterSwipeDel.sessions.map((s) => s.id),
+      ['s-del-modal']
+    );
+    assert.equal(
+      afterSwipeDel.sessionParticipants.some((p) => p.sessionId === 's-del-swipe'),
+      false
+    );
+    assert.equal(afterSwipeDel.sessionParticipants.length, 4);
+    assert.deepEqual(
+      afterSwipeDel.halfGames.map((g) => g.id),
+      ['g-md-1']
+    );
+    assert.equal(
+      afterSwipeDel.halfGameEntries.every((e) => e.halfGameId === 'g-md-1'),
+      true
+    );
+    assert.equal(afterSwipeDel.halfGameEntries.length, 4);
+    assert.equal(
+      afterSwipeDel.settledTransfers.every((t) => t.sessionId === 's-del-modal'),
+      true
+    );
+    assert.equal(afterSwipeDel.settledTransfers.length, 1);
+    assert.equal(afterSwipeDel.players.length, 5, 'プレイヤー台帳は削除されない');
+    assert.equal(afterSwipeDel.rules.length, 5, '計算ルール台帳は削除されない');
+
+    // 2. 00200（精算画面）の共通ヘッダー「対局設定」モーダル内削除導線も維持され、同一の確認モーダル文言・一括削除で 00500 空状態へ遷移する
+    root.querySelector('.session-card-body[data-session-id="s-del-modal"]').click();
+    root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    root.querySelector('header [data-action="open-edit-session"]').click();
+    modalRoot.querySelector('[data-action="confirm-delete-session"]').click();
+    assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '対局セッションを削除');
+    assert.equal(
+      modalRoot.querySelector('.modal-message').textContent,
+      '「2026-05-18」の対局とすべての半荘・精算記録を削除します。よろしいですか？'
+    );
+    modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    assert.equal(root.querySelectorAll('.session-card').length, 0);
+    assert.match(root.querySelector('.empty-state').textContent, /対局がありません/);
+    const afterAllDel = JSON.parse(storage.getItem('janbo_auto_state_v1'));
+    assert.equal(afterAllDel.sessions.length, 0);
+    assert.equal(afterAllDel.sessionParticipants.length, 0);
+    assert.equal(afterAllDel.halfGames.length, 0);
+    assert.equal(afterAllDel.halfGameEntries.length, 0);
+    assert.equal(afterAllDel.settledTransfers.length, 0);
+  });
+
+  it('00500横スワイプ削除UIのCSS定量基準（touch-action: pan-y・削除ボタン44x44px以上・transformのCSSトランジション非競合・prefers-reduced-motion）を検証する', () => {
+    const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+
+    const sessionCardBlock = cssSource.match(/\.session-card\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(sessionCardBlock, /position:\s*relative;/);
+    assert.match(sessionCardBlock, /overflow:\s*hidden;/);
+
+    const sessionBodyBlock = cssSource.match(/\.session-card-body\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(sessionBodyBlock, /touch-action:\s*pan-y;/);
+    assert.match(sessionBodyBlock, /background:\s*var\(--surface\);/);
+    const bodyTransition = sessionBodyBlock.match(/transition:\s*([^;]+);/)?.[1] ?? '';
+    assert.equal(
+      /transform|all/.test(bodyTransition),
+      false,
+      '途中割り込み可能なスプリング追従を阻害する CSS transform transition を設けない'
+    );
+
+    const deleteBtnBlock = cssSource.match(/\.session-card-delete-btn\s*\{([^}]*)\}/)?.[1] ?? '';
+    const minWidthPx = Number(deleteBtnBlock.match(/min-width:\s*(\d+)px;/)?.[1]);
+    const minHeightPx = Number(deleteBtnBlock.match(/min-height:\s*(\d+)px;/)?.[1]);
+    const widthPx = Number(deleteBtnBlock.match(/(?:^|\s)width:\s*(\d+)px;/)?.[1]);
+    assert.ok(minWidthPx >= 44, '背面削除ボタンの最小幅が44px以上である');
+    assert.ok(minHeightPx >= 44, '背面削除ボタンの最小高さが44px以上である');
+    assert.ok(widthPx >= 44, '背面削除ボタンの露出幅が44px以上である');
+
+    assert.match(
+      cssSource,
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.session-card-actions\s*\{\s*transition:\s*opacity/
+    );
   });
 });
