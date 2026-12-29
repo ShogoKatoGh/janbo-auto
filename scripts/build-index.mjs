@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +28,6 @@ export class SingleFileHtmlBuilder {
       'src/domain/EffectiveRank.js',
       'src/domain/PercentageRate.js',
       'src/domain/RankCounts.js',
-      'src/domain/SettlementCategory.js',
       'src/domain/Player.js',
       'src/domain/PlayerList.js',
       'src/domain/ScoringRule.js',
@@ -35,20 +35,17 @@ export class SingleFileHtmlBuilder {
       'src/domain/HalfGameEntry.js',
       'src/domain/HalfGame.js',
       'src/domain/TransferItem.js',
-      'src/domain/CategorySettlement.js',
       'src/domain/SettlementResult.js',
       'src/domain/GameSession.js',
       'src/domain/GameSessionList.js',
-      'src/domain/PlayerRankingEntry.js',
-      'src/domain/PlayerRankingList.js',
-      'src/domain/CumulativeTrendPoint.js',
-      'src/domain/CumulativeTrendList.js',
       'src/domain/MonthlyPlayerStat.js',
       'src/domain/MonthlyPlayerStatList.js',
       'src/domain/OpponentStat.js',
       'src/domain/OpponentStatList.js',
       'src/domain/PlayerCareerDetail.js',
       'src/domain/JanboStore.js',
+      'src/ui/MahjongTile.js',
+      'src/ui/MahjongHandDiagram.js',
       'src/ui/JanboApp.js',
     ];
   }
@@ -155,14 +152,80 @@ export class SingleFileHtmlBuilder {
   }
 
   /**
-   * 結合済みの単一HTMLを `index.html` として書き出し、出力パスとバイトサイズを返す。
-   * @returns {{ outputPath: string, byteLength: number }} 出力結果
+   * 単一HTML文字列およびプリキャッシュ対象のPWA資産（`manifest.webmanifest`・`icon.svg`）から決定論的なキャッシュ名を算出する。
+   * OSごとの改行コード差異（CRLF / LF）をLFへ正規化した上でハッシュ化し、資産内容の変化時にService Worker更新を確実に発火させる。
+   * @param {string} htmlContent 生成された `index.html` 文字列
+   * @returns {string} `janbo-auto-shell-<12桁SHA-256ハッシュ>` 形式のキャッシュ名
+   */
+  computeCacheName(htmlContent) {
+    if (typeof htmlContent !== 'string' || htmlContent.length === 0) {
+      throw new Error('キャッシュ名算出対象のHTML文字列が空である');
+    }
+    const hash = createHash('sha256');
+    hash.update('index.html\0', 'utf8');
+    hash.update(htmlContent.replace(/\r\n/g, '\n'), 'utf8');
+    for (const assetName of ['manifest.webmanifest', 'icon.svg']) {
+      const assetPath = resolve(this.#rootDir, assetName);
+      if (!existsSync(assetPath)) {
+        throw new Error(`キャッシュ名算出に必要なPWA資産が存在しない: ${assetName}`);
+      }
+      const normalizedAsset = readFileSync(assetPath, 'utf8').replace(/\r\n/g, '\n');
+      hash.update(`\0${assetName}\0`, 'utf8');
+      hash.update(normalizedAsset, 'utf8');
+    }
+    const digest = hash.digest('hex').slice(0, 12);
+    return `janbo-auto-shell-${digest}`;
+  }
+
+  /**
+   * `sw.js` 内の `CACHE_NAME` 定数宣言を指定されたキャッシュ名へ更新したスクリプト文字列を生成して返す。
+   * 対象定数宣言が存在しない場合や不正なキャッシュ名が渡された場合は例外を送出して停止する。
+   * @param {string} cacheName 適用するキャッシュ名（`janbo-auto-shell-<12桁hex>`）
+   * @param {string} [swSource] 検証用のService Worker元ソース（省略時は `sw.js` を読み込む）
+   * @returns {string} `CACHE_NAME` 更新済みの `sw.js` 文字列
+   */
+  buildServiceWorkerString(cacheName, swSource) {
+    if (typeof cacheName !== 'string' || !/^janbo-auto-shell-[0-9a-f]{12}$/.test(cacheName)) {
+      throw new Error(`不正なService Workerキャッシュ名形式である: ${String(cacheName)}`);
+    }
+    let source = swSource;
+    if (source === undefined) {
+      const swPath = resolve(this.#rootDir, 'sw.js');
+      if (!existsSync(swPath)) {
+        throw new Error('必須のPWA資産ファイルが存在しない: sw.js');
+      }
+      source = readFileSync(swPath, 'utf8');
+    }
+    if (typeof source !== 'string' || source.length === 0) {
+      throw new Error('sw.js のソース文字列が空である');
+    }
+    const normalized = source.replace(/\r\n/g, '\n');
+    const pattern = /^const CACHE_NAME = 'janbo-auto-shell-[a-z0-9-]+';$/gm;
+    const matches = normalized.match(pattern);
+    if (!matches || matches.length !== 1) {
+      throw new Error('sw.js 内に単一の CACHE_NAME 定数宣言が見つからない');
+    }
+    return normalized.replace(pattern, `const CACHE_NAME = '${cacheName}';`);
+  }
+
+  /**
+   * 結合済みの単一HTMLを `index.html` として書き出すとともに、`sw.js` の `CACHE_NAME` をコンテンツハッシュへ連動更新する。
+   * @returns {{ outputPath: string, byteLength: number, swPath: string, cacheName: string }} 出力結果
    */
   build() {
     const html = this.buildHtmlString();
+    const cacheName = this.computeCacheName(html);
+    const swContent = this.buildServiceWorkerString(cacheName);
     const outputPath = resolve(this.#rootDir, 'index.html');
+    const swPath = resolve(this.#rootDir, 'sw.js');
     writeFileSync(outputPath, html, 'utf8');
-    return { outputPath, byteLength: Buffer.byteLength(html, 'utf8') };
+    writeFileSync(swPath, swContent, 'utf8');
+    return {
+      outputPath,
+      byteLength: Buffer.byteLength(html, 'utf8'),
+      swPath,
+      cacheName,
+    };
   }
 }
 
@@ -170,5 +233,5 @@ const currentFile = fileURLToPath(import.meta.url);
 const rootDir = resolve(dirname(currentFile), '..');
 if (process.argv[1] && resolve(process.argv[1]) === currentFile) {
   const result = new SingleFileHtmlBuilder(rootDir).build();
-  console.log(`Built ${result.outputPath} (${result.byteLength} bytes)`);
+  console.log(`Built ${result.outputPath} (${result.byteLength} bytes, cache=${result.cacheName})`);
 }

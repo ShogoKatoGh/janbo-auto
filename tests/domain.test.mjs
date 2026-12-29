@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as domainExports from '../src/domain/index.js';
 import {
   AverageRank,
-  CategorySettlement,
-  CumulativeTrendList,
-  CumulativeTrendPoint,
   EffectiveRank,
   GameDate,
   GameSession,
@@ -20,14 +18,11 @@ import {
   Player,
   PlayerCareerDetail,
   PlayerList,
-  PlayerRankingEntry,
-  PlayerRankingList,
   PointValue,
   RankCounts,
   RawScore,
   ScoringRule,
   ScoringRuleList,
-  SettlementCategory,
   SettlementResult,
   TransferItem,
   YenAmount,
@@ -67,27 +62,104 @@ class MemoryStorage {
   }
 }
 
+/**
+ * テスト事前データとして標準プレイヤー5人（`p1` を初回自分登録、残り4人を追加）を登録する。
+ * 0人初期化済みのストアに対して対局作成テスト用の台帳を構築する。
+ * @param {JanboStore} store 対象ストア
+ */
+function seedStandardFivePlayers(store) {
+  store.registerInitialSelfPlayer({ id: 'p1', name: '祥吾' });
+  store.addPlayer({ id: 'p2', name: 'ふじ' });
+  store.addPlayer({ id: 'p3', name: '亀井' });
+  store.addPlayer({ id: 'p4', name: '恵一' });
+  store.addPlayer({ id: 'p5', name: '黒瀬' });
+}
+
+/**
+ * テスト事前データとして標準5人と3半荘の5人回し対局セッション1件を構築する。
+ * JSONバックアップ復元および旧データ互換読込テストの基準データを登録する。
+ * @param {JanboStore} store 対象ストア
+ * @param {string} [dateText='2026-04-15'] 対局日文字列
+ */
+function seedStandardFivePlayerSession(store, dateText = '2026-04-15') {
+  seedStandardFivePlayers(store);
+  store.createSession({
+    id: 'sess-sample-1',
+    date: dateText,
+    memo: '5人抜け番あり・トビと焼鳥の基準データ',
+    ruleId: 'rule-yakitori-set',
+    playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+    rate: 50,
+    chipPrice: 200,
+  });
+  store.updateSessionChips('sess-sample-1', { p1: 3, p2: -2, p3: 1, p4: -3, p5: 1 });
+  store.updateSessionFeePayment('sess-sample-1', 'p1', 8000);
+  store.updateSessionFeePayment('sess-sample-1', 'p2', 4000);
+  store.addHalfGame('sess-sample-1', {
+    id: 'g1',
+    entries: [
+      { playerId: 'p1', seatOrder: 0, rawScore: 42300, bustedBy: null, yakitori: false },
+      { playerId: 'p2', seatOrder: 1, rawScore: 28400, bustedBy: null, yakitori: false },
+      { playerId: 'p3', seatOrder: 2, rawScore: 19800, bustedBy: null, yakitori: false },
+      { playerId: 'p4', seatOrder: 3, rawScore: 9500, bustedBy: null, yakitori: true },
+    ],
+  });
+  store.addHalfGame('sess-sample-1', {
+    id: 'g2',
+    entries: [
+      { playerId: 'p2', seatOrder: 0, rawScore: 51200, bustedBy: null, yakitori: false },
+      { playerId: 'p3', seatOrder: 1, rawScore: 31400, bustedBy: null, yakitori: false },
+      { playerId: 'p5', seatOrder: 2, rawScore: 20600, bustedBy: null, yakitori: false },
+      { playerId: 'p4', seatOrder: 3, rawScore: -3200, bustedBy: 'p2', yakitori: true },
+    ],
+  });
+  store.addHalfGame('sess-sample-1', {
+    id: 'g3',
+    entries: [
+      { playerId: 'p1', seatOrder: 0, rawScore: 35500, bustedBy: null, yakitori: false },
+      { playerId: 'p5', seatOrder: 1, rawScore: 35500, bustedBy: null, yakitori: false },
+      { playerId: 'p2', seatOrder: 2, rawScore: 18000, bustedBy: null, yakitori: false },
+      { playerId: 'p3', seatOrder: 3, rawScore: 11000, bustedBy: null, yakitori: false },
+    ],
+  });
+}
+
 describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () => {
-  it('RULE-CMN-001: 初回起動時はプリセット5種と初期サンプルデータを生成し、既存データ読込と破損データ停止を検証する', () => {
+  it('RULE-CMN-001: 初回起動時はプリセット5種のみ・プレイヤー0人・対局0件で初期化し、既存データ読込と破損データ停止を検証する', () => {
+    assert.equal('loadDefaultMembers' in PlayerList.prototype, false);
+    assert.equal('resetToSample' in JanboStore.prototype, false);
+    assert.equal('playerRankings' in JanboStore.prototype, false);
+
     const storage = new MemoryStorage();
     const store = new JanboStore({ storage });
-    const firstLoad = store.load(new Date(2026, 3, 15));
+    const firstLoad = store.load();
 
     assert.equal(firstLoad.initialized, true);
     assert.equal(store.rules().count(), 5);
-    assert.equal(store.players().count(), 5);
-    assert.equal(store.selfPlayerId(), 'p1');
-    assert.equal(store.selfPlayer().name(), '祥吾');
-    assert.equal(store.sessions().count(), 1);
-    assert.equal(store.currentSessionId(), 'sess-sample-1');
+    assert.equal(store.players().count(), 0);
+    assert.equal(store.selfPlayerId(), null);
+    assert.equal(store.selfPlayer(), null);
+    assert.equal(store.sessions().count(), 0);
+    assert.equal(store.currentSessionId(), null);
+    assert.equal(store.currentSession(), null);
     assert.equal('title' in GameSession.prototype, false);
+
+    const initialSaved = JSON.parse(storage.getItem('janbo_auto_state_v1'));
+    assert.deepEqual(initialSaved.players, []);
+    assert.equal(initialSaved.selfPlayerId, null);
+    assert.deepEqual(initialSaved.sessions, []);
+    assert.equal(initialSaved.rules.length, 5);
+
+    // メンバー登録＋対局保存後の再起動読込（初期化されず登録内容・「自分」指定が維持される）
+    seedStandardFivePlayerSession(store, '2026-04-15');
     assert.equal('title' in JSON.parse(store.exportJson()).sessions[0], false);
 
-    // 再起動読込（初期化されない・「自分」指定も維持される）
     const store2 = new JanboStore({ storage });
-    const secondLoad = store2.load(new Date(2026, 3, 16));
+    const secondLoad = store2.load();
     assert.equal(secondLoad.initialized, false);
+    assert.equal(store2.players().count(), 5);
     assert.equal(store2.selfPlayerId(), 'p1');
+    assert.equal(store2.selfPlayer().name(), '祥吾');
     assert.equal(store2.sessions().count(), 1);
     assert.equal(store2.currentSession().date(), '2026-04-15');
 
@@ -115,7 +187,19 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.throws(() => invalidSelfStore.load(), /自分プレイヤーに指定されたプレイヤーが存在しない/);
     assert.equal(storage.getItem('janbo_auto_state_v1'), invalidSelfRaw);
 
-    // 未定義の精算区分値が保存データに含まれる場合も初期データで暗黙上書きせず即エラー停止する
+    // 廃止済みの区分クラス・旧集計クラスが domain/index.js から完全に撤去されていること
+    for (const deprecatedExport of [
+      'SettlementCategory',
+      'CategorySettlement',
+      'PlayerRankingEntry',
+      'PlayerRankingList',
+      'CumulativeTrendPoint',
+      'CumulativeTrendList',
+    ]) {
+      assert.equal(deprecatedExport in domainExports, false);
+    }
+
+    // 第1段階: 未定義の旧精算区分値および廃止区分 score/fee レコード内の不正参照・不正金額は初期データで上書きせず即エラー停止する
     const brokenCatExported = JSON.parse(store2.exportJson());
     brokenCatExported.settledTransfers = [
       { sessionId: 'sess-sample-1', category: 'unknown', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
@@ -126,28 +210,84 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.throws(() => invalidCatStore.load(), /未定義の精算区分値/);
     assert.equal(storage.getItem('janbo_auto_state_v1'), invalidCatRaw);
 
-    // 旧形式の送金精算レコード（category 項目不在）は total として互換読込する
-    const legacyTransferExported = JSON.parse(store2.exportJson());
-    const sampleTotalTr = store2.settleSession('sess-sample-1').categorySettlement('total').transferAt(0);
-    legacyTransferExported.settledTransfers = [
+    const brokenScoreRefExported = JSON.parse(store2.exportJson());
+    brokenScoreRefExported.settledTransfers = [
+      { sessionId: 'sess-sample-1', category: 'score', fromPlayerId: 'p999', toPlayerId: 'p1', amount: 1000 },
+    ];
+    const invalidScoreRefRaw = JSON.stringify(brokenScoreRefExported);
+    storage.setItem('janbo_auto_state_v1', invalidScoreRefRaw);
+    assert.throws(() => new JanboStore({ storage }).load(), /送金精算が参照するプレイヤーが存在しない/);
+    assert.equal(storage.getItem('janbo_auto_state_v1'), invalidScoreRefRaw);
+
+    const brokenFeeAmountExported = JSON.parse(store2.exportJson());
+    brokenFeeAmountExported.settledTransfers = [
+      { sessionId: 'sess-sample-1', category: 'fee', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 0 },
+    ];
+    const invalidFeeAmountRaw = JSON.stringify(brokenFeeAmountExported);
+    storage.setItem('janbo_auto_state_v1', invalidFeeAmountRaw);
+    assert.throws(() => new JanboStore({ storage }).load(), /1円以上の正の整数/);
+    assert.equal(storage.getItem('janbo_auto_state_v1'), invalidFeeAmountRaw);
+
+    // 第2段階: 廃止区分 score / fee を除外し、total または category 不在レコードを単一送金精算の完了状態として互換読込・正規化保存する
+    const legacy3CatExported = JSON.parse(store2.exportJson());
+    const sampleTr = store2.settleSession('sess-sample-1').transferAt(0);
+    legacy3CatExported.settledTransfers = [
       {
         sessionId: 'sess-sample-1',
-        fromPlayerId: sampleTotalTr.fromPlayerId(),
-        toPlayerId: sampleTotalTr.toPlayerId(),
-        amount: sampleTotalTr.amount(),
+        category: 'total',
+        fromPlayerId: sampleTr.fromPlayerId(),
+        toPlayerId: sampleTr.toPlayerId(),
+        amount: sampleTr.amount(),
+      },
+      {
+        sessionId: 'sess-sample-1',
+        category: 'score',
+        fromPlayerId: sampleTr.fromPlayerId(),
+        toPlayerId: sampleTr.toPlayerId(),
+        amount: sampleTr.amount(),
+      },
+      {
+        sessionId: 'sess-sample-1',
+        category: 'fee',
+        fromPlayerId: sampleTr.fromPlayerId(),
+        toPlayerId: sampleTr.toPlayerId(),
+        amount: 2400,
       },
     ];
-    storage.setItem('janbo_auto_state_v1', JSON.stringify(legacyTransferExported));
-    const legacyTransferStore = new JanboStore({ storage });
-    assert.equal(legacyTransferStore.load().initialized, false);
-    assert.equal(
-      legacyTransferStore.settleSession('sess-sample-1').categorySettlement('total').transferAt(0).isSettled(),
-      true
-    );
-    assert.equal(
-      JSON.parse(storage.getItem('janbo_auto_state_v1')).settledTransfers[0].category,
-      'total'
-    );
+    storage.setItem('janbo_auto_state_v1', JSON.stringify(legacy3CatExported));
+    const legacy3CatStore = new JanboStore({ storage });
+    assert.equal(legacy3CatStore.load().initialized, false);
+    assert.equal(legacy3CatStore.settleSession('sess-sample-1').transferAt(0).isSettled(), true);
+    assert.deepEqual(JSON.parse(storage.getItem('janbo_auto_state_v1')).settledTransfers, [
+      {
+        sessionId: 'sess-sample-1',
+        fromPlayerId: sampleTr.fromPlayerId(),
+        toPlayerId: sampleTr.toPlayerId(),
+        amount: sampleTr.amount(),
+      },
+    ]);
+
+    // 第2段階: 廃止区分除外後に同一セッション内で送金ペアが重複する場合は初期データ上書きせず即エラー停止する
+    const dupAfterFilterExported = JSON.parse(store2.exportJson());
+    dupAfterFilterExported.settledTransfers = [
+      {
+        sessionId: 'sess-sample-1',
+        category: 'total',
+        fromPlayerId: sampleTr.fromPlayerId(),
+        toPlayerId: sampleTr.toPlayerId(),
+        amount: sampleTr.amount(),
+      },
+      {
+        sessionId: 'sess-sample-1',
+        fromPlayerId: sampleTr.fromPlayerId(),
+        toPlayerId: sampleTr.toPlayerId(),
+        amount: sampleTr.amount(),
+      },
+    ];
+    const dupAfterFilterRaw = JSON.stringify(dupAfterFilterExported);
+    storage.setItem('janbo_auto_state_v1', dupAfterFilterRaw);
+    assert.throws(() => new JanboStore({ storage }).load(), /送金ペアが重複している/);
+    assert.equal(storage.getItem('janbo_auto_state_v1'), dupAfterFilterRaw);
   });
 
   it('RULE-CMN-002: 素点100点単位・ポイント0.1pt単位・-0正規化・整数ポイント小数省略・不正値拒否を検証する', () => {
@@ -231,13 +371,44 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
 });
 
 describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015)', () => {
-  it('RULE-00100-001 & 002: 対局セッション作成・初期値・参加人数制約・実績メンバー除外拒否・持ち点変更拒否を検証する', () => {
+  it('RULE-00100-001 & 002: 4人未満を含む新規対局初期値ドラフト・対局セッション作成・参加人数制約・実績メンバー除外拒否・持ち点変更拒否を検証する', () => {
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
 
-    // 初期値確認（4人・対局タイトルなし）
+    // 登録0人でもドラフト生成可能（参加メンバー空配列・先頭ルール・初期単価）
+    const draftZero = store.createDefaultSessionDraft(new Date(2026, 8, 5));
+    assert.equal('title' in draftZero, false);
+    assert.deepEqual(draftZero, {
+      date: '2026-09-05',
+      memo: '',
+      ruleId: 'rule-one-three',
+      playerIds: [],
+      rate: 50,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+
+    // 初回自分登録1人のみ（p1）のドラフト
+    store.registerInitialSelfPlayer({ id: 'p1', name: '祥吾' });
+    assert.deepEqual(store.createDefaultSessionDraft(new Date(2026, 8, 5)).playerIds, ['p1']);
+
+    // 3人登録（自分=p3 のときは自分が先頭で残り登録順、自分=null のときは登録順）
+    store.addPlayer({ id: 'p2', name: 'ふじ' });
+    store.addPlayer({ id: 'p3', name: '亀井' });
+    store.setSelfPlayer('p3');
+    assert.deepEqual(store.createDefaultSessionDraft(new Date(2026, 8, 5)).playerIds, ['p3', 'p1', 'p2']);
+    store.setSelfPlayer(null);
+    assert.deepEqual(store.createDefaultSessionDraft(new Date(2026, 8, 5)).playerIds, ['p1', 'p2', 'p3']);
+
+    // 5人以上登録（自分=p4 のときは自分を先頭に含め登録順で最大4人、自分=null のときは登録順で最大4人）
+    store.addPlayer({ id: 'p4', name: '恵一' });
+    store.addPlayer({ id: 'p5', name: '黒瀬' });
+    store.setSelfPlayer('p4');
+    assert.deepEqual(store.createDefaultSessionDraft(new Date(2026, 8, 5)).playerIds, ['p4', 'p1', 'p2', 'p3']);
+    store.setSelfPlayer(null);
+    assert.deepEqual(store.createDefaultSessionDraft(new Date(2026, 8, 5)).playerIds, ['p1', 'p2', 'p3', 'p4']);
+    store.setSelfPlayer('p1');
     const draft = store.createDefaultSessionDraft(new Date(2026, 8, 5));
-    assert.equal('title' in draft, false);
     assert.deepEqual(draft, {
       date: '2026-09-05',
       memo: '',
@@ -247,13 +418,9 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       chipPrice: 200,
       feeSplitMode: 'equal',
     });
+    assert.throws(() => store.players().defaultSessionParticipants(-1), /初期選択の最大人数が不正/);
+    assert.throws(() => store.players().defaultSessionParticipants(1.5), /初期選択の最大人数が不正/);
 
-    // プレイヤー4人未満のとき初期値生成を拒否
-    store.removePlayer('p5');
-    store.removePlayer('p4');
-    assert.throws(() => store.createDefaultSessionDraft(), /4人以上/);
-    store.addPlayer({ id: 'p4', name: '恵一' });
-    store.addPlayer({ id: 'p5', name: '黒瀬' });
     store.addPlayer({ id: 'p6', name: 'プレイヤー6' });
     store.addPlayer({ id: 'p7', name: 'プレイヤー7' });
 
@@ -551,6 +718,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
   it('RULE-00100-001: 100人登録時の直近参加優先8件・部分一致上限12件・大文字小文字無視・履歴0件登録順を検証する', () => {
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
 
     // 合計100人になるよう追加（既存5人 + 95人、うち Alice 系16人を含む）
     for (let i = 1; i <= 15; i += 1) {
@@ -665,7 +833,8 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
 
   it('RULE-00100-003: 半荘参加4人の初期選択・抜け番管理・人数制約エラーを検証する', () => {
     const store = new JanboStore();
-    store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 10) });
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     const s = store.createSession({
       id: 's-5p',
       date: '2026-04-10',
@@ -1240,6 +1409,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
   it('RULE-00100-014 & 015: 半荘削除の昇順再採番・セッション削除連動・送金変化時完了クリアと維持を検証する', () => {
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     store.createSession({
       id: 's1',
       date: '2026-04-10',
@@ -1277,16 +1447,17 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       ],
     });
 
-    // 完了チェックを合計・点数区分の両方でONにする
-    const beforeSettle = store.settleSession('s1').categorySettlement('total');
+    // 単一送金精算の完了チェックをONにする（トグルON -> OFF -> ON も確認）
+    const beforeSettle = store.settleSession('s1');
     assert.ok(beforeSettle.transferCount() >= 2);
     const firstTransfer = beforeSettle.transferAt(0);
     const secondTransfer = beforeSettle.transferAt(1);
-    store.toggleTransferSettled('s1', 'total', firstTransfer.fromPlayerId(), firstTransfer.toPlayerId());
-    store.toggleTransferSettled('s1', 'total', secondTransfer.fromPlayerId(), secondTransfer.toPlayerId());
-    store.toggleTransferSettled('s1', 'score', firstTransfer.fromPlayerId(), firstTransfer.toPlayerId());
+    assert.equal(store.toggleTransferSettled('s1', firstTransfer.fromPlayerId(), firstTransfer.toPlayerId()), true);
+    assert.equal(store.toggleTransferSettled('s1', firstTransfer.fromPlayerId(), firstTransfer.toPlayerId()), false);
+    assert.equal(store.toggleTransferSettled('s1', firstTransfer.fromPlayerId(), firstTransfer.toPlayerId()), true);
+    assert.equal(store.toggleTransferSettled('s1', secondTransfer.fromPlayerId(), secondTransfer.toPlayerId()), true);
 
-    // 半荘g3（全員25000、全員同点折半0pt）を削除 → 送金金額が変わらないため区分別の完了状態が保持され、連番が1,2になる
+    // 半荘g3（全員25000、全員同点折半0pt）を削除 → 送金ペア・送金額が変わらないため完了状態が保持され、連番が1,2になる
     store.removeHalfGame('s1', 'g3');
     const gamesAfterRemove3 = [...store.sessions().getById('s1').gamesIterable()];
     assert.deepEqual(
@@ -1297,11 +1468,10 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       ]
     );
     const afterSameSettle = store.settleSession('s1');
-    assert.equal(afterSameSettle.categorySettlement('total').transferAt(0).isSettled(), true);
-    assert.equal(afterSameSettle.categorySettlement('total').transferAt(1).isSettled(), true);
-    assert.equal(afterSameSettle.categorySettlement('score').transferAt(0).isSettled(), true);
+    assert.equal(afterSameSettle.transferAt(0).isSettled(), true);
+    assert.equal(afterSameSettle.transferAt(1).isSettled(), true);
 
-    // g1を削除 → g2が1番へ再採番され、送金金額が変化した完了状態は各区分とも消去される
+    // g1を削除 → g2が1番へ再採番され、送金金額が変化した完了状態は消去される
     store.removeHalfGame('s1', 'g1');
     const gamesAfterRemove1 = [...store.sessions().getById('s1').gamesIterable()];
     assert.deepEqual(
@@ -1309,17 +1479,15 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       [['g2', 1]]
     );
     const afterChangedSettle = store.settleSession('s1');
-    for (const catRes of afterChangedSettle) {
-      for (const tr of catRes) {
-        assert.equal(tr.isSettled(), false);
-      }
+    for (const tr of afterChangedSettle) {
+      assert.equal(tr.isSettled(), false);
     }
 
-    // 不在半荘・不在セッション・未定義精算区分の指定はエラー
+    // 不在半荘・不在セッション・存在しない送金ペアの指定はエラー
     assert.throws(() => store.removeHalfGame('s1', 'missing-g'), /存在しない/);
-    assert.throws(() => store.toggleTransferSettled('missing-s', 'total', 'p4', 'p1'), /存在しない/);
-    assert.throws(() => store.toggleTransferSettled('s1', 'unknown', 'p4', 'p1'), /未定義の精算区分値/);
-    assert.throws(() => store.toggleTransferSettled('s1', undefined, 'p4', 'p1'), /未定義の精算区分値/);
+    assert.throws(() => store.toggleTransferSettled('missing-s', 'p4', 'p1'), /存在しない/);
+    assert.throws(() => store.toggleTransferSettled('s1', 'p1', 'p4'), /対象の送金明細が存在しない/);
+    assert.throws(() => store.toggleTransferSettled('s1', 'p9', 'p1'), /対象の送金明細が存在しない/);
 
     // セッション削除連動（関連データ一式削除＋選択中セッション更新）
     store.removeSession('s1');
@@ -1329,10 +1497,11 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
   });
 });
 
-describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜006)', () => {
-  it('RULE-00200-001 & 002 & 005: ポイント収支端数調整・チップ0枚調整・不一致時の非停止と送金抑止を検証する', () => {
+describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜007)', () => {
+  it('RULE-00200-002 & 005 & 006: ポイント収支端数調整・場代除外収支・チップ不一致時の単一送金抑止と単価0円境界を検証する', () => {
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
 
     // レート1円で0.1pt端数丸め差額が発生するケース（+0.5, +0.5, -0.5, -0.5 → Math.round: 1, 1, 0, 0 合計+2 → 最下位同点登録順末尾p4へ -2調整 → 1, 1, 0, -2）
     store.addRule({
@@ -1374,47 +1543,71 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     assert.equal(res.memberStat('p2').pointMoney, 1);
     assert.equal(res.memberStat('p3').pointMoney, 0);
     assert.equal(res.memberStat('p4').pointMoney, -2);
+    assert.equal(res.gameBalanceSum(), 0);
     assert.equal(res.settlementSum(), 0);
 
-    // チップ合計不一致時: score と total を抑止し、整合中の fee は算出し、精算テキスト出力は抑止する
+    // 場代立替後に1件完了記録してからチップ合計不一致（単価>0）を発生させる → 単一精算全体が抑止され既存の完了状態もクリアされる
     store.updateSessionFeePayment('s-round', 'p1', 4000);
+    const beforeMismatchTr = store.settleSession('s-round').transferAt(0);
+    assert.equal(
+      store.toggleTransferSettled('s-round', beforeMismatchTr.fromPlayerId(), beforeMismatchTr.toPlayerId()),
+      true
+    );
+
     store.updateSessionChips('s-round', { p1: 3, p2: 0, p3: 0, p4: 0 });
     const mismatchRes = store.settleSession('s-round');
     assert.equal(mismatchRes.hasChipMismatch(), true);
-    assert.equal(mismatchRes.isShareTextSuppressed(), true);
-    assert.equal(mismatchRes.categorySettlement('total').isSuppressed(), true);
-    assert.equal(mismatchRes.categorySettlement('total').transferCount(), 0);
-    assert.equal(mismatchRes.categorySettlement('score').isSuppressed(), true);
-    assert.equal(mismatchRes.categorySettlement('score').transferCount(), 0);
-    assert.equal(mismatchRes.categorySettlement('fee').isSuppressed(), false);
-    assert.equal(mismatchRes.categorySettlement('fee').transferCount(), 3);
-    assert.ok(mismatchRes.warningMessage().includes('チップ合計'));
+    assert.equal(mismatchRes.hasManualFeeMismatch(), false);
+    assert.equal(mismatchRes.isTransferSuppressed(), true);
+    assert.equal(mismatchRes.transferCount(), 0);
+    assert.deepEqual([...mismatchRes], []);
+    assert.ok(mismatchRes.chipWarningMessage().includes('チップ合計が0枚と一致しない（現在: +3枚）'));
+    assert.equal(mismatchRes.manualFeeWarningMessage(), null);
+    assert.equal(mismatchRes.warningMessage(), mismatchRes.chipWarningMessage());
     assert.throws(() => mismatchRes.formatShareText(store.players()), /不一致が未解消/);
-    assert.throws(() => store.toggleTransferSettled('s-round', 'total', 'p4', 'p1'), /不一致が未解消/);
-    assert.throws(() => store.toggleTransferSettled('s-round', 'score', 'p4', 'p1'), /不一致が未解消/);
-    // 整合中の場代の精算（fee）はチップ不一致中でも完了チェックを記録できる
-    assert.equal(store.toggleTransferSettled('s-round', 'fee', 'p2', 'p1'), true);
-    assert.equal(store.settleSession('s-round').categorySettlement('fee').findTransfer('p2', 'p1').isSettled(), true);
+    assert.throws(
+      () => store.toggleTransferSettled('s-round', beforeMismatchTr.fromPlayerId(), beforeMismatchTr.toPlayerId()),
+      /不一致が未解消/
+    );
+    assert.deepEqual(JSON.parse(store.exportJson()).settledTransfers, []);
 
-    // 一括更新で合計0枚へ整合復帰（場代の完了チェックはそのまま保持される）
+    // チップ合計が負数のズレ（-2枚）でも符号付きメッセージで抑止されること
+    store.updateSessionChips('s-round', { p1: -2, p2: 0, p3: 0, p4: 0 });
+    assert.ok(store.settleSession('s-round').chipWarningMessage().includes('現在: -2枚'));
+
+    // 境界検証: チップ合計が非0枚でもチップ単価が 0円 のときは不一致抑止とならず送金リストが算出される（RULE-00200-002, 006）
+    store.updateSessionChipPrice('s-round', 0);
+    const zeroPriceRes = store.settleSession('s-round');
+    assert.equal(zeroPriceRes.chipSum(), -2);
+    assert.equal(zeroPriceRes.hasChipMismatch(), false);
+    assert.equal(zeroPriceRes.isTransferSuppressed(), false);
+    assert.equal(zeroPriceRes.warningMessage(), null);
+    assert.equal(zeroPriceRes.gameBalanceSum(), 0);
+    assert.equal(zeroPriceRes.settlementSum(), 0);
+    assert.ok(zeroPriceRes.transferCount() > 0);
+
+    // チップ単価を100円へ戻し、一括更新で合計0枚へ整合復帰する
+    store.updateSessionChipPrice('s-round', 100);
+    assert.equal(store.settleSession('s-round').isTransferSuppressed(), true);
     store.updateSessionChips('s-round', { p1: 3, p2: -3, p3: 0, p4: 0 });
     const fixedRes = store.settleSession('s-round');
     assert.equal(fixedRes.hasChipMismatch(), false);
-    assert.equal(fixedRes.isShareTextSuppressed(), false);
-    assert.equal(fixedRes.categorySettlement('total').isSuppressed(), false);
-    assert.equal(fixedRes.categorySettlement('score').isSuppressed(), false);
-    assert.equal(fixedRes.categorySettlement('fee').findTransfer('p2', 'p1').isSettled(), true);
+    assert.equal(fixedRes.isTransferSuppressed(), false);
+    assert.equal(fixedRes.warningMessage(), null);
     assert.equal(fixedRes.chipSum(), 0);
     assert.equal(fixedRes.gameBalanceSum(), 0);
-    assert.equal(fixedRes.feeSettlementSum(), 0);
     assert.equal(fixedRes.settlementSum(), 0);
     assert.equal(fixedRes.formatShareText(store.players()).split('\n')[0], '【雀簿Auto 精算】2026-04-10');
 
-    // 旧単一精算メソッドおよび廃止メソッドが撤去されていること
-    assert.equal('isTransferSuppressed' in SettlementResult.prototype, false);
-    assert.equal('transferCount' in SettlementResult.prototype, false);
-    assert.equal('transferAt' in SettlementResult.prototype, false);
-    assert.equal('findTransfer' in SettlementResult.prototype, false);
+    // 廃止済みの3区分メソッド・旧メソッドが撤去され、単一精算メソッドが存在すること
+    assert.equal('categorySettlement' in SettlementResult.prototype, false);
+    assert.equal('feeSettlementSum' in SettlementResult.prototype, false);
+    assert.equal('isShareTextSuppressed' in SettlementResult.prototype, false);
+    assert.equal('isTransferSuppressed' in SettlementResult.prototype, true);
+    assert.equal('transferCount' in SettlementResult.prototype, true);
+    assert.equal('transferAt' in SettlementResult.prototype, true);
+    assert.equal('findTransfer' in SettlementResult.prototype, true);
+    assert.equal('hasMatchingTransfer' in SettlementResult.prototype, true);
     assert.equal('updateChip' in GameSession.prototype, false);
     assert.equal('adjustChipToZero' in GameSession.prototype, false);
     assert.equal('updateSessionChip' in JanboStore.prototype, false);
@@ -1446,6 +1639,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     };
     const store = new JanboStore({ storage: countingStorage });
     store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     const session = store.createSession({
       id: 's-chip-bulk',
       date: '2026-04-15',
@@ -1545,17 +1739,17 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     assert.equal(session.chipOf('p3'), 0);
     assert.equal(session.chipOf('p4'), -3);
 
-    const beforeTransfers = store.settleSession('s-chip-bulk').categorySettlement('score');
+    const beforeTransfers = store.settleSession('s-chip-bulk');
     const tr0 = beforeTransfers.transferAt(0); // p4 -> p1: 600円
     const tr1 = beforeTransfers.transferAt(1); // p2 -> p1: 400円
-    store.toggleTransferSettled('s-chip-bulk', 'score', tr0.fromPlayerId(), tr0.toPlayerId());
-    store.toggleTransferSettled('s-chip-bulk', 'score', tr1.fromPlayerId(), tr1.toPlayerId());
-    assert.equal(store.settleSession('s-chip-bulk').categorySettlement('score').transferAt(0).isSettled(), true);
-    assert.equal(store.settleSession('s-chip-bulk').categorySettlement('score').transferAt(1).isSettled(), true);
+    store.toggleTransferSettled('s-chip-bulk', tr0.fromPlayerId(), tr0.toPlayerId());
+    store.toggleTransferSettled('s-chip-bulk', tr1.fromPlayerId(), tr1.toPlayerId());
+    assert.equal(store.settleSession('s-chip-bulk').transferAt(0).isSettled(), true);
+    assert.equal(store.settleSession('s-chip-bulk').transferAt(1).isSettled(), true);
 
     // 一括更新で送金額が変わったペア（p2->p1: 400->200）のみ完了状態がクリアされ、同一金額ペア（p4->p1: 600）は維持される
     store.updateSessionChips('s-chip-bulk', { p1: 4, p2: -1, p3: 0, p4: -3 });
-    const afterBulk = store.settleSession('s-chip-bulk').categorySettlement('score');
+    const afterBulk = store.settleSession('s-chip-bulk');
     assert.equal(afterBulk.findTransfer('p4', 'p1').isSettled(), true);
     assert.equal(afterBulk.findTransfer('p2', 'p1').isSettled(), false);
 
@@ -1578,7 +1772,8 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
 
   it('RULE-00200-003 & 004: 立替場代5方式（均等割・参加半荘数按分・ラス払い・トップ払い・手動指定）を検証する', () => {
     const store = new JanboStore();
-    store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 10) });
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
 
     // 均等割（5人で10003円 → 2000円×5 + 端数3円 → 登録順先頭3人 p1,p2,p3 が2001円、p4,p5 が2000円）
     const s = store.createSession({
@@ -1654,62 +1849,71 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     assert.equal(topRes.memberStat('p1').feeShare, 10000);
     assert.equal(topRes.memberStat('p2').feeShare, 0);
 
-    // 手動指定: 不一致時は fee と total を抑止し、整合中の score は算出し、一致時は全解除
+    // 手動指定: 不一致時は単一送金精算全体（送金算出・完了チェック・精算テキスト出力）を抑止し、一致時は解除される
     store.updateSessionRate('s-fee', 50);
     store.updateSessionFeeSplitMode('s-fee', 'manual');
     store.updateSessionManualFeeShare('s-fee', 'p1', 4000);
     const manualMismatch = store.settleSession('s-fee');
     assert.equal(manualMismatch.hasManualFeeMismatch(), true);
-    assert.equal(manualMismatch.isShareTextSuppressed(), true);
-    assert.equal(manualMismatch.categorySettlement('total').isSuppressed(), true);
-    assert.equal(manualMismatch.categorySettlement('total').transferCount(), 0);
-    assert.equal(manualMismatch.categorySettlement('fee').isSuppressed(), true);
-    assert.equal(manualMismatch.categorySettlement('fee').transferCount(), 0);
-    assert.equal(manualMismatch.categorySettlement('score').isSuppressed(), false);
-    assert.ok(manualMismatch.categorySettlement('score').transferCount() > 0);
-    assert.ok(manualMismatch.warningMessage().includes('手動場代'));
-    assert.throws(() => store.toggleTransferSettled('s-fee', 'fee', 'p2', 'p1'), /不一致が未解消/);
-    assert.throws(() => store.toggleTransferSettled('s-fee', 'total', 'p2', 'p1'), /不一致が未解消/);
-    const scoreTr = manualMismatch.categorySettlement('score').transferAt(0);
-    assert.equal(
-      store.toggleTransferSettled('s-fee', 'score', scoreTr.fromPlayerId(), scoreTr.toPlayerId()),
-      true
-    );
+    assert.equal(manualMismatch.hasChipMismatch(), false);
+    assert.equal(manualMismatch.isTransferSuppressed(), true);
+    assert.equal(manualMismatch.transferCount(), 0);
+    assert.deepEqual([...manualMismatch], []);
+    assert.ok(manualMismatch.manualFeeWarningMessage().includes('手動場代負担額の合計が場代総額と一致しない'));
+    assert.equal(manualMismatch.warningMessage(), manualMismatch.manualFeeWarningMessage());
+    assert.throws(() => store.toggleTransferSettled('s-fee', 'p2', 'p1'), /不一致が未解消/);
+    assert.throws(() => manualMismatch.formatShareText(store.players()), /不一致が未解消/);
+
+    // チップ不一致と手動場代不一致が同時発生した場合は両方の解消案内が出力されること
+    store.updateSessionChipPrice('s-fee', 200);
+    store.updateSessionChips('s-fee', { p1: 1, p2: 0, p3: 0, p4: 0, p5: 0 });
+    const bothMismatch = store.settleSession('s-fee');
+    assert.equal(bothMismatch.hasChipMismatch(), true);
+    assert.equal(bothMismatch.hasManualFeeMismatch(), true);
+    assert.equal(bothMismatch.isTransferSuppressed(), true);
+    assert.ok(bothMismatch.warningMessage().includes('チップ合計'));
+    assert.ok(bothMismatch.warningMessage().includes('手動場代負担額'));
+    store.updateSessionChips('s-fee', { p1: 0, p2: 0, p3: 0, p4: 0, p5: 0 });
 
     store.updateSessionManualFeeShare('s-fee', 'p2', 6000);
     const manualOk = store.settleSession('s-fee');
     assert.equal(manualOk.hasManualFeeMismatch(), false);
-    assert.equal(manualOk.isShareTextSuppressed(), false);
-    assert.equal(manualOk.categorySettlement('total').isSuppressed(), false);
-    assert.equal(manualOk.categorySettlement('fee').isSuppressed(), false);
-    assert.equal(manualOk.categorySettlement('score').transferAt(0).isSettled(), true);
-    assert.equal(manualOk.feeSettlementSum(), 0);
+    assert.equal(manualOk.isTransferSuppressed(), false);
+    assert.equal(manualOk.warningMessage(), null);
     assert.equal(manualOk.settlementSum(), 0);
+    assert.ok(manualOk.transferCount() > 0);
+    const okTr = manualOk.transferAt(0);
+    assert.equal(store.toggleTransferSettled('s-fee', okTr.fromPlayerId(), okTr.toPlayerId()), true);
+    assert.equal(store.settleSession('s-fee').transferAt(0).isSettled(), true);
 
-    // 場代総額0円でも手動負担額が非ゼロなら fee・total の不一致を検知して抑止し、score 完了状態は維持する
+    // 場代総額0円でも手動負担額が非ゼロなら不一致を検知して単一精算を抑止し、完了チェック状態も消去する
     store.updateSessionFeePayment('s-fee', 'p1', 0);
     const zeroFeeManualMismatch = store.settleSession('s-fee');
     assert.equal(zeroFeeManualMismatch.hasManualFeeMismatch(), true);
-    assert.equal(zeroFeeManualMismatch.isShareTextSuppressed(), true);
-    assert.equal(zeroFeeManualMismatch.categorySettlement('fee').isSuppressed(), true);
-    assert.equal(zeroFeeManualMismatch.categorySettlement('total').isSuppressed(), true);
-    assert.equal(zeroFeeManualMismatch.categorySettlement('score').isSuppressed(), false);
-    assert.equal(zeroFeeManualMismatch.categorySettlement('score').transferAt(0).isSettled(), true);
+    assert.equal(zeroFeeManualMismatch.isTransferSuppressed(), true);
+    assert.equal(zeroFeeManualMismatch.transferCount(), 0);
+    assert.deepEqual(JSON.parse(store.exportJson()).settledTransfers, []);
 
-    // 負の立替場代・負の手動負担額・未定義方式の拒否
+    // 手動以外の方式へ切り替えると手動負担額が残っていても不一致抑止が解除されること
+    store.updateSessionFeeSplitMode('s-fee', 'equal');
+    assert.equal(store.settleSession('s-fee').hasManualFeeMismatch(), false);
+    assert.equal(store.settleSession('s-fee').isTransferSuppressed(), false);
+
+    // 負の立替場代・負の手動負担額・未定義方式の拒否（未定義方式エラー時は変更前の方式が保持される）
     assert.throws(() => store.updateSessionFeePayment('s-fee', 'p1', -100), /0円以上の整数/);
     assert.throws(() => store.updateSessionManualFeeShare('s-fee', 'p1', -100), /0円以上の整数/);
     assert.throws(() => store.updateSessionFeeSplitMode('s-fee', 'unknown'), /未定義の場代割り勘方式/);
+    assert.equal(s.feeSplitMode(), 'equal');
     assert.equal(s.id(), 's-fee');
   });
 
-  it('RULE-00200-006: 部分集合相殺を含む厳密な最小送金回数と同件数時タイブレーク一意決定を検証する', () => {
+  it('RULE-00200-006: 部分集合相殺を含む厳密な最小送金回数と同件数時タイブレーク全段一意決定を検証する', () => {
     const rules = new ScoringRuleList();
     rules.loadPresets();
     const rule = rules.getById('rule-one-three');
 
     // 5人ケース: 債権者 p1(+700), p2(+600) / 債務者 p3(-600), p4(-400), p5(-300)
-    // 貪欲法は p3(600)->p1(700) を選んで4回になるが、部分集合相殺 {p2(+600), p3(-600)} + {p1(+700), p4(-400), p5(-300)} は厳密3回！
+    // 貪欲法は p3(600)->p1(700) を選んで4回になるが、部分集合相殺 {p2(+600), p3(-600)} + {p1(+700), p4(-400), p5(-300)} は厳密3回
     const session = new GameSession({
       id: 's-opt',
       date: '2026-04-10',
@@ -1719,7 +1923,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
       chipPrice: 100,
       chips: { p1: 7, p2: 6, p3: -6, p4: -4, p5: -3 },
     });
-    const settled = session.settle(rule).categorySettlement('total');
+    const settled = session.settle(rule);
     assert.equal(settled.transferCount(), 3);
     const items = [...settled].map((t) => [t.fromPlayerId(), t.toPlayerId(), t.amount()]);
     assert.deepEqual(items, [
@@ -1728,7 +1932,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
       ['p5', 'p1', 300],
     ]);
 
-    // 6人ケース: 3組ペア完全相殺（貪欲法が4回以上になるパターンでも厳密3回）
+    // 6人ケース: {p2(+500), p5(-500)} が1回 + {p1(+900), p3(+400), p4(-600), p6(-700)} が3回 → 合計4回
     const session6 = new GameSession({
       id: 's-opt6',
       date: '2026-04-10',
@@ -1738,13 +1942,40 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
       chipPrice: 100,
       chips: { p1: 9, p2: 5, p3: 4, p4: -6, p5: -5, p6: -7 },
     });
-    // {p2(+5), p5(-5)} が1回、{p1(+9), p3(+4), p4(-6), p6(-7)} が3回 → 合計4回（貪欲法は p6(7)->p1(9)[+2], p4(6)->p2(5)[-1], p5(5)->p3(4)[-1]... で5回になるケース）
-    const settled6 = session6.settle(rule).categorySettlement('score');
+    const settled6 = session6.settle(rule);
     assert.equal(settled6.transferCount(), 4);
+    assert.deepEqual(
+      [...settled6].map((t) => [t.fromPlayerId(), t.toPlayerId(), t.amount()]),
+      [
+        ['p6', 'p1', 700],
+        ['p5', 'p2', 500],
+        ['p4', 'p3', 400],
+        ['p4', 'p1', 200],
+      ]
+    );
 
-    // 同件数解のタイブレーク: p1(+1000), p2(+1000), p3(-1000), p4(-1000)
-    // 解A: [p3->p1:1000, p4->p2:1000] vs 解B: [p3->p2:1000, p4->p1:1000]
-    // 最大送金額同値(1000)、支払者p3同値、受取者は登録順昇順で p1 < p2 のため解Aが一意選択される
+    // 同件数解タイブレーク（最大送金額降順 → 支払者登録順昇順）:
+    // p1(+800), p2(+400), p3(-500), p4(-500), p5(-200) は最小4回で、[500,300,200,200] より [500,400,200,100] が優先され、先頭500円は p3 < p4 が選ばれる
+    const maxAmountTieSession = new GameSession({
+      id: 's-tie-amount',
+      date: '2026-04-10',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+      rate: 0,
+      chipPrice: 100,
+      chips: { p1: 8, p2: 4, p3: -5, p4: -5, p5: -2 },
+    });
+    assert.deepEqual(
+      [...maxAmountTieSession.settle(rule)].map((t) => [t.fromPlayerId(), t.toPlayerId(), t.amount()]),
+      [
+        ['p3', 'p1', 500],
+        ['p4', 'p2', 400],
+        ['p5', 'p1', 200],
+        ['p4', 'p1', 100],
+      ]
+    );
+
+    // 同件数・同金額・同支払者での受取者登録順昇順タイブレーク: p1(+1000), p2(+1000), p3(-1000), p4(-1000)
     const tieSession = new GameSession({
       id: 's-tie-tr',
       date: '2026-04-10',
@@ -1754,7 +1985,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
       chipPrice: 1000,
       chips: { p1: 1, p2: 1, p3: -1, p4: -1 },
     });
-    const tieSettled = tieSession.settle(rule).categorySettlement('total');
+    const tieSettled = tieSession.settle(rule);
     assert.deepEqual(
       [...tieSettled].map((t) => [t.fromPlayerId(), t.toPlayerId(), t.amount()]),
       [
@@ -1764,42 +1995,79 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
     );
   });
 
-  it('RULE-00200-005 & 006 & RULE-00100-015: 3区分同時算出・場代精算差額・区分別完了保持とクリア・3区分共有テキスト出力・区分モデル不変性を検証する', () => {
-    // SettlementCategory / CategorySettlement / TransferItem の不変性と生配列非露出を検証
-    assert.equal(Object.isFrozen(SettlementCategory), true);
-    assert.equal(Object.isFrozen(SettlementCategory.TOTAL), true);
-    assert.equal('values' in SettlementCategory, false);
-    assert.equal('toArray' in CategorySettlement.prototype, false);
-    assert.throws(() => new SettlementCategory({ code: 'total' }), /SettlementCategory\.of/);
-    assert.throws(() => SettlementCategory.of('invalid'), /未定義の精算区分値/);
-    assert.throws(() => SettlementCategory.of(''), /未定義の精算区分値/);
-    assert.throws(() => SettlementCategory.of(null), /未定義の精算区分値/);
-    assert.equal(SettlementCategory.fromSettledRecord({ fromPlayerId: 'p2', toPlayerId: 'p1', amount: 500 }), SettlementCategory.TOTAL);
-    assert.throws(
-      () => SettlementCategory.fromSettledRecord({ category: 'bad', fromPlayerId: 'p2', toPlayerId: 'p1', amount: 500 }),
-      /未定義の精算区分値/
+  it('RULE-00200-005 & 006 & RULE-00100-015: 単一送金精算の一括相殺・7項目対応内訳・完了保持とクリア・共有テキスト出力・モデル不変性を検証する', () => {
+    // TransferItem の単一精算構造・不変性・異常系を全件突合検証
+    assert.equal('category' in TransferItem.prototype, false);
+    assert.equal('settlementCategory' in TransferItem.prototype, false);
+    const sampleTransfer = new TransferItem({ fromPlayerId: ' p3 ', toPlayerId: ' p2 ', amount: 2000 });
+    assert.equal(Object.isFrozen(sampleTransfer), true);
+    assert.equal(sampleTransfer.fromPlayerId(), 'p3');
+    assert.equal(sampleTransfer.toPlayerId(), 'p2');
+    assert.equal(sampleTransfer.amount(), 2000);
+    assert.equal(sampleTransfer.yenAmount().value(), 2000);
+    assert.equal(sampleTransfer.isSettled(), false);
+    assert.equal(sampleTransfer.pairKey(), 'p3->p2');
+    assert.equal(
+      sampleTransfer.matches(new TransferItem({ fromPlayerId: 'p3', toPlayerId: 'p2', amount: new YenAmount(2000), settled: true })),
+      true
     );
-    assert.throws(
-      () => SettlementCategory.fromSettledRecord({ category: null, fromPlayerId: 'p2', toPlayerId: 'p1', amount: 500 }),
-      /未定義の精算区分値/
+    assert.equal(
+      sampleTransfer.matches(new TransferItem({ fromPlayerId: 'p3', toPlayerId: 'p2', amount: 1500 })),
+      false
     );
-    assert.throws(
-      () => new TransferItem({ fromPlayerId: 'p2', toPlayerId: 'p1', amount: 500 }),
-      /未定義の精算区分値/
-    );
+    assert.equal(sampleTransfer.matches({}), false);
+    const settledTransfer = sampleTransfer.withSettled(true);
+    assert.equal(settledTransfer.isSettled(), true);
+    assert.deepEqual(settledTransfer.toSettledRecord(' s-single '), {
+      sessionId: 's-single',
+      fromPlayerId: 'p3',
+      toPlayerId: 'p2',
+      amount: 2000,
+    });
+    assert.equal('category' in settledTransfer.toSettledRecord('s-single'), false);
+
+    assert.throws(() => new TransferItem(null), /送金明細定義オブジェクトが必須/);
+    assert.throws(() => new TransferItem([]), /送金明細定義オブジェクトが必須/);
+    assert.throws(() => new TransferItem({ fromPlayerId: ' ', toPlayerId: 'p2', amount: 500 }), /支払者IDは非空文字列/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: '', amount: 500 }), /受取者IDは非空文字列/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: ' p1 ', amount: 500 }), /同一プレイヤー間/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: 0 }), /1円以上の正の整数/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: -100 }), /1円以上の正の整数/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: new YenAmount(0) }), /1円以上の正の整数/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: 500, settled: 'yes' }), /真偽値/);
+    assert.throws(() => settledTransfer.toSettledRecord('  '), /対局セッションIDは非空文字列/);
 
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     store.createSession({
-      id: 's-3cat',
+      id: 's-single',
       date: '2026-05-20',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
       rate: 50,
       chipPrice: 200,
     });
+
+    // 送金0件（半荘0戦・チップ0・場代0）時の精算テキスト出力検証
+    const zeroSettle = store.settleSession('s-single');
+    assert.equal(zeroSettle.transferCount(), 0);
+    assert.equal(
+      zeroSettle.formatShareText(store.players()),
+      [
+        '【雀簿Auto 精算】2026-05-20',
+        '■ 最終精算送金リスト',
+        '・送金なし',
+        '■ メンバー収支',
+        '・祥吾: 平均着順 — / 0pt / 収支 0円',
+        '・ふじ: 平均着順 — / 0pt / 収支 0円',
+        '・亀井: 平均着順 — / 0pt / 収支 0円',
+        '・恵一: 平均着順 — / 0pt / 収支 0円',
+      ].join('\n')
+    );
+
     // 半荘1戦（ワンスリー・持ち25000・返し30000・オカ+20）: p1=40000(+60pt=+3000円), p2=30000(+10pt=+500円), p3=20000(-20pt=-1000円), p4=10000(-50pt=-2500円)
-    store.addHalfGame('s-3cat', {
+    store.addHalfGame('s-single', {
       id: 'g1',
       entries: [
         { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
@@ -1809,112 +2077,262 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-001〜
       ],
     });
     // チップ: p1=+2(+400円), p2=+2(+400円), p3=-2(-400円), p4=-2(-400円)
-    // -> 点棒+チップ(score): p1=+3400, p2=+900, p3=-1400, p4=-2900
-    store.updateSessionChips('s-3cat', { p1: 2, p2: 2, p3: -2, p4: -2 });
+    // -> 場代を含まない収支(gameBalance): p1=+3400, p2=+900, p3=-1400, p4=-2900
+    store.updateSessionChips('s-single', { p1: 2, p2: 2, p3: -2, p4: -2 });
     // 立替場代: p2が8000円立替、全員均等割り（各自2000円負担）
-    // -> 場代精算(fee): p1=-2000, p2=+6000, p3=-2000, p4=-2000
-    // -> 実質収支: p1=+1400, p2=-1100, p3=-3400, p4=-4900
-    // -> 合計精算(total): p1=+1400, p2=+6900, p3=-3400, p4=-4900
-    store.updateSessionFeePayment('s-3cat', 'p2', 8000);
+    // -> 単一精算差額(settlementNet = 収支 + 立替場代支払額 - 場代負担額):
+    //    p1 = +3400 + 0 - 2000 = +1400
+    //    p2 = +900 + 8000 - 2000 = +6900
+    //    p3 = -1400 + 0 - 2000 = -3400
+    //    p4 = -2900 + 0 - 2000 = -4900
+    store.updateSessionFeePayment('s-single', 'p2', 8000);
 
-    const res = store.settleSession('s-3cat');
+    const res = store.settleSession('s-single');
+    assert.equal(Object.isFrozen(res), true);
+    assert.equal(res.sessionId(), 's-single');
+    assert.equal(res.totalFee(), 8000);
+    assert.equal(res.feeShareSum(), 8000);
+    assert.equal(res.chipSum(), 0);
+    assert.equal(res.gameBalanceSum(), 0);
+    assert.equal(res.settlementSum(), 0);
+    assert.equal(res.isTransferSuppressed(), false);
+    assert.equal(res.warningMessage(), null);
+    assert.equal('toArray' in SettlementResult.prototype, false);
+
+    // メンバー別内訳の廃止項目不在および7項目全件突合（RULE-00200-005）
+    for (const pid of ['p1', 'p2', 'p3', 'p4']) {
+      const st = res.memberStat(pid);
+      assert.equal(Object.isFrozen(st), true);
+      assert.equal('netProfit' in st, false);
+      assert.equal('netProfitAmount' in st, false);
+      assert.equal('feeSettlement' in st, false);
+      assert.equal('feeSettlementAmount' in st, false);
+    }
     assert.deepEqual(
-      [...res].map((c) => [c.category(), c.title()]),
+      ['p1', 'p2', 'p3', 'p4'].map((pid) => {
+        const st = res.memberStat(pid);
+        return {
+          pid: st.playerId,
+          games: st.gamesPlayed,
+          avgRank: st.averageRankText,
+          pt: st.totalPoints.value(),
+          pointMoney: st.pointMoney,
+          chipMoney: st.chipMoney,
+          balance: st.gameBalance,
+          balanceText: st.gameBalanceAmount.format({ signed: true, withUnit: true }),
+          feeShare: st.feeShare,
+          feePaid: st.feePaid,
+          settlementNet: st.settlementNet,
+          settlementNetText: st.settlementNetAmount.format({ signed: true, withUnit: true }),
+        };
+      }),
       [
-        ['total', '合計の精算'],
-        ['score', '点数の精算（点棒＋チップ）'],
-        ['fee', '場代の精算'],
+        {
+          pid: 'p1',
+          games: 1,
+          avgRank: '1.00',
+          pt: 60,
+          pointMoney: 3000,
+          chipMoney: 400,
+          balance: 3400,
+          balanceText: '+3,400円',
+          feeShare: 2000,
+          feePaid: 0,
+          settlementNet: 1400,
+          settlementNetText: '+1,400円',
+        },
+        {
+          pid: 'p2',
+          games: 1,
+          avgRank: '2.00',
+          pt: 10,
+          pointMoney: 500,
+          chipMoney: 400,
+          balance: 900,
+          balanceText: '+900円',
+          feeShare: 2000,
+          feePaid: 8000,
+          settlementNet: 6900,
+          settlementNetText: '+6,900円',
+        },
+        {
+          pid: 'p3',
+          games: 1,
+          avgRank: '3.00',
+          pt: -20,
+          pointMoney: -1000,
+          chipMoney: -400,
+          balance: -1400,
+          balanceText: '-1,400円',
+          feeShare: 2000,
+          feePaid: 0,
+          settlementNet: -3400,
+          settlementNetText: '-3,400円',
+        },
+        {
+          pid: 'p4',
+          games: 1,
+          avgRank: '4.00',
+          pt: -50,
+          pointMoney: -2500,
+          chipMoney: -400,
+          balance: -2900,
+          balanceText: '-2,900円',
+          feeShare: 2000,
+          feePaid: 0,
+          settlementNet: -4900,
+          settlementNetText: '-4,900円',
+        },
       ]
     );
 
-    assert.equal(res.memberStat('p1').gameBalance, 3400);
-    assert.equal(res.memberStat('p1').feeSettlement, -2000);
-    assert.equal(res.memberStat('p1').netProfit, 1400);
-    assert.equal(res.memberStat('p1').settlementNet, 1400);
-    assert.equal(res.memberStat('p2').feeSettlement, 6000);
-    assert.equal(res.memberStat('p2').feeSettlementAmount.format({ signed: true, withUnit: true }), '+6,000円');
-    assert.equal(res.memberStat('p1').feeSettlementAmount.format({ signed: true, withUnit: true }), '-2,000円');
-
+    // 単一の最終精算送金リスト突合
+    assert.equal(res.transferCount(), 3);
     assert.deepEqual(
-      [...res.categorySettlement('total')].map((t) => [t.fromPlayerId(), t.toPlayerId(), t.amount()]),
+      [...res].map((t) => [t.fromPlayerId(), t.toPlayerId(), t.amount(), t.isSettled()]),
       [
-        ['p4', 'p2', 4900],
-        ['p3', 'p2', 2000],
-        ['p3', 'p1', 1400],
-      ]
-    );
-    assert.deepEqual(
-      [...res.categorySettlement('score')].map((t) => [t.fromPlayerId(), t.toPlayerId(), t.amount()]),
-      [
-        ['p4', 'p1', 2900],
-        ['p3', 'p2', 900],
-        ['p3', 'p1', 500],
-      ]
-    );
-    assert.deepEqual(
-      [...res.categorySettlement('fee')].map((t) => [t.fromPlayerId(), t.toPlayerId(), t.amount()]),
-      [
-        ['p1', 'p2', 2000],
-        ['p3', 'p2', 2000],
-        ['p4', 'p2', 2000],
+        ['p4', 'p2', 4900, false],
+        ['p3', 'p2', 2000, false],
+        ['p3', 'p1', 1400, false],
       ]
     );
 
-    // 同一ペア・同一金額（p3->p2: 2000円）が total と fee の両方に存在しても区分別に独立記録される
-    store.toggleTransferSettled('s-3cat', 'total', 'p3', 'p2');
-    assert.equal(store.settleSession('s-3cat').categorySettlement('total').findTransfer('p3', 'p2').isSettled(), true);
-    assert.equal(store.settleSession('s-3cat').categorySettlement('fee').findTransfer('p3', 'p2').isSettled(), false);
-    store.toggleTransferSettled('s-3cat', 'score', 'p4', 'p1');
-    store.toggleTransferSettled('s-3cat', 'fee', 'p3', 'p2');
+    // p3->p2 (2000円) と p3->p1 (1400円) を精算完了にし、永続化レコードと共有テキストを全行完全突合する
+    assert.equal(store.toggleTransferSettled('s-single', 'p3', 'p2'), true);
+    assert.equal(store.toggleTransferSettled('s-single', 'p3', 'p1'), true);
+    assert.deepEqual(JSON.parse(store.exportJson()).settledTransfers, [
+      { sessionId: 's-single', fromPlayerId: 'p3', toPlayerId: 'p2', amount: 2000 },
+      { sessionId: 's-single', fromPlayerId: 'p3', toPlayerId: 'p1', amount: 1400 },
+    ]);
 
-    const settledText = store.settleSession('s-3cat').formatShareText(store.players());
+    const settledRes = store.settleSession('s-single');
+    assert.equal(settledRes.findTransfer('p3', 'p2').isSettled(), true);
+    assert.equal(settledRes.findTransfer('p3', 'p1').isSettled(), true);
+    assert.equal(settledRes.findTransfer('p4', 'p2').isSettled(), false);
+    assert.equal(settledRes.findTransfer('p1', 'p2'), null);
+
     assert.equal(
-      settledText,
+      settledRes.formatShareText(store.players()),
       [
         '【雀簿Auto 精算】2026-05-20',
-        '■ 合計の精算',
+        '■ 最終精算送金リスト',
         '・恵一 → ふじ: 4,900円',
         '・亀井 → ふじ: 2,000円 [済]',
-        '・亀井 → 祥吾: 1,400円',
-        '■ 点数の精算（点棒＋チップ）',
-        '・恵一 → 祥吾: 2,900円 [済]',
-        '・亀井 → ふじ: 900円',
-        '・亀井 → 祥吾: 500円',
-        '■ 場代の精算',
-        '・祥吾 → ふじ: 2,000円',
-        '・亀井 → ふじ: 2,000円 [済]',
-        '・恵一 → ふじ: 2,000円',
+        '・亀井 → 祥吾: 1,400円 [済]',
         '■ メンバー収支',
-        '・祥吾: 平均着順 1.00 / +60pt / 実質 +1,400円',
-        '・ふじ: 平均着順 2.00 / +10pt / 実質 -1,100円',
-        '・亀井: 平均着順 3.00 / -20pt / 実質 -3,400円',
-        '・恵一: 平均着順 4.00 / -50pt / 実質 -4,900円',
+        '・祥吾: 平均着順 1.00 / +60pt / 収支 +3,400円',
+        '・ふじ: 平均着順 2.00 / +10pt / 収支 +900円',
+        '・亀井: 平均着順 3.00 / -20pt / 収支 -1,400円',
+        '・恵一: 平均着順 4.00 / -50pt / 収支 -2,900円',
       ].join('\n')
     );
 
-    // 場代立替額を変更（8000 -> 12000）: total と fee の金額変化分は完了クリアされ、無関係な score の p4->p1 完了は保持される
-    store.updateSessionFeePayment('s-3cat', 'p2', 12000);
-    const afterFeeChange = store.settleSession('s-3cat');
-    assert.equal(afterFeeChange.categorySettlement('total').findTransfer('p3', 'p2')?.isSettled() ?? false, false);
-    assert.equal(afterFeeChange.categorySettlement('fee').findTransfer('p3', 'p2').isSettled(), false);
-    assert.equal(afterFeeChange.categorySettlement('score').findTransfer('p4', 'p1').isSettled(), true);
+    // p2 と p4 の間でのみチップを1枚移動（p2: +2->+3, p4: -2->-3）:
+    // p1=+1400, p2=+7100, p3=-3400, p4=-5100 -> 送金リスト [p4->p2:5100, p3->p2:2000, p3->p1:1400]
+    // p3->p2(2000) と p3->p1(1400) は同一ペア・同一金額のため完了状態が保持される！
+    store.updateSessionChips('s-single', { p1: 2, p2: 3, p3: -2, p4: -3 });
+    const afterPartialKeep = store.settleSession('s-single');
+    assert.equal(afterPartialKeep.findTransfer('p4', 'p2').amount(), 5100);
+    assert.equal(afterPartialKeep.findTransfer('p3', 'p2').isSettled(), true);
+    assert.equal(afterPartialKeep.findTransfer('p3', 'p1').isSettled(), true);
 
-    // fee を再度チェックONにした後、チップ不一致を発生させると score・total の完了は消去され fee の完了は保持される
-    store.toggleTransferSettled('s-3cat', 'fee', 'p1', 'p2');
-    store.updateSessionChips('s-3cat', { p1: 3, p2: 2, p3: -2, p4: -2 });
-    const duringChipMismatch = store.settleSession('s-3cat');
-    assert.equal(duringChipMismatch.categorySettlement('fee').findTransfer('p1', 'p2').isSettled(), true);
-    store.updateSessionChips('s-3cat', { p1: 2, p2: 2, p3: -2, p4: -2 });
-    const afterChipRecovered = store.settleSession('s-3cat');
-    assert.equal(afterChipRecovered.categorySettlement('score').findTransfer('p4', 'p1').isSettled(), false);
-    assert.equal(afterChipRecovered.categorySettlement('fee').findTransfer('p1', 'p2').isSettled(), true);
+    // 場代立替額を変更（8000 -> 12000）: 全員の場代負担が3000円に変わり p3->p2, p3->p1 の金額が変化するため完了状態が消去される
+    store.updateSessionFeePayment('s-single', 'p2', 12000);
+    const afterFeeChange = store.settleSession('s-single');
+    for (const tr of afterFeeChange) {
+      assert.equal(tr.isSettled(), false);
+    }
+
+    // SettlementResult および GameSession 送金完了検証の境界・異常系検証
+    assert.throws(() => afterFeeChange.transferAt(-1), /送金明細インデックスが範囲外/);
+    assert.throws(() => afterFeeChange.transferAt(99), /送金明細インデックスが範囲外/);
+    assert.throws(() => afterFeeChange.transferAt(0.5), /送金明細インデックスが範囲外/);
+    assert.throws(() => afterFeeChange.hasMatchingTransfer({}), /TransferItem インスタンス/);
+    assert.throws(() => afterFeeChange.memberStat('p999'), /精算内訳が存在しない/);
+    assert.throws(() => afterFeeChange.gameCalculation('g999'), /計算結果が存在しない/);
+    assert.throws(() => afterFeeChange.formatShareText({}), /PlayerList インスタンス/);
+
+    const validRule = store.rules().getById('rule-one-three');
+    const baseSettleParams = {
+      sessionId: 's-valid',
+      sessionDate: '2026-05-20',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+      chipsByPlayerId: new Map(),
+      feePaymentsByPlayerId: new Map(),
+      feeSplitMode: 'equal',
+      manualFeeSharesByPlayerId: new Map(),
+      games: [],
+      settledTransfers: [],
+      rule: validRule,
+    };
+    assert.throws(() => new SettlementResult(null), /精算計算パラメータが必須/);
+    assert.throws(() => new SettlementResult([]), /精算計算パラメータが必須/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, sessionId: '  ' }), /非空文字列/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, rule: {} }), /ScoringRule インスタンス/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, playerIds: [] }), /非空配列/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, playerIds: ['p1', ''] }), /参加メンバーIDが不正/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, playerIds: ['p1', 'p1'] }), /参加メンバーが重複/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, chipsByPlayerId: {} }), /Map インスタンス/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, feePaymentsByPlayerId: {} }), /Map インスタンス/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, manualFeeSharesByPlayerId: {} }), /Map インスタンス/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, games: 'bad' }), /配列である必要がある/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, settledTransfers: 123 }), /反復可能/);
+    assert.throws(() => new SettlementResult({ ...baseSettleParams, settledTransfers: [{}] }), /TransferItem インスタンス/);
+
+    const directSession = new GameSession({
+      id: 's-direct',
+      date: '2026-05-20',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 0,
+      chipPrice: 200,
+      chips: { p1: 2, p2: -2, p3: 0, p4: 0 },
+      settledTransfers: [
+        new TransferItem({ fromPlayerId: 'p2', toPlayerId: 'p1', amount: 400 }),
+        { sessionId: 's-direct', category: 'score', fromPlayerId: 'p2', toPlayerId: 'p1', amount: 400 },
+        { sessionId: 's-direct', category: 'fee', fromPlayerId: 'p3', toPlayerId: 'p1', amount: 200 },
+      ],
+    });
+    assert.equal(directSession.settle(validRule).findTransfer('p2', 'p1').isSettled(), true);
+    assert.deepEqual(directSession.toStoreRecords().settledTransferRecords, [
+      { sessionId: 's-direct', fromPlayerId: 'p2', toPlayerId: 'p1', amount: 400 },
+    ]);
+    assert.throws(
+      () => directSession.validateSettledTransferRecord({ sessionId: 'other-session', fromPlayerId: 'p2', toPlayerId: 'p1', amount: 400 }),
+      /セッションIDが一致しない/
+    );
+    assert.throws(
+      () => directSession.validateSettledTransferRecord(new TransferItem({ fromPlayerId: 'p5', toPlayerId: 'p1', amount: 100 }), store.players()),
+      /セッション外のプレイヤー/
+    );
+    assert.throws(
+      () => directSession.validateSettledTransferRecord(new TransferItem({ fromPlayerId: 'p999', toPlayerId: 'p1', amount: 100 }), store.players()),
+      /プレイヤーが存在しない/
+    );
+    assert.throws(() => directSession.restoreSettledTransfers('bad'), /配列である必要がある/);
+    assert.throws(() => directSession.restoreSettledTransfers([{}]), /TransferItem インスタンス/);
+    assert.throws(
+      () => directSession.restoreSettledTransfers([new TransferItem({ fromPlayerId: 'p5', toPlayerId: 'p1', amount: 100 })]),
+      /セッション外のプレイヤー/
+    );
+    assert.throws(
+      () =>
+        directSession.restoreSettledTransfers([
+          new TransferItem({ fromPlayerId: 'p2', toPlayerId: 'p1', amount: 400 }),
+          new TransferItem({ fromPlayerId: 'p2', toPlayerId: 'p1', amount: 200 }),
+        ]),
+      /送金ペアが重複している/
+    );
   });
 });
 
 describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007)', () => {
   it('RULE-00400-001: プレイヤー台帳の文字数・重複・識別色廃止・自分設定と連動解除・参照中削除拒否・名前検索絞り込みを検証する', () => {
     const store = new JanboStore();
-    store.resetToSample({ confirmed: true });
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayerSession(store);
 
     // 廃止された識別色メソッドが存在せず、レコードに colorIdx を含まないこと
     assert.equal('colorIdx' in Player.prototype, false);
@@ -1988,6 +2406,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
   it('RULE-00400-002〜004: プリセット5種初期値・プリセット編集削除禁止・複製・カスタム制約・参照中削除と持ち点変更拒否を検証する', () => {
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
 
     // プリセット5種検証
     assert.equal(store.rules().count(), 5);
@@ -2063,8 +2482,8 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
         { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
       ],
     });
-    const tr0 = store.settleSession('s-custom').categorySettlement('total').transferAt(0);
-    store.toggleTransferSettled('s-custom', 'total', tr0.fromPlayerId(), tr0.toPlayerId());
+    const tr0 = store.settleSession('s-custom').transferAt(0);
+    store.toggleTransferSettled('s-custom', tr0.fromPlayerId(), tr0.toPlayerId());
 
     assert.throws(
       () => store.updateRule('rule-custom-1', { ...dup.toRecord(), startPoints: 30000, returnPoints: 30000 }),
@@ -2073,17 +2492,21 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
 
     // 持ち点を維持したウマ変更は成功し、送金金額変化により完了状態がクリアされる
     store.updateRule('rule-custom-1', { ...dup.toRecord(), uma: [40, 10, -10, -40] });
-    for (const tr of store.settleSession('s-custom').categorySettlement('total')) {
+    for (const tr of store.settleSession('s-custom')) {
       assert.equal(tr.isSettled(), false);
     }
   });
 
-  it('RULE-00400-005〜007: JSON出力・一括検証復元・不正JSON遮断・サンプル復元・全データ初期化を検証する', () => {
+  it('RULE-00400-005〜007: JSON出力・旧区分2段階一括検証復元・不正JSON遮断・0人への全データ初期化を検証する', () => {
     const storage = new MemoryStorage();
     const store = new JanboStore({ storage });
-    store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 15) });
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayerSession(store, '2026-04-15');
+    store.addPlayer({ id: 'p6', name: '不参加メンバー' });
+    const sampleFirstTr = store.settleSession('sess-sample-1').transferAt(0);
+    store.toggleTransferSettled('sess-sample-1', sampleFirstTr.fromPlayerId(), sampleFirstTr.toPlayerId());
 
-    // ファイル名形式と7論理データストアおよび自分プレイヤー指定の出力
+    // ファイル名形式と7論理データストアおよび自分プレイヤー指定・精算区分なしレコードの出力
     const exportedBackup = store.exportBackup(new Date(2026, 3, 15));
     assert.equal(exportedBackup.fileName, 'janbo-auto-backup-2026-04-15.json');
     const jsonText = exportedBackup.content;
@@ -2096,19 +2519,27 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.ok(Array.isArray(parsed.sessionParticipants));
     assert.ok(Array.isArray(parsed.halfGames));
     assert.ok(Array.isArray(parsed.halfGameEntries));
-    assert.ok(Array.isArray(parsed.settledTransfers));
+    assert.deepEqual(parsed.settledTransfers, [
+      {
+        sessionId: 'sess-sample-1',
+        fromPlayerId: sampleFirstTr.fromPlayerId(),
+        toPlayerId: sampleFirstTr.toPlayerId(),
+        amount: sampleFirstTr.amount(),
+      },
+    ]);
 
     // 確認未承認時は検証のみ行い既存データを上書きしない
     const targetStore = new JanboStore({ storage: new MemoryStorage() });
     targetStore.initializeEmpty({ confirmed: true });
-    assert.equal(targetStore.selfPlayerId(), 'p1');
-    targetStore.setSelfPlayer(null);
+    assert.equal(targetStore.players().count(), 0);
+    assert.equal(targetStore.selfPlayerId(), null);
     assert.equal(targetStore.sessions().count(), 0);
     const dryRes = targetStore.importJson(jsonText, { confirmed: false });
     assert.deepEqual(dryRes, { validated: true, restored: false });
+    assert.equal(targetStore.players().count(), 0);
     assert.equal(targetStore.sessions().count(), 0);
 
-    // 不正JSON（素点合計不一致・ストア欠落・isPreset欠落・memo欠落・settledTransfers重複ペア）は既存データを一切変更せずエラー中止
+    // 第1段階検証: 不正JSON（素点合計不一致・ストア欠落・isPreset欠落・memo欠落）は既存データを変更せずエラー中止
     const badScorePayload = JSON.parse(jsonText);
     badScorePayload.halfGameEntries[0].rawScore += 1000;
     assert.throws(
@@ -2138,17 +2569,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       /必須項目が欠落/
     );
 
-    const dupSettledPayload = JSON.parse(jsonText);
-    dupSettledPayload.settledTransfers = [
-      { sessionId: 'sess-sample-1', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
-      { sessionId: 'sess-sample-1', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 2000 },
-    ];
-    assert.throws(
-      () => targetStore.importJson(JSON.stringify(dupSettledPayload), { confirmed: true }),
-      /送金ペアが重複している/
-    );
-
-    // 未定義の精算区分値（文字列・空文字・null・数値）は既存データを一切変更せずエラー中止
+    // 第1段階検証: 未定義の旧精算区分値、ならびに廃止区分 score/fee を含む各レコードの構造・参照先ID・正整数送金額違反を遮断
     for (const badCategory of ['invalid', '', null, 123]) {
       const badCatPayload = JSON.parse(jsonText);
       badCatPayload.settledTransfers = [
@@ -2157,6 +2578,101 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       assert.throws(
         () => targetStore.importJson(JSON.stringify(badCatPayload), { confirmed: true }),
         /未定義の精算区分値/
+      );
+    }
+
+    for (const badRecord of [null, 'str', []]) {
+      const badRecPayload = JSON.parse(jsonText);
+      badRecPayload.settledTransfers = [badRecord];
+      assert.throws(
+        () => targetStore.importJson(JSON.stringify(badRecPayload), { confirmed: true }),
+        /送金精算レコードが不正/
+      );
+    }
+
+    for (const cat of ['total', 'score', 'fee']) {
+      const badSessionPayload = JSON.parse(jsonText);
+      badSessionPayload.settledTransfers = [
+        { sessionId: 'non-existent-session', category: cat, fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
+      ];
+      assert.throws(
+        () => targetStore.importJson(JSON.stringify(badSessionPayload), { confirmed: true }),
+        /送金精算が参照するセッションが存在しない/
+      );
+
+      const badCatalogPlayerPayload = JSON.parse(jsonText);
+      badCatalogPlayerPayload.settledTransfers = [
+        { sessionId: 'sess-sample-1', category: cat, fromPlayerId: 'p999', toPlayerId: 'p1', amount: 1000 },
+      ];
+      assert.throws(
+        () => targetStore.importJson(JSON.stringify(badCatalogPlayerPayload), { confirmed: true }),
+        /送金精算が参照するプレイヤーが存在しない/
+      );
+
+      // 台帳には存在する（p6）が当該セッション参加者に含まれないプレイヤーも score / fee を含め第1段階で遮断する
+      const outsiderPlayerPayload = JSON.parse(jsonText);
+      outsiderPlayerPayload.settledTransfers = [
+        { sessionId: 'sess-sample-1', category: cat, fromPlayerId: 'p6', toPlayerId: 'p1', amount: 1000 },
+      ];
+      assert.throws(
+        () => targetStore.importJson(JSON.stringify(outsiderPlayerPayload), { confirmed: true }),
+        /セッション外のプレイヤーが含まれている/
+      );
+
+      const samePlayerPayload = JSON.parse(jsonText);
+      samePlayerPayload.settledTransfers = [
+        { sessionId: 'sess-sample-1', category: cat, fromPlayerId: 'p1', toPlayerId: 'p1', amount: 1000 },
+      ];
+      assert.throws(
+        () => targetStore.importJson(JSON.stringify(samePlayerPayload), { confirmed: true }),
+        /同一プレイヤー間/
+      );
+
+      for (const badAmount of [0, -500, 12.5, '1000']) {
+        const badAmtPayload = JSON.parse(jsonText);
+        badAmtPayload.settledTransfers = [
+          { sessionId: 'sess-sample-1', category: cat, fromPlayerId: 'p4', toPlayerId: 'p1', amount: badAmount },
+        ];
+        assert.throws(
+          () => targetStore.importJson(JSON.stringify(badAmtPayload), { confirmed: true }),
+          /送金額は/
+        );
+      }
+    }
+
+    // 第1段階は第2段階より先に全レコードへ適用される（先頭に重複ペアがあっても後続レコードの未定義 category で停止する）
+    const stageOrderPayload = JSON.parse(jsonText);
+    stageOrderPayload.settledTransfers = [
+      { sessionId: 'sess-sample-1', category: 'total', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
+      { sessionId: 'sess-sample-1', category: 'total', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 2000 },
+      { sessionId: 'sess-sample-1', category: 'unknown-cat', fromPlayerId: 'p3', toPlayerId: 'p2', amount: 500 },
+    ];
+    assert.throws(
+      () => targetStore.importJson(JSON.stringify(stageOrderPayload), { confirmed: true }),
+      /未定義の精算区分値/
+    );
+
+    // 第2段階検証: 廃止区分除外後に同一セッション内の送金ペアが重複する全パターン（区分不在同士・total同士・totalと区分不在混在）を遮断
+    for (const dupRecords of [
+      [
+        { sessionId: 'sess-sample-1', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
+        { sessionId: 'sess-sample-1', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 2000 },
+      ],
+      [
+        { sessionId: 'sess-sample-1', category: 'total', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
+        { sessionId: 'sess-sample-1', category: 'total', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
+      ],
+      [
+        { sessionId: 'sess-sample-1', category: 'total', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
+        { sessionId: 'sess-sample-1', category: 'fee', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 2400 },
+        { sessionId: 'sess-sample-1', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
+      ],
+    ]) {
+      const dupSettledPayload = JSON.parse(jsonText);
+      dupSettledPayload.settledTransfers = dupRecords;
+      assert.throws(
+        () => targetStore.importJson(JSON.stringify(dupSettledPayload), { confirmed: true }),
+        /送金ペアが重複している/
       );
     }
     assert.equal(targetStore.sessions().count(), 0);
@@ -2181,40 +2697,51 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     const restoredRes = targetStore.importJson(jsonText, { confirmed: true });
     assert.deepEqual(restoredRes, { validated: true, restored: true });
     assert.equal(targetStore.sessions().count(), 1);
-    assert.equal(targetStore.players().count(), 5);
+    assert.equal(targetStore.players().count(), 6);
     assert.equal(targetStore.selfPlayerId(), 'p1');
     assert.equal(targetStore.currentSession().gameCount(), 3);
+    assert.equal(targetStore.settleSession('sess-sample-1').transferAt(0).isSettled(), true);
 
-    // 旧保存JSONに sessions[].title・tieRuleOverride・colorIdx が残り、selfPlayerId と settledTransfers[].category が不在の場合は互換読込し次回保存で正規化される
+    // 旧3区分JSON（sessions[].title・tieRuleOverride・colorIdx 残存、selfPlayerId 不在、同一ペアの total + score + fee 混在）の互換読込と正規化保存
     const legacyPayload = JSON.parse(jsonText);
     legacyPayload.sessions[0].title = '旧週末5人回しセット';
     legacyPayload.halfGames[0].tieRuleOverride = 'split';
     legacyPayload.players[0].colorIdx = 3;
     delete legacyPayload.selfPlayerId;
-    const sampleTotalItem = store.settleSession('sess-sample-1').categorySettlement('total').transferAt(0);
+    const sampleTr0 = store.settleSession('sess-sample-1').transferAt(0);
+    const sampleTr1 = store.settleSession('sess-sample-1').transferAt(1);
     legacyPayload.settledTransfers = [
       {
         sessionId: 'sess-sample-1',
-        fromPlayerId: sampleTotalItem.fromPlayerId(),
-        toPlayerId: sampleTotalItem.toPlayerId(),
-        amount: sampleTotalItem.amount(),
+        category: 'total',
+        fromPlayerId: sampleTr0.fromPlayerId(),
+        toPlayerId: sampleTr0.toPlayerId(),
+        amount: sampleTr0.amount(),
+      },
+      {
+        sessionId: 'sess-sample-1',
+        category: 'fee',
+        fromPlayerId: sampleTr0.fromPlayerId(),
+        toPlayerId: sampleTr0.toPlayerId(),
+        amount: 2400,
+      },
+      {
+        sessionId: 'sess-sample-1',
+        category: 'score',
+        fromPlayerId: sampleTr1.fromPlayerId(),
+        toPlayerId: sampleTr1.toPlayerId(),
+        amount: sampleTr1.amount(),
       },
     ];
     const legacyStorage = new MemoryStorage();
     legacyStorage.setItem('janbo_auto_state_v1', JSON.stringify(legacyPayload));
     const legacyStore = new JanboStore({ storage: legacyStorage });
-    const legacyLoadRes = legacyStore.load(new Date(2026, 3, 15));
+    const legacyLoadRes = legacyStore.load();
     assert.equal(legacyLoadRes.initialized, false);
     assert.equal(legacyStore.selfPlayerId(), null);
     assert.equal(legacyStore.currentSession().date(), '2026-04-15');
-    assert.equal(
-      legacyStore.settleSession('sess-sample-1').categorySettlement('total').transferAt(0).isSettled(),
-      true
-    );
-    assert.equal(
-      legacyStore.settleSession('sess-sample-1').categorySettlement('score').transferAt(0).isSettled(),
-      false
-    );
+    assert.equal(legacyStore.settleSession('sess-sample-1').transferAt(0).isSettled(), true);
+    assert.equal(legacyStore.settleSession('sess-sample-1').transferAt(1).isSettled(), false);
     const normalizedAfterSave = JSON.parse(legacyStorage.getItem('janbo_auto_state_v1'));
     assert.equal('title' in normalizedAfterSave.sessions[0], false);
     assert.equal('tieRuleOverride' in normalizedAfterSave.halfGames[0], false);
@@ -2223,39 +2750,54 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.deepEqual(normalizedAfterSave.settledTransfers, [
       {
         sessionId: 'sess-sample-1',
-        category: 'total',
-        fromPlayerId: sampleTotalItem.fromPlayerId(),
-        toPlayerId: sampleTotalItem.toPlayerId(),
-        amount: sampleTotalItem.amount(),
+        fromPlayerId: sampleTr0.fromPlayerId(),
+        toPlayerId: sampleTr0.toPlayerId(),
+        amount: sampleTr0.amount(),
       },
     ]);
 
-    // キャンセル時はサンプル復元も全データ初期化も既存データを変更しない
+    // 旧保存データで廃止区分 score / fee のみ完了記録されていた場合は除外後に完了0件で互換読込されること
+    const onlyDeprecatedCatPayload = JSON.parse(jsonText);
+    onlyDeprecatedCatPayload.settledTransfers = [
+      { sessionId: 'sess-sample-1', category: 'score', fromPlayerId: 'p4', toPlayerId: 'p2', amount: 1500 },
+      { sessionId: 'sess-sample-1', category: 'fee', fromPlayerId: 'p3', toPlayerId: 'p1', amount: 2400 },
+    ];
+    targetStore.importJson(JSON.stringify(onlyDeprecatedCatPayload), { confirmed: true });
+    assert.deepEqual(JSON.parse(targetStore.exportJson()).settledTransfers, []);
+
+    // 旧単一形式（settledTransfers のレコードに category キー自体が存在しない形式）も正常に復元されること
+    const noCatPayload = JSON.parse(jsonText);
+    noCatPayload.settledTransfers = [
+      {
+        sessionId: 'sess-sample-1',
+        fromPlayerId: sampleTr1.fromPlayerId(),
+        toPlayerId: sampleTr1.toPlayerId(),
+        amount: sampleTr1.amount(),
+      },
+    ];
+    targetStore.importJson(JSON.stringify(noCatPayload), { confirmed: true });
+    assert.equal(targetStore.settleSession('sess-sample-1').transferAt(0).isSettled(), false);
+    assert.equal(targetStore.settleSession('sess-sample-1').transferAt(1).isSettled(), true);
+
+    // キャンセル時は全データ初期化が実行されず既存データを保持する
     assert.equal(targetStore.initializeEmpty({ confirmed: false }), false);
+    assert.equal(targetStore.players().count(), 6);
     assert.equal(targetStore.sessions().count(), 1);
     assert.equal(targetStore.selfPlayerId(), 'p1');
-    assert.equal(targetStore.resetToSample({ confirmed: false }), false);
+    assert.throws(() => targetStore.initializeEmpty(null), /初期化オプションはオブジェクトである必要がある/);
+    assert.throws(() => targetStore.initializeEmpty([]), /初期化オプションはオブジェクトである必要がある/);
 
-    // 承認時の全データ初期化（プリセット5種＋初期メンバー5人＋自分: 祥吾 p1＋対局0件）
+    // 承認時の全データ初期化（プリセット5種のみ＋プレイヤー台帳0人＋自分: null＋対局0件）
+    targetStore.duplicateRule('rule-one-three', 'rule-extra-custom', '追加カスタム');
+    assert.equal(targetStore.rules().count(), 6);
     assert.equal(targetStore.initializeEmpty({ confirmed: true }), true);
     assert.equal(targetStore.rules().count(), 5);
-    assert.deepEqual(
-      [...targetStore.players()].map((p) => p.name()),
-      ['祥吾', 'ふじ', '亀井', '恵一', '黒瀬']
-    );
-    assert.equal(targetStore.selfPlayerId(), 'p1');
-    assert.equal(targetStore.selfPlayer().name(), '祥吾');
+    assert.equal(targetStore.players().count(), 0);
+    assert.deepEqual([...targetStore.players()], []);
+    assert.equal(targetStore.selfPlayerId(), null);
+    assert.equal(targetStore.selfPlayer(), null);
     assert.equal(targetStore.sessions().count(), 0);
     assert.equal(targetStore.currentSessionId(), null);
-
-    // 承認時のサンプルデータ復元（プリセット5種＋初期メンバー5人＋自分: 祥吾 p1＋サンプル対局1件）
-    assert.equal(targetStore.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 20) }), true);
-    assert.equal(targetStore.rules().count(), 5);
-    assert.equal(targetStore.players().count(), 5);
-    assert.equal(targetStore.selfPlayerId(), 'p1');
-    assert.equal(targetStore.selfPlayer().name(), '祥吾');
-    assert.equal(targetStore.sessions().count(), 1);
-    assert.equal(targetStore.currentSession().date(), '2026-04-20');
   });
 });
 
@@ -2270,6 +2812,7 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
 
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
 
     store.createSession({
       id: 's-old',
@@ -2320,7 +2863,8 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
 
   it('RULE-00100-003 & 008: 直前半荘で同点優先順を変更しても次半荘の初期参加4人がスコア帳列順で維持されることを検証する', () => {
     const store = new JanboStore();
-    store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 15) });
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     const session = store.createSession({
       id: 's-order',
       date: '2026-04-15',
@@ -2677,7 +3221,8 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
 
   it('RULE-00200-007: 対局精算結果のメンバー別平均着順（1戦以上0.01単位・0戦抜け番「—」・精算テキスト出力・範囲外停止）を検証する', () => {
     const store = new JanboStore();
-    store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 3, 15) });
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     store.addPlayer({ id: 'p6', name: '伊藤' });
 
     // 6人参加（p6は全半荘抜け番0戦）かつ同点折半ルールで3半荘記録する
@@ -2751,7 +3296,7 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     assert.ok(shareText.includes('・亀井: 平均着順 2.33 / '));
     assert.ok(shareText.includes('・恵一: 平均着順 4.00 / '));
     assert.ok(shareText.includes('・黒瀬: 平均着順 3.00 / '));
-    assert.ok(shareText.includes('・伊藤: 平均着順 — / 0pt / 実質 0円'));
+    assert.ok(shareText.includes('・伊藤: 平均着順 — / 0pt / 収支 0円'));
 
     // 各メンバーの着順獲得回数（4順位合計＝参加半荘数）も整合していること
     assert.equal(settled.memberStat('p1').rankCounts.equals(new RankCounts({ first: 2, second: 0, third: 1, fourth: 0, gamesPlayed: 3 })), true);
@@ -2864,15 +3409,51 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     assert.throws(() => counts.displayToneOf(1, 'unknown'), /未定義の表示区分値/);
   });
 
-  it('RULE-00500-002: 旧通算平均着順メソッド撤去と参加対局別「自分」成績算出（未設定・不参加・1戦以上・0戦抜け番）を検証する', () => {
-    const store = new JanboStore();
-    store.initializeEmpty({ confirmed: true });
-    store.setSelfPlayer(null);
+  it('RULE-00500-002 & 003: 初回自分登録モーダル処理と参加対局別「自分」成績算出（場代を含まない収支・1戦以上・0戦抜け番）を検証する', () => {
+    const storage = new MemoryStorage();
+    const store = new JanboStore({ storage });
+    store.load();
 
-    // 旧「全対局通算平均着順」メソッドおよび重複旧初期台帳メソッドが撤去されていること
+    // 旧メソッドがすべて撤去されていること
     assert.equal('playerAverageRanks' in JanboStore.prototype, false);
     assert.equal('loadSampleDefaults' in PlayerList.prototype, false);
     assert.equal('loadEmptyDefaults' in PlayerList.prototype, false);
+    assert.equal('loadDefaultMembers' in PlayerList.prototype, false);
+
+    // RULE-00500-003: 0人時の初回自分登録での名称制約検証（失敗時は0人・selfPlayerId null を維持）
+    assert.throws(() => store.registerInitialSelfPlayer({ id: 'p1', name: '   ' }), /1文字以上16文字以下/);
+    assert.throws(
+      () => store.registerInitialSelfPlayer({ id: 'p1', name: '12345678901234567' }),
+      /1文字以上16文字以下/
+    );
+    assert.throws(() => store.registerInitialSelfPlayer({ id: '', name: '祥吾' }), /プレイヤーIDは非空文字列/);
+    assert.equal(store.players().count(), 0);
+    assert.equal(store.selfPlayerId(), null);
+
+    // 0人時の正常な初回自分登録（登録と同時に「自分」へ設定・即時保存）
+    const selfRegistered = store.registerInitialSelfPlayer({ id: 'p1', name: '  祥吾  ' });
+    assert.equal(selfRegistered.id(), 'p1');
+    assert.equal(selfRegistered.name(), '祥吾');
+    assert.equal(store.players().count(), 1);
+    assert.equal(store.selfPlayerId(), 'p1');
+    assert.equal(JSON.parse(storage.getItem('janbo_auto_state_v1')).selfPlayerId, 'p1');
+
+    // 既に1人以上登録済みの状態（自分設定中および自分解除後の双方）では初回自分登録をエラーで拒否する
+    assert.throws(
+      () => store.registerInitialSelfPlayer({ id: 'p2', name: 'ふじ' }),
+      /初回自分登録はプレイヤー台帳が0人のときのみ実行できる/
+    );
+    store.setSelfPlayer(null);
+    assert.throws(
+      () => store.registerInitialSelfPlayer({ id: 'p2', name: 'ふじ' }),
+      /初回自分登録はプレイヤー台帳が0人のときのみ実行できる/
+    );
+    assert.equal(store.players().count(), 1);
+
+    store.addPlayer({ id: 'p2', name: 'ふじ' });
+    store.addPlayer({ id: 'p3', name: '亀井' });
+    store.addPlayer({ id: 'p4', name: '恵一' });
+    store.addPlayer({ id: 'p5', name: '黒瀬' });
 
     // セッション1: p1 参加（同点折半・5人回し・場代按分・チップあり）
     store.createSession({
@@ -2923,7 +3504,7 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
       ],
     });
 
-    // セッション3: p1 参加メンバーだが半荘0戦（全員均等割りの場代のみ発生）
+    // セッション3: p1 参加メンバーだが半荘0戦（全員均等割りの場代2000円負担のみ発生）
     store.createSession({
       id: 's-zero-games',
       date: '2026-04-13',
@@ -2944,17 +3525,17 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     store.setSelfPlayer('p1');
 
     // p1 参加セッション:
-    // 第1戦(同点折半): p1=35000(1着・実効1.5位, base=+15/2? 非1位: p3=-10, p4=-20 => pool=+30 => +15, uma=(30+10)/2=+20 => +35pt)
-    // 第2戦: p1=20000(3着・実効3位, base=-10, uma=-10 => -20pt)
     // 通算: 2戦, 実効着順合計=4.5 -> 平均着順 2.25, 1着1回・2着0回・3着1回・4着0回
-    // 収支: pt=+15pt*50=+750円, chip=+2*200=+400円 -> 麻雀収支=+1150円, 場代按分(延べ8戦中2戦)=1000円 -> 実質収支=+150円
+    // 収支（場代を含まない）: pt=+15pt*50=+750円, chip=+2*200=+400円 -> 収支=+1,150円（場代按分1,000円を差し引かない）
     const joinedStat = store.selfSessionStat('s-joined');
     assert.ok(joinedStat);
+    assert.equal('netProfit' in joinedStat, false);
+    assert.equal('netProfitAmount' in joinedStat, false);
     assert.equal(joinedStat.gamesPlayed, 2);
     assert.equal(joinedStat.averageRankText, '2.25');
     assert.equal(joinedStat.averageRank.displayTone('unsigned'), 'positive');
-    assert.equal(joinedStat.netProfitAmount.value(), 150);
-    assert.equal(joinedStat.netProfitAmount.format({ signed: true, withUnit: true }), '+150円');
+    assert.equal(joinedStat.gameBalanceAmount.value(), 1150);
+    assert.equal(joinedStat.gameBalanceAmount.format({ signed: true, withUnit: true }), '+1,150円');
     assert.equal(
       joinedStat.rankCounts.equals(new RankCounts({ first: 1, second: 0, third: 1, fourth: 0, gamesPlayed: 2 })),
       true
@@ -2963,19 +3544,20 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     // p1 不参加セッションは null を返す
     assert.equal(store.selfSessionStat('s-not-joined'), null);
 
-    // p1 参加・0戦セッションは平均着順「—」(null)、実質収支 -2,000円、1着〜4着すべて0回を返す
+    // p1 参加・0戦セッションは平均着順「—」(null)、場代を含まない収支 0円（補助文字色 zero）、1着〜4着すべて0回を返す
     const zeroStat = store.selfSessionStat('s-zero-games');
     assert.ok(zeroStat);
     assert.equal(zeroStat.gamesPlayed, 0);
     assert.equal(zeroStat.averageRank, null);
     assert.equal(zeroStat.averageRankText, '—');
-    assert.equal(zeroStat.netProfitAmount.format({ signed: true, withUnit: true }), '-2,000円');
-    assert.equal(zeroStat.netProfitAmount.displayTone('signed'), 'negative');
+    assert.equal(zeroStat.gameBalanceAmount.value(), 0);
+    assert.equal(zeroStat.gameBalanceAmount.format({ signed: true, withUnit: true }), '0円');
+    assert.equal(zeroStat.gameBalanceAmount.displayTone('signed'), 'zero');
     assert.equal(zeroStat.rankCounts.equals(new RankCounts({ gamesPlayed: 0 })), true);
   });
 });
 
-describe('百分率・共通絞り込み・通算成績ランキングルール (RULE-CMN-002/003, RULE-00600-001〜003)', () => {
+describe('百分率・共通絞り込み・個人通算成績・月別複合推移・相手別直接差ルール (RULE-CMN-002/003, RULE-00600-001〜004, RULE-00700-001〜002)', () => {
   it('RULE-CMN-002 & 003: PercentageRate 小粒クラスの0.1%単位四捨五入・小数第1位固定表記・0.0%を含む標準文字色・範囲整合検証を検証する', () => {
     const zeroRate = new PercentageRate({ numerator: 0, denominator: 4 });
     const fullRate = new PercentageRate({ numerator: 4, denominator: 4 });
@@ -3053,7 +3635,10 @@ describe('百分率・共通絞り込み・通算成績ランキングルール 
     assert.throws(() => oneThird.compareTo(33.3), /PercentageRate インスタンス/);
   });
 
-  it('RULE-00600-002: RankCounts の複数対局合算とトップ率・連対率・ラス回避率導出および0戦エラーを検証する', () => {
+  it('RULE-00600-003: RankCounts の複数対局合算と着順構成比・連対率導出・旧メソッド撤去・0回エラーを検証する', () => {
+    assert.equal('topRate' in RankCounts.prototype, false);
+    assert.equal('lastAvoidanceRate' in RankCounts.prototype, false);
+
     const partA = new RankCounts({ first: 1, second: 2, third: 0, fourth: 1, gamesPlayed: 4 });
     const partB = new RankCounts({ first: 2, second: 0, third: 1, fourth: 0, gamesPlayed: 3 });
     const merged = partA.add(partB);
@@ -3063,31 +3648,29 @@ describe('百分率・共通絞り込み・通算成績ランキングルール 
     assert.equal(merged.totalGames(), 7);
     assert.equal(merged.equals(new RankCounts({ first: 3, second: 2, third: 1, fourth: 1, gamesPlayed: 7 })), true);
 
-    // 7戦: トップ率 3/7=42.9%, 連対率 5/7=71.4%, ラス回避率 (7-1)/7=85.7%
-    assert.equal(merged.topRate().format(), '42.9%');
-    assert.equal(merged.topRate(7).tenths(), 429);
+    // 7回: 1着構成比 3/7=42.9%, 2着構成比 2/7=28.6%, 3着/4着構成比 1/7=14.3%, 連対率 5/7=71.4%
+    assert.equal(merged.shareRateOf(1, 7).format(), '42.9%');
+    assert.equal(merged.shareRateOf(1, 7).tenths(), 429);
+    assert.equal(merged.shareRateOf(2, 7).format(), '28.6%');
+    assert.equal(merged.shareRateOf(3, 7).format(), '14.3%');
+    assert.equal(merged.shareRateOf(4, 7).format(), '14.3%');
     assert.equal(merged.rentaiRate().format(), '71.4%');
     assert.equal(merged.rentaiRate(7).tenths(), 714);
-    assert.equal(merged.lastAvoidanceRate().format(), '85.7%');
-    assert.equal(merged.lastAvoidanceRate(7).tenths(), 857);
 
     // 全4着: 0.0% かつ標準文字色 positive
     const allFourth = new RankCounts({ first: 0, second: 0, third: 0, fourth: 3, gamesPlayed: 3 });
-    assert.equal(allFourth.topRate(3).format(), '0.0%');
+    assert.equal(allFourth.shareRateOf(1, 3).format(), '0.0%');
     assert.equal(allFourth.rentaiRate(3).format(), '0.0%');
-    assert.equal(allFourth.lastAvoidanceRate(3).format(), '0.0%');
-    assert.equal(allFourth.topRate(3).displayTone('unsigned'), 'positive');
+    assert.equal(allFourth.rentaiRate(3).displayTone('unsigned'), 'positive');
 
-    // 異常系: 非RankCounts加算・参加半荘数不一致・分母0戦
+    // 異常系: 非RankCounts加算・対局数不一致・分母0回
     assert.throws(() => partA.add({}), /RankCounts インスタンス/);
-    assert.throws(() => merged.topRate(6), /獲得回数合計が参加半荘数と一致しない/);
+    assert.throws(() => merged.shareRateOf(1, 6), /獲得回数合計が参加半荘数と一致しない/);
     assert.throws(() => merged.rentaiRate(8), /獲得回数合計が参加半荘数と一致しない/);
-    assert.throws(() => merged.lastAvoidanceRate(0), /獲得回数合計が参加半荘数と一致しない/);
 
     const zeroGames = new RankCounts();
-    assert.throws(() => zeroGames.topRate(), /1以上の整数/);
+    assert.throws(() => zeroGames.shareRateOf(1), /1以上の整数/);
     assert.throws(() => zeroGames.rentaiRate(), /1以上の整数/);
-    assert.throws(() => zeroGames.lastAvoidanceRate(), /1以上の整数/);
   });
 
   it('RULE-00600-001: 対局セッション共通絞り込み（期間5種・年またぎ/うるう年先月・開始終了日逆転エラー・ルール・同卓メンバーAND条件）を検証する', () => {
@@ -3107,6 +3690,7 @@ describe('百分率・共通絞り込み・通算成績ランキングルール 
     // 2. 対局セッション0件の空ストアでも不正条件・期間逆転・不在IDを即時エラーで遮断すること
     const emptyStore = new JanboStore();
     emptyStore.initializeEmpty({ confirmed: true });
+    emptyStore.registerInitialSelfPlayer({ id: 'p1', name: '祥吾' });
     assert.equal(emptyStore.filterSessions().count(), 0);
     assert.throws(
       () =>
@@ -3136,6 +3720,7 @@ describe('百分率・共通絞り込み・通算成績ランキングルール 
     // 3. 複数セッションでの期間5区分 × ルール × 同卓参加メンバー（抜け番含む）AND抽出
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     store.addPlayer({ id: 'p6', name: 'プレイヤー6' });
 
     const sessionDefs = [
@@ -3237,75 +3822,100 @@ describe('百分率・共通絞り込み・通算成績ランキングルール 
     );
   });
 
-  it('RULE-00600-002 & 003: 複数対局横断の7指標算出・抜け番0戦セッション収支合算・実参加0戦除外・7指標切替を検証する', () => {
+  it('RULE-00600-002: 表示対象プレイヤー解決（指定ID実在検証・自分初期値・台帳先頭フォールバック・0人null）を検証する', () => {
     const store = new JanboStore();
-    store.resetToSample({ confirmed: true, referenceDate: new Date(2026, 2, 10) });
-    // サンプルセッション（2026-03-10）に加え、伊藤(p6)・山本(p7)を追加し、2026年4月に3対局を記録する
+    store.initializeEmpty({ confirmed: true });
+
+    // 登録0人時: 未指定は null、存在しないID指定および playerCareerDetail はエラー
+    assert.equal(store.resolveCareerTargetPlayer(), null);
+    assert.equal(store.resolveCareerTargetPlayer(null), null);
+    assert.equal(store.players().resolveCareerTargetPlayer(), null);
+    assert.throws(() => store.resolveCareerTargetPlayer('p1'), /指定されたプレイヤーが存在しない/);
+    assert.throws(() => store.resolveCareerTargetPlayer(''), /非空文字列または null/);
+    assert.throws(() => store.resolveCareerTargetPlayer('   '), /非空文字列または null/);
+    assert.throws(() => store.resolveCareerTargetPlayer(123), /非空文字列または null/);
+    assert.throws(() => store.playerCareerDetail(), /プレイヤー台帳にプレイヤーが登録されていない/);
+
+    // 1人以上登録かつ「自分」未設定 (null) 時: 未指定は台帳登録順の先頭プレイヤーを返す
+    store.addPlayer({ id: 'p1', name: '祥吾' });
+    store.addPlayer({ id: 'p2', name: 'ふじ' });
+    store.addPlayer({ id: 'p3', name: '亀井' });
+    assert.equal(store.selfPlayerId(), null);
+    assert.equal(store.resolveCareerTargetPlayer().id(), 'p1');
+    assert.equal(store.resolveCareerTargetPlayer(null).id(), 'p1');
+    assert.equal(store.playerCareerDetail().playerId(), 'p1');
+
+    // 「自分」が設定済み（p3）のとき: 未指定は「自分」(p3)、明示ID指定時は指定プレイヤー (p2) を返す
+    store.setSelfPlayer('p3');
+    assert.equal(store.resolveCareerTargetPlayer().id(), 'p3');
+    assert.equal(store.resolveCareerTargetPlayer(null).id(), 'p3');
+    assert.equal(store.playerCareerDetail().playerId(), 'p3');
+    assert.equal(store.resolveCareerTargetPlayer('p2').id(), 'p2');
+    assert.equal(store.resolveCareerTargetPlayer('  p2  ').id(), 'p2');
+    assert.equal(store.playerCareerDetail({ playerId: 'p2' }).playerId(), 'p2');
+
+    // 存在しないID指定時は暗黙フォールバックせず参照整合性エラーを送出する
+    assert.throws(() => store.resolveCareerTargetPlayer('p999'), /指定されたプレイヤーが存在しない/);
+    assert.throws(() => store.playerCareerDetail({ playerId: 'p999' }), /指定されたプレイヤーが存在しない/);
+  });
+
+  it('RULE-00600-003/004 & RULE-00700-001/002: 4人戦成績・単月収支と累積収支の複合推移・月別集計・同一半荘同卓基準の相手別直接差を全件突合検証する', () => {
+    // 旧・未参照メソッドがすべて撤去されていること
+    for (const removed of [
+      'feeShare',
+      'netProfit',
+      'pointMoney',
+      'chipMoney',
+      'cumulativeTrends',
+      'topRate',
+      'topRateText',
+      'topRateTone',
+      'lastAvoidanceRate',
+      'lastAvoidanceRateText',
+      'lastAvoidanceRateTone',
+      'highestRawScore',
+      'highestRawScoreText',
+      'highestRawScoreTone',
+      'sessionsPlayedTone',
+      'formatTobiCount',
+      'tobiCountTone',
+    ]) {
+      assert.equal(removed in PlayerCareerDetail.prototype, false, `PlayerCareerDetail.${removed} should be removed`);
+    }
+    assert.equal('netProfit' in MonthlyPlayerStat.prototype, false);
+    for (const removedOpp of [
+      'opponentIsSelf',
+      'averageRank',
+      'totalPoints',
+      'opponentTotalPoints',
+      'aheadCount',
+      'formatAheadCount',
+      'aheadCountTone',
+      'aheadRate',
+    ]) {
+      assert.equal(removedOpp in OpponentStat.prototype, false, `OpponentStat.${removedOpp} should be removed`);
+    }
+
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     store.addPlayer({ id: 'p6', name: '伊藤' });
     store.addPlayer({ id: 'p7', name: '山本' });
 
-    // s1 (2026-04-05, ワンスリー・同点折半, 5人回し, 場代按分4000円, チップp1:+2/p2:-2)
+    // セッション1（あえて未来月 2026-05-10 を最初に登録し、年月昇順と年月降順の双方を検証する）
+    // p1 と p6 はセッション参加メンバーだが半荘は全抜け番（0回）、均等場代1000円（収支には非計上）とチップ移動のみ発生
+    // さらに p1(-1枚) と p2(+1枚) は本セッションで同一半荘に1回も同卓していないため相手別チップ差・収支差には非計上となる
     store.createSession({
-      id: 's-apr-1',
-      date: '2026-04-05',
-      ruleId: 'rule-one-three',
-      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
-      rate: 50,
-      chipPrice: 200,
-    });
-    store.addHalfGame('s-apr-1', {
-      id: 's1-g1',
-      entries: [
-        { playerId: 'p1', seatOrder: 0, rawScore: 35000 },
-        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
-        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
-        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
-      ],
-    });
-    store.addHalfGame('s-apr-1', {
-      id: 's1-g2',
-      entries: [
-        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
-        { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
-        { playerId: 'p5', seatOrder: 2, rawScore: 20000 },
-        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
-      ],
-    });
-    store.updateSessionChips('s-apr-1', { p1: 2, p2: -2, p3: 0, p4: 0, p5: 0 });
-    store.updateSessionFeePayment('s-apr-1', 'p1', 4000);
-
-    // s2 (2026-04-12, Mリーグ, 4人固定, 場代均等割4000円)
-    store.createSession({
-      id: 's-apr-2',
-      date: '2026-04-12',
-      ruleId: 'rule-mleague',
-      playerIds: ['p1', 'p2', 'p3', 'p5'],
-      rate: 50,
-      chipPrice: 200,
-    });
-    store.addHalfGame('s-apr-2', {
-      id: 's2-g1',
-      entries: [
-        { playerId: 'p2', seatOrder: 0, rawScore: 45000 },
-        { playerId: 'p3', seatOrder: 1, rawScore: 25000 },
-        { playerId: 'p1', seatOrder: 2, rawScore: 20000 },
-        { playerId: 'p5', seatOrder: 3, rawScore: 10000 },
-      ],
-    });
-    store.updateSessionFeePayment('s-apr-2', 'p2', 4000);
-
-    // s3 (2026-04-20, ワンスリー, 6人参加・p1とp6は半荘0戦抜け番だが均等場代1000円とチップ増減あり)
-    store.createSession({
-      id: 's-apr-3',
-      date: '2026-04-20',
+      id: 's-may',
+      date: '2026-05-10',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'],
       rate: 50,
       chipPrice: 200,
       feeSplitMode: 'equal',
     });
-    store.addHalfGame('s-apr-3', {
-      id: 's3-g1',
+    store.addHalfGame('s-may', {
+      id: 'sm-g1',
       entries: [
         { playerId: 'p2', seatOrder: 0, rawScore: 40000 },
         { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
@@ -3313,427 +3923,374 @@ describe('百分率・共通絞り込み・通算成績ランキングルール 
         { playerId: 'p5', seatOrder: 3, rawScore: 10000 },
       ],
     });
-    store.updateSessionChips('s-apr-3', { p1: 1, p2: 0, p3: 0, p4: 0, p5: 0, p6: -1 });
-    store.updateSessionFeePayment('s-apr-3', 'p2', 6000);
+    store.updateSessionChips('s-may', { p1: -1, p2: 1, p3: 0, p4: 0, p5: 0, p6: 0 });
+    store.updateSessionFeePayment('s-may', 'p2', 6000);
 
-    // 今月（2026-04）で集計（3月のサンプル対局は除外、p6は実参加0戦のため除外、p7は未参加のため除外）
-    const ranking = store.playerRankings({
+    // セッション2（2026-03-15, Mリーグルール［トビ設定OFF］: p1が入力素点 -1000 だがトビOFFのため飛び率に非計上）
+    store.createSession({
+      id: 's-mar',
+      date: '2026-03-15',
+      ruleId: 'rule-mleague',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+    store.addHalfGame('s-mar', {
+      id: 'sb-g1',
+      entries: [
+        { playerId: 'p2', seatOrder: 0, rawScore: 55000 },
+        { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p4', seatOrder: 2, rawScore: 16000 },
+        { playerId: 'p1', seatOrder: 3, rawScore: -1000 },
+      ],
+    });
+    store.updateSessionFeePayment('s-mar', 'p2', 4000);
+
+    // セッション3（2026-04-10, ワンスリー［トビON・同点折半］, 5人回し・3半荘目のみp1抜け番）
+    store.createSession({
+      id: 's-apr-1',
+      date: '2026-04-10',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+      rate: 50,
+      chipPrice: 200,
+      feeSplitMode: 'games',
+    });
+    store.addHalfGame('s-apr-1', {
+      id: 'sc-g1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 35000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 30000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 0 },
+      ],
+    });
+    store.addHalfGame('s-apr-1', {
+      id: 'sc-g2',
+      entries: [
+        { playerId: 'p3', seatOrder: 0, rawScore: 52000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p5', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p1', seatOrder: 3, rawScore: -2000, bustedBy: 'p3' },
+      ],
+    });
+    store.addHalfGame('s-apr-1', {
+      id: 'sc-g3',
+      entries: [
+        { playerId: 'p2', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p4', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p5', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+    store.updateSessionChips('s-apr-1', { p1: 4, p2: -1, p3: -3, p4: 0, p5: 0 });
+    store.updateSessionFeePayment('s-apr-1', 'p1', 4000);
+
+    // セッション4（2026-04-20, ゴットー［トビON・席順優先・1000点五捨六入］, 別レート100円/pt・チップ500円/枚）
+    store.createSession({
+      id: 's-apr-2',
+      date: '2026-04-20',
+      ruleId: 'rule-gotto',
+      playerIds: ['p1', 'p2', 'p3', 'p5'],
+      rate: 100,
+      chipPrice: 500,
+    });
+    store.addHalfGame('s-apr-2', {
+      id: 'sd-g1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 48300 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 48300 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 13400 },
+        { playerId: 'p5', seatOrder: 3, rawScore: -10000, bustedBy: 'p1' },
+      ],
+    });
+    store.updateSessionChips('s-apr-2', { p1: 1, p2: 1, p3: -1, p5: -1 });
+
+    // 1. playerId 未指定時は初期値「自分」(p1: 祥吾) の通算成績が解決・算出されること
+    const p1Detail = store.playerCareerDetail();
+    assert.equal(p1Detail instanceof PlayerCareerDetail, true);
+    assert.equal(Object.isFrozen(p1Detail), true);
+    assert.equal(p1Detail.playerId(), 'p1');
+    assert.equal(p1Detail.playerName(), '祥吾');
+    assert.equal(p1Detail.isSelf(), true);
+    assert.equal(p1Detail.filteredSessionCount(), 4);
+    assert.equal(p1Detail.sessionsPlayed(), 4);
+
+    // 4人戦成績全項目突合:
+    // 対局数: 4回 (0 + 1 + 2 + 1)
+    assert.equal(p1Detail.gamesPlayed(), 4);
+    assert.equal(p1Detail.formatGamesPlayed(), '4');
+    assert.equal(p1Detail.formatGamesPlayed({ withUnit: true }), '4回');
+    assert.equal(p1Detail.gamesPlayedTone('unsigned'), 'positive');
+
+    // 総スコア (-39pt)・総チップ (+4枚)・期間内収支合計 (+2,100円、場代非算入)
+    assert.equal(p1Detail.totalPoints().value(), -39);
+    assert.equal(p1Detail.totalPoints().format({ signed: true }), '-39');
+    assert.equal(p1Detail.totalPoints().displayTone('signed'), 'negative');
+    assert.equal(p1Detail.totalChips(), 4);
+    assert.equal(p1Detail.formatTotalChips(), '+4枚');
+    assert.equal(p1Detail.formatTotalChips({ withUnit: false }), '+4');
+    assert.equal(p1Detail.totalChipsTone('signed'), 'positive');
+    assert.equal(p1Detail.totalBalance().value(), 2100);
+    assert.equal(p1Detail.totalBalance().format({ signed: true, withUnit: true }), '+2,100円');
+    assert.equal(p1Detail.totalBalance().displayTone('signed'), 'positive');
+
+    // 平均着順 (10.5 / 4 = 2.63)・1〜4着回数と構成比・連対率 (50.0%)・飛び率 (1/4 = 25.0%)
+    assert.equal(p1Detail.averageRankText(), '2.63');
+    assert.equal(p1Detail.averageRankTone('unsigned'), 'positive');
+    assert.equal(
+      p1Detail.rankCounts().equals(new RankCounts({ first: 2, second: 0, third: 0, fourth: 2, gamesPlayed: 4 })),
+      true
+    );
+    assert.equal(p1Detail.rankCounts().formatOf(1, { withUnit: true }), '2回');
+    assert.equal(p1Detail.rankCounts().formatOf(2, { withUnit: true }), '0回');
+    assert.equal(p1Detail.rankShareTextOf(1), '50.0%');
+    assert.equal(p1Detail.rankShareTextOf(2), '0.0%');
+    assert.equal(p1Detail.rankShareTextOf(3), '0.0%');
+    assert.equal(p1Detail.rankShareTextOf(4), '50.0%');
+    assert.equal(p1Detail.rankShareTextOf(1, { withUnit: false }), '50.0');
+    assert.equal(p1Detail.rankShareToneOf(1, 'unsigned'), 'positive');
+    assert.equal(p1Detail.rankShareToneOf(2, 'unsigned'), 'positive');
+    assert.equal(p1Detail.rentaiRateText(), '50.0%');
+    assert.equal(p1Detail.rentaiRateTone('unsigned'), 'positive');
+    assert.equal(p1Detail.tobiCount(), 1);
+    assert.equal(p1Detail.tobiRateText(), '25.0%');
+    assert.equal(p1Detail.tobiRateTone('unsigned'), 'positive');
+
+    // p4 の 0点ちょうどはトビ該当しないこと（sb-g1:16000, sc-g1:0, sc-g3:20000, sm-g1:20000 の4回すべてトビ0回 = 0.0%）
+    const p4Detail = store.playerCareerDetail({ playerId: 'p4' });
+    assert.equal(p4Detail.gamesPlayed(), 4);
+    assert.equal(p4Detail.tobiCount(), 0);
+    assert.equal(p4Detail.tobiRateText(), '0.0%');
+    assert.equal(p4Detail.tobiRateTone('unsigned'), 'positive');
+
+    // 2. 月別集計一覧（降順）および単月収支・累積収支複合グラフ用（昇順）・縦軸範囲・収支合計一致検証
+    const monthly = p1Detail.monthlyStats();
+    assert.equal(monthly instanceof MonthlyPlayerStatList, true);
+    assert.equal(Object.isFrozen(monthly), true);
+    assert.equal(monthly.isEmpty(), false);
+    assert.equal(monthly.count(), 3);
+    assert.equal('toArray' in MonthlyPlayerStatList.prototype, false);
+    assert.equal(monthly.totalBalance().value(), 2100);
+    assert.doesNotThrow(() => monthly.validateTotalBalance(p1Detail.totalBalance()));
+
+    // 昇順（複合グラフ用 ascendingIterable）
+    assert.deepEqual(
+      [...monthly.ascendingIterable()].map((m) => ({
+        ym: m.yearMonth(),
+        sessions: m.sessionsPlayed(),
+        sessionsTone: m.sessionsPlayedTone(),
+        games: m.gamesPlayed(),
+        gamesText: m.formatGamesPlayed({ withUnit: true }),
+        gamesTone: m.gamesPlayedTone(),
+        avgText: m.averageRankText(),
+        avgTone: m.averageRankTone(),
+        pt: m.totalPoints().value(),
+        bal: m.balance().value(),
+        balText: m.balance().format({ signed: true, withUnit: true }),
+        cumBal: m.cumulativeBalance().value(),
+        cumBalText: m.cumulativeBalance().format({ signed: true, withUnit: true }),
+      })),
+      [
+        {
+          ym: '2026-03',
+          sessions: 1,
+          sessionsTone: 'positive',
+          games: 1,
+          gamesText: '1回',
+          gamesTone: 'positive',
+          avgText: '4.00',
+          avgTone: 'positive',
+          pt: -61,
+          bal: -3050,
+          balText: '-3,050円',
+          cumBal: -3050,
+          cumBalText: '-3,050円',
+        },
+        {
+          ym: '2026-04',
+          sessions: 2,
+          sessionsTone: 'positive',
+          games: 3,
+          gamesText: '3回',
+          gamesTone: 'positive',
+          avgText: '2.17',
+          avgTone: 'positive',
+          pt: 22,
+          bal: 5350,
+          balText: '+5,350円',
+          cumBal: 2300,
+          cumBalText: '+2,300円',
+        },
+        {
+          ym: '2026-05',
+          sessions: 1,
+          sessionsTone: 'positive',
+          games: 0,
+          gamesText: '0回',
+          gamesTone: 'zero',
+          avgText: '—',
+          avgTone: 'zero',
+          pt: 0,
+          bal: -200,
+          balText: '-200円',
+          cumBal: 2100,
+          cumBalText: '+2,100円',
+        },
+      ]
+    );
+    assert.equal(monthly.atAscending(0).yearMonth(), '2026-03');
+    assert.equal(monthly.atAscending(2).yearMonth(), '2026-05');
+
+    // 降順（月別集計一覧用 [Symbol.iterator]）
+    assert.deepEqual(
+      [...monthly].map((m) => [m.yearMonth(), m.balance().value(), m.cumulativeBalance().value()]),
+      [
+        ['2026-05', -200, 2100],
+        ['2026-04', 5350, 2300],
+        ['2026-03', -3050, -3050],
+      ]
+    );
+    assert.equal(monthly.at(0).yearMonth(), '2026-05');
+    assert.equal(monthly.at(2).yearMonth(), '2026-03');
+    assert.equal(monthly.findByYearMonth('2026-05').averageRank(), null);
+    assert.equal(monthly.findByYearMonth('2026-01'), null);
+
+    // 複合縦軸最小最大値（単月収支 +5350 が累積最大 +2300 を上回るため max=5350, min=-3050）
+    assert.deepEqual(monthly.balanceRange(), {
+      min: -3050,
+      max: 5350,
+      axisMin: -3050,
+      axisMax: 5350,
+    });
+
+    // 3. 対戦相手別直接差カード一覧（同一半荘同卓基準・非同卓セッションのチップ除外・抜け番半荘除外・4段階整列）
+    const opponents = p1Detail.opponentStats();
+    assert.equal(opponents instanceof OpponentStatList, true);
+    assert.equal(Object.isFrozen(opponents), true);
+    assert.equal(opponents.count(), 4);
+    assert.equal(opponents.findByOpponentId('p6'), null);
+    assert.equal(opponents.findByOpponentId('p7'), null);
+    assert.equal(opponents.findByOpponentId('p1'), null);
+    assert.equal('toArray' in OpponentStatList.prototype, false);
+
+    assert.deepEqual(
+      [...opponents].map((o) => ({
+        id: o.opponentId(),
+        name: o.opponentName(),
+        regIdx: o.registrationIndex(),
+        coGames: o.coGamesPlayed(),
+        coGamesText: o.formatCoGamesPlayed({ withUnit: true }),
+        coGamesTone: o.coGamesPlayedTone(),
+        ptDiff: o.directPointDiff().value(),
+        ptText: o.formatDirectPointDiff(),
+        ptTone: o.directPointDiffTone(),
+        chipDiff: o.directChipDiff(),
+        chipText: o.formatDirectChipDiff(),
+        chipTone: o.directChipDiffTone(),
+        balDiff: o.directBalanceDiff().value(),
+        balText: o.formatDirectBalanceDiff(),
+        balTone: o.directBalanceDiffTone(),
+      })),
+      [
+        // 4回同卓組: 収支 +1,500円 > -6,300円 により p3 が先、p2 が次（p2 は s-may 同卓0回のためチップ +5枚）
+        {
+          id: 'p3',
+          name: '亀井',
+          regIdx: 2,
+          coGames: 4,
+          coGamesText: '4回',
+          coGamesTone: 'positive',
+          ptDiff: -99,
+          ptText: '-99pt',
+          ptTone: 'negative',
+          chipDiff: 9,
+          chipText: '+9枚',
+          chipTone: 'positive',
+          balDiff: 1500,
+          balText: '+1,500円',
+          balTone: 'positive',
+        },
+        {
+          id: 'p2',
+          name: 'ふじ',
+          regIdx: 1,
+          coGames: 4,
+          coGamesText: '4回',
+          coGamesTone: 'positive',
+          ptDiff: -182,
+          ptText: '-182pt',
+          ptTone: 'negative',
+          chipDiff: 5,
+          chipText: '+5枚',
+          chipTone: 'positive',
+          balDiff: -6300,
+          balText: '-6,300円',
+          balTone: 'negative',
+        },
+        // 2回同卓組: 収支 +11,100円 > +3,700円 により p5 が先、p4 が次
+        {
+          id: 'p5',
+          name: '黒瀬',
+          regIdx: 4,
+          coGames: 2,
+          coGamesText: '2回',
+          coGamesTone: 'positive',
+          ptDiff: 67,
+          ptText: '+67pt',
+          ptTone: 'positive',
+          chipDiff: 6,
+          chipText: '+6枚',
+          chipTone: 'positive',
+          balDiff: 11100,
+          balText: '+11,100円',
+          balTone: 'positive',
+        },
+        {
+          id: 'p4',
+          name: '恵一',
+          regIdx: 3,
+          coGames: 2,
+          coGamesText: '2回',
+          coGamesTone: 'positive',
+          ptDiff: 58,
+          ptText: '+58pt',
+          ptTone: 'positive',
+          chipDiff: 4,
+          chipText: '+4枚',
+          chipTone: 'positive',
+          balDiff: 3700,
+          balText: '+3,700円',
+          balTone: 'positive',
+        },
+      ]
+    );
+
+    // 4. ユーザ変更と共通絞り込み条件（今月 2026-04）の引き継ぎ検算（p2 から見た p1 の直接差は符号が反転して一致する）
+    const p2AprDetail = store.playerCareerDetail({
+      playerId: 'p2',
       period: 'thisMonth',
       referenceDate: '2026-04-25',
     });
-
-    assert.equal(ranking instanceof PlayerRankingList, true);
-    assert.equal(Object.isFrozen(ranking), true);
-    assert.equal(ranking.sessionCount(), 3);
-    assert.equal(ranking.minGames(), 1);
-    assert.equal(ranking.metric(), 'netProfit');
-    assert.equal(ranking.isEmpty(), false);
-    assert.equal(ranking.count(), 5);
-    assert.equal(ranking.findByPlayerId('p6'), null);
-    assert.equal(ranking.findByPlayerId('p7'), null);
-    assert.equal(ranking.findByPlayerId(''), null);
-
-    // 生コレクション非露出の確認
-    assert.equal('toArray' in PlayerRankingList.prototype, false);
-    assert.equal('entries' in PlayerRankingList.prototype, false);
-    assert.equal('toMap' in PlayerRankingList.prototype, false);
-
-    // 初期指標 netProfit（実質収支 降順）の全件全項目突合
-    const netRows = [...ranking].map((entry) => ({
-      rank: entry.rank(),
-      playerId: entry.playerId(),
-      playerName: entry.playerName(),
-      isSelf: entry.isSelf(),
-      regIdx: entry.registrationIndex(),
-      gamesPlayed: entry.gamesPlayed(),
-      netProfit: entry.netProfit().value(),
-      netProfitText: entry.formatMetric('netProfit'),
-      netProfitTone: entry.metricTone('netProfit'),
-      totalPoints: entry.totalPoints().value(),
-      totalPointsText: entry.formatMetric('totalPoints'),
-      averageRank: entry.averageRank().format(),
-      rankCounts: [
-        entry.rankCounts().first(),
-        entry.rankCounts().second(),
-        entry.rankCounts().third(),
-        entry.rankCounts().fourth(),
-      ],
-      topRate: entry.topRate().format(),
-      rentaiRate: entry.rentaiRate().format(),
-      lastAvoidanceRate: entry.lastAvoidanceRate().format(),
-    }));
-
-    assert.deepEqual(netRows, [
-      {
-        rank: 1,
-        playerId: 'p2',
-        playerName: 'ふじ',
-        isSelf: false,
-        regIdx: 1,
-        gamesPlayed: 3,
-        netProfit: 5100,
-        netProfitText: '+5,100円',
-        netProfitTone: 'positive',
-        totalPoints: 160,
-        totalPointsText: '+160pt',
-        averageRank: '1.17',
-        rankCounts: [3, 0, 0, 0],
-        topRate: '100.0%',
-        rentaiRate: '100.0%',
-        lastAvoidanceRate: '100.0%',
-      },
-      {
-        rank: 2,
-        playerId: 'p1',
-        playerName: '祥吾',
-        isSelf: true,
-        regIdx: 0,
-        gamesPlayed: 3,
-        netProfit: 1350,
-        netProfitText: '+1,350円',
-        netProfitTone: 'positive',
-        totalPoints: 75,
-        totalPointsText: '+75pt',
-        averageRank: '1.83',
-        rankCounts: [2, 0, 1, 0],
-        topRate: '66.7%',
-        rentaiRate: '66.7%',
-        lastAvoidanceRate: '100.0%',
-      },
-      {
-        rank: 3,
-        playerId: 'p3',
-        playerName: '亀井',
-        isSelf: false,
-        regIdx: 2,
-        gamesPlayed: 4,
-        netProfit: -2750,
-        netProfitText: '-2,750円',
-        netProfitTone: 'negative',
-        totalPoints: 5,
-        totalPointsText: '+5pt',
-        averageRank: '2.25',
-        rankCounts: [0, 3, 1, 0],
-        topRate: '0.0%',
-        rentaiRate: '75.0%',
-        lastAvoidanceRate: '100.0%',
-      },
-      {
-        rank: 4,
-        playerId: 'p4',
-        playerName: '恵一',
-        isSelf: false,
-        regIdx: 3,
-        gamesPlayed: 3,
-        netProfit: -8000,
-        netProfitText: '-8,000円',
-        netProfitTone: 'negative',
-        totalPoints: -120,
-        totalPointsText: '-120pt',
-        // s1の2戦(8.0) + s3の1戦(3.0) = 11.0 / 3 = 3.67（セッション平均の平均 3.50 ではないことの検証）
-        averageRank: '3.67',
-        rankCounts: [0, 0, 1, 2],
-        topRate: '0.0%',
-        rentaiRate: '0.0%',
-        lastAvoidanceRate: '33.3%',
-      },
-      {
-        rank: 5,
-        playerId: 'p5',
-        playerName: '黒瀬',
-        isSelf: false,
-        regIdx: 4,
-        gamesPlayed: 3,
-        netProfit: -8500,
-        netProfitText: '-8,500円',
-        netProfitTone: 'negative',
-        totalPoints: -120,
-        totalPointsText: '-120pt',
-        averageRank: '3.67',
-        rankCounts: [0, 0, 1, 2],
-        topRate: '0.0%',
-        rentaiRate: '0.0%',
-        lastAvoidanceRate: '33.3%',
-      },
-    ]);
-
-    // formatMetric(metric, { withUnit: false }) と metricTone の非損益0.0%標準文字色確認
-    const p3Entry = ranking.findByPlayerId('p3');
-    assert.equal(p3Entry.formatMetric('topRate', { withUnit: false }), '0.0');
-    assert.equal(p3Entry.metricTone('topRate'), 'positive');
-    assert.equal(p3Entry.formatMetric('totalPoints', { withUnit: false }), '+5');
-    assert.equal(p3Entry.formatMetric('gamesPlayed', { withUnit: true }), '4戦');
-    assert.equal(p3Entry.formatMetric('gamesPlayed', { withUnit: false }), '4');
-    assert.equal(p3Entry.metricTone('gamesPlayed'), 'positive');
-    assert.equal(p3Entry.metricTone('averageRank'), 'positive');
-
-    // 残り6指標への切替（withMetric および store.playerRankings 直接指定の一致）を検証
-    const snapshotOrder = (list) => [...list].map((e) => [e.rank(), e.playerId()]);
-
-    // 2. totalPoints（降順、p4とp5は-120pt同値で共に4位、台帳登録順でp4→p5）
-    const byPoints = ranking.withMetric('totalPoints');
-    assert.equal(byPoints.metric(), 'totalPoints');
-    assert.deepEqual(snapshotOrder(byPoints), [
-      [1, 'p2'],
-      [2, 'p1'],
-      [3, 'p3'],
-      [4, 'p4'],
-      [4, 'p5'],
-    ]);
-    assert.deepEqual(
-      snapshotOrder(store.playerRankings({ period: 'thisMonth', referenceDate: '2026-04-25', metric: 'totalPoints' })),
-      snapshotOrder(byPoints)
-    );
-
-    // 3. averageRank（昇順、p2:1.17 -> p1:1.83 -> p3:2.25 -> p4:3.67(4位) -> p5:3.67(4位)）
-    const byAvgRank = ranking.withMetric('averageRank');
-    assert.deepEqual(snapshotOrder(byAvgRank), [
-      [1, 'p2'],
-      [2, 'p1'],
-      [3, 'p3'],
-      [4, 'p4'],
-      [4, 'p5'],
-    ]);
-
-    // 4. topRate（降順、0.0%同値3人が全員3位で合計pt降順 p3(+5) -> p4(-120) -> p5(-120)）
-    const byTopRate = ranking.withMetric('topRate');
-    assert.deepEqual(snapshotOrder(byTopRate), [
-      [1, 'p2'],
-      [2, 'p1'],
-      [3, 'p3'],
-      [3, 'p4'],
-      [3, 'p5'],
-    ]);
-
-    // 5. rentaiRate（降順、p3:75.0% が p1:66.7% を上回って2位となる）
-    const byRentai = ranking.withMetric('rentaiRate');
-    assert.deepEqual(snapshotOrder(byRentai), [
-      [1, 'p2'],
-      [2, 'p3'],
-      [3, 'p1'],
-      [4, 'p4'],
-      [4, 'p5'],
-    ]);
-
-    // 6. lastAvoidanceRate（降順、100.0%同値3人が全員1位、次グループの33.3%同値2人が4位）
-    const byLastAvoid = ranking.withMetric('lastAvoidanceRate');
-    assert.deepEqual(snapshotOrder(byLastAvoid), [
-      [1, 'p2'],
-      [1, 'p1'],
-      [1, 'p3'],
-      [4, 'p4'],
-      [4, 'p5'],
-    ]);
-
-    // 7. gamesPlayed（降順、p3:4戦が単独1位、3戦同値4人が全員2位で合計pt降順に整列）
-    const byGames = ranking.withMetric('gamesPlayed');
-    assert.deepEqual(snapshotOrder(byGames), [
-      [1, 'p3'],
-      [2, 'p2'],
-      [2, 'p1'],
-      [2, 'p4'],
-      [2, 'p5'],
-    ]);
+    assert.equal(p2AprDetail.playerId(), 'p2');
+    assert.equal(p2AprDetail.playerName(), 'ふじ');
+    assert.equal(p2AprDetail.isSelf(), false);
+    assert.equal(p2AprDetail.filteredSessionCount(), 2);
+    assert.equal(p2AprDetail.sessionsPlayed(), 2);
+    assert.equal(p2AprDetail.gamesPlayed(), 4);
+    const p1FromP2Apr = p2AprDetail.opponentStats().findByOpponentId('p1');
+    const p2FromP1Apr = store
+      .playerCareerDetail({ playerId: 'p1', period: 'thisMonth', referenceDate: '2026-04-25' })
+      .opponentStats()
+      .findByOpponentId('p2');
+    assert.equal(p1FromP2Apr.coGamesPlayed(), 3);
+    assert.equal(p1FromP2Apr.directPointDiff().value(), -p2FromP1Apr.directPointDiff().value());
+    assert.equal(p1FromP2Apr.directChipDiff(), -p2FromP1Apr.directChipDiff());
+    assert.equal(p1FromP2Apr.directBalanceDiff().value(), -p2FromP1Apr.directBalanceDiff().value());
   });
 
-  it('RULE-00600-002 & 003: 規定半荘数5段階境界値・表示値丸め同値順位付与・4段階決定論的タイブレーク全段・異常系を検証する', () => {
-    // 1. 選択指標（実質収支 = +1000円 で全員同値、および丸め後トップ率 = 33.3% で全員同値）に対する4段階タイブレーク全段検証
-    // 5人の候補を意図的に逆順で投入し、各隣接ペアが1段階ずつのタイブレーク規則だけで順序決定されることを検証する:
-    //   e1 (regIdx=4): pt=+50, avg=2.00, games=6  -> 第1キー同値、合計pt最高(+50)で1番目
-    //   e2 (regIdx=3): pt=+20, avg=1.80, games=6  -> pt=+20組の中で平均着順最小(1.80)で2番目
-    //   e3 (regIdx=2): pt=+20, avg=2.10, games=9  -> pt=+20・avg=2.10組の中で参加半荘数最多(9 > 6)で3番目
-    //   e4 (regIdx=0): pt=+20, avg=2.10, games=6  -> 全成績同値の中で台帳登録順最小(regIdx 0 < 1)で4番目
-    //   e5 (regIdx=1): pt=+20, avg=2.10, games=6  -> 台帳登録順 regIdx=1 で5番目
-    const e1 = new PlayerRankingEntry({
-      rank: 1,
-      playerId: 'tb-1',
-      playerName: 'TB1',
-      registrationIndex: 4,
-      gamesPlayed: 6,
-      netProfit: 1000,
-      totalPoints: 50,
-      averageRank: 2.0,
-      rankCounts: { first: 2, second: 2, third: 2, fourth: 0 },
-    });
-    const e2 = new PlayerRankingEntry({
-      rank: 1,
-      playerId: 'tb-2',
-      playerName: 'TB2',
-      registrationIndex: 3,
-      gamesPlayed: 6,
-      netProfit: 1000,
-      totalPoints: 20,
-      averageRank: 1.8,
-      rankCounts: { first: 2, second: 3, third: 1, fourth: 0 },
-    });
-    const e3 = new PlayerRankingEntry({
-      rank: 1,
-      playerId: 'tb-3',
-      playerName: 'TB3',
-      registrationIndex: 2,
-      gamesPlayed: 9,
-      netProfit: 1000,
-      totalPoints: 20,
-      averageRank: 2.1,
-      // 3 / 9 = 33.333...% -> 表示値 33.3%（6戦2勝の 2/6 = 33.3% および 1000戦333勝の 33.3% と表示値同値）
-      rankCounts: { first: 3, second: 3, third: 2, fourth: 1 },
-    });
-    const e4 = new PlayerRankingEntry({
-      rank: 1,
-      playerId: 'tb-4',
-      playerName: 'TB4',
-      registrationIndex: 0,
-      gamesPlayed: 6,
-      netProfit: 1000,
-      totalPoints: 20,
-      averageRank: 2.1,
-      rankCounts: { first: 2, second: 2, third: 1, fourth: 1 },
-    });
-    const e5 = new PlayerRankingEntry({
-      rank: 1,
-      playerId: 'tb-5',
-      playerName: 'TB5',
-      registrationIndex: 1,
-      gamesPlayed: 6,
-      netProfit: 1000,
-      totalPoints: 20,
-      averageRank: 2.1,
-      rankCounts: { first: 2, second: 2, third: 1, fourth: 1 },
-    });
-    // さらに 1000戦333勝（生比率 0.333 ちょうど、表示値 33.3%）のプレイヤーもトップ率では表示値同値1位になること
-    const eExact333 = new PlayerRankingEntry({
-      rank: 1,
-      playerId: 'tb-exact',
-      playerName: 'TBExact',
-      registrationIndex: 5,
-      gamesPlayed: 1000,
-      netProfit: 0,
-      totalPoints: 0,
-      averageRank: 2.5,
-      rankCounts: { first: 333, second: 200, third: 200, fourth: 267 },
-    });
-
-    const tiedList = new PlayerRankingList({
-      entries: [e5, eExact333, e3, e2, e4, e1],
-      minGames: 1,
-      metric: 'topRate',
-      sessionCount: 20,
-    });
-    // 全員トップ率の表示値が 33.3% で一致するため全員に最上位順位 1 が付与され、4段階タイブレーク順で整列される
-    assert.deepEqual(
-      [...tiedList].map((e) => [e.rank(), e.playerId(), e.topRate().format()]),
-      [
-        [1, 'tb-1', '33.3%'],
-        [1, 'tb-2', '33.3%'],
-        [1, 'tb-3', '33.3%'],
-        [1, 'tb-4', '33.3%'],
-        [1, 'tb-5', '33.3%'],
-        [1, 'tb-exact', '33.3%'],
-      ]
-    );
-    assert.equal(tiedList.at(0).netProfit().displayTone('signed'), 'positive');
-    assert.equal(tiedList.at(5).formatMetric('netProfit'), '0円');
-    assert.equal(tiedList.at(5).metricTone('netProfit'), 'zero');
-    assert.equal(tiedList.at(5).metricTone('totalPoints'), 'zero');
-
-    // 2. 規定半荘数 1 / 5 / 10 / 20 / 50 の境界値（4 vs 5, 9 vs 10, 19 vs 20, 49 vs 50）検証
-    const boundaryCounts = [1, 4, 5, 9, 10, 19, 20, 49, 50];
-    const boundaryEntries = boundaryCounts.map(
-      (g, idx) =>
-        new PlayerRankingEntry({
-          rank: 1,
-          playerId: `bg-${g}`,
-          playerName: `境界${g}戦`,
-          registrationIndex: idx,
-          gamesPlayed: g,
-          netProfit: g * 100,
-          totalPoints: g,
-          averageRank: 2.5,
-          rankCounts: { first: 0, second: g, third: 0, fourth: 0 },
-        })
-    );
-
-    for (const [minGames, expectedIds] of [
-      [1, ['bg-50', 'bg-49', 'bg-20', 'bg-19', 'bg-10', 'bg-9', 'bg-5', 'bg-4', 'bg-1']],
-      [5, ['bg-50', 'bg-49', 'bg-20', 'bg-19', 'bg-10', 'bg-9', 'bg-5']],
-      [10, ['bg-50', 'bg-49', 'bg-20', 'bg-19', 'bg-10']],
-      [20, ['bg-50', 'bg-49', 'bg-20']],
-      [50, ['bg-50']],
-    ]) {
-      const filtered = new PlayerRankingList({
-        entries: boundaryEntries,
-        minGames,
-        metric: 'gamesPlayed',
-      });
-      assert.equal(filtered.minGames(), minGames);
-      assert.deepEqual(
-        [...filtered].map((e) => e.playerId()),
-        expectedIds
-      );
-    }
-
-    // 規定半荘数 50戦で全員49戦以下の場合は空（isEmpty === true）になること
-    const emptyRanking = new PlayerRankingList({
-      entries: boundaryEntries.filter((e) => e.gamesPlayed() < 50),
-      minGames: 50,
-      metric: 'netProfit',
-    });
-    assert.equal(emptyRanking.isEmpty(), true);
-    assert.equal(emptyRanking.count(), 0);
-    assert.deepEqual([...emptyRanking], []);
-
-    // 3. 異常系: 未定義の規定半荘数・未定義のランキング指標区分・不整合明細・範囲外アクセス
-    const emptyStore = new JanboStore();
-    emptyStore.initializeEmpty({ confirmed: true });
-    for (const badMin of [0, 2, 3, 15, 100, -5, '5', null]) {
-      assert.throws(() => emptyStore.playerRankings({ minGames: badMin }), /未定義の規定半荘数区分/);
-    }
-    for (const badMetric of ['winRate', '', null, 123]) {
-      assert.throws(() => emptyStore.playerRankings({ metric: badMetric }), /未定義のランキング指標区分/);
-      assert.throws(() => tiedList.withMetric(badMetric), /未定義のランキング指標区分/);
-      assert.throws(() => e1.comparePrimaryMetric(e2, badMetric), /未定義のランキング指標区分/);
-      assert.throws(() => e1.formatMetric(badMetric), /未定義のランキング指標区分/);
-      assert.throws(() => e1.metricTone(badMetric), /未定義のランキング指標区分/);
-    }
-    assert.throws(() => emptyStore.playerRankings(null), /オブジェクトである必要がある/);
-    assert.throws(() => new PlayerRankingList(null), /オブジェクトである必要がある/);
-    assert.throws(() => tiedList.at(-1), /範囲外/);
-    assert.throws(() => tiedList.at(tiedList.count()), /範囲外/);
-    assert.throws(() => e1.withRank(0), /1以上の整数/);
-    assert.throws(
-      () =>
-        new PlayerRankingEntry({
-          rank: 1,
-          playerId: 'bad-rate',
-          playerName: '不正率',
-          registrationIndex: 0,
-          gamesPlayed: 4,
-          netProfit: 0,
-          totalPoints: 0,
-          averageRank: 2.5,
-          rankCounts: { first: 1, second: 1, third: 1, fourth: 1 },
-          topRate: 50.0,
-        }),
-      /トップ率が1着獲得回数と整合しない/
-    );
-    assert.throws(
-      () =>
-        new PlayerRankingEntry({
-          rank: 1,
-          playerId: 'bad-avg',
-          playerName: '不正平均',
-          registrationIndex: 0,
-          gamesPlayed: 4,
-          netProfit: 0,
-          totalPoints: 0,
-          averageRank: 0.95,
-          rankCounts: { first: 1, second: 1, third: 1, fourth: 1 },
-        }),
-      /1\.00〜4\.00/
-    );
-  });
-
-  it('非機能目標検算: 100人台帳・500対局セッション・2,500半荘データでの共通絞り込みと7指標ランキング集計が整合動作することを検証する', () => {
+  it('非機能目標検算: 100人台帳・500対局セッション・2,500半荘データでの個人通算成績・月別複合推移・相手別直接差が整合動作することを検証する', () => {
     const players = new PlayerList();
     for (let i = 1; i <= 100; i += 1) {
       players.add({ id: `p-${i}`, name: `選手${String(i).padStart(3, '0')}` });
@@ -3790,486 +4347,80 @@ describe('百分率・共通絞り込み・通算成績ランキングルール 
     const filtered = sessionList.filter({ period: 'thisYear', referenceDate: '2026-06-15' }, { rules, players });
     assert.equal(filtered.count(), 500);
 
-    const ranking = new PlayerRankingList({
-      sessions: filtered,
-      players,
-      rules,
-      minGames: 20,
-      metric: 'netProfit',
-    });
-    assert.ok(ranking.count() > 0);
-    assert.equal(ranking.sessionCount(), 500);
-
-    for (const metric of [
-      'netProfit',
-      'totalPoints',
-      'averageRank',
-      'topRate',
-      'rentaiRate',
-      'lastAvoidanceRate',
-      'gamesPlayed',
-    ]) {
-      const switched = ranking.withMetric(metric);
-      assert.equal(switched.count(), ranking.count());
-      assert.equal(switched.at(0).rank(), 1);
-    }
-
-    const topPlayerId = ranking.at(0).playerId();
+    const target = players.resolveCareerTargetPlayer();
+    assert.equal(target.id(), 'p-1');
     const careerDetail = new PlayerCareerDetail({
-      playerId: topPlayerId,
+      playerId: target.id(),
       sessions: filtered,
       players,
       rules,
-      trendMetric: 'netProfit',
     });
     assert.ok(careerDetail.gamesPlayed() >= 20);
-    assert.equal(careerDetail.cumulativeTrends().count(), careerDetail.sessionsPlayed());
     assert.ok(careerDetail.monthlyStats().count() > 0);
+    assert.equal(careerDetail.monthlyStats().totalBalance().equals(careerDetail.totalBalance()), true);
+    assert.ok(careerDetail.monthlyStats().balanceRange() !== null);
     assert.ok(careerDetail.opponentStats().count() > 0);
   });
-});
 
-describe('プレイヤー通算詳細・累積推移・月別集計・対戦相手別同卓成績ルール (RULE-00700-001〜003)', () => {
-  it('RULE-00700-001〜003: 通算サマリー3内訳・着順構成比・トビ判定境界・最高入力素点・累積推移・月別集計・同一半荘同卓相手成績と相手切替を全件突合検証する', () => {
+  it('RULE-CMN-003, RULE-00600-003/004 & RULE-00700-001/002: 0回プレイヤーの「—」補助文字色・複合縦軸範囲全パターン・0.1ptレート端数換算・相手別4段階整列全段・不整合停止を検証する', () => {
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
-    store.addPlayer({ id: 'p6', name: '伊藤' });
-    store.addPlayer({ id: 'p7', name: '山本' });
-
-    // セッション1（あえて未来月 2026-05-10 を最初に登録し、時系列昇順ソートと月別降順ソートの双方を検証する）
-    // p1 と p6 はセッション参加メンバーだが半荘は全抜け番（0戦）、均等場代1000円とチップ増減のみ発生
-    store.createSession({
-      id: 's-may',
-      date: '2026-05-10',
-      ruleId: 'rule-one-three',
-      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'],
-      rate: 50,
-      chipPrice: 200,
-      feeSplitMode: 'equal',
-    });
-    store.addHalfGame('s-may', {
-      id: 'sm-g1',
-      entries: [
-        { playerId: 'p2', seatOrder: 0, rawScore: 40000 },
-        { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
-        { playerId: 'p4', seatOrder: 2, rawScore: 20000 },
-        { playerId: 'p5', seatOrder: 3, rawScore: 10000 },
-      ],
-    });
-    store.updateSessionChips('s-may', { p1: -1, p2: 1, p3: 0, p4: 0, p5: 0, p6: 0 });
-    store.updateSessionFeePayment('s-may', 'p2', 6000);
-
-    // セッション2（2026-03-15, Mリーグルール［トビ設定OFF］: p1が入力素点 -1000 だがトビOFFのためトビ回数に非計上）
-    store.createSession({
-      id: 's-mar',
-      date: '2026-03-15',
-      ruleId: 'rule-mleague',
-      playerIds: ['p1', 'p2', 'p3', 'p4'],
-      rate: 50,
-      chipPrice: 200,
-      feeSplitMode: 'equal',
-    });
-    store.addHalfGame('s-mar', {
-      id: 'sb-g1',
-      entries: [
-        { playerId: 'p2', seatOrder: 0, rawScore: 55000 },
-        { playerId: 'p3', seatOrder: 1, rawScore: 30000 },
-        { playerId: 'p4', seatOrder: 2, rawScore: 16000 },
-        { playerId: 'p1', seatOrder: 3, rawScore: -1000 },
-      ],
-    });
-    store.updateSessionFeePayment('s-mar', 'p2', 4000);
-
-    // セッション3（2026-04-10 先発登録, ワンスリー［トビON・同点折半］: 1戦目p1とp2が35000同点同着 & p4が0点ちょうど、2戦目p1が-2000トビ）
-    store.createSession({
-      id: 's-apr-1',
-      date: '2026-04-10',
-      ruleId: 'rule-one-three',
-      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
-      rate: 50,
-      chipPrice: 200,
-      feeSplitMode: 'games',
-    });
-    store.addHalfGame('s-apr-1', {
-      id: 'sc-g1',
-      entries: [
-        { playerId: 'p1', seatOrder: 0, rawScore: 35000 },
-        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
-        { playerId: 'p3', seatOrder: 2, rawScore: 30000 },
-        { playerId: 'p4', seatOrder: 3, rawScore: 0 },
-      ],
-    });
-    store.addHalfGame('s-apr-1', {
-      id: 'sc-g2',
-      entries: [
-        { playerId: 'p3', seatOrder: 0, rawScore: 52000 },
-        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
-        { playerId: 'p5', seatOrder: 2, rawScore: 20000 },
-        { playerId: 'p1', seatOrder: 3, rawScore: -2000, bustedBy: 'p3' },
-      ],
-    });
-    store.updateSessionChips('s-apr-1', { p1: 4, p2: 0, p3: -4, p4: 0, p5: 0 });
-    store.updateSessionFeePayment('s-apr-1', 'p1', 4000);
-
-    // セッション4（2026-04-10 同日後発登録, ゴットー［トビON・席順優先・1000点五捨六入］: p1=48300(席順0上位), p2=48300(席順1下位)）
-    store.createSession({
-      id: 's-apr-2',
-      date: '2026-04-10',
-      ruleId: 'rule-gotto',
-      playerIds: ['p1', 'p2', 'p3', 'p5'],
-      rate: 50,
-      chipPrice: 200,
-    });
-    store.addHalfGame('s-apr-2', {
-      id: 'sd-g1',
-      entries: [
-        { playerId: 'p1', seatOrder: 0, rawScore: 48300 },
-        { playerId: 'p2', seatOrder: 1, rawScore: 48300 },
-        { playerId: 'p3', seatOrder: 2, rawScore: 13400 },
-        { playerId: 'p5', seatOrder: 3, rawScore: -10000, bustedBy: 'p1' },
-      ],
-    });
-
-    // 1. p1（祥吾・自分）の全期間通算詳細を検証
-    const p1Detail = store.playerCareerDetail({ playerId: 'p1' });
-    assert.equal(p1Detail instanceof PlayerCareerDetail, true);
-    assert.equal(Object.isFrozen(p1Detail), true);
-    assert.equal(p1Detail.playerId(), 'p1');
-    assert.equal(p1Detail.playerName(), '祥吾');
-    assert.equal(p1Detail.isSelf(), true);
-    assert.equal(p1Detail.filteredSessionCount(), 4);
-    assert.equal(p1Detail.sessionsPlayed(), 4);
-    assert.equal(p1Detail.sessionsPlayedTone(), 'positive');
-    assert.equal(p1Detail.gamesPlayed(), 4);
-    assert.equal(p1Detail.gamesPlayedTone(), 'positive');
-
-    // 収支3内訳と実質収支（-1950 + 600 - 3000 = -4350円）および通算チップ枚数（+3枚）
-    assert.equal(p1Detail.totalPoints().value(), -39);
-    assert.equal(p1Detail.totalPoints().format({ signed: true }), '-39');
-    assert.equal(p1Detail.pointMoney().value(), -1950);
-    assert.equal(p1Detail.chipMoney().value(), 600);
-    assert.equal(p1Detail.feeShare().value(), 3000);
-    assert.equal(p1Detail.feeShare().format({ signed: false, withUnit: true }), '3,000円');
-    assert.equal(p1Detail.feeShare().displayTone('unsigned'), 'positive');
-    assert.equal(p1Detail.netProfit().value(), -4350);
-    assert.equal(p1Detail.netProfit().format({ signed: true, withUnit: true }), '-4,350円');
-    assert.equal(p1Detail.totalChips(), 3);
-    assert.equal(p1Detail.formatTotalChips(), '+3枚');
-    assert.equal(p1Detail.formatTotalChips({ withUnit: false }), '+3');
-    assert.equal(p1Detail.totalChipsTone(), 'positive');
-
-    // 平均着順（10.5 / 4 = 2.625 -> 2.63）、1〜4着回数と構成比、トップ率・連対率・ラス回避率
-    assert.equal(p1Detail.averageRankText(), '2.63');
-    assert.equal(p1Detail.averageRankTone(), 'positive');
-    assert.equal(
-      p1Detail.rankCounts().equals(new RankCounts({ first: 2, second: 0, third: 0, fourth: 2, gamesPlayed: 4 })),
-      true
-    );
-    assert.equal(p1Detail.rankShareTextOf(1), '50.0%');
-    assert.equal(p1Detail.rankShareTextOf(2), '0.0%');
-    assert.equal(p1Detail.rankShareTextOf(3), '0.0%');
-    assert.equal(p1Detail.rankShareTextOf(4), '50.0%');
-    assert.equal(p1Detail.rankShareTextOf(1, { withUnit: false }), '50.0');
-    assert.equal(p1Detail.rankShareToneOf(1), 'positive');
-    assert.equal(p1Detail.rankShareToneOf(2), 'positive');
-    assert.equal(p1Detail.topRateText(), '50.0%');
-    assert.equal(p1Detail.topRateTone(), 'positive');
-    assert.equal(p1Detail.rentaiRateText(), '50.0%');
-    assert.equal(p1Detail.rentaiRateTone(), 'positive');
-    assert.equal(p1Detail.lastAvoidanceRateText(), '50.0%');
-    assert.equal(p1Detail.lastAvoidanceRateTone(), 'positive');
-
-    // トビ回数・トビ率（Mリーグの-1000はトビOFFのため非計上、ワンスリーの-2000のみ1回計上 -> 1/4 = 25.0%）
-    assert.equal(p1Detail.tobiCount(), 1);
-    assert.equal(p1Detail.formatTobiCount(), '1');
-    assert.equal(p1Detail.formatTobiCount({ withUnit: true }), '1回');
-    assert.equal(p1Detail.tobiCountTone(), 'positive');
-    assert.equal(p1Detail.tobiRateText(), '25.0%');
-    assert.equal(p1Detail.tobiRateTone(), 'positive');
-
-    // 最高素点（丸め後48000ではなく最大入力素点 48,300）
-    assert.equal(p1Detail.highestRawScore().value(), 48300);
-    assert.equal(p1Detail.highestRawScoreText(), '48,300');
-    assert.equal(p1Detail.highestRawScoreTone(), 'positive');
-
-    // p4 の 0点ちょうどがトビ回数に計上されないことも検証（p4は sb-g1:16000, sc-g1:0, sm-g1:20000 の3戦すべてトビ0回）
-    const p4Detail = store.playerCareerDetail({ playerId: 'p4' });
-    assert.equal(p4Detail.gamesPlayed(), 3);
-    assert.equal(p4Detail.tobiCount(), 0);
-    assert.equal(p4Detail.tobiCountTone(), 'zero');
-    assert.equal(p4Detail.tobiRateText(), '0.0%');
-    assert.equal(p4Detail.tobiRateTone(), 'positive');
-
-    // 2. 累積推移（対局日昇順・同日は対局セッションストア登録順昇順: s-mar -> s-apr-1 -> s-apr-2 -> s-may）
-    const trends = p1Detail.cumulativeTrends();
-    assert.equal(trends instanceof CumulativeTrendList, true);
-    assert.equal(Object.isFrozen(trends), true);
-    assert.equal(trends.isEmpty(), false);
-    assert.equal(trends.count(), 4);
-    assert.equal(trends.metric(), 'netProfit');
-    assert.equal('toArray' in CumulativeTrendList.prototype, false);
-    assert.equal('points' in CumulativeTrendList.prototype, false);
-    assert.equal('sessionTitle' in CumulativeTrendPoint.prototype, false);
-
-    assert.deepEqual(
-      [...trends].map((pt) => ({
-        seq: pt.sequenceNumber(),
-        id: pt.sessionId(),
-        date: pt.date(),
-        games: pt.gamesPlayed(),
-        sessNet: pt.sessionNetProfit().value(),
-        cumNet: pt.cumulativeNetProfit().value(),
-        cumNetText: pt.formatMetric('netProfit'),
-        cumNetTone: pt.metricTone('netProfit'),
-        sessPt: pt.sessionPoints().value(),
-        cumPt: pt.cumulativePoints().value(),
-        cumPtText: pt.formatMetric('totalPoints'),
-      })),
-      [
-        {
-          seq: 1,
-          id: 's-mar',
-          date: '2026-03-15',
-          games: 1,
-          sessNet: -4050,
-          cumNet: -4050,
-          cumNetText: '-4,050円',
-          cumNetTone: 'negative',
-          sessPt: -61,
-          cumPt: -61,
-          cumPtText: '-61pt',
-        },
-        {
-          seq: 2,
-          id: 's-apr-1',
-          date: '2026-04-10',
-          games: 2,
-          sessNet: -2050,
-          cumNet: -6100,
-          cumNetText: '-6,100円',
-          cumNetTone: 'negative',
-          sessPt: -37,
-          cumPt: -98,
-          cumPtText: '-98pt',
-        },
-        {
-          seq: 3,
-          id: 's-apr-2',
-          date: '2026-04-10',
-          games: 1,
-          sessNet: 2950,
-          cumNet: -3150,
-          cumNetText: '-3,150円',
-          cumNetTone: 'negative',
-          sessPt: 59,
-          cumPt: -39,
-          cumPtText: '-39pt',
-        },
-        {
-          seq: 4,
-          id: 's-may',
-          date: '2026-05-10',
-          games: 0,
-          sessNet: -1200,
-          cumNet: -4350,
-          cumNetText: '-4,350円',
-          cumNetTone: 'negative',
-          sessPt: 0,
-          cumPt: -39,
-          cumPtText: '-39pt',
-        },
-      ]
-    );
-    assert.deepEqual(trends.valueRange(), { min: -6100, max: -3150 });
-    const ptTrends = trends.withMetric('totalPoints');
-    assert.equal(ptTrends.metric(), 'totalPoints');
-    assert.deepEqual(ptTrends.valueRange(), { min: -98, max: -39 });
-
-    // 3. 月別集計一覧（新しい年月順＝降順、2026-05 は月内参加半荘数 0戦のため平均着順「—」かつ補助文字色 zero）
-    const monthly = p1Detail.monthlyStats();
-    assert.equal(monthly instanceof MonthlyPlayerStatList, true);
-    assert.equal(Object.isFrozen(monthly), true);
-    assert.equal(monthly.count(), 3);
-    assert.equal('toArray' in MonthlyPlayerStatList.prototype, false);
-
-    assert.deepEqual(
-      [...monthly].map((m) => ({
-        ym: m.yearMonth(),
-        sessions: m.sessionsPlayed(),
-        games: m.gamesPlayed(),
-        avgText: m.averageRankText(),
-        avgTone: m.averageRankTone(),
-        pt: m.totalPoints().value(),
-        net: m.netProfit().value(),
-      })),
-      [
-        { ym: '2026-05', sessions: 1, games: 0, avgText: '—', avgTone: 'zero', pt: 0, net: -1200 },
-        { ym: '2026-04', sessions: 2, games: 3, avgText: '2.17', avgTone: 'positive', pt: 22, net: 900 },
-        { ym: '2026-03', sessions: 1, games: 1, avgText: '4.00', avgTone: 'positive', pt: -61, net: -4050 },
-      ]
-    );
-    assert.equal(monthly.findByYearMonth('2026-05').averageRank(), null);
-    assert.equal(monthly.findByYearMonth('2026-01'), null);
-
-    // 4. 対戦相手別同卓成績一覧（同一半荘同卓基準: s-mayで同じセッション参加者だった p6 は同一半荘同卓0戦のため除外）
-    // 同点折半 sc-g1 の p1=p2(1.5位同着)は先着に含めず、席順優先 sd-g1 の p1(1位)<p2(2位)は先着に含める
-    const opponents = p1Detail.opponentStats();
-    assert.equal(opponents instanceof OpponentStatList, true);
-    assert.equal(Object.isFrozen(opponents), true);
-    assert.equal(opponents.count(), 4);
-    assert.equal(opponents.findByOpponentId('p6'), null);
-    assert.equal(opponents.findByOpponentId('p1'), null);
-    assert.equal('toArray' in OpponentStatList.prototype, false);
-
-    assert.deepEqual(
-      [...opponents].map((o) => ({
-        id: o.opponentId(),
-        name: o.opponentName(),
-        isSelf: o.opponentIsSelf(),
-        coGames: o.coGamesPlayed(),
-        coGamesTone: o.coGamesPlayedTone(),
-        avgRank: o.averageRank().format(),
-        selfPt: o.totalPoints().value(),
-        oppPt: o.opponentTotalPoints().value(),
-        diffPt: o.directPointDiff().value(),
-        diffText: o.directPointDiff().format({ signed: true }),
-        aheadCount: o.aheadCount(),
-        aheadText: o.formatAheadCount({ withUnit: true }),
-        aheadTone: o.aheadCountTone(),
-        aheadRate: o.aheadRate().format(),
-      })),
-      [
-        // 4戦同卓組: 直接pt差 -99pt > -182pt により p3 が先、p2 が次
-        {
-          id: 'p3',
-          name: '亀井',
-          isSelf: false,
-          coGames: 4,
-          coGamesTone: 'positive',
-          avgRank: '2.63',
-          selfPt: -39,
-          oppPt: 60,
-          diffPt: -99,
-          diffText: '-99',
-          aheadCount: 2,
-          aheadText: '2回',
-          aheadTone: 'positive',
-          aheadRate: '50.0%',
-        },
-        {
-          id: 'p2',
-          name: 'ふじ',
-          isSelf: false,
-          coGames: 4,
-          coGamesTone: 'positive',
-          avgRank: '2.63',
-          selfPt: -39,
-          oppPt: 143,
-          diffPt: -182,
-          diffText: '-182',
-          aheadCount: 1,
-          aheadText: '1回',
-          aheadTone: 'positive',
-          aheadRate: '25.0%',
-        },
-        // 2戦同卓組: 直接pt差 +67pt > +58pt により p5 が先、p4 が次
-        {
-          id: 'p5',
-          name: '黒瀬',
-          isSelf: false,
-          coGames: 2,
-          coGamesTone: 'positive',
-          avgRank: '2.50',
-          selfPt: -13,
-          oppPt: -80,
-          diffPt: 67,
-          diffText: '+67',
-          aheadCount: 1,
-          aheadText: '1回',
-          aheadTone: 'positive',
-          aheadRate: '50.0%',
-        },
-        {
-          id: 'p4',
-          name: '恵一',
-          isSelf: false,
-          coGames: 2,
-          coGamesTone: 'positive',
-          avgRank: '2.75',
-          selfPt: -26,
-          oppPt: -84,
-          diffPt: 58,
-          diffText: '+58',
-          aheadCount: 1,
-          aheadText: '1回',
-          aheadTone: 'positive',
-          aheadRate: '50.0%',
-        },
-      ]
-    );
-
-    // 5. 相手行選択による表示対象切替（共通絞り込み条件を維持して p2 の通算詳細へ切替）
-    const targetOppId = opponents.at(1).opponentId();
-    assert.equal(targetOppId, 'p2');
-    const switchedToP2 = store.playerCareerDetail({
-      playerId: targetOppId,
-      period: 'thisMonth',
-      referenceDate: '2026-04-20',
-      trendMetric: 'totalPoints',
-    });
-    assert.equal(switchedToP2.playerId(), 'p2');
-    assert.equal(switchedToP2.playerName(), 'ふじ');
-    assert.equal(switchedToP2.isSelf(), false);
-    assert.equal(switchedToP2.filteredSessionCount(), 2);
-    assert.equal(switchedToP2.sessionsPlayed(), 2);
-    assert.equal(switchedToP2.gamesPlayed(), 3);
-    assert.equal(switchedToP2.cumulativeTrends().metric(), 'totalPoints');
-    // 4月（sc-g1, sc-g2, sd-g1 の3戦）での p2 から見た p1: sc-g1同着(非先着), sc-g2(p2:2位<p1:4位で先着1), sd-g1(p2:2位>p1:1位で非先着) -> 先着1回 / 3戦 = 33.3%
-    const p1FromP2 = switchedToP2.opponentStats().findByOpponentId('p1');
-    assert.ok(p1FromP2);
-    assert.equal(p1FromP2.opponentIsSelf(), true);
-    assert.equal(p1FromP2.coGamesPlayed(), 3);
-    assert.equal(p1FromP2.aheadCount(), 1);
-    assert.equal(p1FromP2.aheadRate().format(), '33.3%');
-  });
-
-  it('RULE-CMN-003 & RULE-00700-001〜003: 0戦プレイヤーの全「—」補助文字色・最高素点0/負数トーン・相手別4段階整列全段・異常系を検証する', () => {
-    const store = new JanboStore();
-    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     store.addPlayer({ id: 'p6', name: '未参加6' });
 
-    // p5 はセッション参加メンバー（場代均等1000円負担）だが半荘0戦抜け番、p4 は1戦のみ参加で最高素点 -5000点、p3 は最高素点 0点
+    // p5 はセッション参加メンバー（均等場代1000円負担のみ）だが半荘0回抜け番、p6 は参加対局0件
+    // Mリーグ（0.1pt単位）＋レート15円/pt で同卓ptの1円単位四捨五入が発生するケースも同時に検証する
+    // ge-1 (Mリーグ): p1=42500, p2=30300, p3=19700, p4=7500
+    //   p2(2位): (30300-30000)/1000 + 10 = +10.3pt -> 10.3 * 15 = 154.5 -> 四捨五入 +155円
+    //   p3(3位): (19700-30000)/1000 - 10 = -20.3pt -> -20.3 * 15 = -304.5 -> Math.round(-304.5) = -304円
+    //   p4(4位): (7500-30000)/1000 - 30 = -52.5pt -> -52.5 * 15 = -787.5 -> Math.round(-787.5) = -787円
+    //   p1(1位): base = -(0.3 - 10.3 - 22.5) = +32.5, uma = +30 -> +62.5pt -> 62.5 * 15 = 937.5 -> 四捨五入 +938円
     store.createSession({
       id: 's-edge',
       date: '2026-04-18',
-      ruleId: 'rule-one-three',
+      ruleId: 'rule-mleague',
       playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
-      rate: 50,
+      rate: 15,
       chipPrice: 200,
       feeSplitMode: 'equal',
     });
     store.addHalfGame('s-edge', {
       id: 'ge-1',
       entries: [
-        { playerId: 'p1', seatOrder: 0, rawScore: 60000 },
-        { playerId: 'p2', seatOrder: 1, rawScore: 45000 },
-        { playerId: 'p3', seatOrder: 2, rawScore: 0 },
-        { playerId: 'p4', seatOrder: 3, rawScore: -5000, bustedBy: 'p1' },
+        { playerId: 'p1', seatOrder: 0, rawScore: 42500 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30300 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 19700 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 7500 },
       ],
     });
     store.updateSessionFeePayment('s-edge', 'p1', 5000);
 
-    // 1. 参加1対局・実参加0戦抜け番プレイヤー (p5) と 参加0対局・0戦プレイヤー (p6) の全「—」補助文字色検証
+    // 0.1pt レート換算額の1円四捨五入による相手別直接収支差検算（p1 vs p2: 938 - 155 = +783円）
+    const p1Edge = store.playerCareerDetail({ playerId: 'p1' });
+    const p2FromP1Edge = p1Edge.opponentStats().findByOpponentId('p2');
+    assert.equal(p2FromP1Edge.directPointDiff().value(), 52.2);
+    assert.equal(p2FromP1Edge.formatDirectPointDiff(), '+52.2pt');
+    assert.equal(p2FromP1Edge.formatDirectPointDiff({ withUnit: false }), '+52.2');
+    assert.equal(p2FromP1Edge.directChipDiff(), 0);
+    assert.equal(p2FromP1Edge.formatDirectChipDiff(), '0枚');
+    assert.equal(p2FromP1Edge.directChipDiffTone(), 'zero');
+    assert.equal(p2FromP1Edge.directBalanceDiff().value(), 783);
+    assert.equal(p2FromP1Edge.formatDirectBalanceDiff(), '+783円');
+    assert.equal(p2FromP1Edge.formatDirectBalanceDiff({ withUnit: false }), '+783');
+
+    // 1. 参加1対局・実参加0回抜け番プレイヤー (p5: 場代負担があっても収支は0円) と 参加0対局0回プレイヤー (p6)
     const p5ZeroGames = store.playerCareerDetail({ playerId: 'p5' });
     assert.equal(p5ZeroGames.sessionsPlayed(), 1);
-    assert.equal(p5ZeroGames.sessionsPlayedTone(), 'positive');
     assert.equal(p5ZeroGames.gamesPlayed(), 0);
+    assert.equal(p5ZeroGames.formatGamesPlayed({ withUnit: true }), '0回');
     assert.equal(p5ZeroGames.gamesPlayedTone(), 'zero');
-    assert.equal(p5ZeroGames.feeShare().value(), 1000);
-    assert.equal(p5ZeroGames.netProfit().value(), -1000);
+    assert.equal(p5ZeroGames.totalPoints().value(), 0);
+    assert.equal(p5ZeroGames.totalPoints().displayTone('signed'), 'zero');
     assert.equal(p5ZeroGames.totalChips(), 0);
     assert.equal(p5ZeroGames.formatTotalChips(), '0枚');
     assert.equal(p5ZeroGames.totalChipsTone(), 'zero');
+    assert.equal(p5ZeroGames.totalBalance().value(), 0);
+    assert.equal(p5ZeroGames.totalBalance().displayTone('signed'), 'zero');
     assert.equal(p5ZeroGames.averageRank(), null);
     assert.equal(p5ZeroGames.averageRankText(), '—');
     assert.equal(p5ZeroGames.averageRankTone(), 'zero');
@@ -4278,101 +4429,160 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
       assert.equal(p5ZeroGames.rankShareTextOf(rank), '—');
       assert.equal(p5ZeroGames.rankShareToneOf(rank), 'zero');
     }
-    assert.equal(p5ZeroGames.topRate(), null);
-    assert.equal(p5ZeroGames.topRateText(), '—');
-    assert.equal(p5ZeroGames.topRateTone(), 'zero');
     assert.equal(p5ZeroGames.rentaiRate(), null);
     assert.equal(p5ZeroGames.rentaiRateText(), '—');
     assert.equal(p5ZeroGames.rentaiRateTone(), 'zero');
-    assert.equal(p5ZeroGames.lastAvoidanceRate(), null);
-    assert.equal(p5ZeroGames.lastAvoidanceRateText(), '—');
-    assert.equal(p5ZeroGames.lastAvoidanceRateTone(), 'zero');
     assert.equal(p5ZeroGames.tobiRate(), null);
     assert.equal(p5ZeroGames.tobiRateText(), '—');
     assert.equal(p5ZeroGames.tobiRateTone(), 'zero');
-    assert.equal(p5ZeroGames.highestRawScore(), null);
-    assert.equal(p5ZeroGames.highestRawScoreText(), '—');
-    assert.equal(p5ZeroGames.highestRawScoreTone(), 'zero');
     assert.equal(p5ZeroGames.opponentStats().isEmpty(), true);
-    assert.equal(p5ZeroGames.cumulativeTrends().count(), 1);
+    assert.equal(p5ZeroGames.monthlyStats().count(), 1);
+    assert.equal(p5ZeroGames.monthlyStats().at(0).balance().value(), 0);
+    assert.equal(p5ZeroGames.monthlyStats().at(0).cumulativeBalance().value(), 0);
     assert.equal(p5ZeroGames.monthlyStats().at(0).averageRankText(), '—');
     assert.equal(p5ZeroGames.monthlyStats().at(0).averageRankTone(), 'zero');
+    assert.deepEqual(p5ZeroGames.monthlyStats().balanceRange(), {
+      min: 0,
+      max: 0,
+      axisMin: 0,
+      axisMax: 0,
+    });
 
     const p6NoSession = store.playerCareerDetail({ playerId: 'p6' });
     assert.equal(p6NoSession.sessionsPlayed(), 0);
-    assert.equal(p6NoSession.sessionsPlayedTone(), 'zero');
     assert.equal(p6NoSession.gamesPlayed(), 0);
-    assert.equal(p6NoSession.feeShare().displayTone('unsigned'), 'zero');
-    assert.equal(p6NoSession.cumulativeTrends().isEmpty(), true);
-    assert.equal(p6NoSession.cumulativeTrends().valueRange(), null);
+    assert.equal(p6NoSession.totalBalance().value(), 0);
     assert.equal(p6NoSession.monthlyStats().isEmpty(), true);
+    assert.equal(p6NoSession.monthlyStats().balanceRange(), null);
     assert.equal(p6NoSession.opponentStats().isEmpty(), true);
 
-    // 2. 最高素点が 0点（補助文字色 zero）および 負数 -5,000点（赤字 negative・先頭 -）かつ先着回数0回（補助文字色 zero）の検証
-    const p3ZeroMax = store.playerCareerDetail({ playerId: 'p3' });
-    assert.equal(p3ZeroMax.highestRawScoreText(), '0');
-    assert.equal(p3ZeroMax.highestRawScoreTone(), 'zero');
+    // 2. MonthlyPlayerStatList.balanceRange の全パターン（正のみ・負のみ・単月最小<累積最小）検証
+    const positiveOnlyMonths = new MonthlyPlayerStatList([
+      new MonthlyPlayerStat({
+        yearMonth: '2026-01',
+        sessionsPlayed: 1,
+        gamesPlayed: 1,
+        averageRank: 1.0,
+        totalPoints: 40,
+        balance: 2000,
+        cumulativeBalance: 2000,
+      }),
+      new MonthlyPlayerStat({
+        yearMonth: '2026-02',
+        sessionsPlayed: 1,
+        gamesPlayed: 1,
+        averageRank: 1.0,
+        totalPoints: 60,
+        balance: 3000,
+        cumulativeBalance: 5000,
+      }),
+    ]);
+    assert.deepEqual(positiveOnlyMonths.balanceRange(), {
+      min: 2000,
+      max: 5000,
+      axisMin: 0,
+      axisMax: 5000,
+    });
 
-    const p4NegMax = store.playerCareerDetail({ playerId: 'p4' });
-    assert.equal(p4NegMax.highestRawScoreText(), '-5,000');
-    assert.equal(p4NegMax.highestRawScoreTone(), 'negative');
-    const p1FromP4 = p4NegMax.opponentStats().findByOpponentId('p1');
-    assert.equal(p1FromP4.aheadCount(), 0);
-    assert.equal(p1FromP4.formatAheadCount({ withUnit: true }), '0回');
-    assert.equal(p1FromP4.aheadCountTone(), 'zero');
-    assert.equal(p1FromP4.aheadRate().format(), '0.0%');
-    assert.equal(p1FromP4.aheadRate().displayTone('unsigned'), 'positive');
+    const negativeOnlyMonths = new MonthlyPlayerStatList([
+      new MonthlyPlayerStat({
+        yearMonth: '2026-01',
+        sessionsPlayed: 1,
+        gamesPlayed: 1,
+        averageRank: 4.0,
+        totalPoints: -30,
+        balance: -1500,
+        cumulativeBalance: -1500,
+      }),
+      new MonthlyPlayerStat({
+        yearMonth: '2026-02',
+        sessionsPlayed: 1,
+        gamesPlayed: 1,
+        averageRank: 4.0,
+        totalPoints: -50,
+        balance: -2500,
+        cumulativeBalance: -4000,
+      }),
+    ]);
+    assert.deepEqual(negativeOnlyMonths.balanceRange(), {
+      min: -4000,
+      max: -1500,
+      axisMin: -4000,
+      axisMax: 0,
+    });
 
-    // 3. OpponentStatList の4段階整列（同卓半荘数降順 → 直接pt差降順 → 同卓時合計pt降順 → 台帳登録順昇順）の全4段隣接ペア検証
+    const swingMonths = new MonthlyPlayerStatList([
+      new MonthlyPlayerStat({
+        yearMonth: '2026-01',
+        sessionsPlayed: 1,
+        gamesPlayed: 1,
+        averageRank: 1.0,
+        totalPoints: 60,
+        balance: 3000,
+        cumulativeBalance: 3000,
+      }),
+      new MonthlyPlayerStat({
+        yearMonth: '2026-02',
+        sessionsPlayed: 1,
+        gamesPlayed: 1,
+        averageRank: 4.0,
+        totalPoints: -80,
+        balance: -4000,
+        cumulativeBalance: -1000,
+      }),
+    ]);
+    assert.deepEqual(swingMonths.balanceRange(), {
+      min: -4000,
+      max: 3000,
+      axisMin: -4000,
+      axisMax: 3000,
+    });
+
+    // 3. OpponentStatList の4段階整列（対局数降順 → 収支降順 → スコア降順 → 台帳登録順昇順）の全4段隣接ペア検証
     const o1 = new OpponentStat({
       opponentId: 'opp-1',
       opponentName: '相手1',
       registrationIndex: 4,
       coGamesPlayed: 8,
-      averageRank: 2.5,
-      totalPoints: -10,
       directPointDiff: -50,
-      aheadCount: 3,
+      directChipDiff: -5,
+      directBalanceDiff: -5000,
     });
     const o2 = new OpponentStat({
       opponentId: 'opp-2',
       opponentName: '相手2',
       registrationIndex: 3,
       coGamesPlayed: 5,
-      averageRank: 2.0,
-      totalPoints: 10,
-      directPointDiff: 40,
-      aheadCount: 3,
+      directPointDiff: -10,
+      directChipDiff: 20,
+      directBalanceDiff: 3000,
     });
     const o3 = new OpponentStat({
       opponentId: 'opp-3',
       opponentName: '相手3',
       registrationIndex: 2,
       coGamesPlayed: 5,
-      averageRank: 2.2,
-      totalPoints: 30,
-      directPointDiff: 20,
-      aheadCount: 3,
+      directPointDiff: 40,
+      directChipDiff: -5,
+      directBalanceDiff: 1000,
     });
     const o4 = new OpponentStat({
       opponentId: 'opp-4',
       opponentName: '相手4',
       registrationIndex: 0,
       coGamesPlayed: 5,
-      averageRank: 2.2,
-      totalPoints: 15,
       directPointDiff: 20,
-      aheadCount: 3,
+      directChipDiff: 0,
+      directBalanceDiff: 1000,
     });
     const o5 = new OpponentStat({
       opponentId: 'opp-5',
       opponentName: '相手5',
       registrationIndex: 1,
       coGamesPlayed: 5,
-      averageRank: 2.2,
-      totalPoints: 15,
       directPointDiff: 20,
-      aheadCount: 3,
+      directChipDiff: 0,
+      directBalanceDiff: 1000,
     });
     const oppList = new OpponentStatList([o5, o3, o4, o2, o1]);
     assert.deepEqual(
@@ -4380,52 +4590,59 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
       ['opp-1', 'opp-2', 'opp-3', 'opp-4', 'opp-5']
     );
 
-    // 4. 異常系網羅（不在プレイヤーID・収支内訳不一致・着順回数合計不一致・未定義推移指標・先着回数超過・不正年月）
+    // 4. 異常系網羅（不在プレイヤーID・単月収支合計不一致・累積収支不連続・着順回数合計不一致・対局数0以下・不正年月）
     assert.throws(() => store.playerCareerDetail({ playerId: 'non-existent' }), /プレイヤーが存在しない/);
-    assert.throws(() => store.playerCareerDetail({ playerId: '' }), /非空文字列/);
+    assert.throws(() => store.playerCareerDetail({ playerId: '' }), /非空文字列または null/);
     assert.throws(() => store.playerCareerDetail(null), /オブジェクトである必要がある/);
-    assert.throws(
-      () => store.playerCareerDetail({ playerId: 'p1', trendMetric: 'averageRank' }),
-      /未定義の推移グラフ指標区分/
-    );
-    assert.throws(
-      () => p5ZeroGames.cumulativeTrends().withMetric('invalid'),
-      /未定義の推移グラフ指標区分/
-    );
-    assert.throws(
-      () => p5ZeroGames.cumulativeTrends().valueRange('invalid'),
-      /未定義の推移グラフ指標区分/
-    );
-    assert.throws(
-      () => p5ZeroGames.cumulativeTrends().at(0).metricNumericValue('invalid'),
-      /未定義の推移グラフ指標区分/
-    );
-    assert.throws(
-      () => p5ZeroGames.cumulativeTrends().at(0).formatMetric('invalid'),
-      /未定義の推移グラフ指標区分/
-    );
-    assert.throws(
-      () => p5ZeroGames.cumulativeTrends().at(0).metricTone('invalid'),
-      /未定義の推移グラフ指標区分/
-    );
 
-    // 収支3内訳と実質収支の不一致エラー（RULE-00700-001 例外時挙動）
+    // 単月収支合計と期間内収支合計の不一致エラー（RULE-00600-004 例外時挙動）
+    assert.throws(() => swingMonths.validateTotalBalance(-500), /各月の単月収支合計が期間内収支合計と一致しない/);
+    assert.throws(
+      () => new MonthlyPlayerStatList([...swingMonths], { expectedTotalBalance: 0 }),
+      /各月の単月収支合計が期間内収支合計と一致しない/
+    );
     assert.throws(
       () =>
         new PlayerCareerDetail({
           playerId: 'p1',
           playerName: 'プレイヤー1',
-          sessionsPlayed: 0,
-          gamesPlayed: 0,
-          pointMoney: 1000,
-          chipMoney: 400,
-          feeShare: 500,
-          netProfit: 800, // 1000 + 400 - 500 = 900 と不一致
+          filteredSessionCount: 2,
+          sessionsPlayed: 2,
+          gamesPlayed: 2,
+          averageRank: 2.5,
+          totalPoints: -20,
+          totalBalance: 9999,
+          rankCounts: { first: 1, second: 0, third: 0, fourth: 1 },
+          monthlyStats: swingMonths,
         }),
-      /収支内訳の合算が実質収支と一致しない/
+      /各月の単月収支合計が期間内収支合計と一致しない/
     );
 
-    // 1着〜4着獲得回数合計と参加半荘数の不一致エラー（RULE-00700-001 例外時挙動）
+    // 先頭対象月からの累積収支不連続エラー
+    assert.throws(
+      () =>
+        new MonthlyPlayerStatList([
+          new MonthlyPlayerStat({
+            yearMonth: '2026-01',
+            sessionsPlayed: 1,
+            gamesPlayed: 0,
+            totalPoints: 0,
+            balance: 1000,
+            cumulativeBalance: 1000,
+          }),
+          new MonthlyPlayerStat({
+            yearMonth: '2026-02',
+            sessionsPlayed: 1,
+            gamesPlayed: 0,
+            totalPoints: 0,
+            balance: 500,
+            cumulativeBalance: 1200,
+          }),
+        ]),
+      /累積収支が先頭対象月からの単月収支累計と一致しない/
+    );
+
+    // 1着〜4着獲得回数合計と対局数の不一致エラー（RULE-00600-003 例外時挙動）
     assert.throws(
       () =>
         new PlayerCareerDetail({
@@ -4434,44 +4651,27 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
           sessionsPlayed: 0,
           gamesPlayed: 3,
           averageRank: 2.0,
-          highestRawScore: 35000,
           rankCounts: { first: 1, second: 1, third: 0, fourth: 0 },
         }),
       /獲得回数合計が参加半荘数と一致しない/
     );
 
-    // 先着回数が同卓半荘数を超える不整合エラー（RULE-00700-003 例外時挙動）
+    // 対戦相手別成績の対局数0回以下エラー（RULE-00700-001 例外時挙動）
     assert.throws(
       () =>
         new OpponentStat({
           opponentId: 'p2',
           opponentName: 'プレイヤー2',
           registrationIndex: 1,
-          coGamesPlayed: 3,
-          averageRank: 2.0,
-          totalPoints: 20,
-          opponentTotalPoints: -10,
-          aheadCount: 4,
+          coGamesPlayed: 0,
+          directPointDiff: 0,
+          directChipDiff: 0,
+          directBalanceDiff: 0,
         }),
-      /先着回数が同卓半荘数を超えている/
-    );
-    assert.throws(
-      () =>
-        new OpponentStat({
-          opponentId: 'p2',
-          opponentName: 'プレイヤー2',
-          registrationIndex: 1,
-          coGamesPlayed: 3,
-          averageRank: 2.0,
-          totalPoints: 20,
-          opponentTotalPoints: -10,
-          directPointDiff: 10,
-          aheadCount: 2,
-        }),
-      /直接pt差が同卓時合計ptの差分と一致しない/
+      /対局数は1以上の整数である必要がある/
     );
 
-    // 月別集計の不正年月・0戦時の不整合エラー（RULE-00700-002 例外時挙動）
+    // 月別集計の不正年月・0回時の不整合エラー（RULE-00600-004 例外時挙動）
     assert.throws(
       () =>
         new MonthlyPlayerStat({
@@ -4479,7 +4679,8 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
           sessionsPlayed: 1,
           gamesPlayed: 0,
           totalPoints: 0,
-          netProfit: 0,
+          balance: 0,
+          cumulativeBalance: 0,
         }),
       /実在する日付ではない/
     );
@@ -4490,7 +4691,8 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
           sessionsPlayed: 1,
           gamesPlayed: 0,
           totalPoints: 0,
-          netProfit: 0,
+          balance: 0,
+          cumulativeBalance: 0,
         }),
       /YYYY-MM 形式/
     );
@@ -4502,12 +4704,13 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
           gamesPlayed: 0,
           averageRank: 2.0,
           totalPoints: 0,
-          netProfit: 0,
+          balance: 0,
+          cumulativeBalance: 0,
         }),
-      /0戦のとき平均着順は指定できない/
+      /0回のとき平均着順は指定できない/
     );
 
-    // RankCounts.shareRateOf の0戦エラーと順位範囲外エラー
+    // RankCounts.shareRateOf の0回エラーと順位範囲外エラー
     assert.throws(() => new RankCounts().shareRateOf(1), /1以上の整数/);
     assert.throws(
       () => new RankCounts({ first: 1, second: 0, third: 0, fourth: 0 }).shareRateOf(5),
@@ -4515,7 +4718,7 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
     );
   });
 
-  it('ドメイン小粒・一覧・通算集計クラスの境界値・不正型入力検証・同日複数対局登録順・ルール更新同期を網羅検証する', () => {
+  it('ドメイン小粒・一覧・通算集計クラスの境界値・不正型入力検証・複数月昇順降順・ルール更新同期を網羅検証する', () => {
     // 1. GameDate: 同値判定の偽側境界・紀元1年1月の先月下限エラー・期間オプション型検証・isWithinRange直接境界
     const gdA = new GameDate('2026-04-05');
     const gdB = new GameDate('2026-04-20');
@@ -4551,6 +4754,7 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
 
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
     assert.equal(store.currentSession(), null);
     assert.equal(store.sessions().firstOrNull(), null);
     assert.throws(() => store.createSession(null), /対局セッション作成パラメータが必須である/);
@@ -4647,22 +4851,22 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
     assert.equal(updatedC2.startPoints().value(), 30000);
 
     // sc1 と s13 の双方で送金明細を精算完了にした後、rule-c1 のウマのみ変更すると sc1 だけ完了状態がクリアされ s13 は維持される
-    const sc1TransferBefore = store.settleSession('sc1').categorySettlement('total').transferAt(0);
-    const s13TransferBefore = store.settleSession('s13').categorySettlement('total').transferAt(0);
+    const sc1TransferBefore = store.settleSession('sc1').transferAt(0);
+    const s13TransferBefore = store.settleSession('s13').transferAt(0);
     assert.equal(
-      store.toggleTransferSettled('sc1', 'total', sc1TransferBefore.fromPlayerId(), sc1TransferBefore.toPlayerId()),
+      store.toggleTransferSettled('sc1', sc1TransferBefore.fromPlayerId(), sc1TransferBefore.toPlayerId()),
       true
     );
     assert.equal(
-      store.toggleTransferSettled('s13', 'total', s13TransferBefore.fromPlayerId(), s13TransferBefore.toPlayerId()),
+      store.toggleTransferSettled('s13', s13TransferBefore.fromPlayerId(), s13TransferBefore.toPlayerId()),
       true
     );
     store.updateRule('rule-c1', {
       ...customRule1.toRecord(),
       uma: [40, 20, -20, -40],
     });
-    assert.equal(store.settleSession('sc1').categorySettlement('total').transferAt(0).isSettled(), false);
-    assert.equal(store.settleSession('s13').categorySettlement('total').transferAt(0).isSettled(), true);
+    assert.equal(store.settleSession('sc1').transferAt(0).isSettled(), false);
+    assert.equal(store.settleSession('s13').transferAt(0).isSettled(), true);
 
     // 非選択セッション削除時は選択中IDを維持し、選択中セッション削除時は残存先頭セッションへ切り替わる
     assert.equal(store.currentSessionId(), 'sc2-empty');
@@ -4691,12 +4895,10 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
     assert.equal(store.filterSessions({ ruleId: '' }).count(), 1);
     assert.throws(() => store.filterSessions({ ruleId: 123 }), /計算ルールIDが不正である/);
     assert.throws(() => store.filterSessions({ participantIds: [123] }), /同卓参加メンバーIDが不正である/);
-    assert.throws(() => store.playerRankings(123), /通算成績ランキングの集計条件はオブジェクトである必要がある/);
-    assert.throws(() => store.playerRankings([]), /通算成績ランキングの集計条件はオブジェクトである必要がある/);
     assert.throws(() => store.playerCareerDetail(123), /プレイヤー通算詳細の集計条件はオブジェクトである必要がある/);
     assert.throws(() => store.playerCareerDetail([]), /プレイヤー通算詳細の集計条件はオブジェクトである必要がある/);
-    assert.throws(() => store.playerCareerDetail({ playerId: '   ' }), /表示対象のプレイヤーIDは非空文字列/);
-    assert.throws(() => store.playerCareerDetail({ playerId: 123 }), /表示対象のプレイヤーIDは非空文字列/);
+    assert.throws(() => store.playerCareerDetail({ playerId: '   ' }), /表示対象のプレイヤーIDは非空文字列または null/);
+    assert.throws(() => store.playerCareerDetail({ playerId: 123 }), /表示対象のプレイヤーIDは非空文字列または null/);
 
     // 3. PercentageRate & RankCounts: 非整数・安全整数上限超過・エラー文言内数値・addRank全順位
     assert.throws(() => new PercentageRate({ numerator: 1, denominator: 1.5 }), /分母は1以上の整数である必要がある/);
@@ -4734,97 +4936,7 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
     assert.throws(() => rcBuilt.validateTotalGames('4'), /参加半荘数は0以上の整数である必要がある/);
     assert.throws(() => rcBuilt.shareRateOf(1, 3), /獲得回数合計が参加半荘数と一致しない/);
 
-    // 4. CumulativeTrendPoint & CumulativeTrendList: 正数・ゼロ書式トーン・連番/日付逆順エラーメッセージ・非整数インデックス
-    for (const badPt of [null, 123, []]) {
-      assert.throws(() => new CumulativeTrendPoint(badPt), /累積推移データ点の定義はオブジェクトである必要がある/);
-    }
-    const basePtParams = {
-      sequenceNumber: 1,
-      sessionId: 'st-1',
-      date: '2026-04-10',
-      gamesPlayed: 2,
-      sessionNetProfit: 2500,
-      cumulativeNetProfit: 2500,
-      sessionPoints: 35.5,
-      cumulativePoints: 35.5,
-    };
-    for (const badSeq of [1.5, 0, '1']) {
-      assert.throws(
-        () => new CumulativeTrendPoint({ ...basePtParams, sequenceNumber: badSeq }),
-        /時系列順番号は1以上の整数である必要がある/
-      );
-    }
-    for (const badSid of ['   ', 123]) {
-      assert.throws(
-        () => new CumulativeTrendPoint({ ...basePtParams, sessionId: badSid }),
-        /セッションIDは非空文字列である必要がある/
-      );
-    }
-    assert.equal('sessionTitle' in CumulativeTrendPoint.prototype, false);
-    for (const badGames of [1.5, -1, '2']) {
-      assert.throws(
-        () => new CumulativeTrendPoint({ ...basePtParams, gamesPlayed: badGames }),
-        /参加半荘数は0以上の整数である必要がある/
-      );
-    }
-
-    const ptPos = new CumulativeTrendPoint(basePtParams);
-    const ptZero = new CumulativeTrendPoint({
-      ...basePtParams,
-      sequenceNumber: 2,
-      sessionId: 'st-2',
-      date: '2026-04-12',
-      sessionNetProfit: -2500,
-      cumulativeNetProfit: 0,
-      sessionPoints: -35.5,
-      cumulativePoints: 0,
-    });
-    assert.equal(ptPos.formatMetric('netProfit'), '+2,500円');
-    assert.equal(ptPos.formatMetric('netProfit', { withUnit: false }), '+2,500');
-    assert.equal(ptPos.formatMetric('totalPoints'), '+35.5pt');
-    assert.equal(ptPos.formatMetric('totalPoints', { withUnit: false }), '+35.5');
-    assert.equal(ptPos.metricTone('netProfit'), 'positive');
-    assert.equal(ptPos.metricTone('totalPoints'), 'positive');
-    assert.equal(ptZero.metricTone('netProfit'), 'zero');
-    assert.equal(ptZero.metricTone('totalPoints'), 'zero');
-    for (const badFmtOpt of [null, 123, []]) {
-      assert.throws(
-        () => ptPos.formatMetric('netProfit', badFmtOpt),
-        /推移指標の書式オプションはオブジェクトである必要がある/
-      );
-    }
-    assert.throws(
-      () => ptPos.formatMetric('netProfit', { withUnit: 'yes' }),
-      /withUnit オプションは真偽値である必要がある/
-    );
-
-    for (const badList of [null, 123, []]) {
-      assert.throws(() => new CumulativeTrendList(badList), /累積推移一覧の定義はオブジェクトである必要がある/);
-    }
-    assert.throws(() => new CumulativeTrendList({ points: 'bad' }), /配列である必要がある/);
-    assert.throws(() => new CumulativeTrendList({ points: [{}] }), /CumulativeTrendPoint インスタンス/);
-    assert.throws(
-      () => new CumulativeTrendList({ points: [ptZero] }),
-      /時系列順番号が1からの連番になっていない: 期待=1, 実際=2/
-    );
-    const ptDupId = new CumulativeTrendPoint({ ...basePtParams, sequenceNumber: 2 });
-    assert.throws(() => new CumulativeTrendList({ points: [ptPos, ptDupId] }), /セッションIDが重複している/);
-    const ptEarlierDate = new CumulativeTrendPoint({
-      ...basePtParams,
-      sequenceNumber: 2,
-      sessionId: 'st-prev',
-      date: '2026-04-05',
-    });
-    assert.throws(
-      () => new CumulativeTrendList({ points: [ptPos, ptEarlierDate] }),
-      /累積推移の対局日が昇順になっていない: 前=2026-04-10, 次=2026-04-05/
-    );
-    const validTrends = new CumulativeTrendList({ points: [ptPos, ptZero] });
-    for (const badIdx of [0.5, -1, 2, '0']) {
-      assert.throws(() => validTrends.at(badIdx), /累積推移インデックスが範囲外である/);
-    }
-
-    // 5. MonthlyPlayerStat & MonthlyPlayerStatList: 境界値・非整数・トーン異常系・findByYearMonth非文字列
+    // 4. MonthlyPlayerStat & MonthlyPlayerStatList: 境界値・非整数・トーン異常系・昇順/降順インデックス・findByYearMonth
     for (const badMp of [null, 123, []]) {
       assert.throws(() => new MonthlyPlayerStat(badMp), /月別集計の定義はオブジェクトである必要がある/);
     }
@@ -4835,7 +4947,8 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
           sessionsPlayed: 1,
           gamesPlayed: 0,
           totalPoints: 0,
-          netProfit: 0,
+          balance: 0,
+          cumulativeBalance: 0,
         }),
       /YYYY-MM 形式である必要がある/
     );
@@ -4847,7 +4960,8 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
             sessionsPlayed: badSess,
             gamesPlayed: 0,
             totalPoints: 0,
-            netProfit: 0,
+            balance: 0,
+            cumulativeBalance: 0,
           }),
         /月別集計の参加対局数は1以上の整数である必要がある/
       );
@@ -4860,9 +4974,10 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
             sessionsPlayed: 1,
             gamesPlayed: badGames,
             totalPoints: 0,
-            netProfit: 0,
+            balance: 0,
+            cumulativeBalance: 0,
           }),
-        /月別集計の参加半荘数は0以上の整数である必要がある/
+        /月別集計の対局数は0以上の整数である必要がある/
       );
     }
     assert.throws(
@@ -4872,9 +4987,10 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
           sessionsPlayed: 1,
           gamesPlayed: 0,
           totalPoints: 5,
-          netProfit: 0,
+          balance: 0,
+          cumulativeBalance: 0,
         }),
-      /0戦のとき合計ptは0である必要がある/
+      /0回のとき総スコアは0である必要がある/
     );
     assert.throws(
       () =>
@@ -4884,64 +5000,99 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
           gamesPlayed: 1,
           averageRank: null,
           totalPoints: 0,
-          netProfit: 0,
+          balance: 0,
+          cumulativeBalance: 0,
         }),
-      /1戦以上のとき平均着順が必須である/
+      /1回以上のとき平均着順が必須である/
     );
+    const mpMar = new MonthlyPlayerStat({
+      yearMonth: '2026-03',
+      sessionsPlayed: 1,
+      gamesPlayed: 0,
+      totalPoints: 0,
+      balance: -500,
+      cumulativeBalance: -500,
+    });
     const mpApr = new MonthlyPlayerStat({
       yearMonth: '2026-04',
       sessionsPlayed: 1,
       gamesPlayed: 2,
       averageRank: 2.0,
       totalPoints: 10,
-      netProfit: 500,
+      balance: 500,
+      cumulativeBalance: 0,
     });
-    const mpMar = new MonthlyPlayerStat({
-      yearMonth: '2026-03',
-      sessionsPlayed: 1,
-      gamesPlayed: 0,
-      totalPoints: 0,
-      netProfit: -500,
-    });
+    assert.equal(mpApr.formatGamesPlayed(), '2');
+    assert.equal(mpApr.formatGamesPlayed({ withUnit: true }), '2回');
+    assert.throws(() => mpApr.formatGamesPlayed(null), /オブジェクトである必要がある/);
+    assert.throws(() => mpApr.formatGamesPlayed({ withUnit: 'yes' }), /真偽値である必要がある/);
+    assert.throws(() => mpApr.sessionsPlayedTone('signed'), /非損益項目/);
+    assert.throws(() => mpApr.sessionsPlayedTone('unknown'), /未定義の表示区分値/);
+    assert.throws(() => mpApr.gamesPlayedTone('signed'), /非損益項目/);
+    assert.throws(() => mpApr.gamesPlayedTone('unknown'), /未定義の表示区分値/);
     assert.throws(() => mpApr.averageRankTone('signed'), /非損益項目/);
     assert.throws(() => mpApr.averageRankTone('unknown'), /未定義の表示区分値/);
     assert.throws(() => mpApr.compareByYearMonthDesc({}), /MonthlyPlayerStat インスタンス/);
+    assert.throws(() => mpApr.compareByYearMonthAsc({}), /MonthlyPlayerStat インスタンス/);
+
+    assert.throws(() => new MonthlyPlayerStatList('bad'), /配列である必要がある/);
+    assert.throws(() => new MonthlyPlayerStatList([], null), /生成オプションはオブジェクトである必要がある/);
+    assert.throws(() => new MonthlyPlayerStatList([{}]), /MonthlyPlayerStat インスタンス/);
+    assert.throws(() => new MonthlyPlayerStatList([mpMar, mpMar]), /対局年月が重複している/);
+
     const mpList = new MonthlyPlayerStatList([mpMar, mpApr]);
     for (const badIdx of [0.5, -1, 2, '0']) {
       assert.throws(() => mpList.at(badIdx), /月別集計インデックスが範囲外である/);
+      assert.throws(() => mpList.atAscending(badIdx), /月別集計の昇順インデックスが範囲外である/);
     }
     assert.equal(mpList.findByYearMonth(null), null);
     assert.equal(mpList.findByYearMonth(123), null);
     assert.equal(mpList.findByYearMonth('   '), null);
 
-    // 6. OpponentStat & OpponentStatList: 既定false・非整数検証・先着率明示整合・トーン/書式異常系・findByOpponentId非文字列
+    // 5. OpponentStat & OpponentStatList: 書式・トーン・境界値・非整数検証・findByOpponentId
     for (const badOpp of [null, 123, []]) {
-      assert.throws(() => new OpponentStat(badOpp), /対戦相手別同卓成績の定義はオブジェクトである必要がある/);
+      assert.throws(() => new OpponentStat(badOpp), /対戦相手別成績の定義はオブジェクトである必要がある/);
     }
     const baseOppParams = {
       opponentId: 'p2',
       opponentName: '佐藤',
       registrationIndex: 1,
       coGamesPlayed: 4,
-      averageRank: 2.0,
-      totalPoints: 30,
-      opponentTotalPoints: -10,
-      directPointDiff: 40,
-      aheadCount: 4,
-      aheadRate: 100.0,
+      directPointDiff: -15.5,
+      directChipDiff: -3,
+      directBalanceDiff: -1375,
     };
     const validOpp = new OpponentStat(baseOppParams);
-    assert.equal(validOpp.opponentIsSelf(), false);
-    assert.equal(validOpp.aheadRate().format(), '100.0%');
-    assert.equal(validOpp.formatAheadCount(), '4');
+    assert.equal(validOpp.formatCoGamesPlayed(), '4');
+    assert.equal(validOpp.formatCoGamesPlayed({ withUnit: true }), '4回');
+    assert.equal(validOpp.formatDirectPointDiff(), '-15.5pt');
+    assert.equal(validOpp.formatDirectPointDiff({ withUnit: false }), '-15.5');
+    assert.equal(validOpp.directPointDiffTone('signed'), 'negative');
+    assert.equal(validOpp.formatDirectChipDiff(), '-3枚');
+    assert.equal(validOpp.formatDirectChipDiff({ withUnit: false }), '-3');
+    assert.equal(validOpp.directChipDiffTone('signed'), 'negative');
+    assert.equal(validOpp.formatDirectBalanceDiff(), '-1,375円');
+    assert.equal(validOpp.formatDirectBalanceDiff({ withUnit: false }), '-1,375');
+    assert.equal(validOpp.directBalanceDiffTone('signed'), 'negative');
+
+    const zeroChipOpp = new OpponentStat({ ...baseOppParams, opponentId: 'p3', registrationIndex: 2, directChipDiff: -0 });
+    assert.equal(Object.is(zeroChipOpp.directChipDiff(), -0), false);
+    assert.equal(zeroChipOpp.formatDirectChipDiff(), '0枚');
+    assert.equal(zeroChipOpp.directChipDiffTone('signed'), 'zero');
+
     assert.throws(() => validOpp.coGamesPlayedTone('signed'), /非損益項目/);
     assert.throws(() => validOpp.coGamesPlayedTone('unknown'), /未定義の表示区分値/);
-    assert.throws(() => validOpp.aheadCountTone('signed'), /非損益項目/);
-    assert.throws(() => validOpp.aheadCountTone('unknown'), /未定義の表示区分値/);
+    assert.throws(() => validOpp.directChipDiffTone('unknown'), /未定義の表示区分値/);
     for (const badFmtOpt of [null, 123, []]) {
-      assert.throws(() => validOpp.formatAheadCount(badFmtOpt), /先着回数の書式オプションはオブジェクトである必要がある/);
+      assert.throws(() => validOpp.formatCoGamesPlayed(badFmtOpt), /対局数の書式オプションはオブジェクトである必要がある/);
+      assert.throws(() => validOpp.formatDirectPointDiff(badFmtOpt), /スコア差の書式オプションはオブジェクトである必要がある/);
+      assert.throws(() => validOpp.formatDirectChipDiff(badFmtOpt), /チップ差の書式オプションはオブジェクトである必要がある/);
+      assert.throws(() => validOpp.formatDirectBalanceDiff(badFmtOpt), /収支差の書式オプションはオブジェクトである必要がある/);
     }
-    assert.throws(() => validOpp.formatAheadCount({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
+    assert.throws(() => validOpp.formatCoGamesPlayed({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
+    assert.throws(() => validOpp.formatDirectPointDiff({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
+    assert.throws(() => validOpp.formatDirectChipDiff({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
+    assert.throws(() => validOpp.formatDirectBalanceDiff({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
     assert.throws(() => validOpp.compareForDisplay({}), /OpponentStat インスタンス/);
 
     for (const badId of ['   ', 123]) {
@@ -4956,55 +5107,33 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
         /対戦相手のプレイヤー名は非空文字列である必要がある/
       );
     }
-    assert.throws(
-      () => new OpponentStat({ ...baseOppParams, opponentIsSelf: 'yes' }),
-      /真偽値である必要がある/
-    );
     for (const badReg of [1.5, -1, '1']) {
       assert.throws(
         () => new OpponentStat({ ...baseOppParams, registrationIndex: badReg }),
         /台帳登録順インデックスは0以上の整数である必要がある/
       );
     }
-    for (const badCo of [1.5, 0, '4']) {
+    for (const badCo of [1.5, 0, -1, '4']) {
       assert.throws(
         () => new OpponentStat({ ...baseOppParams, coGamesPlayed: badCo }),
-        /同卓半荘数は1以上の整数である必要がある/
+        /対局数は1以上の整数である必要がある/
       );
     }
-    for (const badAhead of [1.5, -1, '2']) {
+    for (const badChip of [1.5, NaN, '3']) {
       assert.throws(
-        () => new OpponentStat({ ...baseOppParams, aheadCount: badAhead }),
-        /先着回数は0以上の整数である必要がある/
+        () => new OpponentStat({ ...baseOppParams, directChipDiff: badChip }),
+        /チップ差は1枚単位の整数である必要がある/
       );
     }
-    assert.throws(
-      () =>
-        new OpponentStat({
-          opponentId: 'p2',
-          opponentName: '佐藤',
-          registrationIndex: 1,
-          coGamesPlayed: 4,
-          averageRank: 2.0,
-          totalPoints: 30,
-          aheadCount: 2,
-        }),
-      /相手の同卓時合計ptまたは直接pt差のいずれかが必須である/
-    );
-    assert.throws(
-      () => new OpponentStat({ ...baseOppParams, aheadRate: 50.0 }),
-      /先着率が先着回数と同卓半荘数と整合しない/
-    );
 
-    const validOpp2 = new OpponentStat({
-      ...baseOppParams,
-      opponentId: 'p3',
-      opponentName: '鈴木',
-      registrationIndex: 2,
-      aheadCount: 2,
-      aheadRate: new PercentageRate(50.0),
-    });
-    const validOppList = new OpponentStatList([validOpp2, validOpp]);
+    assert.throws(() => new OpponentStatList('bad'), /配列である必要がある/);
+    assert.throws(() => new OpponentStatList([{}]), /OpponentStat インスタンス/);
+    assert.throws(() => new OpponentStatList([validOpp, validOpp]), /相手プレイヤーIDが重複している/);
+    assert.throws(
+      () => new OpponentStatList([validOpp, new OpponentStat({ ...baseOppParams, opponentId: 'p9', registrationIndex: 1 })]),
+      /台帳登録順インデックスが重複している/
+    );
+    const validOppList = new OpponentStatList([zeroChipOpp, validOpp]);
     for (const badIdx of [0.5, -1, 2, '0']) {
       assert.throws(() => validOppList.at(badIdx), /対戦相手別同卓成績インデックスが範囲外である/);
     }
@@ -5012,143 +5141,22 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
     assert.equal(validOppList.findByOpponentId(123), null);
     assert.equal(validOppList.findByOpponentId('   '), null);
 
-    // 7. PlayerRankingEntry & PlayerRankingList: 既定false・非整数検証・各率明示整合・sessionCount境界・findByPlayerId非文字列
-    for (const badEntry of [null, 123, []]) {
-      assert.throws(() => new PlayerRankingEntry(badEntry), /ランキング明細の定義はオブジェクトである必要がある/);
-    }
-    const baseEntryParams = {
-      rank: 1,
+    // 6. PlayerCareerDetail: 直接生成時の境界・型検証と負の総チップ書式トーン
+    const negChipSummary = new PlayerCareerDetail({
       playerId: 'p1',
       playerName: '田中',
-      registrationIndex: 0,
-      gamesPlayed: 4,
-      netProfit: 1000,
-      totalPoints: 20,
-      averageRank: 2.5,
-      rankCounts: { first: 1, second: 1, third: 1, fourth: 1 },
-      topRate: 25.0,
-      rentaiRate: 50.0,
-      lastAvoidanceRate: 75.0,
-    };
-    const validRankEntry = new PlayerRankingEntry(baseEntryParams);
-    assert.equal(validRankEntry.isSelf(), false);
-    for (const badRank of [1.5, 0, '1']) {
-      assert.throws(
-        () => new PlayerRankingEntry({ ...baseEntryParams, rank: badRank }),
-        /ランキング順位番号は1以上の整数である必要がある/
-      );
-    }
-    for (const badPid of ['   ', 123]) {
-      assert.throws(
-        () => new PlayerRankingEntry({ ...baseEntryParams, playerId: badPid }),
-        /プレイヤーIDは非空文字列である必要がある/
-      );
-    }
-    for (const badPname of ['   ', 123]) {
-      assert.throws(
-        () => new PlayerRankingEntry({ ...baseEntryParams, playerName: badPname }),
-        /プレイヤー名は非空文字列である必要がある/
-      );
-    }
-    assert.throws(
-      () => new PlayerRankingEntry({ ...baseEntryParams, isSelf: 'yes' }),
-      /真偽値である必要がある/
-    );
-    for (const badReg of [1.5, -1, '0']) {
-      assert.throws(
-        () => new PlayerRankingEntry({ ...baseEntryParams, registrationIndex: badReg }),
-        /登録順インデックスは0以上の整数である必要がある/
-      );
-    }
-    for (const badGames of [1.5, 0, '4']) {
-      assert.throws(
-        () => new PlayerRankingEntry({ ...baseEntryParams, gamesPlayed: badGames }),
-        /ランキング対象の参加半荘数は1以上の整数である必要がある/
-      );
-    }
-    assert.throws(
-      () => new PlayerRankingEntry({ ...baseEntryParams, rentaiRate: 75.0 }),
-      /連対率が1着・2着獲得回数と整合しない/
-    );
-    assert.throws(
-      () => new PlayerRankingEntry({ ...baseEntryParams, lastAvoidanceRate: 50.0 }),
-      /ラス回避率が4着獲得回数と整合しない/
-    );
-    for (const badFmtOpt of [null, 123, []]) {
-      assert.throws(
-        () => validRankEntry.formatMetric('netProfit', badFmtOpt),
-        /指標書式オプションはオブジェクトである必要がある/
-      );
-    }
-    assert.throws(
-      () => validRankEntry.formatMetric('netProfit', { withUnit: 'yes' }),
-      /withUnit オプションは真偽値である必要がある/
-    );
-    assert.throws(() => validRankEntry.comparePrimaryMetric({}, 'netProfit'), /PlayerRankingEntry インスタンス/);
-
-    for (const badRl of [null, 123, []]) {
-      assert.throws(() => new PlayerRankingList(badRl), /通算成績ランキングの生成パラメータはオブジェクトである必要がある/);
-    }
-    assert.throws(() => new PlayerRankingList({ minGames: 1.5 }), /未定義の規定半荘数区分/);
-    for (const badSc of [1.5, -1, '0']) {
-      assert.throws(
-        () => new PlayerRankingList({ entries: [], sessionCount: badSc }),
-        /対象対局セッション件数が不正である/
-      );
-    }
-    const validRankEntry2 = new PlayerRankingEntry({
-      ...baseEntryParams,
-      playerId: 'p2',
-      playerName: '佐藤',
-      registrationIndex: 1,
+      totalChips: -5,
     });
-    const validRankList = new PlayerRankingList({ entries: [validRankEntry, validRankEntry2], sessionCount: 2 });
-    for (const badIdx of [0.5, -1, 2, '0']) {
-      assert.throws(() => validRankList.at(badIdx), /ランキング明細インデックスが範囲外である/);
-    }
-    assert.equal(validRankList.findByPlayerId(null), null);
-    assert.equal(validRankList.findByPlayerId(123), null);
-    assert.equal(validRankList.findByPlayerId('   '), null);
-
-    // 8. PlayerCareerDetail: 前後日付を挟む同日3対局の登録順昇順ソートと直接生成時の境界・型検証
-    const trendStore = new JanboStore();
-    trendStore.initializeEmpty({ confirmed: true });
-    for (const [sid, dateText, p1Score, p4Score] of [
-      ['s-future', '2026-05-01', 40000, 10000],
-      ['s-same-1', '2026-04-10', 45000, 5000],
-      ['s-past', '2026-03-01', 30000, 20000],
-      ['s-same-2', '2026-04-10', 15000, 35000],
-      ['s-same-3', '2026-04-10', 50000, 0],
-    ]) {
-      trendStore.createSession({
-        id: sid,
-        date: dateText,
-        ruleId: 'rule-one-three',
-        playerIds: ['p1', 'p2', 'p3', 'p4'],
-        rate: 50,
-        chipPrice: 200,
-      });
-      trendStore.addHalfGame(sid, {
-        id: `${sid}-g1`,
-        entries: [
-          { playerId: 'p1', seatOrder: 0, rawScore: p1Score },
-          { playerId: 'p2', seatOrder: 1, rawScore: 25000 },
-          { playerId: 'p3', seatOrder: 2, rawScore: 25000 },
-          { playerId: 'p4', seatOrder: 3, rawScore: p4Score },
-        ],
-      });
-    }
-    const orderedTrends = trendStore.playerCareerDetail({ playerId: 'p1' }).cumulativeTrends();
-    assert.deepEqual(
-      [...orderedTrends].map((pt) => [pt.sequenceNumber(), pt.sessionId(), pt.date()]),
-      [
-        [1, 's-past', '2026-03-01'],
-        [2, 's-same-1', '2026-04-10'],
-        [3, 's-same-2', '2026-04-10'],
-        [4, 's-same-3', '2026-04-10'],
-        [5, 's-future', '2026-05-01'],
-      ]
-    );
+    assert.equal(negChipSummary.isSelf(), false);
+    assert.equal(negChipSummary.formatTotalChips(), '-5枚');
+    assert.equal(negChipSummary.totalChipsTone('signed'), 'negative');
+    assert.throws(() => negChipSummary.formatGamesPlayed(null), /対局数の書式オプションはオブジェクトである必要がある/);
+    assert.throws(() => negChipSummary.formatGamesPlayed({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
+    assert.throws(() => negChipSummary.gamesPlayedTone('signed'), /非損益項目/);
+    assert.throws(() => negChipSummary.gamesPlayedTone('unknown'), /未定義の表示区分値/);
+    assert.throws(() => negChipSummary.totalChipsTone('unknown'), /未定義の表示区分値/);
+    assert.throws(() => negChipSummary.formatTotalChips(null), /総チップの書式オプションはオブジェクトである必要がある/);
+    assert.throws(() => negChipSummary.formatTotalChips({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
 
     for (const badCd of [null, 123, []]) {
       assert.throws(
@@ -5161,9 +5169,9 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
         () =>
           new PlayerCareerDetail({
             playerId: badPid,
-            sessions: trendStore.sessions(),
-            players: trendStore.players(),
-            rules: trendStore.rules(),
+            sessions: store.sessions(),
+            players: store.players(),
+            rules: store.rules(),
           }),
         /表示対象のプレイヤーIDは非空文字列である必要がある/
       );
@@ -5178,8 +5186,6 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
         /表示対象のプレイヤー名は非空文字列である必要がある/
       );
     }
-    const directSummary = new PlayerCareerDetail({ playerId: 'p1', playerName: '田中' });
-    assert.equal(directSummary.isSelf(), false);
     assert.throws(
       () => new PlayerCareerDetail({ playerId: 'p1', playerName: '田中', isSelf: 'yes' }),
       /自分プレイヤー該当区分は真偽値である必要がある/
@@ -5202,5 +5208,33 @@ describe('プレイヤー通算詳細・累積推移・月別集計・対戦相�
         /参加対局数が不正である/
       );
     }
+    assert.throws(
+      () =>
+        new PlayerCareerDetail({
+          playerId: 'p1',
+          playerName: '田中',
+          sessionsPlayed: 0,
+          monthlyStats: new MonthlyPlayerStatList([
+            new MonthlyPlayerStat({
+              yearMonth: '2026-04',
+              sessionsPlayed: 1,
+              gamesPlayed: 0,
+              totalPoints: 0,
+              balance: 0,
+              cumulativeBalance: 0,
+            }),
+          ]),
+        }),
+      /参加対局数が0件のとき月別集計は空である必要がある/
+    );
+    assert.throws(
+      () =>
+        new PlayerCareerDetail({
+          playerId: 'p2',
+          playerName: '佐藤',
+          opponentStats: new OpponentStatList([validOpp]),
+        }),
+      /表示対象プレイヤー自身が対戦相手別成績に含まれている/
+    );
   });
 });

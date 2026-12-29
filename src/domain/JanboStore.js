@@ -5,15 +5,12 @@ import { HalfGame } from './HalfGame.js';
 import { HalfGameEntry } from './HalfGameEntry.js';
 import { PlayerList } from './PlayerList.js';
 import { PlayerCareerDetail } from './PlayerCareerDetail.js';
-import { PlayerRankingList } from './PlayerRankingList.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
-import { SettlementCategory } from './SettlementCategory.js';
-import { TransferItem } from './TransferItem.js';
 
 /**
  * 雀簿Autoの7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
- * ローカルストレージ読込・即時保存、横断参照整合性保護、JSON一括検証復元、サンプルデータ復元、および全データ初期化を担う。
+ * ローカルストレージ読込・即時保存、横断参照整合性保護、初回自分登録、JSON一括検証復元、および全データ初期化を担う。
  */
 export class JanboStore {
   /** @type {{ getItem: Function, setItem: Function, removeItem?: Function }|null} */
@@ -55,14 +52,13 @@ export class JanboStore {
 
   /**
    * ローカルストレージからデータを読み込む。
-   * 保存データが存在しない初回起動時のみプリセット5種と初期サンプルデータを生成・保存し、既存データ破損時は初期データで暗黙上書きせずエラーを送出する。
-   * @param {Date} [referenceDate] 初回サンプル生成時の基準日
+   * 保存データが存在しない初回起動時のみプリセット計算ルール5種とプレイヤー0人・対局0件の状態を生成・保存し、既存データ破損時は初期データで暗黙上書きせずエラーを送出する。
    * @returns {{ initialized: boolean }} 読込結果（初回生成時は `initialized: true`）
    */
-  load(referenceDate = new Date()) {
+  load() {
     const raw = this.#storage ? this.#storage.getItem(this.#storageKey) : null;
     if (raw === null || raw === undefined) {
-      this.resetToSample({ confirmed: true, referenceDate });
+      this.initializeEmpty({ confirmed: true });
       return { initialized: true };
     }
     this.importJson(raw, { confirmed: true });
@@ -184,6 +180,18 @@ export class JanboStore {
   }
 
   /**
+   * プレイヤー台帳が0人のときに自分のプレイヤーを新規登録すると同時に「自分」へ設定し、即時保存する。
+   * 登録プレイヤー0人時の初回自分登録モーダルに用い、既に1人以上登録済みの状態での呼び出しや名称制約違反はエラーを送出して拒否する。
+   * @param {{ id: string, name: string }} params 初回登録する自分プレイヤー定義
+   * @returns {import('./Player.js').Player} 登録され「自分」に設定されたプレイヤー
+   */
+  registerInitialSelfPlayer(params) {
+    const added = this.#players.registerInitialSelf(params);
+    this.save();
+    return added;
+  }
+
+  /**
    * プレイヤー台帳へ新規プレイヤーを追加し、即時保存する。
    * 名称制約および重複禁止を検証する。
    * @param {{ id: string, name: string }} params プレイヤー定義
@@ -291,7 +299,7 @@ export class JanboStore {
 
   /**
    * 新規対局セッション作成モーダル用の初期値ドラフトを生成する。
-   * 自身のプレイヤー台帳と計算ルール台帳から先頭4人と先頭ルールを選び、4人未満の場合はプレイヤー追加を促すエラーを送出する。
+   * 登録プレイヤーが4人未満（0人を含む）でも生成でき、「自分」設定時は「自分」を先頭に含め登録順で最大4人、未設定時は登録順で最大4人を初期選択する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
    *   date: string,
@@ -304,31 +312,20 @@ export class JanboStore {
    * }} 新規対局初期値ドラフト
    */
   createDefaultSessionDraft(referenceDate = new Date()) {
-    if (this.#players.count() < 4) {
-      throw new Error('対局を作成するにはプレイヤー台帳へ4人以上登録する必要がある');
-    }
     const today = new GameDate(referenceDate);
+    const firstRule = this.#rules.first();
     const playerIds = [];
-    for (const player of this.#players.takeFirst(4)) {
+    for (const player of this.#players.defaultSessionParticipants(4)) {
       playerIds.push(player.id());
     }
-    const previewSession = new GameSession({
-      id: 'draft-preview',
-      date: today,
+    return {
+      date: today.toIsoString(),
       memo: '',
-      ruleId: this.#rules.first().id(),
+      ruleId: firstRule.id(),
       playerIds,
       rate: 50,
       chipPrice: 200,
-    });
-    return {
-      date: previewSession.date(),
-      memo: previewSession.memo(),
-      ruleId: previewSession.ruleId(),
-      playerIds,
-      rate: previewSession.rate(),
-      chipPrice: previewSession.chipPrice(),
-      feeSplitMode: previewSession.feeSplitMode(),
+      feeSplitMode: playerIds.length <= 4 ? 'equal' : 'games',
     };
   }
 
@@ -522,18 +519,17 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッション・指定精算区分の送金明細完了チェックを切り替え、即時保存する。
-   * 参照先セッション不在、未定義の精算区分値、または該当区分の送金抑止時はエラーを送出して停止する。
+   * 指定対局セッションにおける単一送金精算の送金明細完了チェックを切り替え、即時保存する。
+   * 参照先セッション不在、不一致による送金抑止中、または対象送金ペア不在時はエラーを送出して停止する。
    * @param {string} sessionId 対象セッションID
-   * @param {SettlementCategory|'total'|'score'|'fee'} category 精算区分
    * @param {string} fromPlayerId 支払者ID
    * @param {string} toPlayerId 受取者ID
    * @returns {boolean} 切替後の完了状態
    */
-  toggleTransferSettled(sessionId, category, fromPlayerId, toPlayerId) {
+  toggleTransferSettled(sessionId, fromPlayerId, toPlayerId) {
     const session = this.#sessions.getById(sessionId);
     const rule = this.#rules.getById(session.ruleId());
-    const settled = session.toggleTransferSettled(category, fromPlayerId, toPlayerId, rule);
+    const settled = session.toggleTransferSettled(fromPlayerId, toPlayerId, rule);
     this.save();
     return settled;
   }
@@ -551,7 +547,7 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションにおける「自分」プレイヤーの対局内成績（平均着順・実質収支・着順獲得回数）を算出して返す。
+   * 指定対局セッションにおける「自分」プレイヤーの対局内成績（平均着順・場代を含まない収支・着順獲得回数）を算出して返す。
    * 「自分」が未設定のとき、または当該対局の参加メンバーに「自分」が含まれないときは `null` を返す。
    * @param {string} sessionId 対象セッションID
    * @returns {object|null} 当該対局での自分の成績内訳または `null`
@@ -572,7 +568,7 @@ export class JanboStore {
 
   /**
    * 対局セッション単位の共通絞り込み条件を満たすセッション一覧を抽出して返す。
-   * 通算成績・ランキング画面 `00600` およびプレイヤー通算詳細画面 `00700` で共通の期間・ルール・同卓参加メンバー抽出と入力検証を実行する。
+   * 通算成績画面 `00600` および対戦相手別成績画面 `00700` で共通の期間・計算ルール・同卓参加メンバー抽出と入力検証を実行する。
    * @param {{
    *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
    *   startDate?: string|Date|GameDate|null,
@@ -591,87 +587,47 @@ export class JanboStore {
   }
 
   /**
-   * 共通絞り込み条件と規定半荘数フィルタに基づき、登録プレイヤーの通算成績ランキング一覧を集計・整列して返す。
-   * 期間逆転や存在しないルールID・プレイヤーID、未定義の規定半荘数・ランキング指標区分はエラーを送出して集計を抑止する。
-   * @param {{
-   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
-   *   startDate?: string|Date|GameDate|null,
-   *   endDate?: string|Date|GameDate|null,
-   *   ruleId?: string|null,
-   *   participantIds?: string[],
-   *   referenceDate?: string|Date|GameDate,
-   *   minGames?: 1|5|10|20|50,
-   *   metric?: 'netProfit'|'totalPoints'|'averageRank'|'topRate'|'rentaiRate'|'lastAvoidanceRate'|'gamesPlayed'
-   * }} [options] 共通絞り込み条件・規定半荘数・ランキング指標オプション
-   * @returns {PlayerRankingList} 整列済みの通算成績ランキング一覧
+   * 通算成績画面および対戦相手別成績画面の表示対象プレイヤーを解決して返す。
+   * プレイヤーID指定時は台帳内の実在を検証して返し、未指定時は「自分」→台帳先頭→0人時 `null` の順で解決する。
+   * @param {string|null} [playerId=null] 指定プレイヤーID（未指定時は `null`）
+   * @returns {import('./Player.js').Player|null} 解決された表示対象プレイヤーまたは0人時の `null`
    */
-  playerRankings(options = {}) {
-    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-      throw new Error('通算成績ランキングの集計条件はオブジェクトである必要がある');
-    }
-    const {
-      period = 'all',
-      startDate = null,
-      endDate = null,
-      ruleId = null,
-      participantIds = [],
-      referenceDate = new Date(),
-      minGames = 1,
-      metric = 'netProfit',
-    } = options;
-
-    const filteredSessions = this.filterSessions({
-      period,
-      startDate,
-      endDate,
-      ruleId,
-      participantIds,
-      referenceDate,
-    });
-
-    return new PlayerRankingList({
-      sessions: filteredSessions,
-      players: this.#players,
-      rules: this.#rules,
-      minGames,
-      metric,
-    });
+  resolveCareerTargetPlayer(playerId = null) {
+    return this.#players.resolveCareerTargetPlayer(playerId);
   }
 
   /**
-   * 共通絞り込み条件に基づき、指定プレイヤーの通算詳細サマリー・累積推移・月別集計・相手別同卓成績を算出して返す。
-   * 対象プレイヤーまたは切替先相手プレイヤーが台帳に存在しない場合、期間逆転、および未定義の推移グラフ指標区分はエラーを送出して停止する。
+   * 共通絞り込み条件に基づき、表示対象プレイヤーの4人戦成績・期間内収支合計・月別集計・対戦相手別成績を算出して返す。
+   * プレイヤーID未指定時は `resolveCareerTargetPlayer` で解決し、0人登録時・存在しないプレイヤーID・期間逆転時はエラーを送出して停止する。
    * @param {{
-   *   playerId: string,
+   *   playerId?: string|null,
    *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
    *   startDate?: string|Date|GameDate|null,
    *   endDate?: string|Date|GameDate|null,
    *   ruleId?: string|null,
    *   participantIds?: string[],
-   *   referenceDate?: string|Date|GameDate,
-   *   trendMetric?: 'netProfit'|'totalPoints'
-   * }} options 対象プレイヤーID・共通絞り込み条件・推移グラフ指標オプション
-   * @returns {PlayerCareerDetail} プレイヤー通算詳細オブジェクト
+   *   referenceDate?: string|Date|GameDate
+   * }} [options] 対象プレイヤーID・共通絞り込み条件オプション
+   * @returns {PlayerCareerDetail} プレイヤー通算成績オブジェクト
    */
-  playerCareerDetail(options) {
+  playerCareerDetail(options = {}) {
     if (!options || typeof options !== 'object' || Array.isArray(options)) {
       throw new Error('プレイヤー通算詳細の集計条件はオブジェクトである必要がある');
     }
     const {
-      playerId,
+      playerId = null,
       period = 'all',
       startDate = null,
       endDate = null,
       ruleId = null,
       participantIds = [],
       referenceDate = new Date(),
-      trendMetric = 'netProfit',
     } = options;
 
-    if (typeof playerId !== 'string' || playerId.trim().length === 0) {
-      throw new Error('表示対象のプレイヤーIDは非空文字列である必要がある');
+    const targetPlayer = this.resolveCareerTargetPlayer(playerId);
+    if (targetPlayer === null) {
+      throw new Error('プレイヤー台帳にプレイヤーが登録されていない');
     }
-    const targetPlayer = this.#players.getById(playerId.trim());
 
     const filteredSessions = this.filterSessions({
       period,
@@ -687,7 +643,6 @@ export class JanboStore {
       sessions: filteredSessions,
       players: this.#players,
       rules: this.#rules,
-      trendMetric,
     });
   }
 
@@ -727,7 +682,7 @@ export class JanboStore {
   }
 
   /**
-   * JSON文字列を構文・7論理データストア構造・区分値・参照整合性・全半荘素点合計一致まで一括検証し、確認承認時のみ一括上書き復元する。
+   * JSON文字列を2段階検証（第1段階: 構文・7論理データストア構造・区分値・参照整合性・半荘素点合計一致、第2段階: 廃止区分除外後の同一セッション内送金ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
    * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
    * @param {string} jsonText 取込対象のJSON文字列
    * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
@@ -886,33 +841,6 @@ export class JanboStore {
       );
     }
 
-    /** @type {Map<string, Array<TransferItem>>} */
-    const settledBySession = new Map();
-    for (const sid of sessionIdSet) {
-      settledBySession.set(sid, []);
-    }
-    for (const trRec of parsed.settledTransfers) {
-      if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
-        throw new Error('送金精算レコードが不正である');
-      }
-      if (!sessionIdSet.has(trRec.sessionId)) {
-        throw new Error(`送金精算が参照するセッションが存在しない: ${String(trRec.sessionId)}`);
-      }
-      const parsedCategory = SettlementCategory.fromSettledRecord(trRec);
-      if (!nextPlayers.has(trRec.fromPlayerId) || !nextPlayers.has(trRec.toPlayerId)) {
-        throw new Error('送金精算が参照するプレイヤーが存在しない');
-      }
-      settledBySession.get(trRec.sessionId).push(
-        new TransferItem({
-          category: parsedCategory,
-          fromPlayerId: trRec.fromPlayerId,
-          toPlayerId: trRec.toPlayerId,
-          amount: trRec.amount,
-          settled: true,
-        })
-      );
-    }
-
     const nextSessions = new GameSessionList();
     for (const sessionRec of parsed.sessions) {
       const sid = sessionRec.id.trim();
@@ -957,14 +885,40 @@ export class JanboStore {
         feeSplitMode: sessionRec.feeSplitMode,
         manualFeeShares,
         games,
-        settledTransfers: settledBySession.get(sid),
+        settledTransfers: [],
       });
 
       for (const game of session.gamesIterable()) {
         game.calculate(rule);
       }
-      session.settle(rule);
       nextSessions.add(session);
+    }
+
+    // 第1段階: 送金精算ストア全レコードの必須構造・参照先セッションID/プレイヤーID存在・旧category許容値・正整数送金額を一括検証する
+    /** @type {Map<string, Array<import('./TransferItem.js').TransferItem>>} */
+    const activeSettledBySession = new Map();
+    for (const sid of sessionIdSet) {
+      activeSettledBySession.set(sid, []);
+    }
+    for (const trRec of parsed.settledTransfers) {
+      if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
+        throw new Error('送金精算レコードが不正である');
+      }
+      if (typeof trRec.sessionId !== 'string' || !sessionIdSet.has(trRec.sessionId)) {
+        throw new Error(`送金精算が参照するセッションが存在しない: ${String(trRec.sessionId)}`);
+      }
+      const targetSession = nextSessions.getById(trRec.sessionId);
+      const validated = targetSession.validateSettledTransferRecord(trRec, nextPlayers);
+      if (validated.keep) {
+        activeSettledBySession.get(trRec.sessionId).push(validated.transfer);
+      }
+    }
+
+    // 第2段階: 廃止区分 score / fee 除外後の完了レコードに対して同一セッション内の送金ペア一意性を検証し精算結果を検算する
+    for (const session of nextSessions) {
+      const rule = nextRules.getById(session.ruleId());
+      session.restoreSettledTransfers(activeSettledBySession.get(session.id()));
+      session.settle(rule);
     }
 
     let nextCurrentSessionId = parsed.currentSessionId ?? null;
@@ -989,100 +943,24 @@ export class JanboStore {
   }
 
   /**
-   * 確認承認後にプリセット5種・初期サンプルメンバー5人・サンプル対局セッション1件を再生成して上書き保存する。
+   * 確認承認後にプリセット計算ルール5種のみを生成し、プレイヤー台帳0人（`自分` 未設定 `null`）・対局セッション0件の状態へ全データ初期化する。
    * 確認がキャンセル（`confirmed !== true`）された場合は既存データを変更せず中止する。
-   * @param {{ confirmed?: boolean, referenceDate?: Date }} [options] 確認承認および基準日オプション
-   * @returns {boolean} 復元を実行した場合は `true`、キャンセル時は `false`
-   */
-  resetToSample(options = {}) {
-    const { confirmed = false, referenceDate = new Date() } = options;
-    if (!confirmed) {
-      return false;
-    }
-
-    const players = new PlayerList();
-    players.loadDefaultMembers();
-
-    const rules = new ScoringRuleList();
-    rules.loadPresets();
-
-    const today = new GameDate(referenceDate);
-
-    const sampleSession = new GameSession({
-      id: 'sess-sample-1',
-      date: today,
-      memo: '5人抜け番あり・トビと焼鳥の動作サンプル',
-      ruleId: 'rule-yakitori-set',
-      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
-      rate: 50,
-      chipPrice: 200,
-      chips: { p1: 3, p2: -2, p3: 1, p4: -3, p5: 1 },
-      feePayments: { p1: 8000, p2: 4000, p3: 0, p4: 0, p5: 0 },
-      feeSplitMode: 'games',
-      manualFeeShares: { p1: 0, p2: 0, p3: 0, p4: 0, p5: 0 },
-      games: [
-        new HalfGame({
-          id: 'g1',
-          gameNumber: 1,
-          entries: [
-            { playerId: 'p1', seatOrder: 0, rawScore: 42300, bustedBy: null, yakitori: false },
-            { playerId: 'p2', seatOrder: 1, rawScore: 28400, bustedBy: null, yakitori: false },
-            { playerId: 'p3', seatOrder: 2, rawScore: 19800, bustedBy: null, yakitori: false },
-            { playerId: 'p4', seatOrder: 3, rawScore: 9500, bustedBy: null, yakitori: true },
-          ],
-        }),
-        new HalfGame({
-          id: 'g2',
-          gameNumber: 2,
-          entries: [
-            { playerId: 'p2', seatOrder: 0, rawScore: 51200, bustedBy: null, yakitori: false },
-            { playerId: 'p3', seatOrder: 1, rawScore: 31400, bustedBy: null, yakitori: false },
-            { playerId: 'p5', seatOrder: 2, rawScore: 20600, bustedBy: null, yakitori: false },
-            { playerId: 'p4', seatOrder: 3, rawScore: -3200, bustedBy: 'p2', yakitori: true },
-          ],
-        }),
-        new HalfGame({
-          id: 'g3',
-          gameNumber: 3,
-          entries: [
-            { playerId: 'p1', seatOrder: 0, rawScore: 35500, bustedBy: null, yakitori: false },
-            { playerId: 'p5', seatOrder: 1, rawScore: 35500, bustedBy: null, yakitori: false },
-            { playerId: 'p2', seatOrder: 2, rawScore: 18000, bustedBy: null, yakitori: false },
-            { playerId: 'p3', seatOrder: 3, rawScore: 11000, bustedBy: null, yakitori: false },
-          ],
-        }),
-      ],
-      settledTransfers: [],
-    });
-
-    const sessions = new GameSessionList([sampleSession]);
-    this.#players = players;
-    this.#rules = rules;
-    this.#sessions = sessions;
-    this.#currentSessionId = sampleSession.id();
-    this.save();
-    return true;
-  }
-
-  /**
-   * 確認承認後にプリセット計算ルール5種と初期メンバー5人（`祥吾`・`ふじ`・`亀井`・`恵一`・`黒瀬`、自分: `祥吾`）の状態へ全データ初期化する。
-   * 対局セッションは0件とし、確認がキャンセルされた場合は既存データを変更せず中止する。
    * @param {{ confirmed?: boolean }} [options] 確認承認オプション
    * @returns {boolean} 初期化を実行した場合は `true`、キャンセル時は `false`
    */
   initializeEmpty(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('初期化オプションはオブジェクトである必要がある');
+    }
     const { confirmed = false } = options;
     if (!confirmed) {
       return false;
     }
 
-    const players = new PlayerList();
-    players.loadDefaultMembers();
-
     const rules = new ScoringRuleList();
     rules.loadPresets();
 
-    this.#players = players;
+    this.#players = new PlayerList();
     this.#rules = rules;
     this.#sessions = new GameSessionList();
     this.#currentSessionId = null;

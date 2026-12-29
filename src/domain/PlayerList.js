@@ -2,7 +2,7 @@ import { Player } from './Player.js';
 
 /**
  * プレイヤー台帳ストアのコレクションと「自分」プレイヤー指定を封入する一覧クラスである。
- * プレイヤーの登録順維持、ID・名称の一意性保証、「自分」プレイヤー指定・連動解除、検索、改名、削除、および初期メンバー生成を担う。
+ * プレイヤーの登録順維持、ID・名称の一意性保証、「自分」プレイヤー指定・連動解除、初回自分登録、表示対象解決、検索、改名、および削除を担う。
  */
 export class PlayerList {
   /** @type {Player[]} */
@@ -44,7 +44,7 @@ export class PlayerList {
 
   /**
    * 登録済みプレイヤー数を返す。
-   * 新規対局作成時の4人以上チェックなどに用いる。
+   * 初回自分登録モーダルの0人判定や一覧件数確認に用いる。
    * @returns {number} 登録人数
    */
   count() {
@@ -87,7 +87,7 @@ export class PlayerList {
 
   /**
    * 台帳先頭から指定人数分のプレイヤーを抽出した新しいプレイヤー一覧を返す。
-   * 新規対局作成時の初期参加メンバー4人の取得に用いる。
+   * 設定画面におけるプレイヤー台帳の段階表示抽出に用いる。
    * @param {number} limit 取得人数
    * @returns {PlayerList} 抽出されたプレイヤー一覧
    */
@@ -353,19 +353,65 @@ export class PlayerList {
   }
 
   /**
-   * 規定の初期メンバー5人（`祥吾`・`ふじ`・`亀井`・`恵一`・`黒瀬`）で台帳を置き換え、`祥吾`（`p1`）を「自分」プレイヤーへ初期設定する。
-   * 初回起動、サンプルデータ復元、および全データ初期化の共通初期台帳構築に用いる。
+   * 登録人数が0人のときに新規プレイヤーを台帳へ登録し、同時に「自分」プレイヤーへ設定する。
+   * 登録人数0人時の初回自分登録モーダルに用い、既に1人以上登録されている場合はエラーを送出して拒否する。
+   * @param {Player|{ id: string, name: string }} candidate 初回登録する自分プレイヤー
+   * @returns {Player} 登録され「自分」に設定されたプレイヤー
    */
-  loadDefaultMembers() {
-    const defaults = [
-      new Player({ id: 'p1', name: '祥吾' }),
-      new Player({ id: 'p2', name: 'ふじ' }),
-      new Player({ id: 'p3', name: '亀井' }),
-      new Player({ id: 'p4', name: '恵一' }),
-      new Player({ id: 'p5', name: '黒瀬' }),
-    ];
-    this.#players = defaults;
-    this.#selfPlayerId = 'p1';
+  registerInitialSelf(candidate) {
+    if (this.#players.length > 0) {
+      throw new Error('初回自分登録はプレイヤー台帳が0人のときのみ実行できる');
+    }
+    const added = this.add(candidate);
+    this.setSelfPlayerId(added.id());
+    return added;
+  }
+
+  /**
+   * 新規対局作成モーダル用の初期参加メンバー一覧を抽出して返す。
+   * 「自分」設定時は「自分」を先頭に含めて残りを登録順で最大指定人数まで抽出し、未設定時は登録順で最大指定人数まで抽出する。
+   * @param {number} [maxCount=4] 最大抽出人数（0以上の整数）
+   * @returns {PlayerList} 初期選択メンバー一覧
+   */
+  defaultSessionParticipants(maxCount = 4) {
+    if (typeof maxCount !== 'number' || !Number.isSafeInteger(maxCount) || maxCount < 0) {
+      throw new Error(`初期選択の最大人数が不正である: ${String(maxCount)}`);
+    }
+    const self = this.selfPlayer();
+    const selected = [];
+    if (self !== null && maxCount > 0) {
+      selected.push(self);
+    }
+    for (const player of this.#players) {
+      if (selected.length >= maxCount) {
+        break;
+      }
+      if (self !== null && player.id() === self.id()) {
+        continue;
+      }
+      selected.push(player);
+    }
+    return new PlayerList(selected);
+  }
+
+  /**
+   * 通算成績画面および対戦相手別成績画面の表示対象プレイヤーを解決して返す。
+   * プレイヤーID指定時は台帳内の実在を検証して返し、未指定時は「自分」→台帳先頭→0人時 `null` の順で解決する。
+   * @param {string|null} [playerId=null] 指定プレイヤーID（未指定時は `null`）
+   * @returns {Player|null} 解決された表示対象プレイヤーまたは0人時の `null`
+   */
+  resolveCareerTargetPlayer(playerId = null) {
+    if (playerId !== null && playerId !== undefined) {
+      if (typeof playerId !== 'string' || playerId.trim().length === 0) {
+        throw new Error(`表示対象のプレイヤーIDは非空文字列または null である必要がある: ${String(playerId)}`);
+      }
+      return this.getById(playerId.trim());
+    }
+    const self = this.selfPlayer();
+    if (self !== null) {
+      return self;
+    }
+    return this.#players.length > 0 ? this.#players[0] : null;
   }
 
   /**
