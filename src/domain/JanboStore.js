@@ -10,7 +10,7 @@ import { ScoringRuleList } from './ScoringRuleList.js';
 import { SessionImportPlan } from './SessionImportPlan.js';
 
 /**
- * 雀簿Autoの7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
+ * 点箱の7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
  * ローカルストレージ読込・即時保存、横断参照整合性保護、初回自分登録、JSON一括検証復元、および全データ初期化を担う。
  */
 export class JanboStore {

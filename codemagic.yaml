@@ -1,6 +1,6 @@
 workflows:
   ios-testflight:
-    name: 雀簿Auto iOS TestFlight Release
+    name: 点箱 iOS TestFlight Release
     max_build_duration: 60
     instance_type: mac_mini_m2
     # Codemagic の Integrations > Developer Portal で API キー名を "codemagic" として登録する
@@ -9,11 +9,11 @@ workflows:
     environment:
       ios_signing:
         distribution_type: app_store
-        bundle_identifier: io.github.shogokatogh.janboauto
+        bundle_identifier: io.github.shogokatogh.tenbako
       vars:
         XCODE_PROJECT: "ios/App/App.xcodeproj"
         XCODE_SCHEME: "App"
-        BUNDLE_ID: "io.github.shogokatogh.janboauto"
+        BUNDLE_ID: "io.github.shogokatogh.tenbako"
       node: 22
       xcode: latest
     scripts:

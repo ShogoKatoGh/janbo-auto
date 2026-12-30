@@ -755,7 +755,7 @@ export class SettlementResult {
     if (this.#transfersSuppressed) {
       throw new Error(`不一致が未解消のため集計テキストを出力できない: ${this.warningMessage()}`);
     }
-    const lines = [`【雀簿Auto 集計】${this.#sessionDate}`, '■ ポイント移動リスト'];
+    const lines = [`【点箱 集計】${this.#sessionDate}`, '■ ポイント移動リスト'];
     if (this.#transfers.length === 0) {
       lines.push('・移動なし');
     } else {

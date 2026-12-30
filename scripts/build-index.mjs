@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * 雀簿Autoのドメインモデル・UI・スタイルシートを単一の外部依存ゼロHTMLへ結合し、Web/PWA資産およびCapacitor用の `www/` ディレクトリを構築するビルダーである。
+ * 点箱のドメインモデル・UI・スタイルシートを単一の外部依存ゼロHTMLへ結合し、Web/PWA資産およびCapacitor用の `www/` ディレクトリを構築するビルダーである。
  * GitHub Pages公開、オフライン単一ファイル実行、およびiOSネイティブアプリ同梱のすべてに対応する資産を生成する。
  */
 export class SingleFileHtmlBuilder {
@@ -170,11 +170,11 @@ export class SingleFileHtmlBuilder {
       '  <meta name="mobile-web-app-capable" content="yes" />',
       '  <meta name="apple-mobile-web-app-capable" content="yes" />',
       '  <meta name="apple-mobile-web-app-status-bar-style" content="default" />',
-      '  <meta name="apple-mobile-web-app-title" content="雀簿Auto" />',
+      '  <meta name="apple-mobile-web-app-title" content="点箱" />',
       '  <link rel="manifest" href="./manifest.webmanifest" />',
       '  <link rel="icon" href="./icon.svg" type="image/svg+xml" />',
       '  <link rel="apple-touch-icon" href="./icon.svg" />',
-      '  <title>雀簿Auto — 麻雀スコア・集計スコア帳</title>',
+      '  <title>点箱 — 麻雀スコア・集計スコア帳</title>',
       `  <style id="janbo-app-styles">\n${cssContent}\n  </style>`,
       '</head>',
       '<body>',
