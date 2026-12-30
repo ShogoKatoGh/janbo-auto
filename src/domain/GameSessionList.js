@@ -205,6 +205,26 @@ export class GameSessionList {
   }
 
   /**
+   * 対局日の新しい日付順・同日は新しい登録順の先頭である直近対局の換算（P/pt）を返す。
+   * 新規対局作成時の換算初期値引き継ぎに用い、対局セッションが0件のときは `null` を返す。
+   * @returns {number|null} 直近対局の換算（P/pt）または `null`
+   */
+  latestRateOrNull() {
+    const latest = this.sortByDateDesc().firstOrNull();
+    return latest !== null ? latest.rate() : null;
+  }
+
+  /**
+   * 対局日の新しい日付順・同日は新しい登録順の先頭である直近対局のチップ（P/枚）を返す。
+   * 新規対局作成時のチップ初期値引き継ぎに用い、対局セッションが0件のときは `null` を返す。
+   * @returns {number|null} 直近対局のチップ（P/枚）または `null`
+   */
+  latestChipPriceOrNull() {
+    const latest = this.sortByDateDesc().firstOrNull();
+    return latest !== null ? latest.chipPrice() : null;
+  }
+
+  /**
    * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局の適用計算ルールIDを返す。
    * 新規対局作成時および0半荘対局設定切替時の計算ルール初期候補引き継ぎに用い、素点入力セッションが0件のときは `null` を返す。
    * @returns {string|null} 最新素点入力対局の計算ルールIDまたは `null`

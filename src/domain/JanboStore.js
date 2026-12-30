@@ -310,7 +310,7 @@ export class JanboStore {
 
   /**
    * 新規対局セッション作成モーダル用の初期値ドラフトを生成する。
-   * 登録プレイヤーが4人未満でも生成でき、入力方式は直近対局の入力方式（0件時は `raw`）、計算ルール初期候補は過去最新の素点入力対局の適用ルール（該当なし時は台帳先頭ルール）を引き継ぐ。
+   * 登録プレイヤーが4人未満でも生成でき、入力方式・換算（P/pt）・チップ（P/枚）は直近対局の設定値（0件時は `raw`・`50`・`100`）、計算ルール初期候補は過去最新の素点入力対局の適用ルール（該当なし時は台帳先頭ルール）を引き継ぐ。
    * 参加メンバーは「自分」設定時は「自分」を先頭に含め登録順で最大4人、未設定時は登録順で最大4人を初期選択する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
@@ -328,6 +328,8 @@ export class JanboStore {
     const today = new GameDate(referenceDate);
     const inputMode = this.#sessions.latestInputModeOrNull() ?? 'raw';
     const ruleId = this.defaultRuleIdForRawInput();
+    const rate = this.#sessions.latestRateOrNull() ?? 50;
+    const chipPrice = this.#sessions.latestChipPriceOrNull() ?? 100;
     const playerIds = [];
     for (const player of this.#players.defaultSessionParticipants(4)) {
       playerIds.push(player.id());
@@ -338,8 +340,8 @@ export class JanboStore {
       inputMode,
       ruleId,
       playerIds,
-      rate: 50,
-      chipPrice: 200,
+      rate,
+      chipPrice,
       feeSplitMode: playerIds.length <= 4 ? 'equal' : 'games',
     };
   }
