@@ -163,7 +163,7 @@ export class PlayerCareerDetail {
       const opponentBuckets = new Map();
 
       for (const session of joinedSessions) {
-        const rule = rules.getById(session.ruleId());
+        const rule = session.resolveRule(rules);
         const settlement = session.settle(rule);
         const selfStat = settlement.memberStat(targetId);
 

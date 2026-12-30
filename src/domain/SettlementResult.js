@@ -87,7 +87,7 @@ export class SettlementResult {
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error('精算計算の対象セッションIDは非空文字列である必要がある');
     }
-    if (!(rule instanceof ScoringRule)) {
+    if (rule !== null && !(rule instanceof ScoringRule)) {
       throw new Error('精算計算の適用ルールは ScoringRule インスタンスである必要がある');
     }
     if (!Array.isArray(playerIds) || playerIds.length === 0) {

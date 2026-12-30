@@ -166,13 +166,27 @@ export class GameSessionList {
   }
 
   /**
-   * 対局日の新しい日付順・同日は新しい登録順の先頭である直近対局の適用計算ルールIDを返す。
-   * 新規対局作成時の計算ルール初期値引き継ぎに用い、対局セッションが0件のときは `null` を返す。
-   * @returns {string|null} 直近対局の計算ルールIDまたは `null`
+   * 対局日の新しい日付順・同日は新しい登録順の先頭である直近対局の入力方式を返す。
+   * 新規対局作成時の入力方式初期値引き継ぎに用い、対局セッションが0件のときは `null` を返す。
+   * @returns {'raw'|'point'|null} 直近対局の入力方式または `null`
+   */
+  latestInputModeOrNull() {
+    const latest = this.sortByDateDesc().firstOrNull();
+    return latest !== null ? latest.inputMode() : null;
+  }
+
+  /**
+   * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局の適用計算ルールIDを返す。
+   * 新規対局作成時および0半荘対局設定切替時の計算ルール初期候補引き継ぎに用い、素点入力セッションが0件のときは `null` を返す。
+   * @returns {string|null} 最新素点入力対局の計算ルールIDまたは `null`
    */
   latestRuleIdOrNull() {
-    const latest = this.sortByDateDesc().firstOrNull();
-    return latest !== null ? latest.ruleId() : null;
+    for (const session of this.sortByDateDesc()) {
+      if (!session.isPointInput()) {
+        return session.ruleId();
+      }
+    }
+    return null;
   }
 
   /**
@@ -239,11 +253,17 @@ export class GameSessionList {
     const range = baseDate.resolvePeriodRange({ period, startDate, endDate });
 
     let targetRuleId = null;
+    let filterPointOnly = false;
     if (ruleId !== null && ruleId !== undefined && ruleId !== '') {
       if (typeof ruleId !== 'string' || ruleId.trim().length === 0) {
         throw new Error(`絞り込み対象の計算ルールIDが不正である: ${String(ruleId)}`);
       }
-      targetRuleId = rules.getById(ruleId.trim()).id();
+      const trimmedRuleId = ruleId.trim();
+      if (trimmedRuleId === GameSession.POINT_INPUT_FILTER_ID) {
+        filterPointOnly = true;
+      } else {
+        targetRuleId = rules.getById(trimmedRuleId).id();
+      }
     }
 
     if (!Array.isArray(participantIds)) {
@@ -259,6 +279,9 @@ export class GameSessionList {
 
     const matched = this.#sessions.filter((session) => {
       if (!session.gameDate().isWithinRange(range.startDate, range.endDate)) {
+        return false;
+      }
+      if (filterPointOnly && !session.isPointInput()) {
         return false;
       }
       if (targetRuleId !== null && session.ruleId() !== targetRuleId) {

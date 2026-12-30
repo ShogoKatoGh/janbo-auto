@@ -1,16 +1,19 @@
+import { PointValue } from './PointValue.js';
 import { RawScore } from './RawScore.js';
 
 /**
  * 半荘に参加する1プレイヤーの明細を表す結果クラスである。
- * 参加プレイヤーID、席順（0:東〜3:北）、入力素点、飛ばし相手ID、および焼き鳥該当有無を保持・検証する。
+ * 参加プレイヤーID、席順（0:東〜3:北）、入力素点（素点入力時）または直接入力ポイント（ポイント入力時）、飛ばし相手ID、および焼き鳥該当有無を保持・検証する。
  */
 export class HalfGameEntry {
   /** @type {string} */
   #playerId;
   /** @type {number} */
   #seatOrder;
-  /** @type {RawScore} */
+  /** @type {RawScore|null} */
   #rawScore;
+  /** @type {PointValue|null} */
+  #directPoint;
   /** @type {string|null} */
   #bustedBy;
   /** @type {boolean} */
@@ -18,11 +21,12 @@ export class HalfGameEntry {
 
   /**
    * 半荘明細の入力項目を検証して明細オブジェクトを生成する。
-   * 席順の0〜3整数制約、素点の100点単位制約、および焼き鳥フラグの真偽値制約を検証する。
+   * 席順の0〜3整数制約、入力素点または直接入力ポイントの排他制約、およびポイント入力時の飛ばし相手・焼き鳥禁止を検証する。
    * @param {{
    *   playerId: string,
    *   seatOrder: number,
-   *   rawScore: number|RawScore,
+   *   rawScore?: number|RawScore|null,
+   *   directPoint?: number|PointValue|null,
    *   bustedBy?: string|null,
    *   yakitori?: boolean
    * }} params 半荘明細定義
@@ -31,14 +35,25 @@ export class HalfGameEntry {
     if (!params || typeof params !== 'object') {
       throw new Error('半荘明細定義オブジェクトが必須である');
     }
-    const { playerId, seatOrder, rawScore, bustedBy = null, yakitori = false } = params;
+    const {
+      playerId,
+      seatOrder,
+      rawScore = null,
+      directPoint = null,
+      bustedBy = null,
+      yakitori = false,
+    } = params;
     if (typeof playerId !== 'string' || playerId.trim().length === 0) {
       throw new Error('半荘明細のプレイヤーIDは非空文字列である必要がある');
     }
     if (typeof seatOrder !== 'number' || !Number.isSafeInteger(seatOrder) || seatOrder < 0 || seatOrder > 3) {
       throw new Error(`席順は0〜3の整数である必要がある: ${String(seatOrder)}`);
     }
-    const score = rawScore instanceof RawScore ? rawScore : new RawScore(rawScore);
+    const hasRawScore = rawScore !== null && rawScore !== undefined;
+    const hasDirectPoint = directPoint !== null && directPoint !== undefined;
+    if (hasRawScore === hasDirectPoint) {
+      throw new Error('半荘明細には入力素点または直接入力ポイントのいずれか一方のみ指定する必要がある');
+    }
     if (bustedBy !== null && (typeof bustedBy !== 'string' || bustedBy.trim().length === 0)) {
       throw new Error(`飛ばし相手IDが不正である: ${String(bustedBy)}`);
     }
@@ -46,9 +61,24 @@ export class HalfGameEntry {
       throw new Error(`焼き鳥該当有無は真偽値である必要がある: ${String(yakitori)}`);
     }
 
+    let parsedRawScore = null;
+    let parsedDirectPoint = null;
+    if (hasDirectPoint) {
+      parsedDirectPoint = directPoint instanceof PointValue ? directPoint : new PointValue(directPoint);
+      if (bustedBy !== null) {
+        throw new Error(`ポイント入力の半荘明細に飛ばし相手は指定できない: ${playerId.trim()}`);
+      }
+      if (yakitori) {
+        throw new Error(`ポイント入力の半荘明細に焼き鳥は指定できない: ${playerId.trim()}`);
+      }
+    } else {
+      parsedRawScore = rawScore instanceof RawScore ? rawScore : new RawScore(rawScore);
+    }
+
     this.#playerId = playerId.trim();
     this.#seatOrder = seatOrder;
-    this.#rawScore = score;
+    this.#rawScore = parsedRawScore;
+    this.#directPoint = parsedDirectPoint;
     this.#bustedBy = bustedBy === null ? null : bustedBy.trim();
     this.#yakitori = yakitori;
     Object.freeze(this);
@@ -74,11 +104,29 @@ export class HalfGameEntry {
 
   /**
    * 入力素点オブジェクトを返す。
-   * トビ判定、素点合計一致検証、および箱下清算の基準値として用いる。
-   * @returns {RawScore} 入力素点
+   * 素点入力時は `RawScore`、ポイント入力時は `null` を返す。
+   * @returns {RawScore|null} 入力素点または `null`
    */
   rawScore() {
     return this.#rawScore;
+  }
+
+  /**
+   * 直接入力ポイントオブジェクトを返す。
+   * ポイント入力時は `PointValue`、素点入力時は `null` を返す。
+   * @returns {PointValue|null} 直接入力ポイントまたは `null`
+   */
+  directPoint() {
+    return this.#directPoint;
+  }
+
+  /**
+   * 本明細がポイント直接入力の明細かを判定する。
+   * 半荘内の入力方式統一検証および計算分岐に用いる。
+   * @returns {boolean} ポイント入力明細であれば `true`
+   */
+  isPointEntry() {
+    return this.#directPoint !== null;
   }
 
   /**
@@ -101,22 +149,25 @@ export class HalfGameEntry {
 
   /**
    * 指定された計算ルールの下で自身がトビ該当者かを判定する。
-   * トビ設定がONかつ入力素点が0点未満のときのみ `true` を返す。
-   * @param {import('./ScoringRule.js').ScoringRule} rule 適用計算ルール
+   * 素点入力かつトビ設定がONかつ入力素点が0点未満のときのみ `true` を返す。
+   * @param {import('./ScoringRule.js').ScoringRule|null} rule 適用計算ルール（ポイント入力時は `null`）
    * @returns {boolean} トビ該当者であれば `true`
    */
   isBusted(rule) {
-    return rule.tobiEnabled() && this.#rawScore.isNegative();
+    return rule !== null && rule.tobiEnabled() && this.#rawScore !== null && this.#rawScore.isNegative();
   }
 
   /**
    * 指定された計算ルールと解決済みの飛ばし相手明細に対して飛ばし相手指定の妥当性を検証する。
    * トビ設定ON時は、本人指定・入力素点0点未満の他トビ該当者指定・非参加者指定・非トビ者への相手指定をエラーで拒否する。
-   * @param {import('./ScoringRule.js').ScoringRule} rule 適用計算ルール
+   * @param {import('./ScoringRule.js').ScoringRule|null} rule 適用計算ルール（ポイント入力時は `null`）
    * @param {HalfGameEntry|null} targetEntry 飛ばし相手として解決された半荘明細（未指定・非参加時は `null`）
    */
   validateBustedTarget(rule, targetEntry) {
-    if (!rule.tobiEnabled()) {
+    if (this.isPointEntry()) {
+      return;
+    }
+    if (!rule || !rule.tobiEnabled()) {
       return;
     }
     if (!this.#rawScore.isNegative()) {
@@ -141,13 +192,24 @@ export class HalfGameEntry {
 
   /**
    * 永続化およびJSON出力用の半荘明細レコードへ変換する。
-   * 半荘明細ストアの1レコード構造を返す。
+   * 素点入力時は `rawScore` を保持し、ポイント入力時は `rawScore: null` と `directPoint` を保持するレコード構造を返す。
    * @param {string} halfGameId 親半荘ID
-   * @returns {{ halfGameId: string, playerId: string, seatOrder: number, rawScore: number, bustedBy: string|null, yakitori: boolean }} 半荘明細レコード
+   * @returns {{ halfGameId: string, playerId: string, seatOrder: number, rawScore: number|null, directPoint?: number, bustedBy: string|null, yakitori: boolean }} 半荘明細レコード
    */
   toRecord(halfGameId) {
     if (typeof halfGameId !== 'string' || halfGameId.trim().length === 0) {
       throw new Error('半荘IDは非空文字列である必要がある');
+    }
+    if (this.isPointEntry()) {
+      return {
+        halfGameId: halfGameId.trim(),
+        playerId: this.#playerId,
+        seatOrder: this.#seatOrder,
+        rawScore: null,
+        directPoint: this.#directPoint.value(),
+        bustedBy: null,
+        yakitori: false,
+      };
     }
     return {
       halfGameId: halfGameId.trim(),

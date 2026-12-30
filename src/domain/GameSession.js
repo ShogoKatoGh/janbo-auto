@@ -1,5 +1,6 @@
 import { GameDate } from './GameDate.js';
 import { HalfGame } from './HalfGame.js';
+import { PointValue } from './PointValue.js';
 import { RawScore } from './RawScore.js';
 import { ScoringRule } from './ScoringRule.js';
 import { SettlementResult } from './SettlementResult.js';
@@ -8,16 +9,21 @@ import { YenAmount } from './YenAmount.js';
 
 /**
  * 1件の対局セッションを表すヘッダ結果クラスである。
- * 参加メンバー4〜6人、設定、チップ・立替場代・手動負担額、半荘一覧、および精算完了状態を保持し、更新制約・自動補完・精算・完了同期を担う。
+ * 参加メンバー4〜6人、入力方式（素点入力／ポイント入力）、計算ルール、チップ・立替場代・手動負担額、半荘一覧、および精算完了状態を保持し、更新制約・自動補完・精算・完了同期を担う。
  */
 export class GameSession {
+  /** 通算成績・対戦相手別成績の共通絞り込みでポイント入力セッションを表すフィルタ識別値 */
+  static POINT_INPUT_FILTER_ID = '__point__';
+
   /** @type {string} */
   #id;
   /** @type {GameDate} */
   #date;
   /** @type {string} */
   #memo;
-  /** @type {string} */
+  /** @type {'raw'|'point'} */
+  #inputMode;
+  /** @type {string|null} */
   #ruleId;
   /** @type {string[]} */
   #playerIds;
@@ -39,13 +45,14 @@ export class GameSession {
   #settledTransfers;
 
   /**
-   * 対局セッションの基本情報・参加者・精算条件・半荘を検証してセッションオブジェクトを生成する。
-   * 参加人数4〜6人・重複禁止、有効な日付、0円以上の整数単価、参加人数別場代方式初期値、および送金完了ペア重複禁止を適用し、旧形式データの余分な項目は無視する。
+   * 対局セッションの基本情報・入力方式・参加者・精算条件・半荘を検証してセッションオブジェクトを生成する。
+   * 参加人数4〜6人・重複禁止、有効な日付、入力方式と計算ルールIDおよび半荘明細の整合、0円以上の整数単価、参加人数別場代方式初期値、および送金完了ペア重複禁止を適用し、旧形式データの余分な項目は無視する。
    * @param {{
    *   id: string,
    *   date: string|Date|GameDate,
    *   memo?: string,
-   *   ruleId: string,
+   *   inputMode?: 'raw'|'point',
+   *   ruleId?: string|null,
    *   playerIds: string[],
    *   rate: number|YenAmount,
    *   chipPrice: number|YenAmount,
@@ -65,7 +72,8 @@ export class GameSession {
       id,
       date,
       memo = '',
-      ruleId,
+      inputMode = 'raw',
+      ruleId = null,
       playerIds,
       rate,
       chipPrice,
@@ -84,8 +92,17 @@ export class GameSession {
       throw new Error('対局メモは文字列である必要がある');
     }
     const parsedDate = new GameDate(date);
-    if (typeof ruleId !== 'string' || ruleId.trim().length === 0) {
-      throw new Error('適用計算ルールIDは非空文字列である必要がある');
+    if (inputMode !== 'raw' && inputMode !== 'point') {
+      throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
+    }
+    let resolvedRuleId = null;
+    if (inputMode === 'raw') {
+      if (typeof ruleId !== 'string' || ruleId.trim().length === 0) {
+        throw new Error('適用計算ルールIDは非空文字列である必要がある');
+      }
+      resolvedRuleId = ruleId.trim();
+    } else if (ruleId !== null && ruleId !== undefined) {
+      throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(ruleId)}`);
     }
     if (!Array.isArray(playerIds) || playerIds.length < 4 || playerIds.length > 6) {
       throw new Error(
@@ -123,7 +140,8 @@ export class GameSession {
     this.#id = id.trim();
     this.#date = parsedDate;
     this.#memo = memo;
-    this.#ruleId = ruleId.trim();
+    this.#inputMode = inputMode;
+    this.#ruleId = resolvedRuleId;
     this.#playerIds = uniquePlayerIds;
     this.#rate = rateYen;
     this.#chipPrice = chipPriceYen;
@@ -157,6 +175,9 @@ export class GameSession {
     const seenGameIds = new Set();
     for (let idx = 0; idx < games.length; idx += 1) {
       const game = games[idx] instanceof HalfGame ? games[idx] : new HalfGame(games[idx]);
+      if (game.isPointGame() !== (this.#inputMode === 'point')) {
+        throw new Error(`半荘の入力方式が対局セッションの入力方式と一致しない: ${game.id()}`);
+      }
       if (seenGameIds.has(game.id())) {
         throw new Error(`半荘IDが重複している: ${game.id()}`);
       }
@@ -228,12 +249,52 @@ export class GameSession {
   }
 
   /**
+   * 対局セッションの入力方式（`raw`: 素点入力 / `point`: ポイント入力）を返す。
+   * 画面表示・入力ポップアップ構成・計算分岐・JSON出力に用いる。
+   * @returns {'raw'|'point'} 入力方式
+   */
+  inputMode() {
+    return this.#inputMode;
+  }
+
+  /**
+   * 本対局セッションがポイント直接入力方式かを判定する。
+   * 計算ルール欄の非表示判定および半荘入力方式の切替に用いる。
+   * @returns {boolean} ポイント入力であれば `true`
+   */
+  isPointInput() {
+    return this.#inputMode === 'point';
+  }
+
+  /**
+   * 本対局セッションが入力方式の変更を許可する状態（登録済み半荘0件）かを判定する。
+   * 対局設定モーダルでの入力方式選択欄の活性制御および理由案内表示に用いる。
+   * @returns {boolean} 入力方式を変更可能であれば `true`
+   */
+  canChangeInputMode() {
+    return this.#games.length === 0;
+  }
+
+  /**
    * 適用中の計算ルールIDを返す。
-   * 計算ルール台帳からのルール取得および参照整合性チェックに用いる。
-   * @returns {string} 計算ルールID
+   * 素点入力時は計算ルールID、ポイント入力時は `null` を返す。
+   * @returns {string|null} 計算ルールIDまたは `null`
    */
   ruleId() {
     return this.#ruleId;
+  }
+
+  /**
+   * 計算ルール台帳から本セッションに適用すべき計算ルールを解決して返す。
+   * ポイント入力時は `null` を返し、素点入力時は台帳から該当ルールを取得して不在時はエラーを送出する。
+   * @param {import('./ScoringRuleList.js').ScoringRuleList} ruleList 計算ルール台帳
+   * @returns {ScoringRule|null} 適用計算ルールまたは `null`
+   */
+  resolveRule(ruleList) {
+    if (this.#inputMode === 'point') {
+      return null;
+    }
+    return ruleList.getById(this.#ruleId);
   }
 
   /**
@@ -628,6 +689,201 @@ export class GameSession {
   }
 
   /**
+   * ポイント直接入力の半荘入力ドラフトを検証し、3人入力完了時の4人目自動計算（合計0.0pt）・連動再計算および空欄復帰クリアを行う。
+   * 手動入力済みが3人の場合は未入力または未編集自動入力の残り1人へ `- Σ(3人のポイント)` を算出し、3人未満へ戻った場合は未編集自動入力項目を空欄へクリアする。
+   * @param {Array<{
+   *   playerId: string,
+   *   pointInput: string|null,
+   *   autoFilled?: boolean,
+   *   manuallyEdited?: boolean
+   * }>} draftInputs 参加4人分のポイント入力ドラフト
+   * @returns {{
+   *   entries: Array<{
+   *     playerId: string,
+   *     pointInput: string|null,
+   *     pointValue: PointValue|null,
+   *     autoFilled: boolean,
+   *     manuallyEdited: boolean
+   *   }>,
+   *   pointSum: PointValue|null,
+   *   isReady: boolean
+   * }} 再計算後のポイント入力ドラフト結果
+   */
+  recalculatePointInlineDraft(draftInputs) {
+    if (!Array.isArray(draftInputs) || draftInputs.length !== 4) {
+      throw new Error(
+        `半荘参加メンバーは4人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
+      );
+    }
+
+    const seen = new Set();
+    const items = [];
+    for (const draft of draftInputs) {
+      if (!this.hasParticipant(draft.playerId)) {
+        throw new Error(`セッション外のプレイヤーは半荘へ参加できない: ${String(draft.playerId)}`);
+      }
+      if (seen.has(draft.playerId)) {
+        throw new Error(`半荘参加メンバーが重複している: ${draft.playerId}`);
+      }
+      seen.add(draft.playerId);
+
+      const autoFilled = Boolean(draft.autoFilled);
+      const manuallyEdited = Boolean(draft.manuallyEdited);
+      const rawText = draft.pointInput === null || draft.pointInput === undefined ? '' : String(draft.pointInput);
+      const hasInput = rawText.length > 0;
+      const parsedPoint = hasInput ? new PointValue(rawText, { unit: 'input' }) : null;
+
+      items.push({
+        playerId: draft.playerId,
+        pointInput: hasInput ? rawText : null,
+        pointValue: parsedPoint,
+        autoFilled,
+        manuallyEdited,
+      });
+    }
+
+    const manualFilled = items.filter(
+      (item) => item.pointValue !== null && (!item.autoFilled || item.manuallyEdited)
+    );
+    const autoTargetCandidates = items.filter(
+      (item) => item.pointValue === null || (item.autoFilled && !item.manuallyEdited)
+    );
+
+    if (manualFilled.length === 3 && autoTargetCandidates.length === 1) {
+      let threeSum = new PointValue(0);
+      for (const item of manualFilled) {
+        threeSum = threeSum.add(item.pointValue);
+      }
+      const fourthPoint = threeSum.negate();
+      const target = autoTargetCandidates[0];
+      target.pointValue = fourthPoint;
+      target.pointInput = fourthPoint.toInputString();
+      target.autoFilled = true;
+      target.manuallyEdited = false;
+    } else {
+      for (const item of items) {
+        if (item.autoFilled && !item.manuallyEdited) {
+          item.pointInput = null;
+          item.pointValue = null;
+          item.autoFilled = false;
+        }
+      }
+    }
+
+    const allFilled = items.every((item) => item.pointValue !== null);
+    let pointSum = null;
+    if (allFilled) {
+      pointSum = items.reduce((acc, item) => acc.add(item.pointValue), new PointValue(0));
+    }
+
+    return {
+      entries: items,
+      pointSum,
+      isReady: allFilled && pointSum.isZero(),
+    };
+  }
+
+  /**
+   * ポイント直接入力で合計差分が生じている状態で直前編集欄以外の入力欄へフォーカスが入った時点で合計0.0ptとなる残りポイントを自動計算・自動入力する。
+   * 対象以外の3人が有効な0.1pt入力済みかつ現在の4人合計が0.0ptと一致しない場合のみ対象欄を更新し、`-` や末尾 `.` 入力途中の欄および直前編集欄は上書きしない。
+   * @param {Array<{
+   *   playerId: string,
+   *   pointInput: string|null,
+   *   autoFilled?: boolean,
+   *   manuallyEdited?: boolean
+   * }>} draftInputs 参加4人分のポイント入力ドラフト
+   * @param {string} targetPlayerId フォーカスが入ったプレイヤーID
+   * @param {{ lastEditedPlayerId?: string|null }} [options] 直前編集プレイヤーIDオプション
+   * @returns {{
+   *   filled: boolean,
+   *   entries: Array<{ playerId: string, pointInput: string|null, pointValue: PointValue|null, autoFilled: boolean, manuallyEdited: boolean }>,
+   *   pointSum: PointValue|null,
+   *   isReady: boolean
+   * }} フォーカス補完後のポイント入力ドラフト結果
+   */
+  fillFocusedPointDraftSlot(draftInputs, targetPlayerId, options = {}) {
+    if (!Array.isArray(draftInputs) || draftInputs.length !== 4) {
+      throw new Error(
+        `半荘参加メンバーは4人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
+      );
+    }
+
+    const lastEditedPlayerId = options?.lastEditedPlayerId ?? null;
+    const seen = new Set();
+    const items = [];
+    let targetItem = null;
+    for (const draft of draftInputs) {
+      if (!this.hasParticipant(draft.playerId)) {
+        throw new Error(`セッション外のプレイヤーは半荘へ参加できない: ${String(draft.playerId)}`);
+      }
+      if (seen.has(draft.playerId)) {
+        throw new Error(`半荘参加メンバーが重複している: ${draft.playerId}`);
+      }
+      seen.add(draft.playerId);
+
+      const rawText = draft.pointInput === null || draft.pointInput === undefined ? '' : String(draft.pointInput).trim();
+      const isIncomplete = rawText.length === 0 || rawText === '-' || rawText.endsWith('.');
+      const parsedPoint = !isIncomplete ? new PointValue(rawText, { unit: 'input' }) : null;
+      const item = {
+        playerId: draft.playerId,
+        pointInput: rawText.length > 0 ? rawText : null,
+        pointValue: parsedPoint,
+        autoFilled: Boolean(draft.autoFilled),
+        manuallyEdited: Boolean(draft.manuallyEdited),
+      };
+      if (draft.playerId === targetPlayerId) {
+        targetItem = item;
+      }
+      items.push(item);
+    }
+
+    if (!targetItem) {
+      throw new Error(`フォーカス対象プレイヤーが参加4人に含まれない: ${String(targetPlayerId)}`);
+    }
+
+    const others = items.filter((item) => item.playerId !== targetPlayerId);
+    const allOthersValid = others.every((item) => item.pointValue !== null);
+    const isTargetIncompleteTyping =
+      targetItem.pointInput === '-' || (targetItem.pointInput !== null && targetItem.pointInput.endsWith('.'));
+    const isLastEdited = lastEditedPlayerId !== null && targetPlayerId === lastEditedPlayerId;
+
+    let filled = false;
+    if (allOthersValid && !isTargetIncompleteTyping && !isLastEdited) {
+      const currentAllValid = targetItem.pointValue !== null;
+      const currentSum = currentAllValid
+        ? items.reduce((acc, item) => acc.add(item.pointValue), new PointValue(0))
+        : null;
+      const hasDiff = !currentAllValid || !currentSum.isZero();
+
+      if (hasDiff) {
+        let othersSum = new PointValue(0);
+        for (const item of others) {
+          othersSum = othersSum.add(item.pointValue);
+        }
+        const remaining = othersSum.negate();
+        targetItem.pointValue = remaining;
+        targetItem.pointInput = remaining.toInputString();
+        targetItem.autoFilled = true;
+        targetItem.manuallyEdited = false;
+        filled = true;
+      }
+    }
+
+    const allFilled = items.every((item) => item.pointValue !== null);
+    let pointSum = null;
+    if (allFilled) {
+      pointSum = items.reduce((acc, item) => acc.add(item.pointValue), new PointValue(0));
+    }
+
+    return {
+      filled,
+      entries: items,
+      pointSum,
+      isReady: allFilled && pointSum.isZero(),
+    };
+  }
+
+  /**
    * 半荘入力ドラフトから、適用ルールが `席順優先` のときに同点順位決定が必要な同点グループ一覧を抽出する。
    * 箱下なし（0点止め）による計算用素点の同点および飛ばし相手未指定時のトップ同点を含め、現在の上位順を保持した同点メンバー組のみを返す。
    * @param {Array<{
@@ -810,24 +1066,42 @@ export class GameSession {
   }
 
   /**
-   * 対局セッションの設定（日付・メモ・ルール・参加メンバー）を検証のうえ更新する。
-   * レート・チップ単価は現在の値を維持し、実績保持メンバーの除外禁止および半荘登録済みセッションでの持ち点変更禁止を検証した後に完了状態を同期する。
+   * 対局セッションの設定（日付・メモ・入力方式・ルール・参加メンバー）を検証のうえ更新する。
+   * レート・チップ単価は現在の値を維持し、実績保持メンバーの除外禁止、半荘登録済みセッションでの入力方式変更禁止および素点入力時の持ち点変更禁止を検証した後に完了状態を同期する。
    * @param {{
    *   date: string|Date|GameDate,
    *   memo?: string,
-   *   ruleId: string,
+   *   inputMode?: 'raw'|'point',
+   *   ruleId?: string|null,
    *   playerIds: string[]
    * }} params 更新パラメータ
    * @param {import('./ScoringRuleList.js').ScoringRuleList} ruleList 計算ルール台帳
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
    */
   updateSettings(params, ruleList, playerList) {
-    const currentRule = ruleList.getById(this.#ruleId);
-    const nextRule = ruleList.getById(params.ruleId);
-    if (this.#games.length > 0 && !currentRule.hasSameStartPoints(nextRule)) {
-      throw new Error(
-        `半荘登録済みセッションでは持ち点が異なる計算ルールへ変更できない: 現在=${currentRule.startPoints().value()}, 変更先=${nextRule.startPoints().value()}`
-      );
+    const nextInputMode = params.inputMode === undefined ? this.#inputMode : params.inputMode;
+    if (nextInputMode !== 'raw' && nextInputMode !== 'point') {
+      throw new Error(`未定義の入力方式である: ${String(nextInputMode)}`);
+    }
+    if (this.#games.length > 0 && nextInputMode !== this.#inputMode) {
+      throw new Error('半荘登録済みセッションでは入力方式を変更できない');
+    }
+
+    let nextRule = null;
+    let nextRuleId = null;
+    if (nextInputMode === 'raw') {
+      nextRule = ruleList.getById(params.ruleId);
+      nextRuleId = nextRule.id();
+      if (this.#games.length > 0) {
+        const currentRule = ruleList.getById(this.#ruleId);
+        if (!currentRule.hasSameStartPoints(nextRule)) {
+          throw new Error(
+            `半荘登録済みセッションでは持ち点が異なる計算ルールへ変更できない: 現在=${currentRule.startPoints().value()}, 変更先=${nextRule.startPoints().value()}`
+          );
+        }
+      }
+    } else if (params.ruleId !== undefined && params.ruleId !== null) {
+      throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(params.ruleId)}`);
     }
 
     if (!Array.isArray(params.playerIds) || params.playerIds.length < 4 || params.playerIds.length > 6) {
@@ -846,7 +1120,8 @@ export class GameSession {
       id: this.#id,
       date: params.date,
       memo: params.memo ?? '',
-      ruleId: params.ruleId,
+      inputMode: nextInputMode,
+      ruleId: nextRuleId,
       playerIds: params.playerIds,
       rate: this.#rate,
       chipPrice: this.#chipPrice,
@@ -855,6 +1130,7 @@ export class GameSession {
 
     this.#date = validated.gameDate();
     this.#memo = validated.memo();
+    this.#inputMode = validated.inputMode();
     this.#ruleId = validated.ruleId();
 
     const nextChips = new Map();
@@ -994,10 +1270,14 @@ export class GameSession {
    * 全参加メンバーのチップ増減枚数を一括検証・更新し、精算完了状態を1回で同期する。
    * 非参加者キー・欠落メンバー・非整数を1件でも検知した場合は既存値を変更せずエラーを送出する。
    * @param {Record<string, number>} chipMap 全参加メンバーのチップ枚数マップ
-   * @param {ScoringRule} rule 適用計算ルール
+   * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
    */
-  updateAllChips(chipMap, rule) {
-    if (!(rule instanceof ScoringRule)) {
+  updateAllChips(chipMap, rule = null) {
+    if (this.#inputMode === 'point') {
+      if (rule !== null && rule !== undefined) {
+        throw new Error('ポイント入力の対局セッションに計算ルールは指定できない');
+      }
+    } else if (!(rule instanceof ScoringRule)) {
       throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
     }
     if (!chipMap || typeof chipMap !== 'object' || Array.isArray(chipMap)) {
@@ -1075,12 +1355,12 @@ export class GameSession {
 
   /**
    * 新しい半荘を検証のうえセッション末尾へ追加し、精算完了状態を同期する。
-   * セッション参加者所属検証、素点合計一致、トビ・飛ばし相手整合、およびポイント計算整合性を検証してから追加する。
+   * セッション参加者所属検証、入力方式一致、合計一致、トビ・飛ばし相手整合、およびポイント計算整合性を検証してから追加する。
    * @param {{ id: string, entries: Array<object> }} params 半荘入力
-   * @param {ScoringRule} rule 適用計算ルール
+   * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
    * @returns {HalfGame} 追加された半荘
    */
-  addHalfGame(params, rule) {
+  addHalfGame(params, rule = null) {
     if (this.#games.some((existing) => existing.id() === params.id)) {
       throw new Error(`半荘IDが重複している: ${String(params.id)}`);
     }
@@ -1090,6 +1370,9 @@ export class GameSession {
       gameNumber: nextGameNumber,
       entries: params.entries,
     });
+    if (game.isPointGame() !== this.isPointInput()) {
+      throw new Error(`半荘の入力方式が対局セッションの入力方式と一致しない: ${game.id()}`);
+    }
     for (const entry of game) {
       if (!this.hasParticipant(entry.playerId())) {
         throw new Error(`セッション外のプレイヤーが半荘に含まれている: ${entry.playerId()}`);
@@ -1106,10 +1389,10 @@ export class GameSession {
    * 対象半荘IDが存在しない場合は対象不在エラーを送出する。
    * @param {string} gameId 更新対象の半荘ID
    * @param {{ entries: Array<object> }} params 更新パラメータ
-   * @param {ScoringRule} rule 適用計算ルール
+   * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
    * @returns {HalfGame} 更新後の半荘
    */
-  updateHalfGame(gameId, params, rule) {
+  updateHalfGame(gameId, params, rule = null) {
     const index = this.#games.findIndex((game) => game.id() === gameId);
     if (index === -1) {
       throw new Error(`更新対象の半荘が存在しない: ${String(gameId)}`);
@@ -1120,6 +1403,9 @@ export class GameSession {
       gameNumber: currentNumber,
       entries: params.entries,
     });
+    if (updated.isPointGame() !== this.isPointInput()) {
+      throw new Error(`半荘の入力方式が対局セッションの入力方式と一致しない: ${updated.id()}`);
+    }
     for (const entry of updated) {
       if (!this.hasParticipant(entry.playerId())) {
         throw new Error(`セッション外のプレイヤーが半荘に含まれている: ${entry.playerId()}`);
@@ -1135,9 +1421,9 @@ export class GameSession {
    * 指定IDの半荘を削除し、残存半荘の半荘順番号を1から昇順で連番再採番して精算完了状態を同期する。
    * 対象半荘が存在しない場合は対象不在エラーを送出する。
    * @param {string} gameId 削除対象の半荘ID
-   * @param {ScoringRule} rule 適用計算ルール
+   * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
    */
-  removeHalfGame(gameId, rule) {
+  removeHalfGame(gameId, rule = null) {
     const index = this.#games.findIndex((game) => game.id() === gameId);
     if (index === -1) {
       throw new Error(`削除対象の半荘が存在しない: ${String(gameId)}`);
@@ -1152,10 +1438,17 @@ export class GameSession {
   /**
    * 適用計算ルールに基づき本セッションの精算結果を算出して返す。
    * メンバー別収支内訳、不一致警告、および最小送金明細を含む精算結果オブジェクトを生成する。
-   * @param {ScoringRule} rule 適用計算ルール
+   * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
    * @returns {SettlementResult} 精算結果オブジェクト
    */
-  settle(rule) {
+  settle(rule = null) {
+    if (this.#inputMode === 'point') {
+      if (rule !== null && rule !== undefined) {
+        throw new Error('ポイント入力の対局セッションに計算ルールは指定できない');
+      }
+    } else if (!(rule instanceof ScoringRule)) {
+      throw new Error('精算計算の適用ルールは ScoringRule インスタンスである必要がある');
+    }
     return new SettlementResult({
       sessionId: this.#id,
       sessionDate: this.#date.toIsoString(),
@@ -1168,7 +1461,7 @@ export class GameSession {
       manualFeeSharesByPlayerId: this.#manualFeeShares,
       games: this.#games,
       settledTransfers: this.#settledTransfers,
-      rule,
+      rule: this.#inputMode === 'point' ? null : rule,
     });
   }
 
@@ -1322,6 +1615,7 @@ export class GameSession {
       id: this.#id,
       date: this.#date.toIsoString(),
       memo: this.#memo,
+      inputMode: this.#inputMode,
       ruleId: this.#ruleId,
       rate: this.#rate.value(),
       chipPrice: this.#chipPrice.value(),

@@ -41,9 +41,13 @@ export class HalfGame {
     }
 
     const parsedEntries = entries.map((item) => (item instanceof HalfGameEntry ? item : new HalfGameEntry(item)));
+    const firstIsPoint = parsedEntries[0].isPointEntry();
     const seenPlayers = new Set();
     const seenSeats = new Set();
     for (const entry of parsedEntries) {
+      if (entry.isPointEntry() !== firstIsPoint) {
+        throw new Error('半荘明細の入力方式（素点入力とポイント入力）が混在している');
+      }
       if (seenPlayers.has(entry.playerId())) {
         throw new Error(`半荘内の参加プレイヤーが重複している: ${entry.playerId()}`);
       }
@@ -125,11 +129,34 @@ export class HalfGame {
   }
 
   /**
-   * 適用計算ルールに対して半荘の入力制約（素点合計一致および飛ばし相手指定）を検証する。
-   * 素点合計不一致（差分点数付き）および不正な飛ばし相手指定をエラーで拒否する。
-   * @param {ScoringRule} rule 適用計算ルール
+   * 本半荘がポイント直接入力の半荘かを判定する。
+   * 対局セッションの入力方式との整合検証および計算分岐に用いる。
+   * @returns {boolean} ポイント入力の半荘であれば `true`
    */
-  validate(rule) {
+  isPointGame() {
+    return this.#entries[0].isPointEntry();
+  }
+
+  /**
+   * 適用計算ルールに対して半荘の入力制約（素点合計一致・飛ばし相手指定、またはポイント合計0.0pt一致）を検証する。
+   * 入力方式と計算ルール有無の不一致、合計不一致、および不正な飛ばし相手指定をエラーで拒否する。
+   * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
+   */
+  validate(rule = null) {
+    if (this.isPointGame()) {
+      if (rule !== null && rule !== undefined) {
+        throw new Error('ポイント入力の半荘に計算ルールは指定できない');
+      }
+      let pointSum = new PointValue(0);
+      for (const entry of this.#entries) {
+        pointSum = pointSum.add(entry.directPoint());
+      }
+      if (!pointSum.isZero()) {
+        throw new Error(`ポイント合計が0ptと一致しない: 合計=${pointSum.format({ signed: true })}pt`);
+      }
+      return;
+    }
+
     if (!(rule instanceof ScoringRule)) {
       throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
     }
@@ -151,22 +178,102 @@ export class HalfGame {
   }
 
   /**
-   * 適用計算ルールに基づき半荘の全参加者ポイントと順位・内訳を算出する。
-   * 入力検証を実行した上で、箱下清算、順位・同点処理、端数丸め、1位逆算、トビ賞、焼き鳥、および内訳別0.1pt端数調整を行う。
-   * @param {ScoringRule} rule 適用計算ルール
+   * 入力方式および適用計算ルールに基づき半荘の全参加者ポイントと順位・内訳を算出する。
+   * 素点入力時は箱下清算・順位/同点処理・端数丸め・1位逆算・トビ賞・焼き鳥・0.1pt端数調整を実行し、ポイント入力時は直接入力ポイントをそのまま最終ポイントとして同点折半で順位・実効着順を算出する。
+   * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
    * @returns {{
    *   gameId: string,
    *   gameNumber: number,
-   *   rawSum: RawScore,
-   *   expectedSum: RawScore,
+   *   rawSum: RawScore|null,
+   *   expectedSum: RawScore|null,
    *   pointSum: PointValue,
    *   effectiveRankSum: EffectiveRank,
    *   entryResultFor: (playerId: string) => object|null,
    *   [Symbol.iterator]: () => Iterator<object>
    * }} 半荘計算結果
    */
-  calculate(rule) {
+  calculate(rule = null) {
     this.validate(rule);
+
+    if (this.isPointGame()) {
+      const sorted = [...this.#entries].sort((a, b) => {
+        const diff = b.directPoint().compareTo(a.directPoint());
+        return diff !== 0 ? diff : a.seatOrder() - b.seatOrder();
+      });
+
+      /** @type {Map<string, number>} */
+      const rankMap = new Map();
+      /** @type {Map<string, EffectiveRank>} */
+      const effectiveRankMap = new Map();
+
+      let i = 0;
+      while (i < sorted.length) {
+        const basePoint = sorted[i].directPoint();
+        let j = i;
+        while (j + 1 < sorted.length && sorted[j + 1].directPoint().equals(basePoint)) {
+          j += 1;
+        }
+        const groupEffectiveRank = new EffectiveRank({ startRank: i + 1, endRank: j + 1 });
+        for (let k = i; k <= j; k += 1) {
+          rankMap.set(sorted[k].playerId(), i + 1);
+          effectiveRankMap.set(sorted[k].playerId(), groupEffectiveRank);
+        }
+        i = j + 1;
+      }
+
+      const zeroPoint = new PointValue(0);
+      const entryResults = [];
+      const entryResultIndex = new Map();
+      let pointSum = new PointValue(0);
+      let effectiveRankSum = new EffectiveRank(0);
+
+      for (const entry of this.#entries) {
+        const pid = entry.playerId();
+        const directPoint = entry.directPoint();
+        const effectiveRank = effectiveRankMap.get(pid);
+        pointSum = pointSum.add(directPoint);
+        effectiveRankSum = effectiveRankSum.add(effectiveRank);
+        const item = Object.freeze({
+          playerId: pid,
+          seatOrder: entry.seatOrder(),
+          rawScore: null,
+          effectiveRawScore: null,
+          roundedRawScore: null,
+          rank: rankMap.get(pid),
+          effectiveRank,
+          basePoint: directPoint,
+          umaPoint: zeroPoint,
+          tobiPoint: zeroPoint,
+          yakitoriPoint: zeroPoint,
+          totalPoint: directPoint,
+          isBusted: false,
+          bustedBy: null,
+          yakitori: false,
+        });
+        entryResults.push(item);
+        entryResultIndex.set(pid, item);
+      }
+
+      effectiveRankSum.validateHalfGameTotal();
+      if (!pointSum.isZero()) {
+        throw new Error(`半荘最終ポイントの4人合計が0.0ptと一致しない: 合計=${pointSum.value()}`);
+      }
+
+      return Object.freeze({
+        gameId: this.#id,
+        gameNumber: this.#gameNumber,
+        rawSum: null,
+        expectedSum: null,
+        pointSum,
+        effectiveRankSum,
+        entryResultFor(playerId) {
+          return entryResultIndex.get(playerId) ?? null;
+        },
+        [Symbol.iterator]() {
+          return entryResults[Symbol.iterator]();
+        },
+      });
+    }
 
     const expectedSum = rule.expectedTotalScore();
     let rawSum = new RawScore(0);

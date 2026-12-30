@@ -9,13 +9,29 @@ export class PointValue {
   #tenths;
 
   /**
-   * ポイント数値または0.1pt単位の整数からポイントオブジェクトを生成する。
-   * 単位が `point` の場合は0.1pt刻みの有限数値を検証し、`tenths` の場合は整数を検証して `-0` を `0` に正規化する。
-   * @param {number} value ポイント数値または0.1pt単位の整数
-   * @param {{ unit?: 'point'|'tenths' }} [options] 入力単位オプション
+   * ポイント数値・0.1pt単位整数・または0.1pt単位入力文字列からポイントオブジェクトを生成する。
+   * 単位が `point` の場合は0.1pt刻みの有限数値、`tenths` の場合は整数、`input` の場合は半角数字・先頭マイナス・小数第1位までの文字列を検証して `-0` を `0` に正規化する。
+   * @param {number|string} value ポイント数値、0.1pt単位の整数、または入力文字列
+   * @param {{ unit?: 'point'|'tenths'|'input' }} [options] 入力単位オプション
    */
   constructor(value, options = {}) {
     const unit = options?.unit ?? 'point';
+    if (unit === 'input') {
+      if (typeof value !== 'string' || !/^-?\d+(\.\d)?$/.test(value)) {
+        throw new Error(`ポイントの0.1pt単位入力が不正である: ${String(value)}`);
+      }
+      const isNeg = value.startsWith('-');
+      const unsigned = isNeg ? value.slice(1) : value;
+      const [intPart, decPart = '0'] = unsigned.split('.');
+      const absTenths = Number(intPart) * 10 + Number(decPart);
+      if (!Number.isSafeInteger(absTenths)) {
+        throw new Error(`ポイントの0.1pt単位入力が許容範囲外である: ${value}`);
+      }
+      const signedTenths = isNeg ? -absTenths : absTenths;
+      this.#tenths = Object.is(signedTenths, -0) || signedTenths === 0 ? 0 : signedTenths;
+      Object.freeze(this);
+      return;
+    }
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       throw new Error(`ポイント値が不正である: ${String(value)}`);
     }
@@ -195,6 +211,15 @@ export class PointValue {
       return `-${absText}`;
     }
     return signed ? `+${absText}` : absText;
+  }
+
+  /**
+   * 入力欄向けの符号なし（負数のみ `-` 付与）0.1pt単位文字列を返す。
+   * ポイント直接入力ポップアップの初期値・自動計算表示に用いる。
+   * @returns {string} 入力欄向けポイント文字列
+   */
+  toInputString() {
+    return this.format({ signed: false });
   }
 
   /**

@@ -298,13 +298,24 @@ export class JanboStore {
   }
 
   /**
+   * 素点入力の初期候補となる計算ルールIDを返す。
+   * 過去最新の素点入力対局が存在する場合は当該計算ルールID、存在しない場合は計算ルール台帳の先頭ルールIDを返す。
+   * @returns {string} 初期候補の計算ルールID
+   */
+  defaultRuleIdForRawInput() {
+    const recentRuleId = this.#sessions.latestRuleIdOrNull();
+    return recentRuleId !== null ? this.#rules.getById(recentRuleId).id() : this.#rules.first().id();
+  }
+
+  /**
    * 新規対局セッション作成モーダル用の初期値ドラフトを生成する。
-   * 登録プレイヤーが4人未満でも生成でき、計算ルールは直近対局の適用ルール（0件時は台帳先頭ルール）を引き継ぐ。
+   * 登録プレイヤーが4人未満でも生成でき、入力方式は直近対局の入力方式（0件時は `raw`）、計算ルール初期候補は過去最新の素点入力対局の適用ルール（該当なし時は台帳先頭ルール）を引き継ぐ。
    * 参加メンバーは「自分」設定時は「自分」を先頭に含め登録順で最大4人、未設定時は登録順で最大4人を初期選択する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
    *   date: string,
    *   memo: string,
+   *   inputMode: 'raw'|'point',
    *   ruleId: string,
    *   playerIds: string[],
    *   rate: number,
@@ -314,9 +325,8 @@ export class JanboStore {
    */
   createDefaultSessionDraft(referenceDate = new Date()) {
     const today = new GameDate(referenceDate);
-    const recentRuleId = this.#sessions.latestRuleIdOrNull();
-    const ruleId =
-      recentRuleId !== null ? this.#rules.getById(recentRuleId).id() : this.#rules.first().id();
+    const inputMode = this.#sessions.latestInputModeOrNull() ?? 'raw';
+    const ruleId = this.defaultRuleIdForRawInput();
     const playerIds = [];
     for (const player of this.#players.defaultSessionParticipants(4)) {
       playerIds.push(player.id());
@@ -324,6 +334,7 @@ export class JanboStore {
     return {
       date: today.toIsoString(),
       memo: '',
+      inputMode,
       ruleId,
       playerIds,
       rate: 50,
@@ -334,7 +345,7 @@ export class JanboStore {
 
   /**
    * 新しい対局セッションを作成して選択状態にし、即時保存する。
-   * 参加メンバー4〜6人の存在・重複検証および適用計算ルールの存在検証を実施する。
+   * 参加メンバー4〜6人の存在・重複検証および入力方式に応じた適用計算ルールの整合検証を実施する。
    * @param {object} params 対局セッション作成パラメータ
    * @returns {GameSession} 作成された対局セッション
    */
@@ -342,7 +353,13 @@ export class JanboStore {
     if (!params || typeof params !== 'object') {
       throw new Error('対局セッション作成パラメータが必須である');
     }
-    this.#rules.getById(params.ruleId);
+    const inputMode = params.inputMode === undefined ? 'raw' : params.inputMode;
+    if (inputMode !== 'raw' && inputMode !== 'point') {
+      throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
+    }
+    if (inputMode === 'raw') {
+      this.#rules.getById(params.ruleId);
+    }
     this.#players.selectByIds(params.playerIds);
     const session = new GameSession(params);
     this.#sessions.add(session);
@@ -388,7 +405,7 @@ export class JanboStore {
    */
   addHalfGame(sessionId, params) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     const added = session.addHalfGame(params, rule);
     this.save();
     return added;
@@ -404,7 +421,7 @@ export class JanboStore {
    */
   updateHalfGame(sessionId, gameId, params) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     const updated = session.updateHalfGame(gameId, params, rule);
     this.save();
     return updated;
@@ -418,7 +435,7 @@ export class JanboStore {
    */
   removeHalfGame(sessionId, gameId) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     session.removeHalfGame(gameId, rule);
     this.save();
   }
@@ -431,7 +448,7 @@ export class JanboStore {
    */
   updateSessionRate(sessionId, rate) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     session.updateRate(rate, rule);
     this.save();
   }
@@ -444,7 +461,7 @@ export class JanboStore {
    */
   updateSessionChipPrice(sessionId, chipPrice) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     session.updateChipPrice(chipPrice, rule);
     this.save();
   }
@@ -475,7 +492,7 @@ export class JanboStore {
    */
   updateSessionChips(sessionId, chipMap) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     session.updateAllChips(chipMap, rule);
     this.save();
   }
@@ -489,7 +506,7 @@ export class JanboStore {
    */
   updateSessionFeePayment(sessionId, playerId, amount) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     session.updateFeePayment(playerId, amount, rule);
     this.save();
   }
@@ -502,7 +519,7 @@ export class JanboStore {
    */
   updateSessionFeeSplitMode(sessionId, mode) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     session.updateFeeSplitMode(mode, rule);
     this.save();
   }
@@ -516,7 +533,7 @@ export class JanboStore {
    */
   updateSessionManualFeeShare(sessionId, playerId, amount) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     session.updateManualFeeShare(playerId, amount, rule);
     this.save();
   }
@@ -531,7 +548,7 @@ export class JanboStore {
    */
   toggleTransferSettled(sessionId, fromPlayerId, toPlayerId) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     const settled = session.toggleTransferSettled(fromPlayerId, toPlayerId, rule);
     this.save();
     return settled;
@@ -545,7 +562,7 @@ export class JanboStore {
    */
   settleSession(sessionId) {
     const session = this.#sessions.getById(sessionId);
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     return session.settle(rule);
   }
 
@@ -564,7 +581,7 @@ export class JanboStore {
     if (!session.hasParticipant(selfPlayer.id())) {
       return null;
     }
-    const rule = this.#rules.getById(session.ruleId());
+    const rule = session.resolveRule(this.#rules);
     const settlement = session.settle(rule);
     return settlement.memberStat(selfPlayer.id());
   }
@@ -738,28 +755,42 @@ export class JanboStore {
     }
 
     const sessionIdSet = new Set();
+    /** @type {Map<string, 'raw'|'point'>} */
+    const sessionInputModeById = new Map();
     for (const rec of parsed.sessions) {
       if (!rec || typeof rec !== 'object' || typeof rec.id !== 'string' || rec.id.trim().length === 0) {
         throw new Error('対局セッションレコードのIDが不正である');
       }
+      const hasInputMode = Object.prototype.hasOwnProperty.call(rec, 'inputMode');
+      const resolvedInputMode = hasInputMode ? rec.inputMode : 'raw';
+      if (resolvedInputMode !== 'raw' && resolvedInputMode !== 'point') {
+        throw new Error(`未定義の入力方式である: ${String(resolvedInputMode)}`);
+      }
       if (
         typeof rec.date !== 'string' ||
         typeof rec.memo !== 'string' ||
-        typeof rec.ruleId !== 'string' ||
         typeof rec.rate !== 'number' ||
         typeof rec.chipPrice !== 'number' ||
         typeof rec.feeSplitMode !== 'string'
       ) {
         throw new Error(`対局セッションレコードの必須項目が欠落または型不正である: ${rec.id}`);
       }
+      if (resolvedInputMode === 'raw') {
+        if (typeof rec.ruleId !== 'string') {
+          throw new Error(`対局セッションレコードの必須項目が欠落または型不正である: ${rec.id}`);
+        }
+        if (!nextRules.has(rec.ruleId)) {
+          throw new Error(`対局セッションが参照する計算ルールが存在しない: ${String(rec.ruleId)}`);
+        }
+      } else if (rec.ruleId !== null) {
+        throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(rec.ruleId)}`);
+      }
       const sid = rec.id.trim();
       if (sessionIdSet.has(sid)) {
         throw new Error(`対局セッションIDが重複している: ${sid}`);
       }
-      if (!nextRules.has(rec.ruleId)) {
-        throw new Error(`対局セッションが参照する計算ルールが存在しない: ${String(rec.ruleId)}`);
-      }
       sessionIdSet.add(sid);
+      sessionInputModeById.set(sid, resolvedInputMode);
     }
 
     /** @type {Map<string, Array<object>>} */
@@ -833,20 +864,45 @@ export class JanboStore {
       if (typeof entryRec.yakitori !== 'boolean' || !('bustedBy' in entryRec)) {
         throw new Error(`半荘明細レコードの必須項目が欠落または型不正である: ${entryRec.halfGameId}:${entryRec.playerId}`);
       }
-      entriesByHalfGame.get(entryRec.halfGameId).push(
-        new HalfGameEntry({
-          playerId: entryRec.playerId,
-          seatOrder: entryRec.seatOrder,
-          rawScore: entryRec.rawScore,
-          bustedBy: entryRec.bustedBy,
-          yakitori: entryRec.yakitori,
-        })
-      );
+      const parentGameRec = halfGameRecById.get(entryRec.halfGameId);
+      const parentInputMode = sessionInputModeById.get(parentGameRec.sessionId);
+      if (parentInputMode === 'point') {
+        if (entryRec.rawScore !== null && entryRec.rawScore !== undefined) {
+          throw new Error(`ポイント入力の半荘明細に入力素点は保持できない: ${entryRec.halfGameId}:${entryRec.playerId}`);
+        }
+        if (typeof entryRec.directPoint !== 'number') {
+          throw new Error(`ポイント入力の半荘明細に直接入力ポイントが必須である: ${entryRec.halfGameId}:${entryRec.playerId}`);
+        }
+        entriesByHalfGame.get(entryRec.halfGameId).push(
+          new HalfGameEntry({
+            playerId: entryRec.playerId,
+            seatOrder: entryRec.seatOrder,
+            rawScore: null,
+            directPoint: entryRec.directPoint,
+            bustedBy: entryRec.bustedBy,
+            yakitori: entryRec.yakitori,
+          })
+        );
+      } else {
+        if (entryRec.directPoint !== undefined && entryRec.directPoint !== null) {
+          throw new Error(`素点入力の半荘明細に直接入力ポイントは保持できない: ${entryRec.halfGameId}:${entryRec.playerId}`);
+        }
+        entriesByHalfGame.get(entryRec.halfGameId).push(
+          new HalfGameEntry({
+            playerId: entryRec.playerId,
+            seatOrder: entryRec.seatOrder,
+            rawScore: entryRec.rawScore,
+            bustedBy: entryRec.bustedBy,
+            yakitori: entryRec.yakitori,
+          })
+        );
+      }
     }
 
     const nextSessions = new GameSessionList();
     for (const sessionRec of parsed.sessions) {
       const sid = sessionRec.id.trim();
+      const inputMode = sessionInputModeById.get(sid);
       const parts = participantsBySession.get(sid);
       parts.sort((a, b) => a.orderIndex - b.orderIndex);
       const seenOrders = new Set();
@@ -865,7 +921,6 @@ export class JanboStore {
         manualFeeShares[part.playerId] = part.manualFeeShare;
       }
 
-      const rule = nextRules.getById(sessionRec.ruleId);
       const games = halfGamesBySession.get(sid).map(
         (gRec) =>
           new HalfGame({
@@ -879,7 +934,8 @@ export class JanboStore {
         id: sid,
         date: sessionRec.date,
         memo: sessionRec.memo ?? '',
-        ruleId: sessionRec.ruleId,
+        inputMode,
+        ruleId: inputMode === 'point' ? null : sessionRec.ruleId,
         playerIds,
         rate: sessionRec.rate,
         chipPrice: sessionRec.chipPrice,
@@ -891,6 +947,7 @@ export class JanboStore {
         settledTransfers: [],
       });
 
+      const rule = session.resolveRule(nextRules);
       for (const game of session.gamesIterable()) {
         game.calculate(rule);
       }
@@ -919,7 +976,7 @@ export class JanboStore {
 
     // 第2段階: 廃止区分 score / fee 除外後の完了レコードに対して同一セッション内の送金ペア一意性を検証し精算結果を検算する
     for (const session of nextSessions) {
-      const rule = nextRules.getById(session.ruleId());
+      const rule = session.resolveRule(nextRules);
       session.restoreSettledTransfers(activeSettledBySession.get(session.id()));
       session.settle(rule);
     }
