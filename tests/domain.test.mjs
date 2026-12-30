@@ -383,8 +383,10 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
 
-    // 登録0人・対局0件でもドラフト生成可能（参加メンバー空配列・先頭ルール・初期単価）
+    // 登録0人・対局0件でもドラフト生成可能（参加メンバー空配列・先頭ルール・初回初期値 50P/pt・100P/枚）
     assert.equal(store.sessions().latestRuleIdOrNull(), null);
+    assert.equal(store.sessions().latestRateOrNull(), null);
+    assert.equal(store.sessions().latestChipPriceOrNull(), null);
     const draftZero = store.createDefaultSessionDraft(new Date(2026, 8, 5));
     assert.equal('title' in draftZero, false);
     assert.deepEqual(draftZero, {
@@ -394,7 +396,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       ruleId: 'rule-one-three',
       playerIds: [],
       rate: 50,
-      chipPrice: 200,
+      chipPrice: 100,
       feeSplitMode: 'equal',
     });
 
@@ -426,7 +428,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
       rate: 50,
-      chipPrice: 200,
+      chipPrice: 100,
       feeSplitMode: 'equal',
     });
     assert.throws(() => store.players().defaultSessionParticipants(-1), /初期選択の最大人数が不正/);
@@ -468,9 +470,14 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     });
     assert.equal(session.feeSplitMode(), 'games');
 
-    // 対局作成後の新規対局ドラフトは RULE-00500-001 基準の直近対局の適用計算ルールを引き継ぐ
+    // 対局作成後の新規対局ドラフトは RULE-00500-001 基準の直近対局の適用計算ルール・換算・チップを引き継ぐ
     assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-one-three');
-    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 6)).ruleId, 'rule-one-three');
+    assert.equal(store.sessions().latestRateOrNull(), 50);
+    assert.equal(store.sessions().latestChipPriceOrNull(), 200);
+    const afterFirstDraft = store.createDefaultSessionDraft(new Date(2026, 8, 6));
+    assert.equal(afterFirstDraft.ruleId, 'rule-one-three');
+    assert.equal(afterFirstDraft.rate, 50);
+    assert.equal(afterFirstDraft.chipPrice, 200);
 
     store.duplicateRule('rule-mleague', 'rule-custom-recent', '直近カスタムM');
     store.createSession({
@@ -478,44 +485,62 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       date: '2026-09-10',
       ruleId: 'rule-gotto',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
-      rate: 50,
-      chipPrice: 200,
+      rate: 100,
+      chipPrice: 500,
     });
     assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-gotto');
-    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 11)).ruleId, 'rule-gotto');
+    assert.equal(store.sessions().latestRateOrNull(), 100);
+    assert.equal(store.sessions().latestChipPriceOrNull(), 500);
+    const afterRecentDraft = store.createDefaultSessionDraft(new Date(2026, 8, 11));
+    assert.equal(afterRecentDraft.ruleId, 'rule-gotto');
+    assert.equal(afterRecentDraft.rate, 100);
+    assert.equal(afterRecentDraft.chipPrice, 500);
 
-    // 後から古い日付の対局を追加しても、直近対局（2026-09-10）のルールが維持される
+    // 後から古い日付の対局を追加しても、直近対局（2026-09-10）のルール・換算・チップが維持される
     store.createSession({
       id: 's-older-added-later',
       date: '2026-09-01',
       ruleId: 'rule-mleague',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
-      rate: 50,
-      chipPrice: 200,
+      rate: 30,
+      chipPrice: 50,
     });
     assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-gotto');
-    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 11)).ruleId, 'rule-gotto');
+    const afterOlderDraft = store.createDefaultSessionDraft(new Date(2026, 8, 11));
+    assert.equal(afterOlderDraft.ruleId, 'rule-gotto');
+    assert.equal(afterOlderDraft.rate, 100);
+    assert.equal(afterOlderDraft.chipPrice, 500);
 
-    // 同日に2件目の対局を追加すると、同日の新しい登録順である2件目のルールが引き継がれる
+    // 同日に2件目の対局を追加すると、同日の新しい登録順である2件目のルール・換算・チップ（0P境界値含む）が引き継がれる
     store.createSession({
       id: 's-recent-day1-second',
       date: '2026-09-10',
       ruleId: 'rule-custom-recent',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
-      rate: 50,
-      chipPrice: 200,
+      rate: 0,
+      chipPrice: 0,
     });
     assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-custom-recent');
-    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 11)).ruleId, 'rule-custom-recent');
+    assert.equal(store.sessions().latestRateOrNull(), 0);
+    assert.equal(store.sessions().latestChipPriceOrNull(), 0);
+    const afterSecondSameDayDraft = store.createDefaultSessionDraft(new Date(2026, 8, 11));
+    assert.equal(afterSecondSameDayDraft.ruleId, 'rule-custom-recent');
+    assert.equal(afterSecondSameDayDraft.rate, 0);
+    assert.equal(afterSecondSameDayDraft.chipPrice, 0);
 
-    // 直近対局を削除すると次に新しい対局のルールへ切り替わる
+    // 直近対局を削除すると次に新しい対局のルール・換算・チップへ切り替わる
     store.removeSession('s-recent-day1-second');
     assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-gotto');
-    assert.equal(store.createDefaultSessionDraft(new Date(2026, 8, 11)).ruleId, 'rule-gotto');
+    const afterRemovedLatestDraft = store.createDefaultSessionDraft(new Date(2026, 8, 11));
+    assert.equal(afterRemovedLatestDraft.ruleId, 'rule-gotto');
+    assert.equal(afterRemovedLatestDraft.rate, 100);
+    assert.equal(afterRemovedLatestDraft.chipPrice, 500);
     store.removeSession('s-recent-day1');
     store.removeSession('s-older-added-later');
     store.removeRule('rule-custom-recent');
     assert.equal(store.sessions().latestRuleIdOrNull(), 'rule-one-three');
+    assert.equal(store.sessions().latestRateOrNull(), 50);
+    assert.equal(store.sessions().latestChipPriceOrNull(), 200);
 
     // 人数範囲外・重複・存在しないルールID・負単価・不正日付の拒否
     assert.throws(

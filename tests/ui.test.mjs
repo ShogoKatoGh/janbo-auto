@@ -6347,4 +6347,56 @@ describe('UI検証: 00200 場代立替アプリ内数値キーパッド・場代
     assert.ok(Number(feeInputBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
     assert.ok(Number(feeInputBlock.match(/font-size:\s*(\d+)px;/)?.[1]) >= 16);
   });
+
+  it('RULE-00100-002: 新規対局の換算・チップ初期値が履歴0件時は50P/pt・100P/枚となり、2件目以降は直近対局の設定値（0P/pt・0P/枚含む）を引き継ぐこと', () => {
+    const env = mountTestApp((store) => {
+      store.load();
+      store.registerInitialSelfPlayer({ id: 'p1', name: '東家' });
+      store.addPlayer({ id: 'p2', name: '南家' });
+      store.addPlayer({ id: 'p3', name: '西家' });
+      store.addPlayer({ id: 'p4', name: '北家' });
+    });
+
+    const submitNewSession = () => {
+      env.root.querySelector('[data-action="open-new-session"]').click();
+      env.modalRoot
+        .querySelector('form[data-modal-form="session"]')
+        .dispatchEvent(new FakeEvent('submit', { bubbles: true, cancelable: true }));
+    };
+
+    // 履歴0件からの初回新規対局作成は 50P/pt・100P/枚
+    submitNewSession();
+    assert.equal(env.root.querySelector('#rate-input').value, '50');
+    assert.equal(env.root.querySelector('#chip-price-input').value, '100');
+
+    // 初回対局の換算=100、チップ=300 へ変更して確定
+    env.root.querySelector('[data-unit-price-box="rate"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="1"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="0"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="0"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="next"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="3"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="0"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="0"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="submit"]').click();
+    assert.equal(env.root.querySelector('#rate-input').value, '100');
+    assert.equal(env.root.querySelector('#chip-price-input').value, '300');
+
+    // 対局一覧へ戻り2件目の新規対局を作成すると 100P/pt・300P/枚 を引き継ぐ
+    env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    submitNewSession();
+    assert.equal(env.root.querySelector('#rate-input').value, '100');
+    assert.equal(env.root.querySelector('#chip-price-input').value, '300');
+
+    // 2件目の対局を 0P/pt・0P/枚 へ変更して確定し、3件目の新規対局で境界値 0・0 を引き継ぐ
+    env.root.querySelector('[data-unit-price-box="rate"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="0"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="next"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="0"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="submit"]').click();
+    env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    submitNewSession();
+    assert.equal(env.root.querySelector('#rate-input').value, '0');
+    assert.equal(env.root.querySelector('#chip-price-input').value, '0');
+  });
 });
