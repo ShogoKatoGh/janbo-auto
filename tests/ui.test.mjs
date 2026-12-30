@@ -5745,7 +5745,7 @@ describe('UI検証: 対局設定の入力方式切替（素点入力 / ポイン
 });
 
 describe('UI検証: 対局セッション単位のJSONエクスポート・種別自動判別インポート・衝突選択モーダル (RULE-00400-010 / RULE-00400-011 / SCN-MJA-016)', () => {
-  it('対局設定モーダル(00100/00200)での対局JSONエクスポート(Web/ネイティブ)と、00500/00400での自動判別インポート・衝突選択・異常系遮断を検証する', async () => {
+  it('対局設定モーダル(00100/00200)での対局JSONエクスポート(Web/ネイティブ)と、00400へ1箇所集約した自動判別データ取込・衝突選択・異常系遮断を検証する', async () => {
     const downloadedBlobs = [];
     class FakeBlob {
       constructor(parts, opts) {
@@ -5815,8 +5815,8 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
       { referenceDate: '2026-07-01', backupExporter: webExporter }
     );
 
-    // 00500 では JSONインポート導線(.btn)が存在し、.btn-primary は1個のみ
-    assert.ok(srcEnv.root.querySelector('#sessions-json-import'));
+    // 00500 には JSONインポート導線を配置せず、.btn-primary は1個のみ
+    assert.equal(srcEnv.root.querySelector('#sessions-json-import'), null);
     assert.equal(srcEnv.root.querySelectorAll('.btn-primary').length, 1);
 
     // 新規対局作成モーダルにはエクスポートボタンを表示しない
@@ -5829,6 +5829,7 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
     srcEnv.root.querySelector('[data-action="open-edit-session"]').click();
     const exportBtn00100 = srcEnv.modalRoot.querySelector('[data-action="export-session-json"]');
     assert.ok(exportBtn00100);
+    assert.equal(exportBtn00100.textContent.trim(), 'この対局データを出力');
     exportBtn00100.click();
     const exportRes = await srcEnv.app.lastExportResult();
     assert.deepEqual(exportRes, {
@@ -5873,7 +5874,7 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
     assert.equal(nativeRes.fileName, 'janbo-auto-session-2026-07-02-s-native-exp.json');
     assert.equal(nativeBridge.state.shareCalls.length, 1);
 
-    // 2. 受け取り先端末: 00500 から対局JSONをインポート（既存プレイヤー2人紐付け＋新規2人追加＋新規ルール追加）
+    // 2. 受け取り先端末: 00500 には取込導線を置かず、00400「データ・案内」タブ1箇所から対局JSONをインポート（既存2人紐付け＋新規2人追加＋新規ルール追加）
     const destEnv = mountTestApp(
       (store) => {
         store.initializeEmpty({ confirmed: true });
@@ -5892,11 +5893,25 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
       await new Promise((resolve) => setTimeout(resolve, 0));
     };
 
-    // 対局0件の状態でも 00500 に JSONインポート導線が表示される
+    // 00500 には取込導線を配置しない
     assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 0);
+    assert.equal(destEnv.root.querySelector('#sessions-json-import'), null);
+
+    // 00400「データ・案内」タブへ移動し、用途を明示したボタン名を確認する
+    destEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    destEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
+    assert.equal(
+      destEnv.root.querySelector('[data-action="export-json"]').textContent.trim(),
+      '全データバックアップ出力'
+    );
+    assert.equal(
+      destEnv.root.querySelector('label[for="ledger-json-import"]').textContent.trim(),
+      'データ取込（全データ / 対局）'
+    );
+
     await dispatchImportFile(
       destEnv,
-      '#sessions-json-import',
+      '#ledger-json-import',
       'janbo-auto-session-2026-07-01-s-ui-share.json',
       exportedSessionJson
     );
@@ -5917,35 +5932,33 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
 
     // キャンセル時は未反映
     destEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+    destEnv.root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
     assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 0);
 
-    // 再選択して承認すると対局カードが1件追加される
+    // 再度 00400「データ・案内」タブから選択して承認すると対局が1件追加される
+    destEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    destEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     await dispatchImportFile(
       destEnv,
-      '#sessions-json-import',
+      '#ledger-json-import',
       'janbo-auto-session-2026-07-01-s-ui-share.json',
       exportedSessionJson
     );
     destEnv.modalRoot.querySelector('[data-action="confirm-session-import"][data-conflict-mode="add"]').click();
     assert.equal(destEnv.modalRoot.querySelector('[role="dialog"]'), null);
-    assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 1);
     assert.match(destEnv.toastRoot.textContent, /2026-07-01 の対局をインポートしました/);
 
     // 3. 同一対局ID重複時: 別対局として追加（件数2）および既存対局を上書き（件数2維持）
     await dispatchImportFile(
       destEnv,
-      '#sessions-json-import',
+      '#ledger-json-import',
       'janbo-auto-session-2026-07-01-s-ui-share.json',
       exportedSessionJson
     );
     assert.ok(destEnv.modalRoot.querySelector('[data-session-import-conflict]'));
     destEnv.modalRoot.querySelector('[data-action="confirm-session-import"][data-conflict-mode="duplicate"]').click();
-    assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 2);
     assert.match(destEnv.toastRoot.textContent, /別対局としてインポートしました/);
 
-    // 00400 の「データ・案内」タブからも対局JSONを自動判別して上書きインポートできる
-    destEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
-    destEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     await dispatchImportFile(
       destEnv,
       '#ledger-json-import',
@@ -5966,6 +5979,10 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
     await dispatchImportFile(destEnv, '#ledger-json-import', 'invalid.json', JSON.stringify({ exportType: 'broken' }));
     assert.equal(destEnv.modalRoot.querySelector('[role="dialog"]'), null);
     assert.match(destEnv.root.querySelector('.banner-error[role="alert"]').textContent, /未定義のJSONエクスポート種別/);
+
+    // 00500 へ戻ると別対局追加＋上書き後の2件が表示される
+    destEnv.root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
+    assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 2);
 
     // 4. 破損データ停止画面（boot-json-import）に対局JSONを渡した場合は全バックアップ専用エラーで拒否される
     const brokenStorage = new MemoryStorage();
