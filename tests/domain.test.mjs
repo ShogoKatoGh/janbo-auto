@@ -18,6 +18,7 @@ import {
   Player,
   PlayerCareerDetail,
   PlayerList,
+  PointAmount,
   PointValue,
   RankCounts,
   RawScore,
@@ -26,7 +27,6 @@ import {
   SessionImportPlan,
   SettlementResult,
   TransferItem,
-  YenAmount,
 } from '../src/domain/index.js';
 
 /**
@@ -188,8 +188,9 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.throws(() => invalidSelfStore.load(), /自分プレイヤーに指定されたプレイヤーが存在しない/);
     assert.equal(storage.getItem('janbo_auto_state_v1'), invalidSelfRaw);
 
-    // 廃止済みの区分クラス・旧集計クラスが domain/index.js から完全に撤去されていること
+    // 廃止済みのクラスが domain/index.js から完全に撤去されていること
     for (const deprecatedExport of [
+      'YenAmount',
       'SettlementCategory',
       'CategorySettlement',
       'PlayerRankingEntry',
@@ -199,8 +200,13 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     ]) {
       assert.equal(deprecatedExport in domainExports, false);
     }
+    assert.equal('PointAmount' in domainExports, true);
+    assert.equal('multiplyRateToYen' in PointValue.prototype, false);
+    assert.equal('multiplyToPointAmount' in PointValue.prototype, true);
+    assert.equal('yenAmount' in TransferItem.prototype, false);
+    assert.equal('pointAmount' in TransferItem.prototype, true);
 
-    // 第1段階: 未定義の旧精算区分値および廃止区分 score/fee レコード内の不正参照・不正金額は初期データで上書きせず即エラー停止する
+    // 第1段階: 未定義の旧区分値および廃止区分 score/fee レコード内の不正参照・不正ポイント量は初期データで上書きせず即エラー停止する
     const brokenCatExported = JSON.parse(store2.exportJson());
     brokenCatExported.settledTransfers = [
       { sessionId: 'sess-sample-1', category: 'unknown', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
@@ -208,7 +214,7 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     const invalidCatRaw = JSON.stringify(brokenCatExported);
     storage.setItem('janbo_auto_state_v1', invalidCatRaw);
     const invalidCatStore = new JanboStore({ storage });
-    assert.throws(() => invalidCatStore.load(), /未定義の精算区分値/);
+    assert.throws(() => invalidCatStore.load(), /未定義の旧区分値/);
     assert.equal(storage.getItem('janbo_auto_state_v1'), invalidCatRaw);
 
     const brokenScoreRefExported = JSON.parse(store2.exportJson());
@@ -217,7 +223,7 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     ];
     const invalidScoreRefRaw = JSON.stringify(brokenScoreRefExported);
     storage.setItem('janbo_auto_state_v1', invalidScoreRefRaw);
-    assert.throws(() => new JanboStore({ storage }).load(), /送金精算が参照するプレイヤーが存在しない/);
+    assert.throws(() => new JanboStore({ storage }).load(), /ポイント移動完了レコードが参照するプレイヤーが存在しない/);
     assert.equal(storage.getItem('janbo_auto_state_v1'), invalidScoreRefRaw);
 
     const brokenFeeAmountExported = JSON.parse(store2.exportJson());
@@ -226,7 +232,7 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     ];
     const invalidFeeAmountRaw = JSON.stringify(brokenFeeAmountExported);
     storage.setItem('janbo_auto_state_v1', invalidFeeAmountRaw);
-    assert.throws(() => new JanboStore({ storage }).load(), /1円以上の正の整数/);
+    assert.throws(() => new JanboStore({ storage }).load(), /1P以上の正の整数/);
     assert.equal(storage.getItem('janbo_auto_state_v1'), invalidFeeAmountRaw);
 
     // 第2段階: 廃止区分 score / fee を除外し、total または category 不在レコードを単一送金精算の完了状態として互換読込・正規化保存する
@@ -287,7 +293,7 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     ];
     const dupAfterFilterRaw = JSON.stringify(dupAfterFilterExported);
     storage.setItem('janbo_auto_state_v1', dupAfterFilterRaw);
-    assert.throws(() => new JanboStore({ storage }).load(), /送金ペアが重複している/);
+    assert.throws(() => new JanboStore({ storage }).load(), /移動ペアが重複している/);
     assert.equal(storage.getItem('janbo_auto_state_v1'), dupAfterFilterRaw);
   });
 
@@ -310,7 +316,7 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.throws(() => new PointValue(Infinity), /ポイント値が不正/);
   });
 
-  it('RULE-CMN-003: 数値符号・文字色トーン・未知区分値エラー・ルール連動入力欄表示判定・GameDateとYenAmountを検証する', () => {
+  it('RULE-CMN-003: 数値符号・文字色トーン・未知区分値エラー・ルール連動入力欄表示判定・GameDateとPointAmountを検証する', () => {
     assert.equal(new PointValue(10).displayTone('signed'), 'positive');
     assert.equal(new PointValue(0).displayTone('signed'), 'zero');
     assert.equal(new PointValue(-0.1).displayTone('signed'), 'negative');
@@ -319,26 +325,27 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.throws(() => new PointValue(10).displayTone('unknown'), /未定義の表示区分値/);
     assert.throws(() => new RawScore(1000).displayTone('unknown'), /未定義の表示区分値/);
 
-    // YenAmount: 金額1円単位検証・加減乗算・書式・RULE-CMN-003 表示トーンと未知区分値エラー
-    const plusYen = new YenAmount(1200);
-    const zeroYen = new YenAmount(-0);
-    const minusYen = new YenAmount(-500);
-    assert.equal(plusYen.displayTone('signed'), 'positive');
-    assert.equal(zeroYen.displayTone('signed'), 'zero');
-    assert.equal(minusYen.displayTone('signed'), 'negative');
-    assert.equal(Object.is(zeroYen.value(), -0), false);
-    assert.equal(plusYen.format({ signed: true, withUnit: true }), '+1,200円');
-    assert.equal(plusYen.format({ signed: false, withUnit: true }), '1,200円');
-    assert.equal(zeroYen.format({ signed: true, withUnit: true }), '0円');
-    assert.equal(minusYen.format({ signed: true, withUnit: true }), '-500円');
-    assert.equal(plusYen.add(minusYen).value(), 700);
-    assert.equal(plusYen.subtract(minusYen).value(), 1700);
-    assert.equal(minusYen.negate().value(), 500);
-    assert.equal(new YenAmount(200, { nonNegative: true }).multiply(-3).value(), -600);
-    assert.throws(() => new YenAmount(100).displayTone('unknown'), /未定義の表示区分値/);
-    assert.throws(() => new YenAmount(10.5), /1円単位の整数/);
-    assert.throws(() => new YenAmount(-1, { nonNegative: true }), /0円以上の整数/);
-    assert.throws(() => new YenAmount(0, { positive: true }), /1円以上の正の整数/);
+    // PointAmount: 1P単位検証・加減乗算・書式・RULE-CMN-003 表示トーンと未知区分値エラー
+    const plusPoint = new PointAmount(1200);
+    const zeroPoint = new PointAmount(-0);
+    const minusPoint = new PointAmount(-500);
+    assert.equal(plusPoint.displayTone('signed'), 'positive');
+    assert.equal(zeroPoint.displayTone('signed'), 'zero');
+    assert.equal(minusPoint.displayTone('signed'), 'negative');
+    assert.equal(minusPoint.displayTone('unsigned'), 'negative');
+    assert.equal(Object.is(zeroPoint.value(), -0), false);
+    assert.equal(plusPoint.format({ signed: true, withUnit: true }), '+1,200P');
+    assert.equal(plusPoint.format({ signed: false, withUnit: true }), '1,200P');
+    assert.equal(zeroPoint.format({ signed: true, withUnit: true }), '0P');
+    assert.equal(minusPoint.format({ signed: true, withUnit: true }), '-500P');
+    assert.equal(plusPoint.add(minusPoint).value(), 700);
+    assert.equal(plusPoint.subtract(minusPoint).value(), 1700);
+    assert.equal(minusPoint.negate().value(), 500);
+    assert.equal(new PointAmount(200, { nonNegative: true }).multiply(-3).value(), -600);
+    assert.throws(() => new PointAmount(100).displayTone('unknown'), /未定義の表示区分値/);
+    assert.throws(() => new PointAmount(10.5), /1P単位の整数/);
+    assert.throws(() => new PointAmount(-1, { nonNegative: true }), /0P以上の整数/);
+    assert.throws(() => new PointAmount(0, { positive: true }), /1P以上の正の整数/);
 
     // GameDate: 日付検証・書式・比較・バックアップファイル名・未参照旧メソッド撤去
     const d1 = new GameDate('2026-04-05');
@@ -569,7 +576,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
           rate: -10,
           chipPrice: 200,
         }),
-      /0円以上の整数/
+      /0P以上の整数/
     );
     assert.throws(
       () =>
@@ -1537,11 +1544,11 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       assert.equal(tr.isSettled(), false);
     }
 
-    // 不在半荘・不在セッション・存在しない送金ペアの指定はエラー
+    // 不在半荘・不在セッション・存在しない移動ペアの指定はエラー
     assert.throws(() => store.removeHalfGame('s1', 'missing-g'), /存在しない/);
     assert.throws(() => store.toggleTransferSettled('missing-s', 'p4', 'p1'), /存在しない/);
-    assert.throws(() => store.toggleTransferSettled('s1', 'p1', 'p4'), /対象の送金明細が存在しない/);
-    assert.throws(() => store.toggleTransferSettled('s1', 'p9', 'p1'), /対象の送金明細が存在しない/);
+    assert.throws(() => store.toggleTransferSettled('s1', 'p1', 'p4'), /対象の移動明細が存在しない/);
+    assert.throws(() => store.toggleTransferSettled('s1', 'p9', 'p1'), /対象の移動明細が存在しない/);
 
     // セッション削除連動（関連データ一式削除＋選択中セッション更新）
     store.removeSession('s1');
@@ -1593,10 +1600,12 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     });
 
     const res = store.settleSession('s-round');
-    assert.equal(res.memberStat('p1').pointMoney, 1);
-    assert.equal(res.memberStat('p2').pointMoney, 1);
-    assert.equal(res.memberStat('p3').pointMoney, 0);
-    assert.equal(res.memberStat('p4').pointMoney, -2);
+    assert.equal('pointMoney' in res.memberStat('p1'), false);
+    assert.equal('chipMoney' in res.memberStat('p1'), false);
+    assert.equal(res.memberStat('p1').pointAmount, 1);
+    assert.equal(res.memberStat('p2').pointAmount, 1);
+    assert.equal(res.memberStat('p3').pointAmount, 0);
+    assert.equal(res.memberStat('p4').pointAmount, -2);
     assert.equal(res.gameBalanceSum(), 0);
     assert.equal(res.settlementSum(), 0);
 
@@ -1651,7 +1660,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal(fixedRes.chipSum(), 0);
     assert.equal(fixedRes.gameBalanceSum(), 0);
     assert.equal(fixedRes.settlementSum(), 0);
-    assert.equal(fixedRes.formatShareText(store.players()).split('\n')[0], '【雀簿Auto 精算】2026-04-10');
+    assert.equal(fixedRes.formatShareText(store.players()).split('\n')[0], '【雀簿Auto 集計】2026-04-10');
 
     // 廃止済みの3区分メソッド・旧メソッドが撤去され、単一精算メソッドが存在すること
     assert.equal('categorySettlement' in SettlementResult.prototype, false);
@@ -1669,10 +1678,10 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal('aggregateStats' in JanboStore.prototype, false);
     assert.equal('aggregateStats' in GameSessionList.prototype, false);
 
-    // 負の単価・非整数は拒否
-    assert.throws(() => store.updateSessionRate('s-round', -1), /0円以上の整数/);
-    assert.throws(() => store.updateSessionChipPrice('s-round', -100), /0円以上の整数/);
-    assert.throws(() => store.updateSessionChipPrice('s-round', 1.5), /1円単位の整数/);
+    // 負の換算値・非整数は拒否
+    assert.throws(() => store.updateSessionRate('s-round', -1), /0P以上の整数/);
+    assert.throws(() => store.updateSessionChipPrice('s-round', -100), /0P以上の整数/);
+    assert.throws(() => store.updateSessionChipPrice('s-round', 1.5), /1P単位の整数/);
     assert.throws(() => store.updateSessionChips('s-round', { p1: 1.5, p2: 0, p3: 0, p4: 0 }), /1枚単位の整数/);
   });
 
@@ -1913,7 +1922,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal(manualMismatch.isTransferSuppressed(), true);
     assert.equal(manualMismatch.transferCount(), 0);
     assert.deepEqual([...manualMismatch], []);
-    assert.ok(manualMismatch.manualFeeWarningMessage().includes('手動場代負担額の合計が場代総額と一致しない'));
+    assert.ok(manualMismatch.manualFeeWarningMessage().includes('各自の場代負担（手動指定）の合計が場代総額と一致しない'));
     assert.equal(manualMismatch.warningMessage(), manualMismatch.manualFeeWarningMessage());
     assert.throws(() => store.toggleTransferSettled('s-fee', 'p2', 'p1'), /不一致が未解消/);
     assert.throws(() => manualMismatch.formatShareText(store.players()), /不一致が未解消/);
@@ -1926,7 +1935,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal(bothMismatch.hasManualFeeMismatch(), true);
     assert.equal(bothMismatch.isTransferSuppressed(), true);
     assert.ok(bothMismatch.warningMessage().includes('チップ合計'));
-    assert.ok(bothMismatch.warningMessage().includes('手動場代負担額'));
+    assert.ok(bothMismatch.warningMessage().includes('各自の場代負担'));
     store.updateSessionChips('s-fee', { p1: 0, p2: 0, p3: 0, p4: 0, p5: 0 });
 
     store.updateSessionManualFeeShare('s-fee', 'p2', 6000);
@@ -1953,10 +1962,10 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal(store.settleSession('s-fee').hasManualFeeMismatch(), false);
     assert.equal(store.settleSession('s-fee').isTransferSuppressed(), false);
 
-    // 負の立替場代・負の手動負担額・未定義方式の拒否（未定義方式エラー時は変更前の方式が保持される）
-    assert.throws(() => store.updateSessionFeePayment('s-fee', 'p1', -100), /0円以上の整数/);
-    assert.throws(() => store.updateSessionManualFeeShare('s-fee', 'p1', -100), /0円以上の整数/);
-    assert.throws(() => store.updateSessionFeeSplitMode('s-fee', 'unknown'), /未定義の場代割り勘方式/);
+    // 負の各自の場代負担（手動指定）・非整数の場代立替・未定義方式の拒否（未定義方式エラー時は変更前の方式が保持される）
+    assert.throws(() => store.updateSessionFeePayment('s-fee', 'p1', 100.5), /1P単位の整数/);
+    assert.throws(() => store.updateSessionManualFeeShare('s-fee', 'p1', -100), /0P以上の整数/);
+    assert.throws(() => store.updateSessionFeeSplitMode('s-fee', 'unknown'), /未定義の場代割り勘方法/);
     assert.equal(s.feeSplitMode(), 'equal');
     assert.equal(s.id(), 's-fee');
   });
@@ -2058,11 +2067,11 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal(sampleTransfer.fromPlayerId(), 'p3');
     assert.equal(sampleTransfer.toPlayerId(), 'p2');
     assert.equal(sampleTransfer.amount(), 2000);
-    assert.equal(sampleTransfer.yenAmount().value(), 2000);
+    assert.equal(sampleTransfer.pointAmount().value(), 2000);
     assert.equal(sampleTransfer.isSettled(), false);
     assert.equal(sampleTransfer.pairKey(), 'p3->p2');
     assert.equal(
-      sampleTransfer.matches(new TransferItem({ fromPlayerId: 'p3', toPlayerId: 'p2', amount: new YenAmount(2000), settled: true })),
+      sampleTransfer.matches(new TransferItem({ fromPlayerId: 'p3', toPlayerId: 'p2', amount: new PointAmount(2000), settled: true })),
       true
     );
     assert.equal(
@@ -2080,14 +2089,14 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     });
     assert.equal('category' in settledTransfer.toSettledRecord('s-single'), false);
 
-    assert.throws(() => new TransferItem(null), /送金明細定義オブジェクトが必須/);
-    assert.throws(() => new TransferItem([]), /送金明細定義オブジェクトが必須/);
-    assert.throws(() => new TransferItem({ fromPlayerId: ' ', toPlayerId: 'p2', amount: 500 }), /支払者IDは非空文字列/);
-    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: '', amount: 500 }), /受取者IDは非空文字列/);
+    assert.throws(() => new TransferItem(null), /移動明細定義オブジェクトが必須/);
+    assert.throws(() => new TransferItem([]), /移動明細定義オブジェクトが必須/);
+    assert.throws(() => new TransferItem({ fromPlayerId: ' ', toPlayerId: 'p2', amount: 500 }), /移動元IDは非空文字列/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: '', amount: 500 }), /移動先IDは非空文字列/);
     assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: ' p1 ', amount: 500 }), /同一プレイヤー間/);
-    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: 0 }), /1円以上の正の整数/);
-    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: -100 }), /1円以上の正の整数/);
-    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: new YenAmount(0) }), /1円以上の正の整数/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: 0 }), /1P以上の正の整数/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: -100 }), /1P以上の正の整数/);
+    assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: new PointAmount(0) }), /1P以上の正の整数/);
     assert.throws(() => new TransferItem({ fromPlayerId: 'p1', toPlayerId: 'p2', amount: 500, settled: 'yes' }), /真偽値/);
     assert.throws(() => settledTransfer.toSettledRecord('  '), /対局セッションIDは非空文字列/);
 
@@ -2103,20 +2112,20 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
       chipPrice: 200,
     });
 
-    // 送金0件（半荘0戦・チップ0・場代0）時の精算テキスト出力検証
+    // 移動0件（半荘0戦・チップ0・場代0）時の集計テキスト出力検証
     const zeroSettle = store.settleSession('s-single');
     assert.equal(zeroSettle.transferCount(), 0);
     assert.equal(
       zeroSettle.formatShareText(store.players()),
       [
-        '【雀簿Auto 精算】2026-05-20',
-        '■ 最終精算送金リスト',
-        '・送金なし',
-        '■ メンバー収支',
-        '・祥吾: 平均着順 — / 0pt / 収支 0円',
-        '・ふじ: 平均着順 — / 0pt / 収支 0円',
-        '・亀井: 平均着順 — / 0pt / 収支 0円',
-        '・恵一: 平均着順 — / 0pt / 収支 0円',
+        '【雀簿Auto 集計】2026-05-20',
+        '■ ポイント移動リスト',
+        '・移動なし',
+        '■ メンバー集計',
+        '・祥吾: 平均着順 — / 0pt / 合計P 0P',
+        '・ふじ: 平均着順 — / 0pt / 合計P 0P',
+        '・亀井: 平均着順 — / 0pt / 合計P 0P',
+        '・恵一: 平均着順 — / 0pt / 合計P 0P',
       ].join('\n')
     );
 
@@ -2170,8 +2179,8 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
           games: st.gamesPlayed,
           avgRank: st.averageRankText,
           pt: st.totalPoints.value(),
-          pointMoney: st.pointMoney,
-          chipMoney: st.chipMoney,
+          pointAmount: st.pointAmount,
+          chipAmount: st.chipAmount,
           balance: st.gameBalance,
           balanceText: st.gameBalanceAmount.format({ signed: true, withUnit: true }),
           feeShare: st.feeShare,
@@ -2186,56 +2195,56 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
           games: 1,
           avgRank: '1.00',
           pt: 60,
-          pointMoney: 3000,
-          chipMoney: 400,
+          pointAmount: 3000,
+          chipAmount: 400,
           balance: 3400,
-          balanceText: '+3,400円',
+          balanceText: '+3,400P',
           feeShare: 2000,
           feePaid: 0,
           settlementNet: 1400,
-          settlementNetText: '+1,400円',
+          settlementNetText: '+1,400P',
         },
         {
           pid: 'p2',
           games: 1,
           avgRank: '2.00',
           pt: 10,
-          pointMoney: 500,
-          chipMoney: 400,
+          pointAmount: 500,
+          chipAmount: 400,
           balance: 900,
-          balanceText: '+900円',
+          balanceText: '+900P',
           feeShare: 2000,
           feePaid: 8000,
           settlementNet: 6900,
-          settlementNetText: '+6,900円',
+          settlementNetText: '+6,900P',
         },
         {
           pid: 'p3',
           games: 1,
           avgRank: '3.00',
           pt: -20,
-          pointMoney: -1000,
-          chipMoney: -400,
+          pointAmount: -1000,
+          chipAmount: -400,
           balance: -1400,
-          balanceText: '-1,400円',
+          balanceText: '-1,400P',
           feeShare: 2000,
           feePaid: 0,
           settlementNet: -3400,
-          settlementNetText: '-3,400円',
+          settlementNetText: '-3,400P',
         },
         {
           pid: 'p4',
           games: 1,
           avgRank: '4.00',
           pt: -50,
-          pointMoney: -2500,
-          chipMoney: -400,
+          pointAmount: -2500,
+          chipAmount: -400,
           balance: -2900,
-          balanceText: '-2,900円',
+          balanceText: '-2,900P',
           feeShare: 2000,
           feePaid: 0,
           settlementNet: -4900,
-          settlementNetText: '-4,900円',
+          settlementNetText: '-4,900P',
         },
       ]
     );
@@ -2268,16 +2277,16 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal(
       settledRes.formatShareText(store.players()),
       [
-        '【雀簿Auto 精算】2026-05-20',
-        '■ 最終精算送金リスト',
-        '・恵一 → ふじ: 4,900円',
-        '・亀井 → ふじ: 2,000円 [済]',
-        '・亀井 → 祥吾: 1,400円 [済]',
-        '■ メンバー収支',
-        '・祥吾: 平均着順 1.00 / +60pt / 収支 +3,400円',
-        '・ふじ: 平均着順 2.00 / +10pt / 収支 +900円',
-        '・亀井: 平均着順 3.00 / -20pt / 収支 -1,400円',
-        '・恵一: 平均着順 4.00 / -50pt / 収支 -2,900円',
+        '【雀簿Auto 集計】2026-05-20',
+        '■ ポイント移動リスト',
+        '・恵一 → ふじ: 4,900P',
+        '・亀井 → ふじ: 2,000P [済]',
+        '・亀井 → 祥吾: 1,400P [済]',
+        '■ メンバー集計',
+        '・祥吾: 平均着順 1.00 / +60pt / 合計P +3,400P',
+        '・ふじ: 平均着順 2.00 / +10pt / 合計P +900P',
+        '・亀井: 平均着順 3.00 / -20pt / 合計P -1,400P',
+        '・恵一: 平均着順 4.00 / -50pt / 合計P -2,900P',
       ].join('\n')
     );
 
@@ -2297,12 +2306,12 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
       assert.equal(tr.isSettled(), false);
     }
 
-    // SettlementResult および GameSession 送金完了検証の境界・異常系検証
-    assert.throws(() => afterFeeChange.transferAt(-1), /送金明細インデックスが範囲外/);
-    assert.throws(() => afterFeeChange.transferAt(99), /送金明細インデックスが範囲外/);
-    assert.throws(() => afterFeeChange.transferAt(0.5), /送金明細インデックスが範囲外/);
+    // SettlementResult および GameSession 移動完了検証の境界・異常系検証
+    assert.throws(() => afterFeeChange.transferAt(-1), /移動明細インデックスが範囲外/);
+    assert.throws(() => afterFeeChange.transferAt(99), /移動明細インデックスが範囲外/);
+    assert.throws(() => afterFeeChange.transferAt(0.5), /移動明細インデックスが範囲外/);
     assert.throws(() => afterFeeChange.hasMatchingTransfer({}), /TransferItem インスタンス/);
-    assert.throws(() => afterFeeChange.memberStat('p999'), /精算内訳が存在しない/);
+    assert.throws(() => afterFeeChange.memberStat('p999'), /集計内訳が存在しない/);
     assert.throws(() => afterFeeChange.gameCalculation('g999'), /計算結果が存在しない/);
     assert.throws(() => afterFeeChange.formatShareText({}), /PlayerList インスタンス/);
 
@@ -2321,8 +2330,8 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
       settledTransfers: [],
       rule: validRule,
     };
-    assert.throws(() => new SettlementResult(null), /精算計算パラメータが必須/);
-    assert.throws(() => new SettlementResult([]), /精算計算パラメータが必須/);
+    assert.throws(() => new SettlementResult(null), /集計計算パラメータが必須/);
+    assert.throws(() => new SettlementResult([]), /集計計算パラメータが必須/);
     assert.throws(() => new SettlementResult({ ...baseSettleParams, sessionId: '  ' }), /非空文字列/);
     assert.throws(() => new SettlementResult({ ...baseSettleParams, rule: {} }), /ScoringRule インスタンス/);
     assert.throws(() => new SettlementResult({ ...baseSettleParams, playerIds: [] }), /非空配列/);
@@ -2377,7 +2386,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
           new TransferItem({ fromPlayerId: 'p2', toPlayerId: 'p1', amount: 400 }),
           new TransferItem({ fromPlayerId: 'p2', toPlayerId: 'p1', amount: 200 }),
         ]),
-      /送金ペアが重複している/
+      /移動ペアが重複している/
     );
   });
 });
@@ -2623,7 +2632,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       /必須項目が欠落/
     );
 
-    // 第1段階検証: 未定義の旧精算区分値、ならびに廃止区分 score/fee を含む各レコードの構造・参照先ID・正整数送金額違反を遮断
+    // 第1段階検証: 未定義の旧区分値、ならびに廃止区分 score/fee を含む各レコードの構造・参照先ID・正整数移動ポイント違反を遮断
     for (const badCategory of ['invalid', '', null, 123]) {
       const badCatPayload = JSON.parse(jsonText);
       badCatPayload.settledTransfers = [
@@ -2631,7 +2640,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       ];
       assert.throws(
         () => targetStore.importJson(JSON.stringify(badCatPayload), { confirmed: true }),
-        /未定義の精算区分値/
+        /未定義の旧区分値/
       );
     }
 
@@ -2640,7 +2649,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       badRecPayload.settledTransfers = [badRecord];
       assert.throws(
         () => targetStore.importJson(JSON.stringify(badRecPayload), { confirmed: true }),
-        /送金精算レコードが不正/
+        /ポイント移動完了レコードが不正/
       );
     }
 
@@ -2651,7 +2660,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       ];
       assert.throws(
         () => targetStore.importJson(JSON.stringify(badSessionPayload), { confirmed: true }),
-        /送金精算が参照するセッションが存在しない/
+        /ポイント移動完了レコードが参照するセッションが存在しない/
       );
 
       const badCatalogPlayerPayload = JSON.parse(jsonText);
@@ -2660,7 +2669,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       ];
       assert.throws(
         () => targetStore.importJson(JSON.stringify(badCatalogPlayerPayload), { confirmed: true }),
-        /送金精算が参照するプレイヤーが存在しない/
+        /ポイント移動完了レコードが参照するプレイヤーが存在しない/
       );
 
       // 台帳には存在する（p6）が当該セッション参加者に含まれないプレイヤーも score / fee を含め第1段階で遮断する
@@ -2689,7 +2698,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
         ];
         assert.throws(
           () => targetStore.importJson(JSON.stringify(badAmtPayload), { confirmed: true }),
-          /送金額は/
+          /移動ポイントは/
         );
       }
     }
@@ -2703,10 +2712,10 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     ];
     assert.throws(
       () => targetStore.importJson(JSON.stringify(stageOrderPayload), { confirmed: true }),
-      /未定義の精算区分値/
+      /未定義の旧区分値/
     );
 
-    // 第2段階検証: 廃止区分除外後に同一セッション内の送金ペアが重複する全パターン（区分不在同士・total同士・totalと区分不在混在）を遮断
+    // 第2段階検証: 廃止区分除外後に同一セッション内の移動ペアが重複する全パターン（区分不在同士・total同士・totalと区分不在混在）を遮断
     for (const dupRecords of [
       [
         { sessionId: 'sess-sample-1', fromPlayerId: 'p4', toPlayerId: 'p1', amount: 1000 },
@@ -2726,7 +2735,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       dupSettledPayload.settledTransfers = dupRecords;
       assert.throws(
         () => targetStore.importJson(JSON.stringify(dupSettledPayload), { confirmed: true }),
-        /送金ペアが重複している/
+        /移動ペアが重複している/
       );
     }
     assert.equal(targetStore.sessions().count(), 0);
@@ -3345,15 +3354,15 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     assert.equal(settled.memberStat('p6').averageRank, null);
     assert.equal(settled.memberStat('p6').averageRankText, '—');
 
-    // 精算コピー用テキストの先頭見出しが対局日に統一され、小数第2位固定・符号なし、および0戦の「—」が出力されること
+    // 集計コピー用テキストの先頭見出しが対局日に統一され、小数第2位固定・符号なし、および0戦の「—」が出力されること
     const shareText = settled.formatShareText(store.players());
-    assert.equal(shareText.split('\n')[0], '【雀簿Auto 精算】2026-04-15');
+    assert.equal(shareText.split('\n')[0], '【雀簿Auto 集計】2026-04-15');
     assert.ok(shareText.includes('・祥吾: 平均着順 1.83 / '));
     assert.ok(shareText.includes('・ふじ: 平均着順 2.17 / '));
     assert.ok(shareText.includes('・亀井: 平均着順 2.33 / '));
     assert.ok(shareText.includes('・恵一: 平均着順 4.00 / '));
     assert.ok(shareText.includes('・黒瀬: 平均着順 3.00 / '));
-    assert.ok(shareText.includes('・伊藤: 平均着順 — / 0pt / 収支 0円'));
+    assert.ok(shareText.includes('・伊藤: 平均着順 — / 0pt / 合計P 0P'));
 
     // 各メンバーの着順獲得回数（4順位合計＝参加半荘数）も整合していること
     assert.equal(settled.memberStat('p1').rankCounts.equals(new RankCounts({ first: 2, second: 0, third: 1, fourth: 0, gamesPlayed: 3 })), true);
@@ -3386,8 +3395,8 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
           sessionId: 's-bad',
           sessionDate: '2026-04-15',
           playerIds: ['p1', 'p2', 'p3', 'p4'],
-          rate: new YenAmount(50),
-          chipPrice: new YenAmount(0),
+          rate: new PointAmount(50),
+          chipPrice: new PointAmount(0),
           chipsByPlayerId: new Map(),
           feePaymentsByPlayerId: new Map(),
           feeSplitMode: 'equal',
@@ -3592,7 +3601,7 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     assert.equal(joinedStat.averageRankText, '2.25');
     assert.equal(joinedStat.averageRank.displayTone('unsigned'), 'positive');
     assert.equal(joinedStat.gameBalanceAmount.value(), 1150);
-    assert.equal(joinedStat.gameBalanceAmount.format({ signed: true, withUnit: true }), '+1,150円');
+    assert.equal(joinedStat.gameBalanceAmount.format({ signed: true, withUnit: true }), '+1,150P');
     assert.equal(
       joinedStat.rankCounts.equals(new RankCounts({ first: 1, second: 0, third: 1, fourth: 0, gamesPlayed: 2 })),
       true
@@ -3608,7 +3617,7 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     assert.equal(zeroStat.averageRank, null);
     assert.equal(zeroStat.averageRankText, '—');
     assert.equal(zeroStat.gameBalanceAmount.value(), 0);
-    assert.equal(zeroStat.gameBalanceAmount.format({ signed: true, withUnit: true }), '0円');
+    assert.equal(zeroStat.gameBalanceAmount.format({ signed: true, withUnit: true }), '0P');
     assert.equal(zeroStat.gameBalanceAmount.displayTone('signed'), 'zero');
     assert.equal(zeroStat.rankCounts.equals(new RankCounts({ gamesPlayed: 0 })), true);
   });
@@ -4090,7 +4099,7 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
     assert.equal(p1Detail.formatTotalChips({ withUnit: false }), '+4');
     assert.equal(p1Detail.totalChipsTone('signed'), 'positive');
     assert.equal(p1Detail.totalBalance().value(), 2100);
-    assert.equal(p1Detail.totalBalance().format({ signed: true, withUnit: true }), '+2,100円');
+    assert.equal(p1Detail.totalBalance().format({ signed: true, withUnit: true }), '+2,100P');
     assert.equal(p1Detail.totalBalance().displayTone('signed'), 'positive');
 
     // 平均着順 (10.5 / 4 = 2.63)・1〜4着回数と構成比・連対率 (50.0%)・飛び率 (1/4 = 25.0%)
@@ -4161,9 +4170,9 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           avgTone: 'positive',
           pt: -61,
           bal: -3050,
-          balText: '-3,050円',
+          balText: '-3,050P',
           cumBal: -3050,
-          cumBalText: '-3,050円',
+          cumBalText: '-3,050P',
         },
         {
           ym: '2026-04',
@@ -4176,9 +4185,9 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           avgTone: 'positive',
           pt: 22,
           bal: 5350,
-          balText: '+5,350円',
+          balText: '+5,350P',
           cumBal: 2300,
-          cumBalText: '+2,300円',
+          cumBalText: '+2,300P',
         },
         {
           ym: '2026-05',
@@ -4191,9 +4200,9 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           avgTone: 'zero',
           pt: 0,
           bal: -200,
-          balText: '-200円',
+          balText: '-200P',
           cumBal: 2100,
-          cumBalText: '+2,100円',
+          cumBalText: '+2,100P',
         },
       ]
     );
@@ -4266,7 +4275,7 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           chipText: '+9枚',
           chipTone: 'positive',
           balDiff: 1500,
-          balText: '+1,500円',
+          balText: '+1,500P',
           balTone: 'positive',
         },
         {
@@ -4283,10 +4292,10 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           chipText: '+5枚',
           chipTone: 'positive',
           balDiff: -6300,
-          balText: '-6,300円',
+          balText: '-6,300P',
           balTone: 'negative',
         },
-        // 2回同卓組: 収支 +11,100円 > +3,700円 により p5 が先、p4 が次
+        // 2回同卓組: 合計P +11,100P > +3,700P により p5 が先、p4 が次
         {
           id: 'p5',
           name: '黒瀬',
@@ -4301,7 +4310,7 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           chipText: '+6枚',
           chipTone: 'positive',
           balDiff: 11100,
-          balText: '+11,100円',
+          balText: '+11,100P',
           balTone: 'positive',
         },
         {
@@ -4318,7 +4327,7 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           chipText: '+4枚',
           chipTone: 'positive',
           balDiff: 3700,
-          balText: '+3,700円',
+          balText: '+3,700P',
           balTone: 'positive',
         },
       ]
@@ -4462,7 +4471,7 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
     assert.equal(p2FromP1Edge.formatDirectChipDiff(), '0枚');
     assert.equal(p2FromP1Edge.directChipDiffTone(), 'zero');
     assert.equal(p2FromP1Edge.directBalanceDiff().value(), 783);
-    assert.equal(p2FromP1Edge.formatDirectBalanceDiff(), '+783円');
+    assert.equal(p2FromP1Edge.formatDirectBalanceDiff(), '+783P');
     assert.equal(p2FromP1Edge.formatDirectBalanceDiff({ withUnit: false }), '+783');
 
     // 1. 参加1対局・実参加0回抜け番プレイヤー (p5: 場代負担があっても収支は0円) と 参加0対局0回プレイヤー (p6)
@@ -4652,11 +4661,11 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
     assert.throws(() => store.playerCareerDetail({ playerId: '' }), /非空文字列または null/);
     assert.throws(() => store.playerCareerDetail(null), /オブジェクトである必要がある/);
 
-    // 単月収支合計と期間内収支合計の不一致エラー（RULE-00600-004 例外時挙動）
-    assert.throws(() => swingMonths.validateTotalBalance(-500), /各月の単月収支合計が期間内収支合計と一致しない/);
+    // 単月合計P合計と期間内合計Pの不一致エラー（RULE-00600-004 例外時挙動）
+    assert.throws(() => swingMonths.validateTotalBalance(-500), /各月の単月合計Pの合計が期間内合計Pと一致しない/);
     assert.throws(
       () => new MonthlyPlayerStatList([...swingMonths], { expectedTotalBalance: 0 }),
-      /各月の単月収支合計が期間内収支合計と一致しない/
+      /各月の単月合計Pの合計が期間内合計Pと一致しない/
     );
     assert.throws(
       () =>
@@ -4672,10 +4681,10 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           rankCounts: { first: 1, second: 0, third: 0, fourth: 1 },
           monthlyStats: swingMonths,
         }),
-      /各月の単月収支合計が期間内収支合計と一致しない/
+      /各月の単月合計Pの合計が期間内合計Pと一致しない/
     );
 
-    // 先頭対象月からの累積収支不連続エラー
+    // 先頭対象月からの累積合計P不連続エラー
     assert.throws(
       () =>
         new MonthlyPlayerStatList([
@@ -4696,7 +4705,7 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
             cumulativeBalance: 1200,
           }),
         ]),
-      /累積収支が先頭対象月からの単月収支累計と一致しない/
+      /累積合計Pが先頭対象月からの単月合計P累計と一致しない/
     );
 
     // 1着〜4着獲得回数合計と対局数の不一致エラー（RULE-00600-003 例外時挙動）
@@ -5128,7 +5137,7 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
     assert.equal(validOpp.formatDirectChipDiff(), '-3枚');
     assert.equal(validOpp.formatDirectChipDiff({ withUnit: false }), '-3');
     assert.equal(validOpp.directChipDiffTone('signed'), 'negative');
-    assert.equal(validOpp.formatDirectBalanceDiff(), '-1,375円');
+    assert.equal(validOpp.formatDirectBalanceDiff(), '-1,375P');
     assert.equal(validOpp.formatDirectBalanceDiff({ withUnit: false }), '-1,375');
     assert.equal(validOpp.directBalanceDiffTone('signed'), 'negative');
 
@@ -5144,7 +5153,7 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
       assert.throws(() => validOpp.formatCoGamesPlayed(badFmtOpt), /対局数の書式オプションはオブジェクトである必要がある/);
       assert.throws(() => validOpp.formatDirectPointDiff(badFmtOpt), /スコア差の書式オプションはオブジェクトである必要がある/);
       assert.throws(() => validOpp.formatDirectChipDiff(badFmtOpt), /チップ差の書式オプションはオブジェクトである必要がある/);
-      assert.throws(() => validOpp.formatDirectBalanceDiff(badFmtOpt), /収支差の書式オプションはオブジェクトである必要がある/);
+      assert.throws(() => validOpp.formatDirectBalanceDiff(badFmtOpt), /合計P差の書式オプションはオブジェクトである必要がある/);
     }
     assert.throws(() => validOpp.formatCoGamesPlayed({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
     assert.throws(() => validOpp.formatDirectPointDiff({ withUnit: 'yes' }), /withUnit オプションは真偽値である必要がある/);
@@ -6051,7 +6060,7 @@ describe('対局セッション単位のJSONエクスポート・自動判別・
     badTransferCat.settledTransfers[0].category = 'invalid';
     assert.throws(
       () => destStore.importSessionJson(JSON.stringify(badTransferCat), { confirmed: true }),
-      /未定義の精算区分値/
+      /未定義の旧区分値/
     );
 
     // トビOFFルール（Mリーグルール）の対局JSONでも、不正な bustedBy（不在ID・本人・半荘非参加者）は事前検証(confirmed: false)時点で遮断されること
@@ -6104,5 +6113,313 @@ describe('対局セッション単位のJSONエクスポート・自動判別・
     );
 
     assert.equal(destStore.exportJson(), beforeSnapshot, '全異常系で既存データが1バイトも変更されないこと');
+  });
+});
+
+describe('負の場代立替・場代総額マイナス抑止・対局JSON互換ルール (RULE-00100-015, RULE-00200-003〜006, RULE-00400-011)', () => {
+  it('RULE-00200-003〜006 & RULE-00100-015: 負の場代立替の順序制約なし入力・場代総額マイナス時の0P配分と移動抑止・完了チェック消去・正常復帰を検証する', () => {
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
+
+    store.createSession({
+      id: 's-neg-fee',
+      date: '2026-07-01',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+      rate: 50,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+    store.addHalfGame('s-neg-fee', {
+      id: 'g-neg-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+
+    // 1. まず正の場代立替（p1: 10000P）を設定し、移動完了チェックを1件ONにする
+    store.updateSessionFeePayment('s-neg-fee', 'p1', 10000);
+    const initialSettle = store.settleSession('s-neg-fee');
+    assert.equal(initialSettle.hasNegativeTotalFee(), false);
+    assert.equal(initialSettle.negativeTotalFeeWarningMessage(), null);
+    assert.equal(initialSettle.isTransferSuppressed(), false);
+    const firstTr = initialSettle.transferAt(0);
+    assert.equal(store.toggleTransferSettled('s-neg-fee', firstTr.fromPlayerId(), firstTr.toPlayerId()), true);
+    assert.equal(JSON.parse(store.exportJson()).settledTransfers.length, 1);
+
+    // 2. 飲食注文分の個人負担差引として負の場代立替（p2: -2000P）を入力（場代総額 = 8000P >= 0P の正常系）
+    //    各自の均等負担 = 8000 / 5 = 1600P
+    //    p1: gameBalance(+3000) + feePaid(10000) - feeShare(1600) = +11400P
+    //    p2: gameBalance(+500)  + feePaid(-2000) - feeShare(1600) = -3100P
+    //    p3: gameBalance(-1000) + feePaid(0)     - feeShare(1600) = -2600P
+    //    p4: gameBalance(-2500) + feePaid(0)     - feeShare(1600) = -4100P
+    //    p5: gameBalance(0)     + feePaid(0)     - feeShare(1600) = -1600P
+    store.updateSessionFeePayment('s-neg-fee', 'p2', -2000);
+    const mixedSettle = store.settleSession('s-neg-fee');
+    assert.equal(mixedSettle.totalFee(), 8000);
+    assert.equal(mixedSettle.totalFeeAmount().format({ signed: false, withUnit: true }), '8,000P');
+    assert.equal(mixedSettle.totalFeeAmount().displayTone('unsigned'), 'positive');
+    assert.equal(mixedSettle.hasNegativeTotalFee(), false);
+    assert.equal(mixedSettle.negativeTotalFeeWarningMessage(), null);
+    assert.equal(mixedSettle.isTransferSuppressed(), false);
+    assert.equal(mixedSettle.settlementSum(), 0);
+    assert.equal(mixedSettle.memberStat('p2').feePaid, -2000);
+    assert.equal(mixedSettle.memberStat('p2').feePaidAmount.format({ signed: false, withUnit: true }), '-2,000P');
+    assert.equal(mixedSettle.memberStat('p2').feePaidAmount.displayTone('unsigned'), 'negative');
+    assert.equal(mixedSettle.memberStat('p1').settlementNet, 11400);
+    assert.equal(mixedSettle.memberStat('p2').settlementNet, -3100);
+    assert.equal(mixedSettle.memberStat('p3').settlementNet, -2600);
+    assert.equal(mixedSettle.memberStat('p4').settlementNet, -4100);
+    assert.equal(mixedSettle.memberStat('p5').settlementNet, -1600);
+
+    // 再度1件完了チェックをONにする
+    const mixedTr = mixedSettle.transferAt(0);
+    assert.equal(store.toggleTransferSettled('s-neg-fee', mixedTr.fromPlayerId(), mixedTr.toPlayerId()), true);
+    assert.equal(JSON.parse(store.exportJson()).settledTransfers.length, 1);
+
+    // 3. p1の場代立替を0Pへ戻すことで場代総額 = -2000P < 0P（負数先行入力と同等状態）にする
+    //    例外停止せず、自動配分の各自場代負担は 0P、移動抑止・警告表示・完了チェック消去・共有テキスト抑止が成立すること
+    store.updateSessionFeePayment('s-neg-fee', 'p1', 0);
+    assert.deepEqual(JSON.parse(store.exportJson()).settledTransfers, []);
+
+    for (const autoMode of ['equal', 'games', 'last', 'top']) {
+      store.updateSessionFeeSplitMode('s-neg-fee', autoMode);
+      const negRes = store.settleSession('s-neg-fee');
+      assert.equal(negRes.totalFee(), -2000);
+      assert.equal(negRes.totalFeeAmount().format({ signed: false, withUnit: true }), '-2,000P');
+      assert.equal(negRes.totalFeeAmount().displayTone('unsigned'), 'negative');
+      assert.equal(negRes.hasNegativeTotalFee(), true);
+      assert.equal(negRes.hasManualFeeMismatch(), false);
+      assert.equal(negRes.isTransferSuppressed(), true);
+      assert.equal(negRes.transferCount(), 0);
+      assert.deepEqual([...negRes], []);
+      assert.ok(negRes.negativeTotalFeeWarningMessage().includes('場代総額'));
+      assert.ok(negRes.negativeTotalFeeWarningMessage().includes('-2,000P'));
+      assert.equal(negRes.warningMessage(), negRes.negativeTotalFeeWarningMessage());
+      for (const pid of ['p1', 'p2', 'p3', 'p4', 'p5']) {
+        assert.equal(negRes.memberStat(pid).feeShare, 0, `${autoMode}: 場代総額<0P時は各自場代負担が0Pであること`);
+      }
+      assert.equal(negRes.memberStat('p2').settlementNet, 500 + -2000 - 0);
+      assert.throws(() => negRes.formatShareText(store.players()), /不一致が未解消/);
+      assert.throws(() => store.toggleTransferSettled('s-neg-fee', 'p2', 'p1'), /不一致が未解消/);
+    }
+
+    // 4. 手動指定モードで場代総額 < 0P の場合は場代総額マイナスと手動負担合計不一致の双方が抑止・警告されること
+    store.updateSessionFeeSplitMode('s-neg-fee', 'manual');
+    store.updateSessionManualFeeShare('s-neg-fee', 'p1', 1000);
+    const negManualRes = store.settleSession('s-neg-fee');
+    assert.equal(negManualRes.hasNegativeTotalFee(), true);
+    assert.equal(negManualRes.hasManualFeeMismatch(), true);
+    assert.equal(negManualRes.isTransferSuppressed(), true);
+    assert.ok(negManualRes.warningMessage().includes('場代総額'));
+    assert.ok(negManualRes.warningMessage().includes('各自の場代負担'));
+
+    // 5. 負の場代立替のみを持つ抜け番メンバー（p5）は実績ありとして除外拒否されること
+    store.updateSessionFeeSplitMode('s-neg-fee', 'equal');
+    store.updateSessionFeePayment('s-neg-fee', 'p5', -500);
+    assert.throws(
+      () =>
+        store.updateSessionSettings('s-neg-fee', {
+          date: '2026-07-01',
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+        }),
+      /除外できない/
+    );
+
+    // 6. 負の場代立替の後に正の場代立替を入力して場代総額 >= 0P へ復帰すれば正常集計・共有テキスト出力へ戻る
+    store.updateSessionFeePayment('s-neg-fee', 'p1', 5000);
+    const recoveredRes = store.settleSession('s-neg-fee');
+    assert.equal(recoveredRes.totalFee(), 2500);
+    assert.equal(recoveredRes.hasNegativeTotalFee(), false);
+    assert.equal(recoveredRes.negativeTotalFeeWarningMessage(), null);
+    assert.equal(recoveredRes.isTransferSuppressed(), false);
+    assert.equal(recoveredRes.settlementSum(), 0);
+    assert.ok(recoveredRes.transferCount() > 0);
+    assert.ok(recoveredRes.formatShareText(store.players()).startsWith('【雀簿Auto 集計】2026-07-01'));
+
+    // 7. 負の各自の場代負担（手動指定）・負の換算・負のチップ換算は引き続き拒否されること
+    assert.throws(() => store.updateSessionManualFeeShare('s-neg-fee', 'p1', -1), /0P以上の整数/);
+    assert.throws(() => store.updateSessionRate('s-neg-fee', -1), /0P以上の整数/);
+    assert.throws(() => store.updateSessionChipPrice('s-neg-fee', -1), /0P以上の整数/);
+  });
+
+  it('RULE-00400-011 & RULE-CMN-001: 負の場代立替および場代総額<0Pを含む対局JSON・全バックアップJSONの入出力互換と検算前提を検証する', () => {
+    const srcStore = new JanboStore();
+    srcStore.initializeEmpty({ confirmed: true });
+    srcStore.addPlayer({ id: 'np1', name: '佐藤' });
+    srcStore.addPlayer({ id: 'np2', name: '鈴木' });
+    srcStore.addPlayer({ id: 'np3', name: '高橋' });
+    srcStore.addPlayer({ id: 'np4', name: '田中' });
+
+    // セッションA: 負の場代立替を含むが場代総額 >= 0P（+6000 + (-2000) = +4000P）
+    srcStore.createSession({
+      id: 's-neg-ok',
+      date: '2026-07-02',
+      ruleId: 'rule-one-three',
+      playerIds: ['np1', 'np2', 'np3', 'np4'],
+      rate: 50,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+    srcStore.addHalfGame('s-neg-ok', {
+      id: 'g-neg-ok-1',
+      entries: [
+        { playerId: 'np1', seatOrder: 0, rawScore: 35000 },
+        { playerId: 'np2', seatOrder: 1, rawScore: 28000 },
+        { playerId: 'np3', seatOrder: 2, rawScore: 22000 },
+        { playerId: 'np4', seatOrder: 3, rawScore: 15000 },
+      ],
+    });
+    srcStore.updateSessionFeePayment('s-neg-ok', 'np1', 6000);
+    srcStore.updateSessionFeePayment('s-neg-ok', 'np2', -2000);
+
+    // セッションB: 負の場代立替により場代総額 < 0P（-1500P）
+    srcStore.createSession({
+      id: 's-neg-total',
+      date: '2026-07-03',
+      ruleId: 'rule-one-three',
+      playerIds: ['np1', 'np2', 'np3', 'np4'],
+      rate: 50,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+    srcStore.addHalfGame('s-neg-total', {
+      id: 'g-neg-total-1',
+      entries: [
+        { playerId: 'np1', seatOrder: 0, rawScore: 32000 },
+        { playerId: 'np2', seatOrder: 1, rawScore: 26000 },
+        { playerId: 'np3', seatOrder: 2, rawScore: 24000 },
+        { playerId: 'np4', seatOrder: 3, rawScore: 18000 },
+      ],
+    });
+    srcStore.updateSessionFeePayment('s-neg-total', 'np2', -1500);
+
+    const sessionOkJson = srcStore.exportSessionJson('s-neg-ok');
+    const sessionNegTotalJson = srcStore.exportSessionJson('s-neg-total');
+    const backupJson = srcStore.exportJson();
+
+    // JSON物理キー互換（feePaid に負の整数、rate / chipPrice / manualFeeShare / settledTransfers 維持）
+    const parsedNegTotal = JSON.parse(sessionNegTotalJson);
+    assert.equal(parsedNegTotal.session.rate, 50);
+    assert.equal(parsedNegTotal.session.chipPrice, 200);
+    assert.equal(parsedNegTotal.sessionParticipants.find((p) => p.playerId === 'np2').feePaid, -1500);
+
+    // 対局JSON取込: 場代総額 >= 0P と 場代総額 < 0P の双方を正常に取り込めること
+    const destStore = new JanboStore();
+    destStore.initializeEmpty({ confirmed: true });
+
+    const okImport = destStore.importSessionJson(sessionOkJson, { confirmed: true });
+    assert.equal(okImport.imported, true);
+    const okSettled = destStore.settleSession('s-neg-ok');
+    assert.equal(okSettled.totalFee(), 4000);
+    assert.equal(okSettled.hasNegativeTotalFee(), false);
+    assert.equal(okSettled.isTransferSuppressed(), false);
+    assert.equal(okSettled.settlementSum(), 0);
+
+    const negTotalImport = destStore.importSessionJson(sessionNegTotalJson, { confirmed: true });
+    assert.equal(negTotalImport.imported, true);
+    const negTotalSettled = destStore.settleSession('s-neg-total');
+    assert.equal(negTotalSettled.totalFee(), -1500);
+    assert.equal(negTotalSettled.hasNegativeTotalFee(), true);
+    assert.equal(negTotalSettled.isTransferSuppressed(), true);
+    assert.equal(negTotalSettled.transferCount(), 0);
+    assert.equal(negTotalSettled.memberStat('np2').feePaid, -1500);
+    assert.equal(negTotalSettled.memberStat('np2').feeShare, 0);
+
+    // 対局JSON内の手動場代負担が負数の場合は拒否されること
+    const badManualJson = JSON.parse(sessionOkJson);
+    badManualJson.sessionParticipants[0].manualFeeShare = -500;
+    assert.throws(
+      () => destStore.planSessionImport(JSON.stringify(badManualJson)),
+      /0P以上の整数/
+    );
+
+    // 全バックアップJSON復元と PlayerCareerDetail 集計も場代総額 < 0P セッションを含めて正常完了すること
+    const restoredStore = new JanboStore();
+    assert.deepEqual(restoredStore.importJson(backupJson, { confirmed: true }), {
+      validated: true,
+      restored: true,
+    });
+    assert.equal(restoredStore.settleSession('s-neg-total').hasNegativeTotalFee(), true);
+    const career = restoredStore.playerCareerDetail({ playerId: 'np1' });
+    assert.equal(career.sessionsPlayed(), 2);
+    assert.equal(career.gamesPlayed(), 2);
+  });
+
+  it('RULE-00100-015 & RULE-CMN-005: updateAllFeePayments / updateSessionFeePayments の一括保存・途中負総額経由時の完了保持・不正混在時の部分保存抑止を検証する', () => {
+    let saveCount = 0;
+    const countingStorage = {
+      data: new Map(),
+      getItem(k) {
+        return this.data.has(k) ? this.data.get(k) : null;
+      },
+      setItem(k, v) {
+        saveCount += 1;
+        this.data.set(k, String(v));
+      },
+      removeItem(k) {
+        this.data.delete(k);
+      },
+    };
+    const store = new JanboStore({ storage: countingStorage });
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
+
+    const session = store.createSession({
+      id: 's-fee-bulk',
+      date: '2026-07-07',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+      rate: 0,
+      chipPrice: 100,
+      feeSplitMode: 'equal',
+    });
+    // チップ: p3=+30(+3000P), p4=-30(-3000P)
+    // 初期場代立替: p1=3000, p2=0, p3=1000, p4=1000, p5=0 (場代総額=5000P, 均等負担1000Pずつ)
+    // 差引: p1=+2000, p2=-1000, p3=+3000, p4=-3000, p5=-1000 -> 移動: p4->p3(3000), p2->p1(1000), p5->p1(1000)
+    store.updateSessionChips('s-fee-bulk', { p1: 0, p2: 0, p3: 30, p4: -30, p5: 0 });
+    store.updateSessionFeePayments('s-fee-bulk', { p1: 3000, p2: 0, p3: 1000, p4: 1000, p5: 0 });
+    assert.equal(store.toggleTransferSettled('s-fee-bulk', 'p4', 'p3'), true);
+    assert.equal(store.toggleTransferSettled('s-fee-bulk', 'p2', 'p1'), true);
+
+    // 1回の確定で p1: 3000 -> -3000, p2: 0 -> 6000 を一括更新する
+    // （逐次更新すると p1 更新直後に場代総額=-1000P<0P となり完了チェックが全消去される順序だが、一括更新では最終結果で不変な p4->p3(3000P) の完了チェックが保持される）
+    const beforeSaves = saveCount;
+    store.updateSessionFeePayments('s-fee-bulk', { p1: -3000, p2: 6000, p3: 1000, p4: 1000, p5: 0 });
+    assert.equal(saveCount, beforeSaves + 1);
+    assert.equal(session.feePaidOf('p1'), -3000);
+    assert.equal(session.feePaidOf('p2'), 6000);
+
+    const afterBulk = store.settleSession('s-fee-bulk');
+    assert.equal(afterBulk.totalFee(), 5000);
+    assert.equal(afterBulk.hasNegativeTotalFee(), false);
+    assert.equal(afterBulk.findTransfer('p4', 'p3').isSettled(), true);
+    assert.equal(afterBulk.findTransfer('p1', 'p2').amount(), 4000);
+    assert.equal(afterBulk.findTransfer('p1', 'p2').isSettled(), false);
+
+    // 不正値混在・欠落メンバー・セッション外メンバー・非オブジェクトはいずれも既存値を変更せずエラー停止する
+    const savesBeforeInvalid = saveCount;
+    assert.throws(
+      () => store.updateSessionFeePayments('s-fee-bulk', { p1: 1000, p2: 1.5, p3: 1000, p4: 1000, p5: 0 }),
+      /1P単位の整数/
+    );
+    assert.throws(
+      () => store.updateSessionFeePayments('s-fee-bulk', { p1: 1000, p2: 2000, p3: 1000, p4: 1000 }),
+      /不足している/
+    );
+    assert.throws(
+      () => store.updateSessionFeePayments('s-fee-bulk', { p1: 1000, p2: 2000, p3: 1000, p4: 1000, p5: 0, p9: 0 }),
+      /セッション外のプレイヤー/
+    );
+    assert.throws(() => store.updateSessionFeePayments('s-fee-bulk', null), /オブジェクトである必要がある/);
+    assert.throws(() => store.updateSessionFeePayments('s-fee-bulk', []), /オブジェクトである必要がある/);
+    assert.equal(saveCount, savesBeforeInvalid);
+    assert.equal(session.feePaidOf('p1'), -3000);
+    assert.equal(session.feePaidOf('p2'), 6000);
   });
 });
