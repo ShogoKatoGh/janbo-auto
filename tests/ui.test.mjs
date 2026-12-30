@@ -4,11 +4,15 @@ import { dirname, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { inflateSync } from 'node:zlib';
 import { SingleFileHtmlBuilder } from '../scripts/build-index.mjs';
+import { IosAssetGenerator } from '../scripts/generate-ios-assets.mjs';
 import { JanboStore } from '../src/domain/index.js';
+import { BackupFileExporter } from '../src/ui/BackupFileExporter.js';
 import { JanboApp } from '../src/ui/JanboApp.js';
 import { MahjongHandDiagram } from '../src/ui/MahjongHandDiagram.js';
 import { MahjongTile } from '../src/ui/MahjongTile.js';
+import { NativeFileStorage } from '../src/ui/NativeFileStorage.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(currentDir, '..');
@@ -4021,5 +4025,765 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     assert.match(unitPriceUnitBlock, /padding-bottom:\s*2px;/);
     assert.match(unitPriceUnitBlock, /font-size:\s*11px;/);
     assert.match(unitPriceUnitBlock, /white-space:\s*nowrap;/);
+  });
+});
+
+/**
+ * Capacitor Filesystem (`DATA` / `CACHE`) および Share ブリッジのインメモリテストスタブを構築する。
+ * `Plugins` オブジェクト経由と `nativePromise` 経由の両呼び出し形態、ならびに任意の障害注入に対応する。
+ * @param {{
+ *   useNativePromiseOnly?: boolean,
+ *   initialDataFiles?: Record<string, string>,
+ *   readError?: Error|null,
+ *   writeError?: Error|null,
+ *   deleteError?: Error|null,
+ *   shareError?: Error|null,
+ *   omitWriteUri?: boolean
+ * }} [options] ブリッジ構成オプション
+ */
+function createFakeCapacitorBridge(options = {}) {
+  const {
+    useNativePromiseOnly = false,
+    initialDataFiles = {},
+    omitWriteUri = false,
+  } = options;
+  const filesByDir = {
+    DATA: new Map(Object.entries(initialDataFiles)),
+    CACHE: new Map(),
+  };
+  const state = {
+    readCalls: [],
+    writeCalls: [],
+    deleteCalls: [],
+    getUriCalls: [],
+    shareCalls: [],
+    readError: options.readError ?? null,
+    writeError: options.writeError ?? null,
+    deleteError: options.deleteError ?? null,
+    shareError: options.shareError ?? null,
+  };
+
+  const filesystemImpl = {
+    async readFile(params) {
+      state.readCalls.push(params);
+      if (state.readError) {
+        throw state.readError;
+      }
+      const dirMap = filesByDir[params.directory];
+      if (!dirMap || !dirMap.has(params.path)) {
+        const notFound = new Error(
+          `'readFile' failed because file at '${params.path}' does not exist.`
+        );
+        notFound.code = 'OS-PLUG-FILE-0008';
+        throw notFound;
+      }
+      return { data: dirMap.get(params.path) };
+    },
+    async writeFile(params) {
+      state.writeCalls.push(params);
+      if (state.writeError) {
+        throw state.writeError;
+      }
+      if (!filesByDir[params.directory]) {
+        filesByDir[params.directory] = new Map();
+      }
+      filesByDir[params.directory].set(params.path, String(params.data));
+      const uri = `file:///var/mobile/Containers/Data/Application/App/${params.directory}/${params.path}`;
+      return omitWriteUri ? {} : { uri };
+    },
+    async deleteFile(params) {
+      state.deleteCalls.push(params);
+      if (state.deleteError) {
+        throw state.deleteError;
+      }
+      const dirMap = filesByDir[params.directory];
+      if (!dirMap || !dirMap.has(params.path)) {
+        const notFound = new Error(`File at '${params.path}' does not exist.`);
+        notFound.code = 'OS-PLUG-FILE-0008';
+        throw notFound;
+      }
+      dirMap.delete(params.path);
+      return {};
+    },
+    async getUri(params) {
+      state.getUriCalls.push(params);
+      return {
+        uri: `file:///var/mobile/Containers/Data/Application/App/${params.directory}/${params.path}`,
+      };
+    },
+  };
+
+  const shareImpl = {
+    async share(params) {
+      state.shareCalls.push(params);
+      if (state.shareError) {
+        throw state.shareError;
+      }
+      return { activityType: 'com.apple.UIKit.activity.SaveToFiles' };
+    },
+  };
+
+  const capacitor = {
+    isNativePlatform: () => true,
+    getPlatform: () => 'ios',
+    Plugins: useNativePromiseOnly
+      ? {}
+      : {
+          Filesystem: filesystemImpl,
+          Share: shareImpl,
+        },
+    async nativePromise(pluginName, methodName, payload) {
+      if (pluginName === 'Filesystem' && typeof filesystemImpl[methodName] === 'function') {
+        return await filesystemImpl[methodName](payload);
+      }
+      if (pluginName === 'Share' && typeof shareImpl[methodName] === 'function') {
+        return await shareImpl[methodName](payload);
+      }
+      throw new Error(`Unknown nativePromise target: ${pluginName}.${methodName}`);
+    },
+  };
+
+  return { capacitor, filesByDir, state };
+}
+
+describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter・SW非登録・00400案内・PNG仕様・セーフエリア・単一HTML互換 (RULE-CMN-001 / RULE-CMN-004 / RULE-CMN-005 / RULE-00400-005 / RULE-00400-008 / SCN-MJA-012 / SCN-MJA-013)', () => {
+  it('NativeFileStorage: 初回双方不在時の初期化保存・既存永続ファイル読込・WebViewローカルストレージからの検証付き引き継ぎ移行・nativePromise対応を検証する', async () => {
+    // 1. 永続ファイル・WebView localStorage とも不在の初回起動（Plugins.Filesystem 経由）
+    const emptyBridge = createFakeCapacitorBridge();
+    const emptyFallback = new MemoryStorage();
+    const nativeStorageEmpty = new NativeFileStorage({
+      capacitor: emptyBridge.capacitor,
+      fallbackStorage: emptyFallback,
+    });
+
+    assert.throws(() => nativeStorageEmpty.getItem('janbo_auto_state_v1'), /初期化されていない/);
+
+    const initEmptyRes = await nativeStorageEmpty.initialize();
+    assert.deepEqual(initEmptyRes, { status: 'empty', migrated: false, error: null });
+    assert.equal(nativeStorageEmpty.directory(), 'DATA');
+    assert.equal(nativeStorageEmpty.encoding(), 'utf8');
+    assert.equal(nativeStorageEmpty.getItem('janbo_auto_state_v1'), null);
+
+    const doc1 = new FakeDocument();
+    const root1 = doc1.createElement('div');
+    const modal1 = doc1.createElement('div');
+    const toast1 = doc1.createElement('div');
+    doc1.body.appendChild(root1);
+    doc1.body.appendChild(modal1);
+    doc1.body.appendChild(toast1);
+    globalThis.document = doc1;
+
+    const app1 = new JanboApp({
+      root: root1,
+      modalRoot: modal1,
+      toastRoot: toast1,
+      storage: nativeStorageEmpty,
+      capacitor: emptyBridge.capacitor,
+      location: { protocol: 'capacitor:' },
+    });
+    app1.mount();
+    await nativeStorageEmpty.flush();
+
+    assert.ok(modal1.querySelector('form[data-modal-form="initial-self"]'));
+    assert.equal(emptyBridge.state.writeCalls.length, 1);
+    assert.equal(emptyBridge.state.writeCalls[0].directory, 'DATA');
+    assert.equal(emptyBridge.state.writeCalls[0].encoding, 'utf8');
+    assert.equal(emptyBridge.state.writeCalls[0].path, 'janbo_auto_state_v1.json');
+    const firstSaved = JSON.parse(emptyBridge.filesByDir.DATA.get('janbo_auto_state_v1.json'));
+    assert.equal(firstSaved.players.length, 0);
+    assert.equal(firstSaved.selfPlayerId, null);
+    assert.equal(firstSaved.rules.length, 5);
+    assert.equal(firstSaved.sessions.length, 0);
+
+    // 2. 永続ファイル不在（does not exist メッセージのみ・codeなし）＋ WebView localStorage に既存データ存在 → nativePromise 経由で検証引き継ぎ移行
+    const legacyWebStorage = new MemoryStorage();
+    const seedStore = new JanboStore({ storage: legacyWebStorage });
+    seedFivePlayersWithSelf(seedStore);
+    seedStore.createSession({
+      id: 'sess-mig-1',
+      date: '2026-06-12',
+      memo: 'WebViewから引き継ぎ',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    seedStore.addHalfGame('sess-mig-1', {
+      id: 'g-mig-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 42000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 28000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 18000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 12000 },
+      ],
+    });
+
+    const migBridge = createFakeCapacitorBridge({ useNativePromiseOnly: true });
+    let customNotFoundThrown = false;
+    migBridge.state.readError = new Error('File does not exist');
+    const nativeStorageMig = new NativeFileStorage({
+      capacitor: migBridge.capacitor,
+      fallbackStorage: legacyWebStorage,
+    });
+    const migRes = await nativeStorageMig.initialize();
+    migBridge.state.readError = null;
+    customNotFoundThrown = migBridge.state.readCalls.length === 1;
+    assert.equal(customNotFoundThrown, true);
+    assert.deepEqual(migRes, { status: 'migrated', migrated: true, error: null });
+    assert.equal(migBridge.state.writeCalls.length, 1);
+    assert.equal(migBridge.state.writeCalls[0].directory, 'DATA');
+
+    const doc2 = new FakeDocument();
+    const root2 = doc2.createElement('div');
+    const modal2 = doc2.createElement('div');
+    const toast2 = doc2.createElement('div');
+    doc2.body.appendChild(root2);
+    doc2.body.appendChild(modal2);
+    doc2.body.appendChild(toast2);
+    globalThis.document = doc2;
+
+    const app2 = new JanboApp({
+      root: root2,
+      modalRoot: modal2,
+      toastRoot: toast2,
+      storage: nativeStorageMig,
+      capacitor: migBridge.capacitor,
+    });
+    app2.mount();
+    await nativeStorageMig.flush();
+
+    assert.equal(modal2.querySelector('[role="dialog"]'), null);
+    assert.equal(root2.querySelectorAll('.session-card').length, 1);
+    assert.equal(root2.querySelector('[data-session-self-avg]').textContent, '1.00');
+    assert.equal(root2.querySelector('[data-session-self-balance]').textContent, '+3,100円');
+
+    // 3. 永続ファイルが既に存在する場合は fallbackStorage に別データがあっても永続ファイルを正として読み込む
+    const staleFallback = new MemoryStorage();
+    staleFallback.setItem('janbo_auto_state_v1', '{broken-should-be-ignored-when-data-file-exists');
+    const loadedBridge = createFakeCapacitorBridge({
+      initialDataFiles: {
+        'janbo_auto_state_v1.json': migBridge.filesByDir.DATA.get('janbo_auto_state_v1.json'),
+      },
+    });
+    const nativeStorageLoaded = new NativeFileStorage({
+      capacitor: loadedBridge.capacitor,
+      fallbackStorage: staleFallback,
+    });
+    const loadRes = await nativeStorageLoaded.initialize();
+    assert.deepEqual(loadRes, { status: 'loaded', migrated: false, error: null });
+    const parsedLoaded = JSON.parse(nativeStorageLoaded.getItem('janbo_auto_state_v1'));
+    assert.equal(parsedLoaded.sessions[0].id, 'sess-mig-1');
+
+    // removeItem と未知キー拒否も検証する
+    assert.throws(() => nativeStorageLoaded.getItem('unknown_key'), /未対応のストレージキー/);
+    assert.throws(() => nativeStorageLoaded.setItem('unknown_key', '{}'), /未対応のストレージキー/);
+    nativeStorageLoaded.removeItem('janbo_auto_state_v1');
+    await nativeStorageLoaded.flush();
+    assert.equal(nativeStorageLoaded.getItem('janbo_auto_state_v1'), null);
+    assert.equal(loadedBridge.filesByDir.DATA.has('janbo_auto_state_v1.json'), false);
+  });
+
+  it('NativeFileStorage 異常系: 読込障害・不正移行データ・移行書込失敗・破損永続ファイルでの暗黙初期化防止(bootError停止)と操作後の非同期書込失敗通知を検証する', async () => {
+    const mountWithNativeStorage = (storage, capacitor) => {
+      const doc = new FakeDocument();
+      const root = doc.createElement('div');
+      const modalRoot = doc.createElement('div');
+      const toastRoot = doc.createElement('div');
+      doc.body.appendChild(root);
+      doc.body.appendChild(modalRoot);
+      doc.body.appendChild(toastRoot);
+      globalThis.document = doc;
+      const app = new JanboApp({
+        root,
+        modalRoot,
+        toastRoot,
+        storage,
+        capacitor,
+      });
+      app.mount();
+      return { app, doc, root, modalRoot, toastRoot };
+    };
+
+    // 1. ファイル不在以外の読込障害（OS-PLUG-FILE-0013 I/O権限障害） → fallbackStorage へ逃げず暗黙初期化せず bootError 停止
+    const ioErr = new Error('Permission denied while reading DATA directory');
+    ioErr.code = 'OS-PLUG-FILE-0013';
+    const validFallback = new MemoryStorage();
+    const validSeed = new JanboStore({ storage: validFallback });
+    seedFivePlayersWithSelf(validSeed);
+
+    const ioBridge = createFakeCapacitorBridge({ readError: ioErr });
+    const ioStorage = new NativeFileStorage({
+      capacitor: ioBridge.capacitor,
+      fallbackStorage: validFallback,
+    });
+    const ioInit = await ioStorage.initialize();
+    assert.equal(ioInit.status, 'error');
+    assert.equal(ioBridge.state.writeCalls.length, 0);
+    const ioUi = mountWithNativeStorage(ioStorage, ioBridge.capacitor);
+    assert.match(ioUi.root.textContent, /ローカル保存データの読込を停止しました/);
+    assert.match(ioUi.root.textContent, /永続ファイルの読込に失敗した/);
+    assert.equal(ioBridge.state.writeCalls.length, 0);
+
+    // 2. 永続ファイル不在かつ fallbackStorage のデータが破損JSONまたは参照不整合 → writeFile を1度も呼ばず bootError 停止し、生データ退避コピーが可能
+    const brokenFallback = new MemoryStorage();
+    brokenFallback.setItem('janbo_auto_state_v1', '{"version":1,"broken":true}');
+    const brokenMigBridge = createFakeCapacitorBridge();
+    const brokenMigStorage = new NativeFileStorage({
+      capacitor: brokenMigBridge.capacitor,
+      fallbackStorage: brokenFallback,
+    });
+    const brokenMigInit = await brokenMigStorage.initialize();
+    assert.equal(brokenMigInit.status, 'error');
+    assert.equal(brokenMigBridge.state.writeCalls.length, 0, '検証失敗データは永続ファイルへ書き込まない');
+    const brokenUi = mountWithNativeStorage(brokenMigStorage, brokenMigBridge.capacitor);
+    assert.match(brokenUi.root.textContent, /ローカル保存データの読込を停止しました/);
+    brokenUi.root.querySelector('[data-action="copy-broken-storage"]').click();
+    assert.equal(
+      brokenUi.modalRoot.querySelector('[data-copy-textarea]').value,
+      '{"version":1,"broken":true}'
+    );
+
+    // 3. 永続ファイル不在かつ fallbackStorage は正常だが、移行時の writeFile が失敗 → 暗黙初期化せず bootError 停止
+    const migWriteFailBridge = createFakeCapacitorBridge({
+      writeError: new Error('ENOSPC: Disk full during migration'),
+    });
+    const migWriteFailStorage = new NativeFileStorage({
+      capacitor: migWriteFailBridge.capacitor,
+      fallbackStorage: validFallback,
+    });
+    const migWriteFailInit = await migWriteFailStorage.initialize();
+    assert.equal(migWriteFailInit.status, 'error');
+    const migFailUi = mountWithNativeStorage(migWriteFailStorage, migWriteFailBridge.capacitor);
+    assert.match(migFailUi.root.textContent, /ローカル保存データの読込を停止しました/);
+    assert.match(migFailUi.root.textContent, /データ引き継ぎ保存に失敗した/);
+
+    // 4. 起動後の通常操作で非同期 writeFile が失敗した場合 → onWriteError コールバックと JanboApp のエラーバナー＋エラートースト双方へ明示通知
+    const runtimeBridge = createFakeCapacitorBridge({
+      initialDataFiles: {
+        'janbo_auto_state_v1.json': validFallback.getItem('janbo_auto_state_v1'),
+      },
+    });
+    const writeErrors = [];
+    const runtimeStorage = new NativeFileStorage({
+      capacitor: runtimeBridge.capacitor,
+      onWriteError: (err) => writeErrors.push(err.message),
+    });
+    await runtimeStorage.initialize();
+    const runtimeUi = mountWithNativeStorage(runtimeStorage, runtimeBridge.capacitor);
+    await runtimeStorage.flush();
+    assert.equal(writeErrors.length, 0);
+
+    // 設定画面でプレイヤーを追加した瞬間にディスク容量不足が発生するケース
+    runtimeBridge.state.writeError = new Error('ENOSPC: No space left on device');
+    runtimeUi.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    const addForm = runtimeUi.root.querySelector('form[data-form="add-player"]');
+    addForm.querySelector('#new-player-name').value = '伊藤';
+    addForm.dispatchEvent(new FakeEvent('submit', { bubbles: true, cancelable: true }));
+    await runtimeStorage.flush();
+
+    assert.equal(writeErrors.length, 1);
+    assert.match(writeErrors[0], /ENOSPC: No space left on device/);
+    const errBanner = runtimeUi.root.querySelector('.banner-error[role="alert"]');
+    const errToast = runtimeUi.toastRoot.querySelector('.toast-box.is-error[role="alert"]');
+    assert.ok(errBanner, 'インラインエラーバナーが表示される');
+    assert.ok(errToast, 'エラートーストが表示される');
+    assert.match(errBanner.textContent, /永続ファイルへの保存に失敗しました.*ENOSPC/);
+    assert.match(errToast.textContent, /永続ファイルへの保存に失敗しました.*ENOSPC/);
+  });
+
+  it('BackupFileExporter・SW非登録・00400案内: WebダウンロードとネイティブCACHE一時出力＋Share共有・キャンセル正常終了・異常通知・ネイティブSW非登録・オフライン案内モーダルを検証する', async () => {
+    // 1. Web / file: 環境の JSONエクスポート正常系および失敗時エラー通知
+    const downloadedBlobs = [];
+    const revokedUrls = [];
+    class FakeBlob {
+      constructor(parts, options) {
+        this.parts = parts;
+        this.type = options?.type ?? '';
+      }
+    }
+    const fakeUrlApi = {
+      createObjectURL(blob) {
+        downloadedBlobs.push(blob);
+        return 'blob:janbo-local/backup-1';
+      },
+      revokeObjectURL(url) {
+        revokedUrls.push(url);
+      },
+    };
+
+    const webExporter = new BackupFileExporter({
+      capacitor: null,
+      urlApi: fakeUrlApi,
+      blobConstructor: FakeBlob,
+      setTimeoutFn: (fn) => fn(),
+    });
+    const webEnv = mountTestApp(
+      (store) => {
+        seedFivePlayersWithSelf(store);
+      },
+      {
+        referenceDate: '2026-06-20',
+        location: { protocol: 'file:' },
+        backupExporter: webExporter,
+      }
+    );
+    webEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    webEnv.root.querySelector('[data-action="export-json"]').click();
+    const webExportRes = await webEnv.app.lastExportResult();
+    assert.deepEqual(webExportRes, {
+      mode: 'web-download',
+      status: 'completed',
+      fileName: 'janbo-auto-backup-2026-06-20.json',
+    });
+    assert.equal(downloadedBlobs.length, 1);
+    assert.equal(downloadedBlobs[0].type, 'application/json;charset=utf-8');
+    assert.deepEqual(revokedUrls, ['blob:janbo-local/backup-1']);
+    const restoredCheck = new JanboStore();
+    restoredCheck.importJson(downloadedBlobs[0].parts.join(''), { confirmed: true });
+    assert.equal(restoredCheck.players().count(), 5);
+    assert.match(webEnv.toastRoot.textContent, /janbo-auto-backup-2026-06-20\.json を出力しました/);
+
+    // Web ダウンロードAPI不在時のエラー明示通知
+    const brokenWebExporter = new BackupFileExporter({
+      capacitor: null,
+      urlApi: {},
+      blobConstructor: null,
+    });
+    const brokenWebEnv = mountTestApp(
+      (store) => seedFivePlayersWithSelf(store),
+      {
+        referenceDate: '2026-06-20',
+        backupExporter: brokenWebExporter,
+      }
+    );
+    brokenWebEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    brokenWebEnv.root.querySelector('[data-action="export-json"]').click();
+    const brokenWebRes = await brokenWebEnv.app.lastExportResult();
+    assert.equal(brokenWebRes.status, 'failed');
+    assert.match(brokenWebEnv.root.querySelector('.banner-error[role="alert"]').textContent, /JSONエクスポート失敗/);
+    assert.match(brokenWebEnv.toastRoot.querySelector('.toast-box.is-error[role="alert"]').textContent, /JSONエクスポート失敗/);
+
+    // 2. iOS ネイティブ環境: Service Worker 非登録（https: / capacitor: 双方）、CACHE 一時ファイル出力＋Share.share、Share canceled 正常終了、失敗時エラー通知
+    let swRegisterCount = 0;
+    const nativeBridge = createFakeCapacitorBridge({ omitWriteUri: true });
+    const nativeEnv = mountTestApp(
+      (store) => {
+        seedFivePlayersWithSelf(store);
+      },
+      {
+        referenceDate: '2026-06-21',
+        capacitor: nativeBridge.capacitor,
+        location: { protocol: 'https:' },
+        navigator: {
+          serviceWorker: {
+            addEventListener() {},
+            async register() {
+              swRegisterCount += 1;
+              return {};
+            },
+          },
+        },
+      }
+    );
+
+    const nativePwaRes = await nativeEnv.app.pwaRegistrationResult();
+    assert.deepEqual(nativePwaRes, { status: 'skipped-native' });
+    assert.equal(swRegisterCount, 0, 'ネイティブ実行時は https: スキーム上でも Service Worker を登録しない');
+
+    nativeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+
+    // (a) ネイティブ共有完了（writeFile が uri 省略時は getUri で補完して Share.share 起動）
+    nativeEnv.root.querySelector('[data-action="export-json"]').click();
+    const shareOkRes = await nativeEnv.app.lastExportResult();
+    assert.equal(shareOkRes.mode, 'native-share');
+    assert.equal(shareOkRes.status, 'completed');
+    assert.equal(nativeBridge.state.writeCalls.length, 1);
+    assert.equal(nativeBridge.state.writeCalls[0].directory, 'CACHE');
+    assert.equal(nativeBridge.state.writeCalls[0].encoding, 'utf8');
+    assert.equal(nativeBridge.state.writeCalls[0].path, 'janbo-auto-backup-2026-06-21.json');
+    assert.equal(nativeBridge.state.getUriCalls.length, 1);
+    assert.equal(nativeBridge.state.shareCalls.length, 1);
+    assert.deepEqual(nativeBridge.state.shareCalls[0].files, [
+      'file:///var/mobile/Containers/Data/Application/App/CACHE/janbo-auto-backup-2026-06-21.json',
+    ]);
+    assert.match(nativeEnv.toastRoot.textContent, /janbo-auto-backup-2026-06-21\.json を出力しました/);
+    assert.equal(nativeEnv.root.querySelector('.banner-error'), null);
+
+    // (b) 利用者による共有シートキャンセル ("Share canceled") は正常終了としエラー表示しない
+    nativeEnv.toastRoot.innerHTML = '';
+    nativeBridge.state.shareError = new Error('Share canceled');
+    nativeEnv.root.querySelector('[data-action="export-json"]').click();
+    const shareCancelRes = await nativeEnv.app.lastExportResult();
+    assert.equal(shareCancelRes.status, 'canceled');
+    assert.equal(nativeEnv.root.querySelector('.banner-error'), null);
+    assert.equal(nativeEnv.toastRoot.querySelector('.toast-box.is-error'), null);
+
+    // (c) 共有シート起動障害 ("Error sharing item") は握り潰さずエラーバナー＋エラートースト表示
+    nativeBridge.state.shareError = new Error('Error sharing item');
+    nativeEnv.root.querySelector('[data-action="export-json"]').click();
+    const shareFailRes = await nativeEnv.app.lastExportResult();
+    assert.equal(shareFailRes.status, 'failed');
+    assert.match(
+      nativeEnv.root.querySelector('.banner-error[role="alert"]').textContent,
+      /JSONエクスポート失敗: Error sharing item/
+    );
+    assert.match(
+      nativeEnv.toastRoot.querySelector('.toast-box.is-error[role="alert"]').textContent,
+      /JSONエクスポート失敗: Error sharing item/
+    );
+
+    // (d) 一時ファイル書込失敗もエラーバナー＋エラートースト表示
+    nativeBridge.state.shareError = null;
+    nativeBridge.state.writeError = new Error('CACHE write failed');
+    nativeEnv.root.querySelector('[data-action="export-json"]').click();
+    const cacheFailRes = await nativeEnv.app.lastExportResult();
+    assert.equal(cacheFailRes.status, 'failed');
+    assert.match(
+      nativeEnv.root.querySelector('.banner-error[role="alert"]').textContent,
+      /JSONエクスポート失敗: CACHE write failed/
+    );
+
+    // 3. 00400 オフラインのプライバシーポリシー・サポート案内モーダル表示と定義欠落時のエラー停止 (RULE-00400-008)
+    nativeEnv.root.querySelector('[data-action="open-privacy-support"]').click();
+    const policyDialog = nativeEnv.modalRoot.querySelector('[role="dialog"]');
+    assert.ok(policyDialog);
+    assert.equal(
+      policyDialog.querySelector('#janbo-modal-title').textContent,
+      'プライバシーポリシー・サポート案内'
+    );
+    assert.match(policyDialog.textContent, /外部サーバーへ送信/);
+    assert.match(policyDialog.textContent, /アプリ専用永続ファイル領域/);
+    const supportLink = policyDialog.querySelector('a[data-support-url]');
+    assert.ok(supportLink);
+    assert.equal(supportLink.getAttribute('href'), 'https://github.com/ShogoKatoGh/janbo-auto/issues');
+    assert.equal(supportLink.getAttribute('target'), '_blank');
+    assert.equal(supportLink.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(supportLink.textContent, 'https://github.com/ShogoKatoGh/janbo-auto/issues');
+    assert.equal(policyDialog.querySelectorAll('.btn-primary').length, 0);
+    policyDialog.querySelector('[data-action="close-modal"]').click();
+    assert.equal(nativeEnv.modalRoot.querySelector('[role="dialog"]'), null);
+
+    // 案内定義が欠落している場合は空モーダルへ代替せずエラー通知する
+    const missingGuideEnv = mountTestApp(
+      (store) => seedFivePlayersWithSelf(store),
+      { privacySupportGuide: null }
+    );
+    missingGuideEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    missingGuideEnv.root.querySelector('[data-action="open-privacy-support"]').click();
+    assert.equal(missingGuideEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.match(
+      missingGuideEnv.root.querySelector('.banner-error[role="alert"]').textContent,
+      /プライバシーポリシー・サポート案内の定義が欠落/
+    );
+  });
+
+  it('PNGバイナリ仕様・セーフエリアCSS・公開資産(www/・privacy.html)・Info.plist・codemagic.yaml・単一HTMLネイティブ起動互換を検証する', async () => {
+    // 1. 生成済み iOS アイコン (1024x1024) と Splash 3枚 (2732x2732) の PNG バイナリ仕様（署名・CRC・colorType === 2 非透過・実描画内容）検証
+    const generator = new IosAssetGenerator(rootDir);
+    const appIconPath = resolve(
+      rootDir,
+      'ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png'
+    );
+    const splashFiles = [
+      'splash-2732x2732.png',
+      'splash-2732x2732-1.png',
+      'splash-2732x2732-2.png',
+    ].map((f) => resolve(rootDir, 'ios/App/App/Assets.xcassets/Splash.imageset', f));
+
+    assert.equal(existsSync(appIconPath), true);
+    const iconBuf = readFileSync(appIconPath);
+    assert.deepEqual(
+      [...iconBuf.subarray(0, 8)],
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    );
+    const iconMeta = generator.inspectPng(iconBuf);
+    assert.equal(iconMeta.width, 1024);
+    assert.equal(iconMeta.height, 1024);
+    assert.equal(iconMeta.bitDepth, 8);
+    assert.equal(iconMeta.colorType, 2, '透過なしの24-bit RGB (colorType === 2) であること');
+    assert.equal(iconMeta.hasAlpha, false);
+    assert.equal(iconMeta.chunkTypes.includes('tRNS'), false);
+
+    // アイコン内の実ピクセル（外周背景 #14171c、カード領域 #f5f6f8、右下の主色バー #1d4d8f）が描画されていることを展開スキャンラインから検証する
+    const idatOffset = iconBuf.indexOf(Buffer.from('IDAT', 'ascii'));
+    const idatLen = iconBuf.readUInt32BE(idatOffset - 4);
+    const rawIconScanlines = inflateSync(iconBuf.subarray(idatOffset + 4, idatOffset + 4 + idatLen));
+    const iconStride = 1 + 1024 * 3;
+    const pixelAt = (x, y) => {
+      const base = y * iconStride + 1 + x * 3;
+      return [rawIconScanlines[base], rawIconScanlines[base + 1], rawIconScanlines[base + 2]];
+    };
+    assert.deepEqual(pixelAt(10, 10), [0x14, 0x17, 0x1c], '四隅が非透過 #14171c で塗られている');
+    assert.deepEqual(pixelAt(512, 500), [0xf5, 0xf6, 0xf8], '中央帳簿カード背景 #f5f6f8');
+    assert.deepEqual(pixelAt(600, 740), [0x1d, 0x4d, 0x8f], '右下プライマリ集計バー #1d4d8f');
+
+    for (const spPath of splashFiles) {
+      assert.equal(existsSync(spPath), true);
+      const spMeta = generator.inspectPng(readFileSync(spPath));
+      assert.equal(spMeta.width, 2732);
+      assert.equal(spMeta.height, 2732);
+      assert.equal(spMeta.bitDepth, 8);
+      assert.equal(spMeta.colorType, 2);
+      assert.equal(spMeta.hasAlpha, false);
+    }
+
+    // inspectPng が透過RGBA (colorType=6) や不正署名を確実に拒否することを検証する
+    assert.throws(() => generator.inspectPng(Buffer.alloc(40, 0)), /PNGファイル署名が不正/);
+    const fakeRgbaIhdr = Buffer.alloc(13);
+    fakeRgbaIhdr.writeUInt32BE(16, 0);
+    fakeRgbaIhdr.writeUInt32BE(16, 4);
+    fakeRgbaIhdr[8] = 8;
+    fakeRgbaIhdr[9] = 6; // RGBA (透過あり)
+    const rgbaPng = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      generator.createPngChunk('IHDR', fakeRgbaIhdr),
+      generator.createPngChunk('IEND', Buffer.alloc(0)),
+    ]);
+    assert.throws(() => generator.inspectPng(rgbaPng), /colorType=2/);
+
+    // 2. viewport-fit=cover、www/ 4資産出力、privacy.html、styles.css セーフエリア、Info.plist、.gitignore、codemagic.yaml 検証
+    const rootIndexHtml = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
+    assert.match(
+      rootIndexHtml,
+      /<meta\s+name="viewport"\s+content="width=device-width,\s*initial-scale=1\.0,\s*viewport-fit=cover"\s*\/>/
+    );
+    for (const wwwAsset of ['index.html', 'manifest.webmanifest', 'icon.svg', 'privacy.html']) {
+      assert.equal(
+        existsSync(resolve(rootDir, 'www', wwwAsset)),
+        true,
+        `www/${wwwAsset} が出力されていること`
+      );
+      assert.equal(
+        existsSync(resolve(rootDir, 'ios/App/App/public', wwwAsset)),
+        true,
+        `npx cap sync ios により ios/App/App/public/${wwwAsset} が同期されていること`
+      );
+    }
+    assert.equal(existsSync(resolve(rootDir, 'www/sw.js')), false, 'ネイティブ用 www/ に sw.js を含めない');
+
+    const privacyHtml = readFileSync(resolve(rootDir, 'privacy.html'), 'utf8');
+    assert.equal(/<script/i.test(privacyHtml), false, 'privacy.html にスクリプト依存がない');
+    assert.equal(/<link[^>]+href="https?:/i.test(privacyHtml), false, '外部CSS/フォント参照がない');
+    assert.match(privacyHtml, /prefers-color-scheme:\s*dark/);
+    assert.match(privacyHtml, /env\(safe-area-inset-top/);
+    assert.match(privacyHtml, /https:\/\/github\.com\/ShogoKatoGh\/janbo-auto\/issues/);
+    assert.match(privacyHtml, /rel="noopener noreferrer"/);
+
+    const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+    const checkAllFourSafeAreas = (blockText, label) => {
+      for (const side of ['top', 'right', 'bottom', 'left']) {
+        assert.match(
+          blockText,
+          new RegExp(`env\\(safe-area-inset-${side}`),
+          `${label} に safe-area-inset-${side} が適用されていること`
+        );
+      }
+    };
+    checkAllFourSafeAreas(cssSource.match(/\.app-shell\s*\{([^}]*)\}/)?.[1] ?? '', '.app-shell');
+    checkAllFourSafeAreas(
+      cssSource.match(/\.modal-backdrop\s*\{([^}]*)\}/)?.[1] ?? '',
+      '.modal-backdrop'
+    );
+    checkAllFourSafeAreas(cssSource.match(/\.toast-root\s*\{([^}]*)\}/)?.[1] ?? '', '.toast-root');
+    checkAllFourSafeAreas(
+      cssSource.match(/\.scroll-top-btn\s*\{([^}]*)\}/)?.[1] ?? '',
+      '.scroll-top-btn'
+    );
+    const keypadBackdropAndDock =
+      (cssSource.match(/\.modal-backdrop-keypad\s*\{([^}]*)\}/)?.[1] ?? '') +
+      (cssSource.match(/\.numeric-keypad-dock\s*\{([^}]*)\}/)?.[1] ?? '');
+    checkAllFourSafeAreas(keypadBackdropAndDock, 'キーパッドモーダル領域');
+
+    const gitignoreText = readFileSync(resolve(rootDir, '.gitignore'), 'utf8');
+    assert.match(gitignoreText, /^www\/$/m);
+
+    const capConfig = JSON.parse(readFileSync(resolve(rootDir, 'capacitor.config.json'), 'utf8'));
+    assert.equal(capConfig.appId, 'io.github.shogokatogh.janboauto');
+    assert.equal(capConfig.webDir, 'www');
+
+    const infoPlist = readFileSync(resolve(rootDir, 'ios/App/App/Info.plist'), 'utf8');
+    assert.match(infoPlist, /<key>CFBundleDevelopmentRegion<\/key>\s*<string>ja<\/string>/);
+    assert.match(infoPlist, /<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/);
+
+    const codemagicYaml = readFileSync(resolve(rootDir, 'codemagic.yaml'), 'utf8');
+    assert.match(codemagicYaml, /ios\/App\/App\.xcodeproj/);
+    assert.equal(codemagicYaml.includes('.xcworkspace'), false, 'SPM構成のためCocoaPods xcworkspaceを使わない');
+    assert.match(codemagicYaml, /ios_signing:/);
+    assert.match(codemagicYaml, /bundle_identifier:\s*io\.github\.shogokatogh\.janboauto/);
+    assert.match(codemagicYaml, /BUILD_NUMBER/);
+    assert.match(codemagicYaml, /CURRENT_PROJECT_VERSION/);
+    assert.match(codemagicYaml, /submit_to_testflight:\s*true/);
+
+    // 3. 単一HTMLバンドル (index.html) のネイティブ非同期起動連携検証
+    const scriptMatch = rootIndexHtml.match(
+      /<script id="janbo-app-bundle">\r?\n([\s\S]*?)\r?\n  <\/script>/
+    );
+    assert.ok(scriptMatch);
+
+    const bundleDoc = new FakeDocument();
+    const appEl = bundleDoc.createElement('div');
+    appEl.id = 'app';
+    const modalEl = bundleDoc.createElement('div');
+    modalEl.id = 'modal-root';
+    const toastEl = bundleDoc.createElement('div');
+    toastEl.id = 'toast-root';
+    bundleDoc.body.appendChild(appEl);
+    bundleDoc.body.appendChild(modalEl);
+    bundleDoc.body.appendChild(toastEl);
+    bundleDoc.readyState = 'complete';
+    bundleDoc.getElementById = (id) => bundleDoc.body.querySelector(`#${id}`);
+
+    const webFallback = new MemoryStorage();
+    const preSeed = new JanboStore({ storage: webFallback });
+    seedFivePlayersWithSelf(preSeed);
+
+    const bundleCap = createFakeCapacitorBridge();
+    let bundleSwCalls = 0;
+    const win = {
+      Capacitor: bundleCap.capacitor,
+      localStorage: webFallback,
+      location: { protocol: 'capacitor:' },
+      navigator: {
+        serviceWorker: {
+          addEventListener() {},
+          async register() {
+            bundleSwCalls += 1;
+            return {};
+          },
+        },
+      },
+      scrollY: 0,
+      scrollTo() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+    };
+    const context = vm.createContext({
+      window: win,
+      document: bundleDoc,
+      localStorage: webFallback,
+      Capacitor: bundleCap.capacitor,
+      CSS: {
+        escape(value) {
+          return String(value).replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+        },
+      },
+      navigator: win.navigator,
+      FormData: globalThis.FormData,
+    });
+
+    vm.runInContext(scriptMatch[1], context);
+    // NativeFileStorage.initialize() の非同期マイクロタスク完了を待機する
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(bundleSwCalls, 0);
+    assert.equal(bundleCap.filesByDir.DATA.has('janbo_auto_state_v1.json'), true);
+    assert.equal(appEl.querySelector('h1').textContent, '雀簿Auto');
+    appEl.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    assert.equal(appEl.querySelector('[data-ledger-player-count]').textContent, '全5人');
+    appEl.querySelector('[data-action="open-privacy-support"]').click();
+    assert.match(
+      modalEl.querySelector('#janbo-modal-title').textContent,
+      /プライバシーポリシー・サポート案内/
+    );
   });
 });
