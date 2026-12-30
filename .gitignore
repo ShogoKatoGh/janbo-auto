@@ -1,4 +1,5 @@
 build/
+www/
 node_modules/
 .agents/
 .DS_Store

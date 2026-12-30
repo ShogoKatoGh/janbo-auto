@@ -1,0 +1,46 @@
+workflows:
+  ios-testflight:
+    name: 雀簿Auto iOS TestFlight Release
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    # Codemagic の Integrations > Developer Portal で API キー名を "codemagic" として登録する
+    integrations:
+      app_store_connect: codemagic
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: io.github.shogokatogh.janboauto
+      vars:
+        XCODE_PROJECT: "ios/App/App.xcodeproj"
+        XCODE_SCHEME: "App"
+        BUNDLE_ID: "io.github.shogokatogh.janboauto"
+      node: 22
+      xcode: latest
+    scripts:
+      - name: 依存パッケージ導入と単体テスト検証
+        script: |
+          npm ci
+          npm test
+      - name: Web資産・iOSアイコン/スプラッシュ生成と Capacitor iOS 同期
+        script: |
+          npm run ios:sync
+      - name: Xcode プロジェクトへの署名プロファイル適用
+        script: |
+          xcode-project use-profiles --project "$XCODE_PROJECT"
+      - name: Codemagic BUILD_NUMBER の反映
+        script: |
+          test -n "${BUILD_NUMBER:-}"
+          sed -i '' "s/CURRENT_PROJECT_VERSION = [0-9][0-9]*;/CURRENT_PROJECT_VERSION = ${BUILD_NUMBER};/g" "$XCODE_PROJECT/project.pbxproj"
+      - name: IPA アーカイブビルド (Swift Package Manager)
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false

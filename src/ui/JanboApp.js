@@ -7,6 +7,7 @@ import {
 } from '../domain/index.js';
 import { MahjongTile } from './MahjongTile.js';
 import { MahjongHandDiagram } from './MahjongHandDiagram.js';
+import { BackupFileExporter } from './BackupFileExporter.js';
 
 /** @type {ReadonlyArray<{ fu: string, h1: { ron: string, tsumo: string }|null, h2: { ron: string, tsumo: string }|null, h3: { ron: string, tsumo: string }|null, h4: { ron: string, tsumo: string }|null }>} */
 const CHILD_SCORE_TABLE = Object.freeze([
@@ -451,6 +452,20 @@ const YAKU_LIST_ITEMS = Object.freeze([
   { group: 'yakuman', name: '天和 / 地和', hanLabel: '役満・門前', desc: '親の配牌和了 / 子の鳴きなし第1ツモ和了', diagrams: Object.freeze([]) },
 ]);
 
+/** @type {Readonly<{ title: string, policyHeading: string, policyItems: ReadonlyArray<string>, supportHeading: string, supportDescription: string, supportUrl: string }>} */
+const PRIVACY_SUPPORT_GUIDE = Object.freeze({
+  title: 'プライバシーポリシー・サポート案内',
+  policyHeading: '端末内保存方針（プライバシーポリシー）',
+  policyItems: Object.freeze([
+    'プレイヤー台帳・計算ルール・対局記録・精算記録を含むすべてのデータは、当該端末内の保存領域（Web環境ではブラウザのローカルストレージ、iOSアプリ環境ではアプリ専用永続ファイル領域）のみに保存されます。',
+    '入力されたデータを外部サーバーへ送信・収集することはなく、アカウント登録・広告配信・行動追跡（トラッキング）も行いません。',
+    'JSONバックアップファイルの出力またはOS標準共有シートの起動は、利用者が明示的にエクスポート操作を行ったときにのみ実行されます。',
+  ]),
+  supportHeading: 'サポート・お問い合わせ連絡先',
+  supportDescription: '不具合の報告やご質問は、以下のサポート窓口（GitHub Issues）にて受け付けています。',
+  supportUrl: 'https://github.com/ShogoKatoGh/janbo-auto/issues',
+});
+
 /** @type {Readonly<{ REVEAL_WIDTH: number, ACTION_OVERLAP_PX: number, HYSTERESIS_PX: number, DECELERATION_RATE: number, RUBBERBAND_CONSTANT: number, RIGHT_RUBBERBAND_CONSTANT: number, SPRING_RESPONSE: number, SPRING_DAMPING_CRITICAL: number, SPRING_DAMPING_MOMENTUM: number, MOMENTUM_VELOCITY_THRESHOLD: number, VELOCITY_WINDOW_MS: number, VELOCITY_STALE_MS: number, MAX_VELOCITY_PX_PER_SEC: number, SETTLE_DISTANCE_PX: number, SETTLE_VELOCITY_PX_PER_SEC: number, CLICK_SUPPRESS_TTL_MS: number }>} */
 const SWIPE_CARD_CONFIG = Object.freeze({
   REVEAL_WIDTH: 80,
@@ -484,13 +499,21 @@ export class JanboApp {
   #toastRoot;
   /** @type {Storage|null} */
   #storage;
+  /** @type {{ isNativePlatform?: Function, Plugins?: object, nativePromise?: Function }|null} */
+  #capacitor;
+  /** @type {BackupFileExporter} */
+  #backupExporter;
+  /** @type {{ title?: string, policyHeading?: string, policyItems?: ReadonlyArray<string>, supportHeading?: string, supportDescription?: string, supportUrl?: string }|null} */
+  #privacySupportGuide;
+  /** @type {Promise<any>|null} */
+  #lastExportPromise;
   /** @type {{ protocol?: string }|null} */
   #location;
   /** @type {{ serviceWorker?: { register?: Function, addEventListener?: Function } }|null} */
   #navigator;
   /** @type {boolean} */
   #swMessageBound;
-  /** @type {Promise<{ status: 'registered'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>|null} */
+  /** @type {Promise<{ status: 'registered'|'skipped-native'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>|null} */
   #pwaReadyPromise;
   /** @type {JanboStore} */
   #store;
@@ -577,6 +600,9 @@ export class JanboApp {
    *   modalRoot: HTMLElement,
    *   toastRoot: HTMLElement,
    *   storage?: Storage|null,
+   *   capacitor?: { isNativePlatform?: Function, Plugins?: object, nativePromise?: Function }|null,
+   *   backupExporter?: BackupFileExporter|null,
+   *   privacySupportGuide?: object|null,
    *   location?: { protocol?: string }|null,
    *   navigator?: { serviceWorker?: { register?: Function, addEventListener?: Function } }|null,
    *   referenceDate?: Date|string|(() => Date|string)
@@ -590,6 +616,25 @@ export class JanboApp {
     this.#modalRoot = options.modalRoot;
     this.#toastRoot = options.toastRoot;
     this.#storage = options.storage ?? null;
+    this.#capacitor =
+      options.capacitor !== undefined
+        ? options.capacitor
+        : typeof globalThis !== 'undefined' && globalThis.Capacitor
+          ? globalThis.Capacitor
+          : null;
+    this.#backupExporter =
+      options.backupExporter ?? new BackupFileExporter({ capacitor: this.#capacitor });
+    this.#privacySupportGuide =
+      options.privacySupportGuide !== undefined
+        ? options.privacySupportGuide
+        : PRIVACY_SUPPORT_GUIDE;
+    this.#lastExportPromise = null;
+    if (this.#storage && typeof this.#storage.setWriteErrorHandler === 'function') {
+      this.#storage.setWriteErrorHandler((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.notifyStorageWriteError(msg);
+      });
+    }
     this.#location =
       options.location !== undefined
         ? options.location
@@ -656,12 +701,45 @@ export class JanboApp {
   }
 
   /**
+   * 現在の実行環境が Capacitor ネイティブアプリ環境（`isNativePlatform() === true`）であるかを判定する。
+   * Service Worker 登録抑止および環境別機能制御に用いる。
+   * @returns {boolean} ネイティブ実行環境であれば `true`
+   */
+  isNativePlatform() {
+    return Boolean(
+      this.#capacitor &&
+        typeof this.#capacitor.isNativePlatform === 'function' &&
+        this.#capacitor.isNativePlatform() === true
+    );
+  }
+
+  /**
    * 起動時のService Worker登録処理の完了Promiseを返す。
-   * 非同期の登録結果またはプロトコル判定結果の待機検証に用いる。
-   * @returns {Promise<{ status: 'registered'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>|null} 登録処理Promise
+   * 非同期の登録結果またはネイティブ・プロトコル非登録判定結果の待機検証に用いる。
+   * @returns {Promise<{ status: 'registered'|'skipped-native'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>|null} 登録処理Promise
    */
   pwaRegistrationResult() {
     return this.#pwaReadyPromise;
+  }
+
+  /**
+   * 直近のJSONエクスポート実行Promiseを返す。
+   * Webファイルダウンロードまたはネイティブ共有シート完了・キャンセル・異常通知の待機検証に用いる。
+   * @returns {Promise<any>|null} エクスポート実行Promise
+   */
+  lastExportResult() {
+    return this.#lastExportPromise;
+  }
+
+  /**
+   * 永続ストレージへの非同期書込失敗をインラインエラーバナーとエラートーストの双方で明示通知する。
+   * `RULE-CMN-005` に従い保存失敗を握り潰さず利用者へ即時伝達する。
+   * @param {string} message 通知する保存エラーメッセージ
+   */
+  notifyStorageWriteError(message) {
+    this.#inlineBannerError = message;
+    this.showToast(message, { isError: true });
+    this.render({ skipModal: true });
   }
 
   /**
@@ -676,11 +754,14 @@ export class JanboApp {
   }
 
   /**
-   * 配信プロトコルを判定し、`http:` / `https:` 環境のみ相対パス基準でService Workerを登録する。
-   * `file:` 等の対象外プロトコルでは登録を行わず単一HTML動作を維持し、`http:` / `https:` かつ対応環境での登録・キャッシュ失敗時はエラーバナーとトーストで明示通知する。
-   * @returns {Promise<{ status: 'registered'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>} 登録結果
+   * 実行形態と配信プロトコルを判定し、Webの `http:` / `https:` 配信時のみ相対パス基準でService Workerを登録する。
+   * Capacitorネイティブ実行環境および `file:` プロトコル実行時は非登録とし、Web対応環境での登録・キャッシュ失敗時はエラーバナーとトーストで明示通知する。
+   * @returns {Promise<{ status: 'registered'|'skipped-native'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>} 登録結果
    */
   async registerPwaServiceWorker() {
+    if (this.isNativePlatform()) {
+      return { status: 'skipped-native' };
+    }
     const protocol = String(this.#location?.protocol ?? '');
     if (protocol !== 'http:' && protocol !== 'https:') {
       return { status: 'skipped-protocol' };
@@ -3810,6 +3891,13 @@ export class JanboApp {
           <button type="button" class="btn btn-danger" data-action="open-confirm-init" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>全データ初期化</button>
         </div>
       </section>
+
+      <section class="card" data-privacy-support-section>
+        <div class="card-header">
+          <h2 class="card-title">プライバシーポリシー・サポート</h2>
+          <button type="button" class="btn" data-action="open-privacy-support">案内を表示</button>
+        </div>
+      </section>
     `;
   }
 
@@ -4048,6 +4136,8 @@ export class JanboApp {
       innerHtml = this.renderFuGuideModalContent(modal);
     } else if (modal.type === 'yakuGuide') {
       innerHtml = this.renderYakuGuideModalContent(modal);
+    } else if (modal.type === 'privacySupport') {
+      innerHtml = this.renderPrivacySupportModalContent();
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
@@ -5349,22 +5439,121 @@ export class JanboApp {
   }
 
   /**
-   * 文字列データをUTF-8ファイルとしてブラウザからダウンロード出力する。
-   * JSONバックアップ出力に用いる。
-   * @param {string} content 出力ファイル本文
-   * @param {string} fileName ダウンロードファイル名
-   * @param {string} mimeType MIMEタイプ
+   * プライバシーポリシー・サポート案内データの必須定義が欠落していないかを検証する。
+   * `RULE-00400-008` に従い、案内文言またはサポート連絡先URLの欠落時は空表示へ代替せず例外を送出して停止する。
+   * @returns {{ title: string, policyHeading: string, policyItems: ReadonlyArray<string>, supportHeading: string, supportDescription: string, supportUrl: string }} 検証済み案内データ
    */
-  downloadTextFile(content, fileName, mimeType) {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  validatePrivacySupportGuide() {
+    const guide = this.#privacySupportGuide;
+    if (!guide || typeof guide !== 'object') {
+      throw new Error('プライバシーポリシー・サポート案内の定義が欠落している');
+    }
+    const {
+      title,
+      policyHeading,
+      policyItems,
+      supportHeading,
+      supportDescription,
+      supportUrl,
+    } = guide;
+    if (
+      typeof title !== 'string' ||
+      title.trim().length === 0 ||
+      typeof policyHeading !== 'string' ||
+      policyHeading.trim().length === 0 ||
+      !Array.isArray(policyItems) ||
+      policyItems.length === 0 ||
+      policyItems.some((item) => typeof item !== 'string' || item.trim().length === 0) ||
+      typeof supportHeading !== 'string' ||
+      supportHeading.trim().length === 0 ||
+      typeof supportDescription !== 'string' ||
+      supportDescription.trim().length === 0 ||
+      typeof supportUrl !== 'string' ||
+      !/^https:\/\/\S+$/.test(supportUrl.trim())
+    ) {
+      throw new Error('プライバシーポリシー・サポート案内の必須項目が未定義または不正である');
+    }
+    return {
+      title: title.trim(),
+      policyHeading: policyHeading.trim(),
+      policyItems,
+      supportHeading: supportHeading.trim(),
+      supportDescription: supportDescription.trim(),
+      supportUrl: supportUrl.trim(),
+    };
+  }
+
+  /**
+   * 設定・台帳管理画面（`00400`）から開くオフライン完結のプライバシーポリシー・サポート案内モーダルHTMLを組み立てる。
+   * 端末内のみへのデータ保存方針とサポート連絡先URLを外部通信なしで表示する。
+   * @returns {string} モーダル内部HTML
+   */
+  renderPrivacySupportModalContent() {
+    const guide = this.validatePrivacySupportGuide();
+    const policyListHtml = guide.policyItems
+      .map((item) => `<li>${this.escapeHtml(item)}</li>`)
+      .join('');
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">${this.escapeHtml(guide.title)}</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="privacy-policy-section" data-privacy-policy-body>
+        <h3 class="section-subtitle">${this.escapeHtml(guide.policyHeading)}</h3>
+        <ul class="privacy-policy-list">${policyListHtml}</ul>
+      </div>
+      <div class="privacy-policy-section" data-privacy-support-contact>
+        <h3 class="section-subtitle">${this.escapeHtml(guide.supportHeading)}</h3>
+        <p class="modal-message">${this.escapeHtml(guide.supportDescription)}</p>
+        <a
+          class="privacy-support-link"
+          data-support-url
+          href="${this.escapeHtml(guide.supportUrl)}"
+          target="_blank"
+          rel="noopener noreferrer"
+        >${this.escapeHtml(guide.supportUrl)}</a>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-action="close-modal">閉じる</button>
+      </div>
+    `;
+  }
+
+  /**
+   * 論理データストア一式のバックアップJSONを生成し、`BackupFileExporter` へ環境別出力（Webダウンロードまたはネイティブ共有シート）を委譲する。
+   * 二重送信を抑止し、利用者による共有キャンセル（`status === 'canceled'`）のみを正常終了とし、出力失敗・共有起動失敗はエラーバナーとトーストで明示通知する。
+   * @returns {Promise<{ mode?: string, status: 'completed'|'canceled'|'failed', fileName?: string, uri?: string, error?: Error }|null>} 出力結果
+   */
+  async exportBackupJson() {
+    if (this.#isSubmitting) return null;
+    this.#isSubmitting = true;
+    this.#inlineBannerError = null;
+    this.render({ skipModal: true });
+    try {
+      const backup = this.#store.exportBackup(this.#referenceDateResolver());
+      const result = await this.#backupExporter.exportBackup({
+        fileName: backup.fileName,
+        content: backup.content,
+        title: `雀簿Auto バックアップ (${backup.fileName})`,
+      });
+      this.#isSubmitting = false;
+      this.render({ skipModal: true });
+      if (result.status !== 'canceled') {
+        this.showToast(`${backup.fileName} を出力しました。`);
+      }
+      return result;
+    } catch (err) {
+      this.#isSubmitting = false;
+      const reason = err instanceof Error ? err.message : String(err);
+      const fullMsg = `JSONエクスポート失敗: ${reason}`;
+      this.#inlineBannerError = fullMsg;
+      this.showToast(fullMsg, { isError: true });
+      this.render({ skipModal: true });
+      return {
+        status: 'failed',
+        error: err instanceof Error ? err : new Error(reason),
+      };
+    }
   }
 
   /**
@@ -5600,11 +5789,21 @@ export class JanboApp {
           },
         });
       } else if (action === 'export-json') {
-        const backup = this.#store.exportBackup();
-        this.downloadTextFile(backup.content, backup.fileName, 'application/json;charset=utf-8');
-        this.showToast(`${backup.fileName} を出力しました。`);
+        this.#lastExportPromise = this.exportBackupJson();
+      } else if (action === 'open-privacy-support') {
+        this.validatePrivacySupportGuide();
+        this.openModal({ type: 'privacySupport' });
       } else if (action === 'copy-broken-storage') {
-        const raw = this.#storage ? this.#storage.getItem('janbo_auto_state_v1') ?? '' : '';
+        const brokenRaw =
+          this.#storage && typeof this.#storage.brokenRawData === 'function'
+            ? this.#storage.brokenRawData()
+            : null;
+        const raw =
+          brokenRaw !== null
+            ? brokenRaw
+            : this.#storage
+              ? this.#storage.getItem('janbo_auto_state_v1') ?? ''
+              : '';
         this.openModal({
           type: 'copyText',
           title: '保存中の生データ',
@@ -6138,6 +6337,10 @@ export class JanboApp {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (this.#activeModal === null) {
+        this.#inlineBannerError = msg;
+        this.render({ skipModal: true });
+      }
       this.showToast(msg, { isError: true });
     }
   }

@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="雀簿Auto プライバシーポリシーおよびサポート案内" />
+  <meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <title>プライバシーポリシー・サポート案内 — 雀簿Auto</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8;
+      --surface: #ffffff;
+      --surface-subtle: #edf0f4;
+      --surface-hover: #e5e9f0;
+      --border: #cfd5df;
+      --fg: #14171c;
+      --muted: #525b68;
+      --primary: #1d4d8f;
+      --focus-ring: #1d4d8f;
+      --radius-sm: 6px;
+      --radius-lg: 14px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111317;
+        --surface: #181b21;
+        --surface-subtle: #21262e;
+        --surface-hover: #2b313c;
+        --border: #333a47;
+        --fg: #edf0f5;
+        --muted: #9da6b5;
+        --primary: #7aaeff;
+        --focus-ring: #7aaeff;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      max-width: 100%;
+      overflow-x: hidden;
+      background-color: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .policy-shell {
+      width: 100%;
+      max-width: 760px;
+      margin: 0 auto;
+      padding-top: calc(16px + env(safe-area-inset-top, 0px));
+      padding-right: calc(16px + env(safe-area-inset-right, 0px));
+      padding-bottom: calc(40px + env(safe-area-inset-bottom, 0px));
+      padding-left: calc(16px + env(safe-area-inset-left, 0px));
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .policy-header,
+    .policy-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .policy-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      line-height: 1.35;
+    }
+
+    h2 {
+      margin: 0 0 10px;
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.4;
+    }
+
+    p {
+      margin: 0 0 10px;
+    }
+
+    p:last-child {
+      margin-bottom: 0;
+    }
+
+    ul {
+      margin: 0;
+      padding-left: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    a {
+      color: var(--primary);
+      overflow-wrap: anywhere;
+    }
+
+    a:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 8px 14px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      color: var(--fg);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 600;
+      transition: background-color 0.15s ease;
+    }
+
+    .back-link:hover {
+      background: var(--surface-hover);
+    }
+
+    .support-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      font-weight: 600;
+    }
+
+    .policy-meta {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="policy-shell">
+    <header class="policy-header">
+      <h1>雀簿Auto プライバシーポリシー・サポート案内</h1>
+      <a class="back-link" href="./index.html">アプリを開く</a>
+    </header>
+
+    <main style="display: flex; flex-direction: column; gap: 16px;">
+      <section class="policy-card">
+        <h2>1. データの端末内保存方針</h2>
+        <p>「雀簿Auto」（Webアプリ・PWA・単一HTML・iOSアプリ）は、ログイン不要の単一端末完結型アプリケーションです。</p>
+        <ul>
+          <li>登録したプレイヤー名、計算ルール、対局記録、素点、チップ、立替場代、精算状態などの全データは、利用者の端末内（Webブラウザ環境ではローカルストレージ、iOSアプリ環境ではアプリ専用永続ファイル領域）のみに保存されます。</li>
+          <li>入力されたデータを開発者または第三者の外部サーバーへ送信・収集することはありません。</li>
+        </ul>
+      </section>
+
+      <section class="policy-card">
+        <h2>2. 個人情報の収集・トラッキング・外部通信の不実施</h2>
+        <ul>
+          <li>アカウント登録、メールアドレス・電話番号・位置情報・連絡先などの取得は行いません。</li>
+          <li>広告配信SDK、外部アクセス解析ツール、および行動追跡（トラッキング）は使用しません。</li>
+          <li>アプリの全機能は外部ネットワーク通信なしにオフライン環境で動作します。</li>
+        </ul>
+      </section>
+
+      <section class="policy-card">
+        <h2>3. バックアップ入出力とデータの削除</h2>
+        <ul>
+          <li>JSONエクスポート機能によるバックアップファイルのダウンロードまたはOS標準共有シートの起動は、利用者が明示的に操作したときにのみ実行されます。</li>
+          <li>端末内の保存データは、アプリ内の「設定・台帳管理」画面にある「全データ初期化」操作、またはアプリのアンインストール（ブラウザ環境ではサイトデータの消去）によっていつでも削除できます。</li>
+        </ul>
+      </section>
+
+      <section class="policy-card">
+        <h2>4. サポート・お問い合わせ連絡先</h2>
+        <p>不具合の報告、機能に関するご質問・お問い合わせは、以下の GitHub Issues ページにて受け付けています。</p>
+        <p>
+          <a class="support-link" href="https://github.com/ShogoKatoGh/janbo-auto/issues" target="_blank" rel="noopener noreferrer">https://github.com/ShogoKatoGh/janbo-auto/issues</a>
+        </p>
+        <p class="policy-meta">制定日: 2026年6月1日</p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

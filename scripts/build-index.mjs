@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * 雀簿Autoのドメインモデル・UI・スタイルシートを単一の外部依存ゼロHTMLへ結合するビルダーである。
- * GitHub Pages公開およびオフライン単一ファイル実行の両方に対応する `index.html` を生成する。
+ * 雀簿Autoのドメインモデル・UI・スタイルシートを単一の外部依存ゼロHTMLへ結合し、Web/PWA資産およびCapacitor用の `www/` ディレクトリを構築するビルダーである。
+ * GitHub Pages公開、オフライン単一ファイル実行、およびiOSネイティブアプリ同梱のすべてに対応する資産を生成する。
  */
 export class SingleFileHtmlBuilder {
   /** @type {string} */
@@ -46,13 +46,15 @@ export class SingleFileHtmlBuilder {
       'src/domain/JanboStore.js',
       'src/ui/MahjongTile.js',
       'src/ui/MahjongHandDiagram.js',
+      'src/ui/NativeFileStorage.js',
+      'src/ui/BackupFileExporter.js',
       'src/ui/JanboApp.js',
     ];
   }
 
   /**
    * 依存順のES Modulesソースからローカル `import` 文と `export` 修飾子を除去して単一スクリプト本文を生成する。
-   * `file://` 環境でもCORS制約を受けずに動作するIIFE形式で起動コードを末尾へ結合する。
+   * Web/`file:` 環境では同期マウントを維持し、Capacitorネイティブ環境では `NativeFileStorage` の非同期初期化完了後にマウントするIIFE起動コードを末尾へ結合する。
    * @returns {string} 結合済みJavaScriptコード
    */
   buildBundleScript() {
@@ -68,20 +70,60 @@ export class SingleFileHtmlBuilder {
     }
 
     const bootstrap = [
+      'function mountJanboAppWithStorage(root, modalRoot, toastRoot, storage, capacitor) {',
+      '  const app = new JanboApp({',
+      '    root,',
+      '    modalRoot,',
+      '    toastRoot,',
+      '    storage,',
+      '    capacitor,',
+      '    location: window.location,',
+      '    navigator: window.navigator,',
+      '  });',
+      '  app.mount();',
+      '  return app;',
+      '}',
       'function startJanboApp() {',
       '  const root = document.getElementById("app");',
       '  const modalRoot = document.getElementById("modal-root");',
       '  const toastRoot = document.getElementById("toast-root");',
       '  if (!root || !modalRoot || !toastRoot) return;',
-      '  const app = new JanboApp({',
-      '    root,',
-      '    modalRoot,',
-      '    toastRoot,',
-      '    storage: window.localStorage,',
-      '    location: window.location,',
-      '    navigator: window.navigator,',
-      '  });',
-      '  app.mount();',
+      '  const capacitor = typeof window !== "undefined" && window.Capacitor ? window.Capacitor : null;',
+      '  const isNative = Boolean(capacitor && typeof capacitor.isNativePlatform === "function" && capacitor.isNativePlatform() === true);',
+      '  let localStore = null;',
+      '  let localStoreError = null;',
+      '  try {',
+      '    localStore = window.localStorage;',
+      '  } catch (err) {',
+      '    localStoreError = err;',
+      '  }',
+      '  if (isNative) {',
+      '    const nativeStorage = new NativeFileStorage({',
+      '      capacitor,',
+      '      fallbackStorage: localStore,',
+      '      fallbackAccessError: localStoreError,',
+      '    });',
+      '    void nativeStorage.initialize().then(',
+      '      () => {',
+      '        mountJanboAppWithStorage(root, modalRoot, toastRoot, nativeStorage, capacitor);',
+      '      },',
+      '      (initErr) => {',
+      '        const failedStorage = {',
+      '          getItem() { throw initErr instanceof Error ? initErr : new Error(String(initErr)); },',
+      '          setItem() { throw initErr instanceof Error ? initErr : new Error(String(initErr)); },',
+      '        };',
+      '        mountJanboAppWithStorage(root, modalRoot, toastRoot, failedStorage, capacitor);',
+      '      }',
+      '    );',
+      '    return;',
+      '  }',
+      '  const webStorage = localStoreError !== null',
+      '    ? {',
+      '        getItem() { throw localStoreError; },',
+      '        setItem() { throw localStoreError; },',
+      '      }',
+      '    : localStore;',
+      '  mountJanboAppWithStorage(root, modalRoot, toastRoot, webStorage, capacitor);',
       '}',
       'if (document.readyState === "loading") {',
       '  document.addEventListener("DOMContentLoaded", startJanboApp);',
@@ -94,16 +136,16 @@ export class SingleFileHtmlBuilder {
   }
 
   /**
-   * CSS・JS・PWAメタタグ・HTMLシェルを結合し、外部スクリプト依存ゼロの単一HTML文字列を生成して返す。
-   * 生成前に相対パス基準のPWA資産の存在、外部 `<script src=...>` 参照の不在、および `</script` の不整合がないことを検証する。
+   * CSS・JS・PWAメタタグ・セーフエリア `viewport-fit=cover`・HTMLシェルを結合し、外部スクリプト依存ゼロの単一HTML文字列を生成して返す。
+   * 生成前に相対パス基準の公開資産の存在、外部 `<script src=...>` 参照の不在、および `</script` の不整合がないことを検証する。
    * @returns {string} 生成された単一HTML文字列
    */
   buildHtmlString() {
-    const requiredPwaAssets = ['manifest.webmanifest', 'icon.svg', 'sw.js'];
-    for (const assetName of requiredPwaAssets) {
+    const requiredAssets = ['manifest.webmanifest', 'icon.svg', 'sw.js', 'privacy.html'];
+    for (const assetName of requiredAssets) {
       const assetPath = resolve(this.#rootDir, assetName);
       if (!existsSync(assetPath)) {
-        throw new Error(`必須のPWA資産ファイルが存在しない: ${assetName}`);
+        throw new Error(`必須の公開資産ファイルが存在しない: ${assetName}`);
       }
     }
 
@@ -120,7 +162,7 @@ export class SingleFileHtmlBuilder {
       '<html lang="ja">',
       '<head>',
       '  <meta charset="UTF-8" />',
-      '  <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+      '  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
       '  <meta name="description" content="4人麻雀のセット対局における素点記録・ポイント計算・最小送金精算・通算成績管理を単一端末で完結させるWebアプリ" />',
       '  <meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)" />',
       '  <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />',
@@ -209,8 +251,8 @@ export class SingleFileHtmlBuilder {
   }
 
   /**
-   * 結合済みの単一HTMLを `index.html` として書き出すとともに、`sw.js` の `CACHE_NAME` をコンテンツハッシュへ連動更新する。
-   * @returns {{ outputPath: string, byteLength: number, swPath: string, cacheName: string }} 出力結果
+   * 結合済みの単一HTMLを `index.html` として書き出し、`sw.js` の `CACHE_NAME` を更新するとともに、Capacitor同梱用の `www/` ディレクトリへ公開資産4件（`index.html`・`manifest.webmanifest`・`icon.svg`・`privacy.html`）を出力する。
+   * @returns {{ outputPath: string, byteLength: number, swPath: string, cacheName: string, wwwDir: string, wwwAssets: string[] }} 出力結果
    */
   build() {
     const html = this.buildHtmlString();
@@ -220,11 +262,23 @@ export class SingleFileHtmlBuilder {
     const swPath = resolve(this.#rootDir, 'sw.js');
     writeFileSync(outputPath, html, 'utf8');
     writeFileSync(swPath, swContent, 'utf8');
+
+    const wwwDir = resolve(this.#rootDir, 'www');
+    rmSync(wwwDir, { recursive: true, force: true });
+    mkdirSync(wwwDir, { recursive: true });
+    writeFileSync(resolve(wwwDir, 'index.html'), html, 'utf8');
+    const copiedAssets = ['manifest.webmanifest', 'icon.svg', 'privacy.html'];
+    for (const assetName of copiedAssets) {
+      copyFileSync(resolve(this.#rootDir, assetName), resolve(wwwDir, assetName));
+    }
+
     return {
       outputPath,
       byteLength: Buffer.byteLength(html, 'utf8'),
       swPath,
       cacheName,
+      wwwDir,
+      wwwAssets: ['index.html', ...copiedAssets],
     };
   }
 }
