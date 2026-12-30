@@ -5743,3 +5743,242 @@ describe('UI検証: 対局設定の入力方式切替（素点入力 / ポイン
     assert.match(cssSource, /\.input-mode-choice-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
   });
 });
+
+describe('UI検証: 対局セッション単位のJSONエクスポート・種別自動判別インポート・衝突選択モーダル (RULE-00400-010 / RULE-00400-011 / SCN-MJA-016)', () => {
+  it('対局設定モーダル(00100/00200)での対局JSONエクスポート(Web/ネイティブ)と、00500/00400での自動判別インポート・衝突選択・異常系遮断を検証する', async () => {
+    const downloadedBlobs = [];
+    class FakeBlob {
+      constructor(parts, opts) {
+        this.parts = parts;
+        this.type = opts?.type ?? '';
+        downloadedBlobs.push(this);
+      }
+    }
+    const fakeUrlApi = {
+      createObjectURL() {
+        return `blob:janbo-local/session-${downloadedBlobs.length}`;
+      },
+      revokeObjectURL() {},
+    };
+    const webExporter = new BackupFileExporter({
+      capacitor: null,
+      urlApi: fakeUrlApi,
+      blobConstructor: FakeBlob,
+      setTimeoutFn: (fn) => fn(),
+    });
+
+    // 1. 送り元端末: 00100・00200 の対局設定モーダルから対局JSONをエクスポート（新規対局モーダルには非表示）
+    const srcEnv = mountTestApp(
+      (store) => {
+        store.initializeEmpty({ confirmed: true });
+        store.addPlayer({ id: 'src-p1', name: '山田' });
+        store.addPlayer({ id: 'src-p2', name: '佐藤' });
+        store.addPlayer({ id: 'src-p3', name: '鈴木' });
+        store.addPlayer({ id: 'src-p4', name: '高橋' });
+        store.setSelfPlayer('src-p1');
+        store.addRule({
+          id: 'rule-ui-share',
+          name: '共有カスタムルール',
+          startPoints: 25000,
+          returnPoints: 30000,
+          uma: [30, 10, -10, -30],
+          roundingUnit: 1000,
+          roundingMethod: 'goshya',
+          tieRule: 'split',
+          tobiEnabled: true,
+          tobiBonus: 10,
+          hakoshita: true,
+          yakitoriEnabled: false,
+          yakitoriPenalty: 0,
+          yakitoriMode: 'top',
+        });
+        store.createSession({
+          id: 's-ui-share',
+          date: '2026-07-01',
+          memo: 'UI共有テスト',
+          inputMode: 'raw',
+          ruleId: 'rule-ui-share',
+          playerIds: ['src-p1', 'src-p2', 'src-p3', 'src-p4'],
+          rate: 50,
+          chipPrice: 200,
+        });
+        store.addHalfGame('s-ui-share', {
+          id: 'g-ui-share-1',
+          entries: [
+            { playerId: 'src-p1', seatOrder: 0, rawScore: 40000, bustedBy: null, yakitori: false },
+            { playerId: 'src-p2', seatOrder: 1, rawScore: 30000, bustedBy: null, yakitori: false },
+            { playerId: 'src-p3', seatOrder: 2, rawScore: 20000, bustedBy: null, yakitori: false },
+            { playerId: 'src-p4', seatOrder: 3, rawScore: 10000, bustedBy: null, yakitori: false },
+          ],
+        });
+      },
+      { referenceDate: '2026-07-01', backupExporter: webExporter }
+    );
+
+    // 00500 では JSONインポート導線(.btn)が存在し、.btn-primary は1個のみ
+    assert.ok(srcEnv.root.querySelector('#sessions-json-import'));
+    assert.equal(srcEnv.root.querySelectorAll('.btn-primary').length, 1);
+
+    // 新規対局作成モーダルにはエクスポートボタンを表示しない
+    srcEnv.root.querySelector('[data-action="open-new-session"]').click();
+    assert.equal(srcEnv.modalRoot.querySelector('[data-action="export-session-json"]'), null);
+    srcEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 対局を開き 00100 の対局設定モーダルから対局JSONエクスポートを実行
+    srcEnv.root.querySelector('[data-action="open-session"]').click();
+    srcEnv.root.querySelector('[data-action="open-edit-session"]').click();
+    const exportBtn00100 = srcEnv.modalRoot.querySelector('[data-action="export-session-json"]');
+    assert.ok(exportBtn00100);
+    exportBtn00100.click();
+    const exportRes = await srcEnv.app.lastExportResult();
+    assert.deepEqual(exportRes, {
+      mode: 'web-download',
+      status: 'completed',
+      fileName: 'janbo-auto-session-2026-07-01-s-ui-share.json',
+    });
+    assert.equal(downloadedBlobs.length, 1);
+    const exportedSessionJson = downloadedBlobs[0].parts.join('');
+    assert.match(srcEnv.toastRoot.textContent, /janbo-auto-session-2026-07-01-s-ui-share\.json を出力しました/);
+    srcEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 00200（対局精算画面）から開いた対局設定モーダルにもエクスポートボタンがあること
+    srcEnv.root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    srcEnv.root.querySelector('[data-action="open-edit-session"]').click();
+    assert.ok(srcEnv.modalRoot.querySelector('[data-action="export-session-json"]'));
+    srcEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // ネイティブ環境での対局JSON共有（CACHE書込＋Share.share とキャンセル正常終了）
+    const nativeBridge = createFakeCapacitorBridge();
+    const nativeEnv = mountTestApp(
+      (store) => {
+        seedFivePlayersWithSelf(store);
+        store.createSession({
+          id: 's-native-exp',
+          date: '2026-07-02',
+          inputMode: 'point',
+          ruleId: null,
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 0,
+        });
+      },
+      { referenceDate: '2026-07-02', capacitor: nativeBridge.capacitor }
+    );
+    nativeEnv.root.querySelector('[data-action="open-session"]').click();
+    nativeEnv.root.querySelector('[data-action="open-edit-session"]').click();
+    nativeEnv.modalRoot.querySelector('[data-action="export-session-json"]').click();
+    const nativeRes = await nativeEnv.app.lastExportResult();
+    assert.equal(nativeRes.mode, 'native-share');
+    assert.equal(nativeRes.status, 'completed');
+    assert.equal(nativeRes.fileName, 'janbo-auto-session-2026-07-02-s-native-exp.json');
+    assert.equal(nativeBridge.state.shareCalls.length, 1);
+
+    // 2. 受け取り先端末: 00500 から対局JSONをインポート（既存プレイヤー2人紐付け＋新規2人追加＋新規ルール追加）
+    const destEnv = mountTestApp(
+      (store) => {
+        store.initializeEmpty({ confirmed: true });
+        store.addPlayer({ id: 'dest-p1', name: '山田' });
+        store.addPlayer({ id: 'dest-p2', name: '佐藤' });
+        store.setSelfPlayer('dest-p1');
+      },
+      { referenceDate: '2026-07-01' }
+    );
+
+    const dispatchImportFile = async (env, inputSelector, fileName, content) => {
+      const input = env.root.querySelector(inputSelector);
+      assert.ok(input, `ファイル入力要素が存在すること: ${inputSelector}`);
+      input.files = [{ name: fileName, text: async () => content }];
+      input.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    // 対局0件の状態でも 00500 に JSONインポート導線が表示される
+    assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 0);
+    await dispatchImportFile(
+      destEnv,
+      '#sessions-json-import',
+      'janbo-auto-session-2026-07-01-s-ui-share.json',
+      exportedSessionJson
+    );
+    assert.equal(destEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '対局JSONをインポート');
+    assert.equal(
+      destEnv.modalRoot.querySelector('[data-session-import-matched-players]').textContent,
+      '山田、佐藤（2人）'
+    );
+    assert.equal(
+      destEnv.modalRoot.querySelector('[data-session-import-new-players]').textContent,
+      '鈴木、高橋（2人）'
+    );
+    assert.match(
+      destEnv.modalRoot.querySelector('[data-session-import-rule]').textContent,
+      /共有カスタムルール（新規カスタムルールを追加）/
+    );
+    assert.equal(destEnv.modalRoot.querySelector('[data-session-import-conflict]'), null);
+
+    // キャンセル時は未反映
+    destEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+    assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 0);
+
+    // 再選択して承認すると対局カードが1件追加される
+    await dispatchImportFile(
+      destEnv,
+      '#sessions-json-import',
+      'janbo-auto-session-2026-07-01-s-ui-share.json',
+      exportedSessionJson
+    );
+    destEnv.modalRoot.querySelector('[data-action="confirm-session-import"][data-conflict-mode="add"]').click();
+    assert.equal(destEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 1);
+    assert.match(destEnv.toastRoot.textContent, /2026-07-01 の対局をインポートしました/);
+
+    // 3. 同一対局ID重複時: 別対局として追加（件数2）および既存対局を上書き（件数2維持）
+    await dispatchImportFile(
+      destEnv,
+      '#sessions-json-import',
+      'janbo-auto-session-2026-07-01-s-ui-share.json',
+      exportedSessionJson
+    );
+    assert.ok(destEnv.modalRoot.querySelector('[data-session-import-conflict]'));
+    destEnv.modalRoot.querySelector('[data-action="confirm-session-import"][data-conflict-mode="duplicate"]').click();
+    assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 2);
+    assert.match(destEnv.toastRoot.textContent, /別対局としてインポートしました/);
+
+    // 00400 の「データ・案内」タブからも対局JSONを自動判別して上書きインポートできる
+    destEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    destEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
+    await dispatchImportFile(
+      destEnv,
+      '#ledger-json-import',
+      'janbo-auto-session-2026-07-01-s-ui-share.json',
+      exportedSessionJson
+    );
+    assert.equal(destEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '対局JSONをインポート');
+    destEnv.modalRoot.querySelector('[data-action="confirm-session-import"][data-conflict-mode="overwrite"]').click();
+    assert.match(destEnv.toastRoot.textContent, /上書きインポートしました/);
+
+    // 同じ 00400 インポート導線で全バックアップJSONを選んだときは全バックアップ復元確認モーダルが開く
+    const fullBackupJson = srcEnv.storage.getItem('janbo_auto_state_v1');
+    await dispatchImportFile(destEnv, '#ledger-json-import', 'janbo-auto-backup-2026-07-01.json', fullBackupJson);
+    assert.equal(destEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'JSONバックアップを上書き復元');
+    destEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 不正な exportType のJSONはエラー通知してモーダルを開かない
+    await dispatchImportFile(destEnv, '#ledger-json-import', 'invalid.json', JSON.stringify({ exportType: 'broken' }));
+    assert.equal(destEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.match(destEnv.root.querySelector('.banner-error[role="alert"]').textContent, /未定義のJSONエクスポート種別/);
+
+    // 4. 破損データ停止画面（boot-json-import）に対局JSONを渡した場合は全バックアップ専用エラーで拒否される
+    const brokenStorage = new MemoryStorage();
+    brokenStorage.setItem('janbo_auto_state_v1', '{broken-json');
+    const brokenEnv = mountTestApp(null, { storage: brokenStorage, referenceDate: '2026-07-01' });
+    assert.ok(brokenEnv.root.querySelector('#boot-json-import'));
+    await dispatchImportFile(
+      brokenEnv,
+      '#boot-json-import',
+      'janbo-auto-session-2026-07-01-s-ui-share.json',
+      exportedSessionJson
+    );
+    assert.equal(brokenEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.match(brokenEnv.toastRoot.textContent, /全バックアップJSONではない/);
+  });
+});
