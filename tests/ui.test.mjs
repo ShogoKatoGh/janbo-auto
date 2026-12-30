@@ -5226,6 +5226,9 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
 
     const gitignoreText = readFileSync(resolve(rootDir, '.gitignore'), 'utf8');
     assert.match(gitignoreText, /^www\/$/m);
+    assert.match(gitignoreText, /^\*\.p8$/m);
+    assert.match(gitignoreText, /^\*\.p12$/m);
+    assert.match(gitignoreText, /^\*\.mobileprovision$/m);
 
     const capConfig = JSON.parse(readFileSync(resolve(rootDir, 'capacitor.config.json'), 'utf8'));
     assert.equal(capConfig.appId, 'io.github.shogokatogh.tenbako');
@@ -5250,6 +5253,9 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
     assert.match(codemagicYaml, /ios_signing:/);
     assert.match(codemagicYaml, /bundle_identifier:\s*io\.github\.shogokatogh\.tenbako/);
     assert.match(codemagicYaml, /BUNDLE_ID:\s*"io\.github\.shogokatogh\.tenbako"/);
+    const iosSyncIdx = codemagicYaml.indexOf('npm run ios:sync');
+    const npmTestIdx = codemagicYaml.indexOf('npm test');
+    assert.ok(iosSyncIdx > 0 && npmTestIdx > iosSyncIdx, 'クリーンCI環境でwww/同期後にnpm testを実行すること');
     assert.match(codemagicYaml, /BUILD_NUMBER/);
     assert.match(codemagicYaml, /CURRENT_PROJECT_VERSION/);
     assert.match(codemagicYaml, /submit_to_testflight:\s*true/);
