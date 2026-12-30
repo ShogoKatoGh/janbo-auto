@@ -639,6 +639,7 @@ class FakeDocument {
     this.body = new FakeElement('body', this);
     this.documentElement.appendChild(this.body);
     this.activeElement = this.body;
+    this.visibilityState = 'visible';
   }
 
   createElement(tagName) {
@@ -650,6 +651,14 @@ class FakeDocument {
       this.listeners.set(type, []);
     }
     this.listeners.get(type).push(listener);
+  }
+
+  dispatchEvent(event) {
+    const handlers = this.listeners.get(event.type) ?? [];
+    for (const handler of handlers) {
+      handler(event);
+    }
+    return !event.defaultPrevented;
   }
 }
 
@@ -687,6 +696,7 @@ function mountTestApp(seedFn, appOptions = {}) {
   doc.body.appendChild(toastRoot);
 
   globalThis.document = doc;
+  const windowListeners = new Map();
   globalThis.window = {
     scrollY: 0,
     scrollTo(x, y) {
@@ -694,6 +704,19 @@ function mountTestApp(seedFn, appOptions = {}) {
     },
     setTimeout: () => 1,
     clearTimeout: () => {},
+    addEventListener(type, listener) {
+      if (!windowListeners.has(type)) {
+        windowListeners.set(type, []);
+      }
+      windowListeners.get(type).push(listener);
+    },
+    dispatchEvent(event) {
+      const handlers = windowListeners.get(event.type) ?? [];
+      for (const handler of handlers) {
+        handler(event);
+      }
+      return !event.defaultPrevented;
+    },
   };
   globalThis.CSS = {
     escape(value) {
@@ -2933,6 +2956,9 @@ function createServiceWorkerHarness(options = {}) {
     swUrl = 'https://example.local/janbo-subpath/sw.js',
     failAddAll = false,
     failOpenOnFetch = false,
+    failPutOnFetch = false,
+    setTimeoutFn = setTimeout,
+    clearTimeoutFn = clearTimeout,
     networkFetch = async (req) => ({
       ok: true,
       status: 200,
@@ -3011,6 +3037,9 @@ function createServiceWorkerHarness(options = {}) {
           return store.get(key) ?? undefined;
         },
         async put(reqOrUrl, response) {
+          if (state.inFetchPhase && failPutOnFetch) {
+            throw new Error('CacheStorage put failed during fetch');
+          }
           const key = resolveAssetKey(reqOrUrl);
           store.set(key, response);
         },
@@ -3056,9 +3085,12 @@ function createServiceWorkerHarness(options = {}) {
   const context = vm.createContext({
     self: selfObj,
     caches: cachesApi,
-    fetch: (req) => networkFetch(req),
+    fetch: (req, init) => networkFetch(req, init),
     URL,
     Request,
+    AbortController,
+    setTimeout: setTimeoutFn,
+    clearTimeout: clearTimeoutFn,
   });
   new vm.Script(swSource, { filename: 'sw.js' }).runInContext(context);
 
@@ -3108,7 +3140,7 @@ function createServiceWorkerHarness(options = {}) {
 }
 
 describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ・異常時明示通知・file://単一HTML起動互換 (RULE-CMN-004 / SCN-MJA-012)', () => {
-  it('http:/https: 配信時は相対パス ./sw.js (scope: "./") を登録し、登録失敗やキャッシュ失敗時はエラーバナーとトーストの双方で明示通知する', async () => {
+  it('http:/https: 配信時は相対パス ./sw.js (scope: "./", updateViaCache: "none") を登録し、登録失敗やキャッシュ失敗時はエラーバナーとトーストの双方で明示通知する', async () => {
     for (const protocol of ['https:', 'http:']) {
       const calls = [];
       const messageListeners = [];
@@ -3130,7 +3162,9 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
       });
       const regRes = await app.pwaRegistrationResult();
       assert.equal(regRes.status, 'registered');
-      assert.deepEqual(calls, [{ scriptUrl: './sw.js', options: { scope: './' } }]);
+      assert.deepEqual(calls, [
+        { scriptUrl: './sw.js', options: { scope: './', updateViaCache: 'none' } },
+      ]);
       assert.equal(root.querySelector('.banner-error'), null);
       assert.equal(toastRoot.querySelector('.toast-box.is-error'), null);
 
@@ -3369,6 +3403,396 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
     assert.equal(brokenFetchSw.postedMessages.length, 1);
     assert.equal(brokenFetchSw.postedMessages[0].type, 'JANBO_SW_CACHE_ERROR');
     assert.equal(brokenFetchSw.postedMessages[0].phase, 'fetch');
+  });
+
+  it('sw.js のナビゲーション取得はオンライン時に cache: "no-cache" のネットワーク優先でキャッシュ更新し、非正常応答・タイムアウト時はキャッシュ非汚染でフォールバックし、フォールバック不在時は通知エラーとする', async () => {
+    const requestedCacheModes = [];
+    let mode = 'ok';
+    let capturedAbortSignal = null;
+    let scheduledDelay = null;
+    let clearedTimer = false;
+    let scheduledCallback = null;
+    let notifyTimerScheduled = null;
+
+    const sw = createServiceWorkerHarness({
+      swUrl: 'https://example.local/janbo-subpath/sw.js',
+      setTimeoutFn: (fn, delay) => {
+        scheduledDelay = delay;
+        scheduledCallback = fn;
+        if (notifyTimerScheduled) {
+          const resolveFn = notifyTimerScheduled;
+          notifyTimerScheduled = null;
+          resolveFn(fn);
+        }
+        return 777;
+      },
+      clearTimeoutFn: (id) => {
+        if (id === 777) clearedTimer = true;
+      },
+      networkFetch: async (req, init) => {
+        requestedCacheModes.push(req.cache);
+        capturedAbortSignal = init?.signal ?? null;
+        if (mode === 'ok') {
+          return {
+            ok: true,
+            status: 200,
+            url: req.url,
+            body: `latest-html:${req.url}`,
+            clone() {
+              return { ...this };
+            },
+          };
+        }
+        if (mode === 'http-503') {
+          return {
+            ok: false,
+            status: 503,
+            url: req.url,
+            body: '503 Service Unavailable',
+            clone() {
+              return { ...this };
+            },
+          };
+        }
+        if (mode === 'hang') {
+          return new Promise(() => {});
+        }
+        throw new Error('Offline network failure');
+      },
+    });
+
+    await sw.dispatchInstall();
+    await sw.dispatchActivate();
+
+    // 1. オンライン正常応答: cache: 'no-cache' で最新HTMLを返し、正規化URLキャッシュも更新する
+    const onlineNav = await sw.dispatchFetch({
+      url: 'https://example.local/janbo-subpath/?source=pwa',
+      mode: 'navigate',
+    });
+    assert.equal(onlineNav.body, 'latest-html:https://example.local/janbo-subpath/?source=pwa');
+    assert.equal(requestedCacheModes.at(-1), 'no-cache');
+    assert.equal(scheduledDelay, 3000);
+    assert.equal(clearedTimer, true);
+
+    // 2. 非正常応答 (HTTP 503): キャッシュを503応答で上書きせず、直前に更新された正常キャッシュへフォールバックする
+    mode = 'http-503';
+    const fallbackOn503 = await sw.dispatchFetch({
+      url: 'https://example.local/janbo-subpath/?source=pwa',
+      mode: 'navigate',
+    });
+    assert.equal(fallbackOn503.body, 'latest-html:https://example.local/janbo-subpath/?source=pwa');
+    assert.equal(sw.postedMessages.length, 0);
+
+    // 3. 3,000ms タイムアウト: AbortController を中断してキャッシュへフォールバックする
+    mode = 'hang';
+    clearedTimer = false;
+    scheduledCallback = null;
+    const timerReady = new Promise((res) => {
+      notifyTimerScheduled = res;
+    });
+    const hangPromise = sw.dispatchFetch({
+      url: 'https://example.local/janbo-subpath/',
+      mode: 'navigate',
+    });
+    const fireTimeout = await timerReady;
+    assert.equal(typeof fireTimeout, 'function');
+    fireTimeout();
+    const fallbackOnTimeout = await hangPromise;
+    assert.equal(fallbackOnTimeout.body, 'latest-html:https://example.local/janbo-subpath/?source=pwa');
+    assert.equal(capturedAbortSignal?.aborted, true);
+    assert.equal(clearedTimer, true);
+    assert.equal(sw.postedMessages.length, 0);
+
+    // 4. フォールバック可能なキャッシュ不在かつ非正常応答時はエラー通知して送出する
+    sw.cachesMap.clear();
+    mode = 'http-503';
+    await assert.rejects(
+      () =>
+        sw.dispatchFetch({
+          url: 'https://example.local/janbo-subpath/',
+          mode: 'navigate',
+        }),
+      /HTTP 503/
+    );
+    assert.equal(sw.postedMessages.length, 1);
+    assert.equal(sw.postedMessages[0].type, 'JANBO_SW_CACHE_ERROR');
+    assert.equal(sw.postedMessages[0].phase, 'fetch');
+
+    // 5. プリキャッシュ残存状態でナビゲーション正常取得後の cache.put が失敗した場合はフォールバックせず1回のみ通知して送出する
+    const brokenPutSw = createServiceWorkerHarness({
+      swUrl: 'https://example.local/janbo-subpath/sw.js',
+      failPutOnFetch: true,
+      networkFetch: async (req) => ({
+        ok: true,
+        status: 200,
+        url: req.url,
+        body: `latest-html:${req.url}`,
+        clone() {
+          return { ...this };
+        },
+      }),
+    });
+    await brokenPutSw.dispatchInstall();
+    await brokenPutSw.dispatchActivate();
+    await assert.rejects(
+      () =>
+        brokenPutSw.dispatchFetch({
+          url: 'https://example.local/janbo-subpath/?source=pwa',
+          mode: 'navigate',
+        }),
+      /CacheStorage put failed during fetch/
+    );
+    assert.equal(brokenPutSw.postedMessages.length, 1);
+    assert.equal(brokenPutSw.postedMessages[0].type, 'JANBO_SW_CACHE_ERROR');
+    assert.equal(brokenPutSw.postedMessages[0].phase, 'fetch');
+  });
+
+  it('ホーム画面PWAのフォアグラウンド復帰時更新確認（オフライン非阻害）と新Service Worker切替時の安全な自動再読み込み（初回非リロード・操作中保留）を検証する', async () => {
+    // ケース1: 初回インストール時 (controller === null) は1回目の controllerchange でリロードせず、2回目切替で1回のみリロードする
+    const firstCtrlListeners = [];
+    let firstReloadCount = 0;
+    let firstUpdateCount = 0;
+    let firstUpdateShouldFail = false;
+    const firstNavigator = {
+      onLine: true,
+      serviceWorker: {
+        controller: null,
+        addEventListener(type, fn) {
+          if (type === 'controllerchange') firstCtrlListeners.push(fn);
+        },
+        async register() {
+          return {
+            async update() {
+              firstUpdateCount += 1;
+              if (firstUpdateShouldFail) {
+                throw new TypeError('Failed to fetch sw.js');
+              }
+            },
+          };
+        },
+      },
+    };
+    const firstEnv = mountTestApp(
+      (store) => {
+        store.load();
+        store.addPlayer({ id: 'p1', name: '山田' });
+        store.toggleSelfPlayer('p1');
+      },
+      {
+        location: {
+          protocol: 'https:',
+          reload() {
+            firstReloadCount += 1;
+          },
+        },
+        navigator: firstNavigator,
+      }
+    );
+    await firstEnv.app.pwaRegistrationResult();
+
+    // visibilityState=hidden や pageshow(persisted=false) では update() を呼ばない
+    firstEnv.doc.visibilityState = 'hidden';
+    firstEnv.doc.dispatchEvent(new FakeEvent('visibilitychange'));
+    globalThis.window.dispatchEvent({ type: 'pageshow', persisted: false });
+    assert.equal(firstUpdateCount, 0);
+
+    // visibilityState=visible と pageshow(persisted=true) で update() が呼ばれる
+    firstEnv.doc.visibilityState = 'visible';
+    firstEnv.doc.dispatchEvent(new FakeEvent('visibilitychange'));
+    assert.deepEqual(await firstEnv.app.lastPwaUpdateResult(), { status: 'updated' });
+    assert.equal(firstUpdateCount, 1);
+
+    globalThis.window.dispatchEvent({ type: 'pageshow', persisted: true });
+    assert.deepEqual(await firstEnv.app.lastPwaUpdateResult(), { status: 'updated' });
+    assert.equal(firstUpdateCount, 2);
+
+    // オフライン時は update() をスキップしエラーバナーを出さない
+    firstNavigator.onLine = false;
+    firstEnv.doc.dispatchEvent(new FakeEvent('visibilitychange'));
+    assert.deepEqual(await firstEnv.app.lastPwaUpdateResult(), { status: 'skipped-offline' });
+    assert.equal(firstUpdateCount, 2);
+    assert.equal(firstEnv.root.querySelector('.banner-error'), null);
+
+    // オンライン判定でも一時通信断で update() が失敗した場合はエラーバナーを出さず failed を返す
+    firstNavigator.onLine = true;
+    firstUpdateShouldFail = true;
+    firstEnv.doc.dispatchEvent(new FakeEvent('visibilitychange'));
+    const failedUpdateRes = await firstEnv.app.lastPwaUpdateResult();
+    assert.equal(failedUpdateRes.status, 'failed');
+    assert.equal(firstEnv.root.querySelector('.banner-error'), null);
+    assert.equal(firstEnv.toastRoot.querySelector('.toast-box.is-error'), null);
+
+    // 初回制御確立の controllerchange ではリロードしない
+    assert.equal(firstCtrlListeners.length, 1);
+    firstCtrlListeners[0]();
+    assert.equal(firstReloadCount, 0);
+
+    // 2回目の controllerchange（新バージョン適用）では通常画面のため即時1回のみリロードする
+    firstCtrlListeners[0]();
+    firstCtrlListeners[0]();
+    assert.equal(firstReloadCount, 1);
+
+    // ケース2: 既存制御中 (controller !== null) でモーダル・確認モーダル操作中は保留し、処理完了後に自動再読み込みする
+    const modalCtrlListeners = [];
+    let modalReloadCount = 0;
+    const modalEnv = mountTestApp(
+      (store) => {
+        store.load();
+        store.addPlayer({ id: 'p1', name: '山田' });
+        store.addPlayer({ id: 'p2', name: '佐藤' });
+        store.addPlayer({ id: 'p3', name: '鈴木' });
+        store.addPlayer({ id: 'p4', name: '高橋' });
+        store.toggleSelfPlayer('p1');
+        store.createSession({
+          id: 's1',
+          date: '2026-05-15',
+          ruleId: store.rules().first().id(),
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 200,
+        });
+      },
+      {
+        location: {
+          protocol: 'https:',
+          reload() {
+            modalReloadCount += 1;
+          },
+        },
+        navigator: {
+          onLine: true,
+          serviceWorker: {
+            controller: { state: 'activated' },
+            addEventListener(type, fn) {
+              if (type === 'controllerchange') modalCtrlListeners.push(fn);
+            },
+            async register() {
+              return { async update() {} };
+            },
+          },
+        },
+      }
+    );
+    await modalEnv.app.pwaRegistrationResult();
+
+    // 対局設定モーダルを開いた状態で controllerchange 発火 -> 保留
+    modalEnv.root.querySelector('[data-action="open-session"][data-session-id="s1"]').click();
+    modalEnv.root.querySelector('[data-action="open-edit-session"]').click();
+    assert.ok(modalEnv.modalRoot.querySelector('form[data-modal-form="session"]'));
+    modalCtrlListeners[0]();
+    assert.equal(modalReloadCount, 0);
+
+    // 確認モーダルへ遷移して削除承認した場合、onConfirm による削除完了後にリロードされる
+    modalEnv.modalRoot.querySelector('[data-action="confirm-delete-session"]').click();
+    assert.equal(modalReloadCount, 0);
+    modalEnv.modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    assert.equal(modalReloadCount, 1);
+    const afterDeletePayload = JSON.parse(modalEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(afterDeletePayload.sessions.length, 0);
+
+    // ケース3: 単価キーパッド編集中は保留し、確定保存完了後に自動再読み込みする
+    const keypadCtrlListeners = [];
+    let keypadReloadCount = 0;
+    const keypadEnv = mountTestApp(
+      (store) => {
+        store.load();
+        store.addPlayer({ id: 'p1', name: '山田' });
+        store.addPlayer({ id: 'p2', name: '佐藤' });
+        store.addPlayer({ id: 'p3', name: '鈴木' });
+        store.addPlayer({ id: 'p4', name: '高橋' });
+        store.toggleSelfPlayer('p1');
+        store.createSession({
+          id: 's1',
+          date: '2026-05-15',
+          ruleId: store.rules().first().id(),
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 200,
+        });
+      },
+      {
+        location: {
+          protocol: 'https:',
+          reload() {
+            keypadReloadCount += 1;
+          },
+        },
+        navigator: {
+          onLine: true,
+          serviceWorker: {
+            controller: { state: 'activated' },
+            addEventListener(type, fn) {
+              if (type === 'controllerchange') keypadCtrlListeners.push(fn);
+            },
+            async register() {
+              return { async update() {} };
+            },
+          },
+        },
+      }
+    );
+    await keypadEnv.app.pwaRegistrationResult();
+    keypadEnv.root.querySelector('[data-action="open-session"][data-session-id="s1"]').click();
+    keypadEnv.root.querySelector('[data-unit-price-box="rate"]').click();
+    keypadCtrlListeners[0]();
+    assert.equal(keypadReloadCount, 0);
+    keypadEnv.root.querySelector('[data-unit-price-keypad] [data-keypad-key="1"]').click();
+    keypadEnv.root.querySelector('[data-unit-price-keypad] [data-keypad-key="0"]').click();
+    keypadEnv.root.querySelector('[data-unit-price-keypad] [data-keypad-key="0"]').click();
+    keypadEnv.root.querySelector('[data-unit-price-keypad] [data-keypad-key="submit"]').click();
+    assert.equal(keypadReloadCount, 1);
+    const savedAfterKeypad = JSON.parse(keypadEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(savedAfterKeypad.sessions[0].rate, 100);
+
+    // ケース4: 非同期送信処理中 (JSONエクスポート実行中) は保留し、完了後に自動再読み込みする
+    const submitCtrlListeners = [];
+    let submitReloadCount = 0;
+    let resolveExport;
+    const exportPromiseGate = new Promise((res) => {
+      resolveExport = res;
+    });
+    const submitEnv = mountTestApp(
+      (store) => {
+        store.load();
+        store.addPlayer({ id: 'p1', name: '山田' });
+        store.toggleSelfPlayer('p1');
+      },
+      {
+        location: {
+          protocol: 'https:',
+          reload() {
+            submitReloadCount += 1;
+          },
+        },
+        navigator: {
+          onLine: true,
+          serviceWorker: {
+            controller: { state: 'activated' },
+            addEventListener(type, fn) {
+              if (type === 'controllerchange') submitCtrlListeners.push(fn);
+            },
+            async register() {
+              return { async update() {} };
+            },
+          },
+        },
+        backupExporter: {
+          async exportBackup() {
+            await exportPromiseGate;
+            return { mode: 'web', status: 'completed', fileName: 'janbo-auto-backup-2026-05-15.json' };
+          },
+        },
+      }
+    );
+    await submitEnv.app.pwaRegistrationResult();
+    submitEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    submitEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
+    submitEnv.root.querySelector('[data-action="export-json"]').click();
+    submitCtrlListeners[0]();
+    assert.equal(submitReloadCount, 0);
+    resolveExport();
+    await submitEnv.app.lastExportResult();
+    assert.equal(submitReloadCount, 1);
   });
 
   it('manifest.webmanifest・icon.svg・ビルド出力HTMLの相対パス構成と外部スクリプト非依存を検証する', () => {
