@@ -382,6 +382,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.deepEqual(draftZero, {
       date: '2026-09-05',
       memo: '',
+      inputMode: 'raw',
       ruleId: 'rule-one-three',
       playerIds: [],
       rate: 50,
@@ -413,6 +414,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.deepEqual(draft, {
       date: '2026-09-05',
       memo: '',
+      inputMode: 'raw',
       ruleId: 'rule-one-three',
       playerIds: ['p1', 'p2', 'p3', 'p4'],
       rate: 50,
@@ -450,6 +452,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       id: 's1',
       date: '2026-09-05',
       memo: '',
+      inputMode: 'raw',
       ruleId: 'rule-one-three',
       rate: 50,
       chipPrice: 200,
@@ -5288,6 +5291,405 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           opponentStats: new OpponentStatList([validOpp]),
         }),
       /表示対象プレイヤー自身が対戦相手別成績に含まれている/
+    );
+  });
+});
+
+describe('対局入力方式（素点入力 / ポイント入力）ドメインルール (RULE-CMN-001/002, RULE-00100-001/002/004/005/008/013, RULE-00400-006, RULE-00600-001/003)', () => {
+  it('PointValue の 0.1pt 入力文字列パース・正規化・toInputString・不正値拒否を検証する', () => {
+    assert.equal(new PointValue('45', { unit: 'input' }).value(), 45);
+    assert.equal(new PointValue('-12.5', { unit: 'input' }).value(), -12.5);
+    assert.equal(new PointValue('10.0', { unit: 'input' }).toInputString(), '10');
+    assert.equal(new PointValue('-12.5', { unit: 'input' }).toInputString(), '-12.5');
+    assert.equal(new PointValue('0', { unit: 'input' }).toInputString(), '0');
+    const negZero = new PointValue('-0.0', { unit: 'input' });
+    assert.equal(Object.is(negZero.value(), -0), false);
+    assert.equal(negZero.value(), 0);
+    assert.equal(negZero.toInputString(), '0');
+
+    for (const bad of ['', '-', '.', '12.', '.5', '1.25', '+10', 'abc', 10, null]) {
+      assert.throws(() => new PointValue(bad, { unit: 'input' }), /0\.1pt単位入力が不正/);
+    }
+  });
+
+  it('HalfGameEntry・HalfGame のポイント直接入力明細の排他制約・合計0pt検証・同点折半着順算出を検証する', () => {
+    assert.throws(
+      () => new HalfGameEntry({ playerId: 'p1', seatOrder: 0, rawScore: 25000, directPoint: 10 }),
+      /いずれか一方のみ/
+    );
+    assert.throws(
+      () => new HalfGameEntry({ playerId: 'p1', seatOrder: 0 }),
+      /いずれか一方のみ/
+    );
+    assert.throws(
+      () => new HalfGameEntry({ playerId: 'p1', seatOrder: 0, directPoint: -30, bustedBy: 'p2' }),
+      /飛ばし相手は指定できない/
+    );
+    assert.throws(
+      () => new HalfGameEntry({ playerId: 'p1', seatOrder: 0, directPoint: -30, yakitori: true }),
+      /焼き鳥は指定できない/
+    );
+
+    const pointEntry = new HalfGameEntry({ playerId: 'p1', seatOrder: 0, directPoint: 42.3 });
+    assert.equal(pointEntry.isPointEntry(), true);
+    assert.equal(pointEntry.rawScore(), null);
+    assert.equal(pointEntry.directPoint().value(), 42.3);
+    assert.equal(pointEntry.isBusted(null), false);
+    assert.deepEqual(pointEntry.toRecord('g1'), {
+      halfGameId: 'g1',
+      playerId: 'p1',
+      seatOrder: 0,
+      rawScore: null,
+      directPoint: 42.3,
+      bustedBy: null,
+      yakitori: false,
+    });
+
+    assert.throws(
+      () =>
+        new HalfGame({
+          id: 'g-mix',
+          gameNumber: 1,
+          entries: [
+            { playerId: 'p1', seatOrder: 0, directPoint: 10 },
+            { playerId: 'p2', seatOrder: 1, rawScore: 25000 },
+            { playerId: 'p3', seatOrder: 2, directPoint: -5 },
+            { playerId: 'p4', seatOrder: 3, directPoint: -5 },
+          ],
+        }),
+      /混在している/
+    );
+
+    // 2人同点トップ（+20.5, +20.5, -10.5, -30.5）→ 1着タイ（実効1.5）・3着・4着、合計0.0pt、isBusted=false
+    const gameTie = new HalfGame({
+      id: 'g-pt-1',
+      gameNumber: 1,
+      entries: [
+        { playerId: 'p1', seatOrder: 0, directPoint: 20.5 },
+        { playerId: 'p2', seatOrder: 1, directPoint: -30.5 },
+        { playerId: 'p3', seatOrder: 2, directPoint: 20.5 },
+        { playerId: 'p4', seatOrder: 3, directPoint: -10.5 },
+      ],
+    });
+    assert.equal(gameTie.isPointGame(), true);
+    const calc = gameTie.calculate(null);
+    assert.equal(calc.rawSum, null);
+    assert.equal(calc.expectedSum, null);
+    assert.equal(calc.pointSum.value(), 0);
+    assert.equal(calc.entryResultFor('p1').rank, 1);
+    assert.equal(calc.entryResultFor('p1').effectiveRank.value(), 1.5);
+    assert.equal(calc.entryResultFor('p1').totalPoint.value(), 20.5);
+    assert.equal(calc.entryResultFor('p1').rawScore, null);
+    assert.equal(calc.entryResultFor('p1').isBusted, false);
+    assert.equal(calc.entryResultFor('p3').rank, 1);
+    assert.equal(calc.entryResultFor('p3').effectiveRank.value(), 1.5);
+    assert.equal(calc.entryResultFor('p4').rank, 3);
+    assert.equal(calc.entryResultFor('p4').effectiveRank.value(), 3);
+    assert.equal(calc.entryResultFor('p2').rank, 4);
+    assert.equal(calc.entryResultFor('p2').effectiveRank.value(), 4);
+
+    // 合計不一致・計算ルール誤指定はエラー停止
+    const badSumGame = new HalfGame({
+      id: 'g-pt-bad',
+      gameNumber: 1,
+      entries: [
+        { playerId: 'p1', seatOrder: 0, directPoint: 10 },
+        { playerId: 'p2', seatOrder: 1, directPoint: 0 },
+        { playerId: 'p3', seatOrder: 2, directPoint: -5 },
+        { playerId: 'p4', seatOrder: 3, directPoint: -4 },
+      ],
+    });
+    assert.throws(() => badSumGame.calculate(null), /ポイント合計が0ptと一致しない/);
+
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+    assert.throws(() => gameTie.calculate(store.rules().first()), /ポイント入力の半荘に計算ルールは指定できない/);
+  });
+
+  it('GameSession・JanboStore のポイント入力セッション作成・0半荘切替・半荘登録後切替禁止・自動計算・精算・通算成績・JSON互換復元を検証する', () => {
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+    seedStandardFivePlayers(store);
+    store.setSelfPlayer('p1');
+
+    // カスタムルールを追加して素点入力セッションを作成後、ポイント入力セッションを作成
+    store.addRule({
+      id: 'rule-custom-pt-test',
+      name: 'テスト用ルール',
+      startPoints: 25000,
+      returnPoints: 30000,
+      uma: [30, 10, -10, -30],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+
+    store.createSession({
+      id: 's-raw-1',
+      date: '2026-06-01',
+      inputMode: 'raw',
+      ruleId: 'rule-mleague',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 200,
+    });
+    store.addHalfGame('s-raw-1', {
+      id: 'g-raw-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+
+    // ポイント入力セッション作成時に非nullルールIDや未知inputMode・明示nullは拒否
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 's-bad-mode',
+          date: '2026-06-02',
+          inputMode: 'unknown',
+          ruleId: null,
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 200,
+        }),
+      /未定義の入力方式/
+    );
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 's-null-mode',
+          date: '2026-06-02',
+          inputMode: null,
+          ruleId: null,
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 200,
+        }),
+      /未定義の入力方式/
+    );
+    assert.throws(
+      () =>
+        store.updateSessionSettings('s-raw-1', {
+          date: '2026-06-01',
+          memo: '',
+          inputMode: null,
+          ruleId: 'rule-mleague',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+        }),
+      /未定義の入力方式/
+    );
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 's-bad-rule',
+          date: '2026-06-02',
+          inputMode: 'point',
+          ruleId: 'rule-mleague',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 200,
+        }),
+      /計算ルールIDは指定できない/
+    );
+
+    const ptSession = store.createSession({
+      id: 's-pt-1',
+      date: '2026-06-05',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+      rate: 100,
+      chipPrice: 500,
+    });
+    assert.equal(ptSession.inputMode(), 'point');
+    assert.equal(ptSession.isPointInput(), true);
+    assert.equal(ptSession.ruleId(), null);
+    assert.equal(ptSession.resolveRule(store.rules()), null);
+    assert.equal(ptSession.canChangeInputMode(), true);
+
+    // 直近対局がポイント入力のとき、新規対局ドラフトは inputMode='point' かつ計算ルール初期候補は最新素点対局の rule-mleague を引き継ぐ
+    const nextDraft = store.createDefaultSessionDraft(new Date(2026, 5, 6));
+    assert.equal(nextDraft.inputMode, 'point');
+    assert.equal(nextDraft.ruleId, 'rule-mleague');
+    assert.equal(store.defaultRuleIdForRawInput(), 'rule-mleague');
+
+    // ポイント入力セッションはカスタムルールを参照しないため削除を阻害しない
+    assert.equal(store.sessions().isRuleReferenced('rule-custom-pt-test'), false);
+    store.removeRule('rule-custom-pt-test');
+
+    // 0半荘の間はポイント入力 ⇔ 素点入力の相互切替が可能
+    store.updateSessionSettings('s-pt-1', {
+      date: '2026-06-05',
+      memo: '切替テスト',
+      inputMode: 'raw',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+    });
+    assert.equal(ptSession.inputMode(), 'raw');
+    assert.equal(ptSession.ruleId(), 'rule-one-three');
+
+    store.updateSessionSettings('s-pt-1', {
+      date: '2026-06-05',
+      memo: 'ポイント復帰',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+    });
+    assert.equal(ptSession.inputMode(), 'point');
+    assert.equal(ptSession.ruleId(), null);
+
+    // 3人入力時点の4人目自動計算（0.1pt精度）とフォーカス移動自動補完
+    const draftCalc = ptSession.recalculatePointInlineDraft([
+      { playerId: 'p1', pointInput: '42.3', manuallyEdited: true },
+      { playerId: 'p2', pointInput: '15.7', manuallyEdited: true },
+      { playerId: 'p3', pointInput: '-20.5', manuallyEdited: true },
+      { playerId: 'p4', pointInput: null, manuallyEdited: false },
+    ]);
+    assert.equal(draftCalc.isReady, true);
+    assert.equal(draftCalc.entries[3].pointInput, '-37.5');
+    assert.equal(draftCalc.entries[3].autoFilled, true);
+    assert.equal(draftCalc.pointSum.value(), 0);
+
+    // フォーカス移動補完（合計不一致時に残りポイント自動入力、'-' や '12.' 途中入力時は上書きしない）
+    const focusFill = ptSession.fillFocusedPointDraftSlot(
+      [
+        { playerId: 'p1', pointInput: '50', manuallyEdited: true },
+        { playerId: 'p2', pointInput: '10', manuallyEdited: true },
+        { playerId: 'p3', pointInput: '-20', manuallyEdited: true },
+        { playerId: 'p4', pointInput: '-30', manuallyEdited: true },
+      ],
+      'p4',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(focusFill.filled, true);
+    assert.equal(focusFill.entries[3].pointInput, '-40');
+    assert.equal(focusFill.isReady, true);
+
+    const typingDot = ptSession.fillFocusedPointDraftSlot(
+      [
+        { playerId: 'p1', pointInput: '50', manuallyEdited: true },
+        { playerId: 'p2', pointInput: '10', manuallyEdited: true },
+        { playerId: 'p3', pointInput: '-20', manuallyEdited: true },
+        { playerId: 'p4', pointInput: '12.', manuallyEdited: true },
+      ],
+      'p4',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(typingDot.filled, false);
+
+    // ポイント入力半荘を登録（p5は抜け番）
+    store.addHalfGame('s-pt-1', {
+      id: 'g-pt-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, directPoint: 42.3 },
+        { playerId: 'p2', seatOrder: 1, directPoint: 15.7 },
+        { playerId: 'p3', seatOrder: 2, directPoint: -20.5 },
+        { playerId: 'p4', seatOrder: 3, directPoint: -37.5 },
+      ],
+    });
+    assert.equal(ptSession.canChangeInputMode(), false);
+
+    // 半荘登録後は素点入力への変更を拒否
+    assert.throws(
+      () =>
+        store.updateSessionSettings('s-pt-1', {
+          date: '2026-06-05',
+          memo: '',
+          inputMode: 'raw',
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+        }),
+      /半荘登録済みセッションでは入力方式を変更できない/
+    );
+
+    // 精算・チップ・場代・共有テキスト・自分成績が整合動作する
+    store.updateSessionChips('s-pt-1', { p1: 2, p2: -2, p3: 0, p4: 0, p5: 0 });
+    store.updateSessionFeePayment('s-pt-1', 'p1', 4000);
+    const settlement = store.settleSession('s-pt-1');
+    assert.equal(settlement.memberStat('p1').totalPoints.value(), 42.3);
+    assert.equal(settlement.memberStat('p1').gameBalance, 4230 + 1000);
+    assert.equal(settlement.memberStat('p5').gamesPlayed, 0);
+    assert.equal(settlement.memberStat('p5').feeShare, 0);
+    assert.equal(settlement.memberStat('p1').feeShare, 1000);
+    assert.equal(settlement.isTransferSuppressed(), false);
+    assert.match(settlement.formatShareText(store.players()), /2026-06-05/);
+
+    const selfStat = store.selfSessionStat('s-pt-1');
+    assert.equal(selfStat.averageRankText, '1.00');
+    assert.equal(selfStat.rankCounts.countOf(1), 1);
+
+    // 通算成績のルール絞り込み（すべて / ポイント入力 / 特定ルール）と飛び率対象外
+    assert.equal(store.filterSessions({ ruleId: '' }).count(), 2);
+    assert.equal(store.filterSessions({ ruleId: GameSession.POINT_INPUT_FILTER_ID }).count(), 1);
+    assert.equal(store.filterSessions({ ruleId: GameSession.POINT_INPUT_FILTER_ID }).firstOrNull().id(), 's-pt-1');
+    assert.equal(store.filterSessions({ ruleId: 'rule-mleague' }).count(), 1);
+
+    const ptCareer = store.playerCareerDetail({
+      playerId: 'p4',
+      ruleId: GameSession.POINT_INPUT_FILTER_ID,
+    });
+    assert.equal(ptCareer.gamesPlayed(), 1);
+    assert.equal(ptCareer.totalPoints().value(), -37.5);
+    assert.equal(ptCareer.tobiCount(), 0);
+    assert.equal(ptCareer.tobiRateText(), '0.0%');
+
+    // JSONエクスポート＆復元往復と旧形式（inputMode欠落）互換読込
+    const exportedJson = store.exportJson();
+    const restored = new JanboStore();
+    assert.deepEqual(restored.importJson(exportedJson, { confirmed: true }), { validated: true, restored: true });
+    assert.equal(restored.sessions().getById('s-pt-1').inputMode(), 'point');
+    assert.equal(restored.sessions().getById('s-pt-1').ruleId(), null);
+    assert.equal(restored.settleSession('s-pt-1').memberStat('p1').totalPoints.value(), 42.3);
+
+    // 旧形式JSON（inputMode 項目が存在しない）の素点入力互換読込
+    const legacyObj = JSON.parse(exportedJson);
+    legacyObj.sessions = legacyObj.sessions.filter((s) => s.id === 's-raw-1');
+    delete legacyObj.sessions[0].inputMode;
+    legacyObj.sessionParticipants = legacyObj.sessionParticipants.filter((p) => p.sessionId === 's-raw-1');
+    legacyObj.halfGames = legacyObj.halfGames.filter((g) => g.sessionId === 's-raw-1');
+    legacyObj.halfGameEntries = legacyObj.halfGameEntries.filter((e) => e.halfGameId === 'g-raw-1');
+    legacyObj.settledTransfers = [];
+    legacyObj.currentSessionId = 's-raw-1';
+    const legacyStore = new JanboStore();
+    assert.deepEqual(legacyStore.importJson(JSON.stringify(legacyObj), { confirmed: true }), {
+      validated: true,
+      restored: true,
+    });
+    assert.equal(legacyStore.sessions().getById('s-raw-1').inputMode(), 'raw');
+
+    // 異常JSON検証: 未定義inputMode / pointに非null ruleId / point明細にrawScore混入 / raw明細にdirectPoint混入
+    const badModeObj = JSON.parse(exportedJson);
+    badModeObj.sessions.find((s) => s.id === 's-pt-1').inputMode = 'invalid';
+    assert.throws(() => new JanboStore().importJson(JSON.stringify(badModeObj), { confirmed: true }), /未定義の入力方式/);
+
+    const badRuleObj = JSON.parse(exportedJson);
+    badRuleObj.sessions.find((s) => s.id === 's-pt-1').ruleId = 'rule-one-three';
+    assert.throws(
+      () => new JanboStore().importJson(JSON.stringify(badRuleObj), { confirmed: true }),
+      /計算ルールIDは指定できない/
+    );
+
+    const badPtEntryRawObj = JSON.parse(exportedJson);
+    badPtEntryRawObj.halfGameEntries.find((e) => e.halfGameId === 'g-pt-1').rawScore = 25000;
+    assert.throws(
+      () => new JanboStore().importJson(JSON.stringify(badPtEntryRawObj), { confirmed: true }),
+      /入力素点は保持できない/
+    );
+
+    const badRawEntryPtObj = JSON.parse(exportedJson);
+    badRawEntryPtObj.halfGameEntries.find((e) => e.halfGameId === 'g-raw-1').directPoint = 10;
+    assert.throws(
+      () => new JanboStore().importJson(JSON.stringify(badRawEntryPtObj), { confirmed: true }),
+      /直接入力ポイントは保持できない/
     );
   });
 });
