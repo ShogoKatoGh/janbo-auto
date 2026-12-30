@@ -1537,7 +1537,7 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     assert.equal(
       copyText,
       [
-        '【雀簿Auto 集計】2026-05-22',
+        '【点箱 集計】2026-05-22',
         '■ ポイント移動リスト',
         '・高橋 → 佐藤: 3,500P [済]',
         '・鈴木 → 山田: 2,000P',
@@ -3947,7 +3947,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
       new FakeEvent('pointerup', { clientX: 228, clientY: 76, pointerId: 11, timeStamp: 150 })
     );
     b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 151 }));
-    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+    assert.equal(root.querySelector('h1').textContent, '点箱');
     assert.deepEqual(openCardIds(), []);
 
     b1.dispatchEvent(
@@ -3964,14 +3964,14 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     assert.equal(b1.hasPointerCapture(12), true);
     assert.equal(parseTranslateX(b1.style.transform), -18);
     b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 450 }));
-    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+    assert.equal(root.querySelector('h1').textContent, '点箱');
 
     b1.dispatchEvent(
       new FakeEvent('pointerup', { clientX: 212, clientY: 42, pointerId: 12, timeStamp: 540 })
     );
     assert.equal(b1.hasPointerCapture(12), false);
     b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 542 }));
-    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+    assert.equal(root.querySelector('h1').textContent, '点箱');
     assert.deepEqual(openCardIds(), []);
     assert.equal(parseTranslateX(b1.style.transform), 0);
 
@@ -4007,7 +4007,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     };
 
     swipeLeftOpen('s-card-1', 1000);
-    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+    assert.equal(root.querySelector('h1').textContent, '点箱');
     assert.deepEqual(openCardIds(), ['s-card-1']);
     assert.equal(parseTranslateX(bodyOf('s-card-1').style.transform), -80);
     assert.equal(deleteBtnOf('s-card-1').getAttribute('tabindex'), '0');
@@ -4057,7 +4057,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
       new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 2331 })
     );
     assert.deepEqual(openCardIds(), []);
-    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+    assert.equal(root.querySelector('h1').textContent, '点箱');
 
     swipeLeftOpen('s-card-1', 2500);
     bodyOf('s-card-3').dispatchEvent(
@@ -4070,7 +4070,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
       new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 2831 })
     );
     assert.deepEqual(openCardIds(), []);
-    assert.equal(root.querySelector('h1').textContent, '雀簿Auto');
+    assert.equal(root.querySelector('h1').textContent, '点箱');
 
     swipeLeftOpen('s-card-1', 2850);
     bodyOf('s-card-1').click();
@@ -5133,7 +5133,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
     assert.equal(iconMeta.hasAlpha, false);
     assert.equal(iconMeta.chunkTypes.includes('tRNS'), false);
 
-    // アイコン内の実ピクセル（外周背景 #14171c、カード領域 #f5f6f8、右下の主色バー #1d4d8f）が描画されていることを展開スキャンラインから検証する
+    // アイコン内の実ピクセル（外周背景 #14171c、点箱マット底 #183a2d、点棒本体 #f5f6f8、千点棒の赤点 #b91c1c）が描画されていることを展開スキャンラインから検証する
     const idatOffset = iconBuf.indexOf(Buffer.from('IDAT', 'ascii'));
     const idatLen = iconBuf.readUInt32BE(idatOffset - 4);
     const rawIconScanlines = inflateSync(iconBuf.subarray(idatOffset + 4, idatOffset + 4 + idatLen));
@@ -5143,8 +5143,9 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
       return [rawIconScanlines[base], rawIconScanlines[base + 1], rawIconScanlines[base + 2]];
     };
     assert.deepEqual(pixelAt(10, 10), [0x14, 0x17, 0x1c], '四隅が非透過 #14171c で塗られている');
-    assert.deepEqual(pixelAt(512, 500), [0xf5, 0xf6, 0xf8], '中央帳簿カード背景 #f5f6f8');
-    assert.deepEqual(pixelAt(600, 740), [0x1d, 0x4d, 0x8f], '右下プライマリ集計バー #1d4d8f');
+    assert.deepEqual(pixelAt(512, 204), [0x18, 0x3a, 0x2d], '点箱内側マット背景 #183a2d');
+    assert.deepEqual(pixelAt(300, 570), [0xf5, 0xf6, 0xf8], '点棒本体 #f5f6f8');
+    assert.deepEqual(pixelAt(512, 570), [0xb9, 0x1c, 0x1c], '千点棒中央の赤点 #b91c1c');
 
     for (const spPath of splashFiles) {
       assert.equal(existsSync(spPath), true);
@@ -5227,18 +5228,28 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
     assert.match(gitignoreText, /^www\/$/m);
 
     const capConfig = JSON.parse(readFileSync(resolve(rootDir, 'capacitor.config.json'), 'utf8'));
-    assert.equal(capConfig.appId, 'io.github.shogokatogh.janboauto');
+    assert.equal(capConfig.appId, 'io.github.shogokatogh.tenbako');
+    assert.equal(capConfig.appName, '点箱');
     assert.equal(capConfig.webDir, 'www');
 
     const infoPlist = readFileSync(resolve(rootDir, 'ios/App/App/Info.plist'), 'utf8');
+    assert.match(infoPlist, /<key>CFBundleDisplayName<\/key>\s*<string>点箱<\/string>/);
     assert.match(infoPlist, /<key>CFBundleDevelopmentRegion<\/key>\s*<string>ja<\/string>/);
     assert.match(infoPlist, /<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/);
+
+    const pbxproj = readFileSync(
+      resolve(rootDir, 'ios/App/App.xcodeproj/project.pbxproj'),
+      'utf8'
+    );
+    assert.match(pbxproj, /PRODUCT_BUNDLE_IDENTIFIER = io\.github\.shogokatogh\.tenbako;/);
+    assert.equal(pbxproj.includes('io.github.shogokatogh.janboauto'), false);
 
     const codemagicYaml = readFileSync(resolve(rootDir, 'codemagic.yaml'), 'utf8');
     assert.match(codemagicYaml, /ios\/App\/App\.xcodeproj/);
     assert.equal(codemagicYaml.includes('.xcworkspace'), false, 'SPM構成のためCocoaPods xcworkspaceを使わない');
     assert.match(codemagicYaml, /ios_signing:/);
-    assert.match(codemagicYaml, /bundle_identifier:\s*io\.github\.shogokatogh\.janboauto/);
+    assert.match(codemagicYaml, /bundle_identifier:\s*io\.github\.shogokatogh\.tenbako/);
+    assert.match(codemagicYaml, /BUNDLE_ID:\s*"io\.github\.shogokatogh\.tenbako"/);
     assert.match(codemagicYaml, /BUILD_NUMBER/);
     assert.match(codemagicYaml, /CURRENT_PROJECT_VERSION/);
     assert.match(codemagicYaml, /submit_to_testflight:\s*true/);
@@ -5306,7 +5317,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
 
     assert.equal(bundleSwCalls, 0);
     assert.equal(bundleCap.filesByDir.DATA.has('janbo_auto_state_v1.json'), true);
-    assert.equal(appEl.querySelector('h1').textContent, '雀簿Auto');
+    assert.equal(appEl.querySelector('h1').textContent, '点箱');
     appEl.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(appEl.querySelector('[data-ledger-player-count]').textContent, '全5人');
     appEl.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
