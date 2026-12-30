@@ -20,6 +20,7 @@ export { TransferItem } from './TransferItem.js';
 export { SettlementResult } from './SettlementResult.js';
 export { GameSession } from './GameSession.js';
 export { GameSessionList } from './GameSessionList.js';
+export { SessionImportPlan } from './SessionImportPlan.js';
 export { MonthlyPlayerStat } from './MonthlyPlayerStat.js';
 export { MonthlyPlayerStatList } from './MonthlyPlayerStatList.js';
 export { OpponentStat } from './OpponentStat.js';

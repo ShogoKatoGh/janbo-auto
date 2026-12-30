@@ -38,6 +38,7 @@ export class SingleFileHtmlBuilder {
       'src/domain/SettlementResult.js',
       'src/domain/GameSession.js',
       'src/domain/GameSessionList.js',
+      'src/domain/SessionImportPlan.js',
       'src/domain/MonthlyPlayerStat.js',
       'src/domain/MonthlyPlayerStatList.js',
       'src/domain/OpponentStat.js',

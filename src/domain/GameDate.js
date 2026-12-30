@@ -83,6 +83,26 @@ export class GameDate {
   }
 
   /**
+   * 当該対局日とセッションIDに基づく対局JSONファイル名（`janbo-auto-session-YYYY-MM-DD-<安全化セッションID>.json`）を返す。
+   * 単一対局セッション単位のJSONエクスポート出力ファイル名に用いる。
+   * @param {string} sessionId 対局セッションID
+   * @returns {string} 対局JSONファイル名
+   */
+  toSessionExportFileName(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      throw new Error('対局エクスポートファイル名生成には非空のセッションIDが必須である');
+    }
+    const sanitizedId = sessionId
+      .trim()
+      .replace(/[^A-Za-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    if (sanitizedId.length === 0) {
+      throw new Error(`対局エクスポートファイル名に使用できるセッションID文字が含まれない: ${sessionId}`);
+    }
+    return `janbo-auto-session-${this.#isoString}-${sanitizedId}.json`;
+  }
+
+  /**
    * 別の日付オブジェクトと時系列で大小比較する。
    * 自身が前であれば負数、同日であれば `0`、後であれば正数を返す。
    * @param {GameDate} other 比較対象の日付オブジェクト

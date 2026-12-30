@@ -2532,9 +2532,17 @@ export class JanboApp {
       `;
     }
 
+    const importToolbarHtml = `
+      <div class="session-list-toolbar" data-session-list-toolbar>
+        <label class="btn" for="sessions-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONインポート</label>
+        <input id="sessions-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
+      </div>
+    `;
+
     if (sortedSessions.count() === 0) {
       return `
         ${unsetGuideHtml}
+        ${importToolbarHtml}
         <section class="empty-state">
           <h2 class="card-title">対局がありません</h2>
           <p>「＋ 新規対局」から対局を作成してください。</p>
@@ -2546,7 +2554,7 @@ export class JanboApp {
       .map((session) => this.renderSessionCardHtml(session))
       .join('');
 
-    return `${unsetGuideHtml}${sessionsHtml}`;
+    return `${unsetGuideHtml}${importToolbarHtml}${sessionsHtml}`;
   }
 
   /**
@@ -4695,7 +4703,7 @@ export class JanboApp {
             <h2 class="card-title">端末内保存・JSONバックアップ</h2>
             <div class="preset-row">
               <button type="button" class="btn" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>JSONエクスポート</button>
-              <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONインポート復元</label>
+              <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONインポート</label>
               <input id="ledger-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
               <button type="button" class="btn btn-danger" data-action="open-confirm-init" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>全データ初期化</button>
             </div>
@@ -4907,6 +4915,8 @@ export class JanboApp {
           <button type="button" class="btn ${modal.danger ? 'btn-danger' : 'btn-primary'}" data-action="confirm-modal-ok" ${submitBusyAttr}>${this.escapeHtml(modal.confirmLabel ?? '実行')}</button>
         </div>
       `;
+    } else if (modal.type === 'confirmSessionImport') {
+      innerHtml = this.renderSessionImportModalContent(modal);
     } else if (modal.type === 'copyText') {
       innerHtml = `
         <div class="modal-header">
@@ -6056,12 +6066,102 @@ export class JanboApp {
           <label for="session-memo-input" class="field-label">メモ</label>
           <textarea id="session-memo-input" name="memo" rows="2">${this.escapeHtml(modal.memo)}</textarea>
         </div>
+        ${
+          isEdit
+            ? `
+              <div class="session-export-row">
+                <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局をJSONエクスポート</button>
+              </div>
+            `
+            : ''
+        }
         <div class="modal-footer">
           ${isEdit ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>対局を削除</button>` : ''}
           <button type="button" class="btn" data-action="close-modal">キャンセル</button>
           <button type="submit" class="btn btn-primary" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>${isEdit ? '保存' : '作成'}</button>
         </div>
       </form>
+    `;
+  }
+
+  /**
+   * 対局JSONインポートの確認モーダル内部HTMLを組み立てる。
+   * 対象対局の概要・既存プレイヤー紐付け一覧・新規追加プレイヤー一覧・計算ルール解決内訳を表示し、同一対局ID重複時は上書きまたは別対局追加の選択ボタンを提供する。
+   * @param {{ fileName: string, jsonText: string, plan: import('../domain/SessionImportPlan.js').SessionImportPlan }} modal 対局インポート確認モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderSessionImportModalContent(modal) {
+    const plan = modal.plan;
+    const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const matchedNames = [...plan.matchedPlayerNamesIterable()];
+    const newNames = [...plan.newPlayerNamesIterable()];
+    const modeLabel =
+      plan.inputMode() === 'point'
+        ? 'ポイント入力'
+        : plan.ruleAction() === 'new'
+          ? `${plan.resolvedRuleName()}（新規カスタムルールを追加）`
+          : `${plan.resolvedRuleName()}（既存ルールを使用）`;
+
+    const conflictBannerHtml = plan.hasSessionIdConflict()
+      ? `
+        <div class="banner banner-warning" role="alert" data-session-import-conflict>
+          <div>
+            <strong>同一対局IDが既に存在します:</strong> ${this.escapeHtml(plan.existingConflictSessionDate())}（${plan.existingConflictGameCount()}半荘）を上書きするか、別対局として追加するかを選択してください。
+          </div>
+        </div>
+      `
+      : '';
+
+    const memoRowHtml =
+      plan.memo().trim().length > 0
+        ? `
+          <div class="import-summary-row">
+            <span class="import-summary-label">メモ</span>
+            <span class="import-summary-value">${this.escapeHtml(plan.memo())}</span>
+          </div>
+        `
+        : '';
+
+    const footerButtonsHtml = plan.hasSessionIdConflict()
+      ? `
+        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <button type="button" class="btn" data-action="confirm-session-import" data-conflict-mode="duplicate" ${submitBusyAttr}>別対局として追加</button>
+        <button type="button" class="btn btn-danger" data-action="confirm-session-import" data-conflict-mode="overwrite" ${submitBusyAttr}>既存対局を上書き</button>
+      `
+      : `
+        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <button type="button" class="btn btn-primary" data-action="confirm-session-import" data-conflict-mode="add" ${submitBusyAttr}>インポートする</button>
+      `;
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">対局JSONをインポート</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <p class="modal-message">ファイル「${this.escapeHtml(modal.fileName)}」の内容を確認のうえ取り込みます。</p>
+      ${conflictBannerHtml}
+      <div class="import-summary-list" data-session-import-summary>
+        <div class="import-summary-row">
+          <span class="import-summary-label">対局日 / 半荘数</span>
+          <span class="import-summary-value num">${this.escapeHtml(plan.date())} / ${plan.gameCount()}半荘</span>
+        </div>
+        <div class="import-summary-row">
+          <span class="import-summary-label">入力方式・ルール</span>
+          <span class="import-summary-value" data-session-import-rule>${this.escapeHtml(modeLabel)}</span>
+        </div>
+        ${memoRowHtml}
+        <div class="import-summary-row">
+          <span class="import-summary-label">既存プレイヤーへ紐付け</span>
+          <span class="import-summary-value" data-session-import-matched-players>${matchedNames.length > 0 ? this.escapeHtml(`${matchedNames.join('、')}（${matchedNames.length}人）`) : 'なし'}</span>
+        </div>
+        <div class="import-summary-row">
+          <span class="import-summary-label">新規追加するプレイヤー</span>
+          <span class="import-summary-value" data-session-import-new-players>${newNames.length > 0 ? this.escapeHtml(`${newNames.join('、')}（${newNames.length}人）`) : 'なし'}</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        ${footerButtonsHtml}
+      </div>
     `;
   }
 
@@ -6385,42 +6485,103 @@ export class JanboApp {
   }
 
   /**
-   * 論理データストア一式のバックアップJSONを生成し、`BackupFileExporter` へ環境別出力（Webダウンロードまたはネイティブ共有シート）を委譲する。
+   * 処理中フラグの変更に合わせてモーダル内の対局エクスポートボタン活性状態のみをDOM同期する。
+   * 対局設定モーダル内の編集途中フォーム値を破棄せずに二重送信抑止状態を反映する。
+   */
+  syncModalExportBusyDom() {
+    const btn = this.#modalRoot.querySelector('[data-action="export-session-json"]');
+    if (!btn) return;
+    btn.disabled = this.#isSubmitting;
+    if (this.#isSubmitting) {
+      btn.setAttribute('aria-busy', 'true');
+    } else {
+      btn.removeAttribute('aria-busy');
+    }
+  }
+
+  /**
+   * 生成済みJSONデータを `BackupFileExporter` へ環境別出力（Webダウンロードまたはネイティブ共有シート）で委譲する共通実行メソッドである。
    * 二重送信を抑止し、利用者による共有キャンセル（`status === 'canceled'`）のみを正常終了とし、出力失敗・共有起動失敗はエラーバナーとトーストで明示通知する。
+   * @param {{
+   *   buildPayload: () => { fileName: string, content: string, title: string },
+   *   errorPrefix: string
+   * }} params 出力ペイロード生成関数とエラー接頭辞
    * @returns {Promise<{ mode?: string, status: 'completed'|'canceled'|'failed', fileName?: string, uri?: string, error?: Error }|null>} 出力結果
    */
-  async exportBackupJson() {
+  async runJsonFileExport(params) {
     if (this.#isSubmitting) return null;
     this.#isSubmitting = true;
     this.#inlineBannerError = null;
     this.render({ skipModal: true });
+    this.syncModalExportBusyDom();
     try {
-      const backup = this.#store.exportBackup(this.#referenceDateResolver());
+      const payload = params.buildPayload();
       const result = await this.#backupExporter.exportBackup({
-        fileName: backup.fileName,
-        content: backup.content,
-        title: `雀簿Auto バックアップ (${backup.fileName})`,
+        fileName: payload.fileName,
+        content: payload.content,
+        title: payload.title,
       });
       this.#isSubmitting = false;
       this.render({ skipModal: true });
+      this.syncModalExportBusyDom();
       if (result.status !== 'canceled') {
-        this.showToast(`${backup.fileName} を出力しました。`);
+        this.showToast(`${payload.fileName} を出力しました。`);
       }
       this.applyPendingPwaReloadIfSafe();
       return result;
     } catch (err) {
       this.#isSubmitting = false;
       const reason = err instanceof Error ? err.message : String(err);
-      const fullMsg = `JSONエクスポート失敗: ${reason}`;
+      const fullMsg = `${params.errorPrefix}: ${reason}`;
       this.#inlineBannerError = fullMsg;
       this.showToast(fullMsg, { isError: true });
       this.render({ skipModal: true });
+      this.syncModalExportBusyDom();
       this.applyPendingPwaReloadIfSafe();
       return {
         status: 'failed',
         error: err instanceof Error ? err : new Error(reason),
       };
     }
+  }
+
+  /**
+   * 論理データストア一式のバックアップJSONを生成し、`BackupFileExporter` へ環境別出力（Webダウンロードまたはネイティブ共有シート）を委譲する。
+   * 二重送信を抑止し、利用者による共有キャンセル（`status === 'canceled'`）のみを正常終了とし、出力失敗・共有起動失敗はエラーバナーとトーストで明示通知する。
+   * @returns {Promise<{ mode?: string, status: 'completed'|'canceled'|'failed', fileName?: string, uri?: string, error?: Error }|null>} 出力結果
+   */
+  async exportBackupJson() {
+    return this.runJsonFileExport({
+      buildPayload: () => {
+        const backup = this.#store.exportBackup(this.#referenceDateResolver());
+        return {
+          fileName: backup.fileName,
+          content: backup.content,
+          title: `雀簿Auto バックアップ (${backup.fileName})`,
+        };
+      },
+      errorPrefix: 'JSONエクスポート失敗',
+    });
+  }
+
+  /**
+   * 指定された単一対局セッションの対局JSONを生成し、`BackupFileExporter` へ環境別出力（Webダウンロードまたはネイティブ共有シート）を委譲する。
+   * 対局設定モーダルからの対局単位JSONエクスポートに用い、二重送信抑止・キャンセル正常終了・異常通知を全バックアップ出力と共通基準で処理する。
+   * @param {string} sessionId 出力対象の対局セッションID
+   * @returns {Promise<{ mode?: string, status: 'completed'|'canceled'|'failed', fileName?: string, uri?: string, error?: Error }|null>} 出力結果
+   */
+  async exportSessionJson(sessionId) {
+    return this.runJsonFileExport({
+      buildPayload: () => {
+        const exported = this.#store.exportSessionBackup(sessionId);
+        return {
+          fileName: exported.fileName,
+          content: exported.content,
+          title: `雀簿Auto 対局データ (${exported.fileName})`,
+        };
+      },
+      errorPrefix: '対局JSONエクスポート失敗',
+    });
   }
 
   /**
@@ -6748,6 +6909,7 @@ export class JanboApp {
       } else if (action === 'import-json-file') {
         if (this.#isSubmitting) return;
         const file = target.files && target.files[0];
+        const isBootRecovery = target.id === 'boot-json-import';
         target.value = '';
         if (!file) return;
         this.#isSubmitting = true;
@@ -6755,6 +6917,21 @@ export class JanboApp {
         file
           .text()
           .then((jsonText) => {
+            const jsonType = isBootRecovery ? 'backup' : this.#store.detectImportJsonType(jsonText);
+            if (jsonType === 'session') {
+              const plan = this.#store.planSessionImport(jsonText, {
+                idGenerator: (prefix) => this.generateId(prefix),
+              });
+              this.#isSubmitting = false;
+              this.openModal({
+                type: 'confirmSessionImport',
+                fileName: file.name,
+                jsonText,
+                plan,
+              });
+              this.render({ skipModal: true });
+              return;
+            }
             this.#store.importJson(jsonText, { confirmed: false });
             this.#isSubmitting = false;
             this.openModal({
@@ -7086,6 +7263,26 @@ export class JanboApp {
           handler();
         }
         this.applyPendingPwaReloadIfSafe();
+      } else if (action === 'confirm-session-import' && this.#activeModal.type === 'confirmSessionImport') {
+        if (this.#isSubmitting) return;
+        const modal = this.#activeModal;
+        const conflictMode = target.dataset.conflictMode;
+        const result = this.#store.importSessionJson(modal.jsonText, {
+          confirmed: true,
+          conflictMode,
+          idGenerator: (prefix) => this.generateId(prefix),
+        });
+        this.resetInlineDraftForCurrentSession();
+        this.closeModal({ deferPwaReload: true });
+        const toastMsg =
+          result.action === 'overwritten'
+            ? `${result.plan.date()} の対局を上書きインポートしました。`
+            : result.action === 'duplicated'
+              ? `${result.plan.date()} の対局を別対局としてインポートしました。`
+              : `${result.plan.date()} の対局をインポートしました。`;
+        this.showToast(toastMsg);
+        this.render();
+        this.applyPendingPwaReloadIfSafe();
       } else if (action === 'select-copy-textarea') {
         const textarea = this.#modalRoot.querySelector('[data-copy-textarea]');
         if (textarea) {
@@ -7215,6 +7412,12 @@ export class JanboApp {
         this.syncSessionMemberPickerDom();
       } else if (action === 'quick-add-member' && this.#activeModal.type === 'session') {
         this.quickAddSessionMemberFromDom();
+      } else if (
+        action === 'export-session-json' &&
+        this.#activeModal.type === 'session' &&
+        this.#activeModal.mode === 'edit'
+      ) {
+        this.#lastExportPromise = this.exportSessionJson(target.dataset.sessionId);
       } else if (action === 'confirm-delete-player' && this.#activeModal.type === 'editPlayer') {
         this.openConfirmDeletePlayerModal(target.dataset.playerId);
       } else if (action === 'confirm-delete-rule' && this.#activeModal.type === 'rule' && this.#activeModal.mode === 'edit') {

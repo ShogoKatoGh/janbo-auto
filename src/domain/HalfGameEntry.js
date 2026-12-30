@@ -159,13 +159,21 @@ export class HalfGameEntry {
 
   /**
    * 指定された計算ルールと解決済みの飛ばし相手明細に対して飛ばし相手指定の妥当性を検証する。
-   * トビ設定ON時は、本人指定・入力素点0点未満の他トビ該当者指定・非参加者指定・非トビ者への相手指定をエラーで拒否する。
+   * 素点入力時はトビ設定の有効有無にかかわらず飛ばし相手の参照整合性（本人指定および不在・非参加者指定の禁止）を検証し、トビ設定ON時はさらに非トビ者への相手指定および入力素点0点未満の他トビ該当者指定をエラーで拒否する。
    * @param {import('./ScoringRule.js').ScoringRule|null} rule 適用計算ルール（ポイント入力時は `null`）
    * @param {HalfGameEntry|null} targetEntry 飛ばし相手として解決された半荘明細（未指定・非参加時は `null`）
    */
   validateBustedTarget(rule, targetEntry) {
     if (this.isPointEntry()) {
       return;
+    }
+    if (this.#bustedBy !== null) {
+      if (this.#bustedBy === this.#playerId) {
+        throw new Error(`トビ該当者本人を飛ばし相手に指定できない: ${this.#playerId}`);
+      }
+      if (!(targetEntry instanceof HalfGameEntry)) {
+        throw new Error(`当該半荘の非参加者を飛ばし相手に指定できない: ${this.#bustedBy}`);
+      }
     }
     if (!rule || !rule.tobiEnabled()) {
       return;
@@ -178,12 +186,6 @@ export class HalfGameEntry {
     }
     if (this.#bustedBy === null) {
       return;
-    }
-    if (this.#bustedBy === this.#playerId) {
-      throw new Error(`トビ該当者本人を飛ばし相手に指定できない: ${this.#playerId}`);
-    }
-    if (!(targetEntry instanceof HalfGameEntry)) {
-      throw new Error(`当該半荘の非参加者を飛ばし相手に指定できない: ${this.#bustedBy}`);
     }
     if (targetEntry.rawScore().isNegative()) {
       throw new Error(`入力素点が負の他トビ該当者を飛ばし相手に指定できない: ${this.#bustedBy}`);

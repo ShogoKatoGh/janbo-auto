@@ -76,6 +76,20 @@ export class PlayerList {
   }
 
   /**
+   * 前後空白除去後のプレイヤー名が完全一致する既存プレイヤーを返す。
+   * 対局JSONインポート時の名前一致による自動紐付けに用い、一致するプレイヤーが存在しない場合は `null` を返す。
+   * @param {string} name 検索するプレイヤー名
+   * @returns {Player|null} 一致したプレイヤーまたは `null`
+   */
+  findByName(name) {
+    if (typeof name !== 'string' || name.trim().length === 0) {
+      throw new Error('検索するプレイヤー名は非空文字列である必要がある');
+    }
+    const trimmed = name.trim();
+    return this.#players.find((player) => player.hasSameName(trimmed)) ?? null;
+  }
+
+  /**
    * 指定IDのプレイヤーの台帳登録順インデックスを返す。
    * 候補検索の同順時整列および削除位置特定に用いる。存在しない場合は `-1` を返す。
    * @param {string} playerId プレイヤーID

@@ -385,6 +385,16 @@ export class GameSession {
   }
 
   /**
+   * 指定IDの半荘を本セッションが保持しているかを判定する。
+   * 対局JSONインポート時のセッション横断半荘ID重複回避に用いる。
+   * @param {string} gameId 半荘ID
+   * @returns {boolean} 保持していれば `true`
+   */
+  hasGameId(gameId) {
+    return this.#games.some((game) => game.id() === gameId);
+  }
+
+  /**
    * 指定参加者のチップ増減枚数を返す。
    * 非参加者が指定された場合はエラーを送出する。
    * @param {string} playerId プレイヤーID

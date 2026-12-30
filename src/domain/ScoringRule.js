@@ -406,6 +406,35 @@ export class ScoringRule {
   }
 
   /**
+   * 別の計算ルールと計算設定（持ち点・返し点・ウマ・端数設定・同点処理・トビ・箱下・焼き鳥）がすべて一致するかを判定する。
+   * 対局JSONインポート時の既存計算ルールへの自動紐付け可否判定に用いる（ID・名称・プリセット区分は比較対象外）。
+   * @param {ScoringRule} otherRule 比較対象の計算ルール
+   * @returns {boolean} 計算設定がすべて一致すれば `true`
+   */
+  hasSameSettings(otherRule) {
+    if (!(otherRule instanceof ScoringRule)) {
+      throw new Error('比較対象は ScoringRule インスタンスである必要がある');
+    }
+    return (
+      this.#startPoints.equals(otherRule.startPoints()) &&
+      this.#returnPoints.equals(otherRule.returnPoints()) &&
+      this.#uma[0].equals(otherRule.umaAt(0)) &&
+      this.#uma[1].equals(otherRule.umaAt(1)) &&
+      this.#uma[2].equals(otherRule.umaAt(2)) &&
+      this.#uma[3].equals(otherRule.umaAt(3)) &&
+      this.#roundingUnit === otherRule.roundingUnit() &&
+      this.#roundingMethod === otherRule.roundingMethod() &&
+      this.#tieRule === otherRule.tieRule() &&
+      this.#tobiEnabled === otherRule.tobiEnabled() &&
+      this.#tobiBonus.equals(otherRule.tobiBonus()) &&
+      this.#hakoshita === otherRule.hakoshita() &&
+      this.#yakitoriEnabled === otherRule.yakitoriEnabled() &&
+      this.#yakitoriPenalty.equals(otherRule.yakitoriPenalty()) &&
+      this.#yakitoriMode === otherRule.yakitoriMode()
+    );
+  }
+
+  /**
    * カスタム計算ルールの設定値を検証のうえ更新する。
    * プリセットルールの編集要求は保護エラーで拒否し、検証済み新インスタンスの属性で自身を更新する。
    * @param {{

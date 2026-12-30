@@ -67,6 +67,29 @@ export class ScoringRuleList {
   }
 
   /**
+   * 候補計算ルールと同一の計算設定を持つ既存ルールを探索して返す。
+   * 対局JSONインポート時の自動紐付けに用い、ID一致かつ計算設定一致、次に名称一致かつ計算設定一致の順で探索し、該当なし時は `null` を返す。
+   * @param {ScoringRule} candidateRule 照合対象の計算ルール
+   * @returns {ScoringRule|null} 一致した既存計算ルールまたは `null`
+   */
+  findMatchingRule(candidateRule) {
+    if (!(candidateRule instanceof ScoringRule)) {
+      throw new Error('照合対象の計算ルールは ScoringRule インスタンスである必要がある');
+    }
+    if (this.has(candidateRule.id())) {
+      const byId = this.getById(candidateRule.id());
+      if (byId.hasSameSettings(candidateRule)) {
+        return byId;
+      }
+    }
+    return (
+      this.#rules.find(
+        (existing) => existing.name() === candidateRule.name() && existing.hasSameSettings(candidateRule)
+      ) ?? null
+    );
+  }
+
+  /**
    * 台帳先頭の計算ルールを返す。
    * 新規対局作成時の既定ルール選択に用いる。台帳が空の場合はエラーを送出する。
    * @returns {ScoringRule} 先頭計算ルール

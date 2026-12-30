@@ -145,7 +145,8 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 button:focus-visible,
-[tabindex]:focus-visible {
+[tabindex]:focus-visible,
+.btn:has(+ input.sr-only:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -2533,6 +2534,55 @@ button:focus-visible,
 
 .modal-footer-danger {
   margin-right: auto;
+}
+
+.session-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.session-export-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.import-summary-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.import-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.import-summary-label {
+  font-size: 13px;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.import-summary-value {
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+  word-break: break-word;
+  text-align: right;
+  flex: 1 1 160px;
 }
 
 .toast-root {

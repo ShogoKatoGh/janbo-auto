@@ -7,6 +7,7 @@ import { PlayerList } from './PlayerList.js';
 import { PlayerCareerDetail } from './PlayerCareerDetail.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
+import { SessionImportPlan } from './SessionImportPlan.js';
 
 /**
  * 雀簿Autoの7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
@@ -680,6 +681,569 @@ export class JanboStore {
   }
 
   /**
+   * 単一対局セッションの対局JSONファイル名とUTF-8 JSON文字列を生成して返す。
+   * 対局設定モーダルからの対局単位JSONエクスポートに用いる。
+   * @param {string} sessionId 出力対象の対局セッションID
+   * @returns {{ fileName: string, content: string }} 対局JSONファイル名とJSON本体
+   */
+  exportSessionBackup(sessionId) {
+    const session = this.#sessions.getById(sessionId);
+    return {
+      fileName: session.gameDate().toSessionExportFileName(session.id()),
+      content: this.exportSessionJson(session.id()),
+    };
+  }
+
+  /**
+   * 単一対局セッション・参加メンバー・適用計算ルール（素点入力時のみ）・半荘・半荘明細・送金精算完了状態一式をUTF-8向け対局JSON文字列へシリアライズして返す。
+   * 対局単位のエクスポート出力および他端末への共有に用いる。
+   * @param {string} sessionId 出力対象の対局セッションID
+   * @returns {string} 単一対局セッション一式のJSON文字列
+   */
+  exportSessionJson(sessionId) {
+    const session = this.#sessions.getById(sessionId);
+    const records = session.toStoreRecords();
+    const players = [];
+    for (const pid of session.participantIdsIterable()) {
+      players.push(this.#players.getById(pid).toRecord());
+    }
+    const rule = session.isPointInput() ? null : session.resolveRule(this.#rules).toRecord();
+    const payload = {
+      exportType: 'session',
+      version: 1,
+      session: records.sessionRecord,
+      players,
+      rule,
+      sessionParticipants: records.participantRecords,
+      halfGames: records.halfGameRecords,
+      halfGameEntries: records.halfGameEntryRecords,
+      settledTransfers: records.settledTransferRecords,
+    };
+    return JSON.stringify(payload, null, 2);
+  }
+
+  /**
+   * 取込対象JSON文字列のルート `exportType` を検証し、全バックアップJSON（`'backup'`）または対局JSON（`'session'`）へ自動判別する。
+   * 構文不正・ルート非オブジェクト・未定義の `exportType` 値は既定値へ補完せず直ちにエラーを送出して停止する。
+   * @param {string} jsonText 判別対象のJSON文字列
+   * @returns {'backup'|'session'} 判別されたJSON種別
+   */
+  detectImportJsonType(jsonText) {
+    if (typeof jsonText !== 'string' || jsonText.trim().length === 0) {
+      throw new Error('JSONデータが空または文字列ではない');
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (err) {
+      throw new Error(`JSON構文が不正である: ${err.message}`);
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('JSONのルート構造はオブジェクトである必要がある');
+    }
+    if (!Object.prototype.hasOwnProperty.call(parsed, 'exportType') || parsed.exportType === undefined) {
+      return 'backup';
+    }
+    if (parsed.exportType === 'backup' || parsed.exportType === 'session') {
+      return parsed.exportType;
+    }
+    throw new Error(`未定義のJSONエクスポート種別である: ${String(parsed.exportType)}`);
+  }
+
+  /**
+   * 自身の台帳・対局セッション一覧および指定済み予約ID集合と衝突しない一意IDを採番して返す。
+   * 対局JSONインポート時のプレイヤー・計算ルール・対局セッション・半荘IDの衝突回避に用い、未定義の種別が指定された場合はエラーを送出する。
+   * @param {'player'|'rule'|'session'|'game'} kind 採番対象エンティティ種別
+   * @param {{
+   *   preferredId?: string|null,
+   *   forceRegenerate?: boolean,
+   *   excludeSessionId?: string|null,
+   *   reservedIds?: Set<string>|null,
+   *   idGenerator?: ((prefix: string) => string)|null
+   * }} [options] 採番オプション
+   * @returns {string} 重複しない一意ID
+   */
+  allocateUniqueId(kind, options = {}) {
+    if (!['player', 'rule', 'session', 'game'].includes(kind)) {
+      throw new Error(`未定義のID採番種別である: ${String(kind)}`);
+    }
+    const {
+      preferredId = null,
+      forceRegenerate = false,
+      excludeSessionId = null,
+      reservedIds = null,
+      idGenerator = null,
+    } = options;
+    const isUsed = (candidate) => {
+      if (reservedIds !== null && reservedIds.has(candidate)) {
+        return true;
+      }
+      if (kind === 'player') {
+        return this.#players.has(candidate);
+      }
+      if (kind === 'rule') {
+        return this.#rules.has(candidate);
+      }
+      if (kind === 'session') {
+        return this.#sessions.has(candidate);
+      }
+      return this.#sessions.hasHalfGameId(candidate, excludeSessionId);
+    };
+
+    if (!forceRegenerate && typeof preferredId === 'string' && preferredId.trim().length > 0) {
+      const trimmed = preferredId.trim();
+      if (!isUsed(trimmed)) {
+        return trimmed;
+      }
+    }
+    if (typeof idGenerator === 'function') {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const generated = idGenerator(kind);
+        if (typeof generated === 'string' && generated.trim().length > 0 && !isUsed(generated.trim())) {
+          return generated.trim();
+        }
+      }
+    }
+    let seq = 1;
+    while (true) {
+      const candidate = `${kind}-imp-${seq}`;
+      if (!isUsed(candidate)) {
+        return candidate;
+      }
+      seq += 1;
+    }
+  }
+
+  /**
+   * 対局JSON文字列を2段階検証し、現行台帳へのプレイヤー名前一致紐付け・計算ルール一致紐付け・未登録自動追加・同一対局ID衝突有無を解決した `SessionImportPlan` を返す。
+   * 既存データを一切変更せず、構文不正・未対応バージョン・名前制約違反・参照不整合・計算不整合を1箇所でも検知した場合は即座にエラーを送出して中止する。
+   * @param {string} jsonText 取込対象の対局JSON文字列
+   * @param {{ idGenerator?: ((prefix: string) => string)|null }} [options] 衝突時ID採番オプション
+   * @returns {SessionImportPlan} 検証・解決済みの対局インポート計画
+   */
+  planSessionImport(jsonText, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('対局インポート計画オプションはオブジェクトである必要がある');
+    }
+    const { idGenerator = null } = options;
+    if (idGenerator !== null && typeof idGenerator !== 'function') {
+      throw new Error('ID採番関数は関数または null である必要がある');
+    }
+
+    const detectedType = this.detectImportJsonType(jsonText);
+    if (detectedType !== 'session') {
+      throw new Error(`対局JSONではないファイルが指定された: exportType=${detectedType}`);
+    }
+    const parsed = JSON.parse(jsonText);
+
+    if (parsed.version !== 1) {
+      throw new Error(`未対応の対局JSONバージョンである: ${String(parsed.version)}`);
+    }
+    if (!parsed.session || typeof parsed.session !== 'object' || Array.isArray(parsed.session)) {
+      throw new Error('対局JSONの session 項目が欠落またはオブジェクトではない');
+    }
+    const requiredArrays = [
+      'players',
+      'sessionParticipants',
+      'halfGames',
+      'halfGameEntries',
+      'settledTransfers',
+    ];
+    for (const key of requiredArrays) {
+      if (!Array.isArray(parsed[key])) {
+        throw new Error(`対局JSONの必須配列が欠落または配列ではない: ${key}`);
+      }
+    }
+
+    const sourcePlayers = new PlayerList(parsed.players);
+    const sessionRec = parsed.session;
+    if (typeof sessionRec.id !== 'string' || sessionRec.id.trim().length === 0) {
+      throw new Error('対局セッションレコードのIDが不正である');
+    }
+    const sid = sessionRec.id.trim();
+    const hasInputMode = Object.prototype.hasOwnProperty.call(sessionRec, 'inputMode');
+    const resolvedInputMode = hasInputMode ? sessionRec.inputMode : 'raw';
+    if (resolvedInputMode !== 'raw' && resolvedInputMode !== 'point') {
+      throw new Error(`未定義の入力方式である: ${String(resolvedInputMode)}`);
+    }
+    if (
+      typeof sessionRec.date !== 'string' ||
+      typeof sessionRec.memo !== 'string' ||
+      typeof sessionRec.rate !== 'number' ||
+      typeof sessionRec.chipPrice !== 'number' ||
+      typeof sessionRec.feeSplitMode !== 'string'
+    ) {
+      throw new Error(`対局セッションレコードの必須項目が欠落または型不正である: ${sid}`);
+    }
+
+    /** @type {ScoringRule|null} */
+    let sourceRule = null;
+    if (resolvedInputMode === 'raw') {
+      if (typeof sessionRec.ruleId !== 'string' || sessionRec.ruleId.trim().length === 0) {
+        throw new Error(`対局セッションレコードの必須項目が欠落または型不正である: ${sid}`);
+      }
+      if (!parsed.rule || typeof parsed.rule !== 'object' || Array.isArray(parsed.rule)) {
+        throw new Error('素点入力の対局JSONには計算ルール rule が必須である');
+      }
+      if (typeof parsed.rule.isPreset !== 'boolean') {
+        throw new Error(`計算ルールレコードのプリセット区分が欠落または型不正である: ${String(parsed.rule.id)}`);
+      }
+      sourceRule = new ScoringRule(parsed.rule);
+      if (sourceRule.id() !== sessionRec.ruleId.trim()) {
+        throw new Error(
+          `対局セッションの計算ルールIDと添付ルールIDが一致しない: session=${sessionRec.ruleId}, rule=${sourceRule.id()}`
+        );
+      }
+    } else {
+      if (sessionRec.ruleId !== null) {
+        throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(sessionRec.ruleId)}`);
+      }
+      if (parsed.rule !== null) {
+        throw new Error('ポイント入力の対局JSONに計算ルールは保持できない');
+      }
+    }
+
+    const parts = [];
+    for (const part of parsed.sessionParticipants) {
+      if (!part || typeof part !== 'object' || Array.isArray(part)) {
+        throw new Error('対局参加者レコードが不正である');
+      }
+      if (typeof part.sessionId !== 'string' || part.sessionId.trim() !== sid) {
+        throw new Error(`対局参加者が参照するセッションIDが一致しない: ${String(part.sessionId)}`);
+      }
+      if (!sourcePlayers.has(part.playerId)) {
+        throw new Error(`対局参加者が参照するプレイヤーが存在しない: ${String(part.playerId)}`);
+      }
+      if (typeof part.orderIndex !== 'number' || !Number.isSafeInteger(part.orderIndex) || part.orderIndex < 0) {
+        throw new Error(`対局参加者の登録順が不正である: ${String(part.orderIndex)}`);
+      }
+      if (
+        typeof part.chips !== 'number' ||
+        typeof part.feePaid !== 'number' ||
+        typeof part.manualFeeShare !== 'number'
+      ) {
+        throw new Error(`対局参加者レコードの必須数値項目が欠落または型不正である: ${sid}:${part.playerId}`);
+      }
+      parts.push(part);
+    }
+
+    parts.sort((a, b) => a.orderIndex - b.orderIndex);
+    const seenOrders = new Set();
+    const playerIds = [];
+    const chips = {};
+    const feePayments = {};
+    const manualFeeShares = {};
+    for (const part of parts) {
+      if (seenOrders.has(part.orderIndex)) {
+        throw new Error(`セッション内の参加者登録順が重複している: ${sid}:${part.orderIndex}`);
+      }
+      seenOrders.add(part.orderIndex);
+      playerIds.push(part.playerId);
+      chips[part.playerId] = part.chips;
+      feePayments[part.playerId] = part.feePaid;
+      manualFeeShares[part.playerId] = part.manualFeeShare;
+    }
+
+    if (sourcePlayers.count() !== playerIds.length) {
+      throw new Error(
+        `対局JSONのプレイヤー一覧と対局参加人数が一致しない: players=${sourcePlayers.count()}, participants=${playerIds.length}`
+      );
+    }
+
+    /** @type {Map<string, object>} */
+    const halfGameRecById = new Map();
+    const halfGameRecs = [];
+    for (const gameRec of parsed.halfGames) {
+      if (!gameRec || typeof gameRec !== 'object' || typeof gameRec.id !== 'string' || gameRec.id.trim().length === 0) {
+        throw new Error('半荘レコードのIDが不正である');
+      }
+      if (typeof gameRec.gameNumber !== 'number') {
+        throw new Error(`半荘レコードの必須項目が欠落している: ${gameRec.id}`);
+      }
+      if (typeof gameRec.sessionId !== 'string' || gameRec.sessionId.trim() !== sid) {
+        throw new Error(`半荘が参照するセッションIDが一致しない: ${String(gameRec.sessionId)}`);
+      }
+      const gid = gameRec.id.trim();
+      if (halfGameRecById.has(gid)) {
+        throw new Error(`半荘IDが重複している: ${gid}`);
+      }
+      halfGameRecById.set(gid, gameRec);
+      halfGameRecs.push(gameRec);
+    }
+
+    /** @type {Map<string, Array<HalfGameEntry>>} */
+    const entriesByHalfGame = new Map();
+    for (const gid of halfGameRecById.keys()) {
+      entriesByHalfGame.set(gid, []);
+    }
+    for (const entryRec of parsed.halfGameEntries) {
+      if (!entryRec || typeof entryRec !== 'object' || Array.isArray(entryRec)) {
+        throw new Error('半荘明細レコードが不正である');
+      }
+      if (!halfGameRecById.has(entryRec.halfGameId)) {
+        throw new Error(`半荘明細が参照する半荘が存在しない: ${String(entryRec.halfGameId)}`);
+      }
+      if (!sourcePlayers.has(entryRec.playerId)) {
+        throw new Error(`半荘明細が参照するプレイヤーが存在しない: ${String(entryRec.playerId)}`);
+      }
+      if (typeof entryRec.yakitori !== 'boolean' || !('bustedBy' in entryRec)) {
+        throw new Error(`半荘明細レコードの必須項目が欠落または型不正である: ${entryRec.halfGameId}:${entryRec.playerId}`);
+      }
+      if (resolvedInputMode === 'point') {
+        if (entryRec.rawScore !== null && entryRec.rawScore !== undefined) {
+          throw new Error(`ポイント入力の半荘明細に入力素点は保持できない: ${entryRec.halfGameId}:${entryRec.playerId}`);
+        }
+        if (typeof entryRec.directPoint !== 'number') {
+          throw new Error(`ポイント入力の半荘明細に直接入力ポイントが必須である: ${entryRec.halfGameId}:${entryRec.playerId}`);
+        }
+        entriesByHalfGame.get(entryRec.halfGameId).push(
+          new HalfGameEntry({
+            playerId: entryRec.playerId,
+            seatOrder: entryRec.seatOrder,
+            rawScore: null,
+            directPoint: entryRec.directPoint,
+            bustedBy: entryRec.bustedBy,
+            yakitori: entryRec.yakitori,
+          })
+        );
+      } else {
+        if (entryRec.directPoint !== undefined && entryRec.directPoint !== null) {
+          throw new Error(`素点入力の半荘明細に直接入力ポイントは保持できない: ${entryRec.halfGameId}:${entryRec.playerId}`);
+        }
+        entriesByHalfGame.get(entryRec.halfGameId).push(
+          new HalfGameEntry({
+            playerId: entryRec.playerId,
+            seatOrder: entryRec.seatOrder,
+            rawScore: entryRec.rawScore,
+            bustedBy: entryRec.bustedBy,
+            yakitori: entryRec.yakitori,
+          })
+        );
+      }
+    }
+
+    const games = halfGameRecs.map(
+      (gRec) =>
+        new HalfGame({
+          id: gRec.id,
+          gameNumber: gRec.gameNumber,
+          entries: entriesByHalfGame.get(gRec.id.trim()),
+        })
+    );
+
+    const validatedSession = new GameSession({
+      id: sid,
+      date: sessionRec.date,
+      memo: sessionRec.memo,
+      inputMode: resolvedInputMode,
+      ruleId: resolvedInputMode === 'point' ? null : sourceRule.id(),
+      playerIds,
+      rate: sessionRec.rate,
+      chipPrice: sessionRec.chipPrice,
+      chips,
+      feePayments,
+      feeSplitMode: sessionRec.feeSplitMode,
+      manualFeeShares,
+      games,
+      settledTransfers: [],
+    });
+
+    for (const game of validatedSession.gamesIterable()) {
+      game.calculate(sourceRule);
+    }
+
+    const activeTransfers = [];
+    for (const trRec of parsed.settledTransfers) {
+      if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
+        throw new Error('送金精算レコードが不正である');
+      }
+      if (typeof trRec.sessionId !== 'string' || trRec.sessionId.trim() !== sid) {
+        throw new Error(`送金精算が参照するセッションIDが一致しない: ${String(trRec.sessionId)}`);
+      }
+      const validated = validatedSession.validateSettledTransferRecord(trRec, sourcePlayers);
+      if (validated.keep) {
+        activeTransfers.push(validated.transfer);
+      }
+    }
+    validatedSession.restoreSettledTransfers(activeTransfers);
+    validatedSession.settle(sourceRule);
+
+    const matchedPlayers = [];
+    const newPlayers = [];
+    const usedPlayerIds = new Set();
+    for (const srcPid of validatedSession.participantIdsIterable()) {
+      const srcPlayer = sourcePlayers.getById(srcPid);
+      const existing = this.#players.findByName(srcPlayer.name());
+      if (existing !== null) {
+        matchedPlayers.push({
+          sourceId: srcPlayer.id(),
+          resolvedId: existing.id(),
+          name: existing.name(),
+        });
+        usedPlayerIds.add(existing.id());
+      } else {
+        const resolvedId = this.allocateUniqueId('player', {
+          preferredId: srcPlayer.id(),
+          reservedIds: usedPlayerIds,
+          idGenerator,
+        });
+        usedPlayerIds.add(resolvedId);
+        newPlayers.push({
+          sourceId: srcPlayer.id(),
+          resolvedId,
+          name: srcPlayer.name(),
+        });
+      }
+    }
+
+    /** @type {'none'|'existing'|'new'} */
+    let ruleAction = 'none';
+    /** @type {string|null} */
+    let resolvedRuleId = null;
+    /** @type {string|null} */
+    let resolvedRuleName = null;
+    /** @type {ScoringRule|null} */
+    let newRuleCandidate = null;
+    if (sourceRule !== null) {
+      const matchedRule = this.#rules.findMatchingRule(sourceRule);
+      if (matchedRule !== null) {
+        ruleAction = 'existing';
+        resolvedRuleId = matchedRule.id();
+        resolvedRuleName = matchedRule.name();
+      } else {
+        ruleAction = 'new';
+        resolvedRuleId = this.allocateUniqueId('rule', {
+          preferredId: sourceRule.id(),
+          idGenerator,
+        });
+        resolvedRuleName = sourceRule.name();
+        newRuleCandidate = new ScoringRule({
+          ...sourceRule.toRecord(),
+          id: resolvedRuleId,
+          isPreset: false,
+        });
+      }
+    }
+
+    const existingConflictSession = this.#sessions.has(validatedSession.id())
+      ? this.#sessions.getById(validatedSession.id())
+      : null;
+
+    return new SessionImportPlan({
+      validatedSourceSession: validatedSession,
+      matchedPlayers,
+      newPlayers,
+      ruleAction,
+      resolvedRuleId,
+      resolvedRuleName,
+      newRuleCandidate,
+      existingConflictSession,
+    });
+  }
+
+  /**
+   * 対局JSON文字列を検証し、承認時のみプレイヤー自動紐付け・未登録プレイヤーおよびカスタムルール自動追加・対局追加または上書きを実行して即時保存する。
+   * 同一対局IDが既存にある場合は `conflictMode`（`'overwrite'` または `'duplicate'`）の明示指定を必須とし、未指定や不整合時は既存データを変更せずエラーを送出して停止する。
+   * @param {string} jsonText 取込対象の対局JSON文字列
+   * @param {{
+   *   confirmed?: boolean,
+   *   conflictMode?: 'add'|'overwrite'|'duplicate'|null,
+   *   idGenerator?: ((prefix: string) => string)|null
+   * }} [options] 承認・衝突解決・ID採番オプション
+   * @returns {{
+   *   validated: boolean,
+   *   imported: boolean,
+   *   plan: SessionImportPlan,
+   *   sessionId: string|null,
+   *   action: 'added'|'overwritten'|'duplicated'|null
+   * }} 検証・取込結果
+   */
+  importSessionJson(jsonText, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('対局インポートオプションはオブジェクトである必要がある');
+    }
+    const { confirmed = false, conflictMode = null, idGenerator = null } = options;
+    const plan = this.planSessionImport(jsonText, { idGenerator });
+
+    if (!confirmed) {
+      return {
+        validated: true,
+        imported: false,
+        plan,
+        sessionId: null,
+        action: null,
+      };
+    }
+
+    if (plan.hasSessionIdConflict()) {
+      if (conflictMode !== 'overwrite' && conflictMode !== 'duplicate') {
+        throw new Error(
+          `同一対局IDが既に存在するため、衝突解決方式（overwrite または duplicate）の指定が必須である: ${String(conflictMode)}`
+        );
+      }
+    } else if (conflictMode !== null && conflictMode !== undefined && conflictMode !== 'add') {
+      throw new Error(`未定義の対局インポート衝突解決方式である: ${String(conflictMode)}`);
+    }
+
+    const isOverwrite = plan.hasSessionIdConflict() && conflictMode === 'overwrite';
+    const isDuplicate = plan.hasSessionIdConflict() && conflictMode === 'duplicate';
+    const targetSessionId = isDuplicate
+      ? this.allocateUniqueId('session', { forceRegenerate: true, idGenerator })
+      : plan.sourceSessionId();
+    const excludeSessionIdForGames = isOverwrite ? plan.sourceSessionId() : null;
+
+    const allocatedGameIds = new Set();
+    const targetSession = plan.buildTargetSession({
+      targetSessionId,
+      allocateHalfGameId: (srcGameId) => {
+        const nextId = this.allocateUniqueId('game', {
+          preferredId: srcGameId,
+          forceRegenerate: isDuplicate,
+          excludeSessionId: excludeSessionIdForGames,
+          reservedIds: allocatedGameIds,
+          idGenerator,
+        });
+        allocatedGameIds.add(nextId);
+        return nextId;
+      },
+    });
+
+    const resolvedRule =
+      plan.ruleAction() === 'none'
+        ? null
+        : plan.ruleAction() === 'new'
+          ? plan.newRuleCandidate()
+          : this.#rules.getById(plan.resolvedRuleId());
+
+    for (const game of targetSession.gamesIterable()) {
+      game.calculate(resolvedRule);
+    }
+    targetSession.settle(resolvedRule);
+
+    for (const spec of plan.newPlayerSpecsIterable()) {
+      this.#players.add(spec);
+    }
+    if (plan.ruleAction() === 'new') {
+      this.#rules.add(plan.newRuleCandidate());
+    }
+    if (isOverwrite) {
+      this.#sessions.replace(targetSession);
+    } else {
+      this.#sessions.add(targetSession);
+    }
+    this.#currentSessionId = targetSession.id();
+    this.save();
+
+    return {
+      validated: true,
+      imported: true,
+      plan,
+      sessionId: targetSession.id(),
+      action: isOverwrite ? 'overwritten' : isDuplicate ? 'duplicated' : 'added',
+    };
+  }
+
+  /**
    * 7つの論理データストア一式をUTF-8向けJSON文字列へシリアライズして返す。
    * ローカルストレージ保存およびJSONバックアップ出力に用いる。
    * @returns {string} 7論理データストア一式のJSON文字列
@@ -723,6 +1287,13 @@ export class JanboStore {
 
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('JSONのルート構造はオブジェクトである必要がある');
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(parsed, 'exportType') &&
+      parsed.exportType !== undefined &&
+      parsed.exportType !== 'backup'
+    ) {
+      throw new Error(`全バックアップJSONではないファイルが指定された: exportType=${String(parsed.exportType)}`);
     }
 
     const requiredStores = [

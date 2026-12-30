@@ -94,6 +94,35 @@ export class GameSessionList {
   }
 
   /**
+   * 同一IDの既存対局セッションを同じ登録順位置で差し替える。
+   * 対局JSONインポートで同一対局IDの上書きが選択された際に用い、対象セッションが存在しない場合はエラーを送出する。
+   * @param {GameSession|object} candidate 差し替え後の対局セッション
+   * @returns {GameSession} 差し替えられた対局セッション
+   */
+  replace(candidate) {
+    const session = candidate instanceof GameSession ? candidate : new GameSession(candidate);
+    const index = this.#sessions.findIndex((existing) => existing.id() === session.id());
+    if (index === -1) {
+      throw new Error(`上書き対象の対局セッションが存在しない: ${session.id()}`);
+    }
+    this.#sessions[index] = session;
+    return session;
+  }
+
+  /**
+   * 指定IDの半荘がいずれかの対局セッション（除外指定セッションを除く）に存在するかを判定する。
+   * 対局JSONインポート時に全セッション横断での半荘ID一意性を維持するための衝突判定に用いる。
+   * @param {string} gameId 半荘ID
+   * @param {string|null} [excludeSessionId=null] 判定から除外するセッションID（上書き対象セッション等）
+   * @returns {boolean} 既存セッションに同一半荘IDが存在すれば `true`
+   */
+  hasHalfGameId(gameId, excludeSessionId = null) {
+    return this.#sessions.some(
+      (session) => session.id() !== excludeSessionId && session.hasGameId(gameId)
+    );
+  }
+
+  /**
    * 指定IDの対局セッションを削除する。
    * 当該セッションに紐づく参加者・半荘・半荘明細・送金精算完了状態が一括削除される。不在時はエラーを送出する。
    * @param {string} sessionId 削除対象の対局セッションID
