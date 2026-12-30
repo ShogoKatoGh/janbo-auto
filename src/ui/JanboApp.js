@@ -509,14 +509,26 @@ export class JanboApp {
   #privacySupportGuide;
   /** @type {Promise<any>|null} */
   #lastExportPromise;
-  /** @type {{ protocol?: string }|null} */
+  /** @type {{ protocol?: string, reload?: Function }|null} */
   #location;
-  /** @type {{ serviceWorker?: { register?: Function, addEventListener?: Function } }|null} */
+  /** @type {{ onLine?: boolean, serviceWorker?: { controller?: unknown, register?: Function, addEventListener?: Function } }|null} */
   #navigator;
   /** @type {boolean} */
   #swMessageBound;
+  /** @type {boolean} */
+  #pwaLifecycleBound;
+  /** @type {boolean} */
+  #hadInitialSwController;
+  /** @type {boolean} */
+  #pendingPwaReload;
+  /** @type {boolean} */
+  #reloadingForPwaUpdate;
+  /** @type {{ update?: Function, installing?: unknown, waiting?: unknown, active?: unknown }|null} */
+  #pwaRegistration;
   /** @type {Promise<{ status: 'registered'|'skipped-native'|'skipped-protocol'|'unsupported'|'failed', registration?: unknown, error?: Error }>|null} */
   #pwaReadyPromise;
+  /** @type {Promise<{ status: 'updated'|'skipped-offline'|'skipped-unregistered'|'failed', error?: Error }>|null} */
+  #lastPwaUpdatePromise;
   /** @type {JanboStore} */
   #store;
   /** @type {'00500'|'00600'|'00700'|'00100'|'00200'|'00400'} */
@@ -609,8 +621,8 @@ export class JanboApp {
    *   capacitor?: { isNativePlatform?: Function, Plugins?: object, nativePromise?: Function }|null,
    *   backupExporter?: BackupFileExporter|null,
    *   privacySupportGuide?: object|null,
-   *   location?: { protocol?: string }|null,
-   *   navigator?: { serviceWorker?: { register?: Function, addEventListener?: Function } }|null,
+   *   location?: { protocol?: string, reload?: Function }|null,
+   *   navigator?: { onLine?: boolean, serviceWorker?: { controller?: unknown, register?: Function, addEventListener?: Function } }|null,
    *   referenceDate?: Date|string|(() => Date|string)
    * }} options アプリケーション初期化オプション
    */
@@ -654,7 +666,13 @@ export class JanboApp {
           ? navigator
           : null;
     this.#swMessageBound = false;
+    this.#pwaLifecycleBound = false;
+    this.#hadInitialSwController = false;
+    this.#pendingPwaReload = false;
+    this.#reloadingForPwaUpdate = false;
+    this.#pwaRegistration = null;
     this.#pwaReadyPromise = null;
+    this.#lastPwaUpdatePromise = null;
     this.#store = new JanboStore({ storage: this.#storage });
     this.#activeScreen = '00500';
     this.#lastFirstTierScreen = '00500';
@@ -731,6 +749,111 @@ export class JanboApp {
   }
 
   /**
+   * 直近のフォアグラウンド復帰時PWA更新確認Promiseを返す。
+   * オフラインスキップ・更新確認完了・一時通信断の待機検証に用いる。
+   * @returns {Promise<{ status: 'updated'|'skipped-offline'|'skipped-unregistered'|'failed', error?: Error }>|null} 更新確認Promise
+   */
+  lastPwaUpdateResult() {
+    return this.#lastPwaUpdatePromise;
+  }
+
+  /**
+   * 入力・編集モーダル、単価キーパッド、または送信処理が進行中であるかを判定する。
+   * 新Service Worker切替時の自動再読み込みによって未確定入力や保存処理が中断されないよう保護するために用いる（RULE-CMN-004）。
+   * @returns {boolean} 再読み込みを保留すべき操作が進行中であれば `true`
+   */
+  hasPendingPwaInteraction() {
+    return (
+      this.#activeModal !== null ||
+      this.#unitPriceKeypad !== null ||
+      this.#isSubmitting === true
+    );
+  }
+
+  /**
+   * 保留中のPWA最新版再読み込みが存在し、かつ入力・編集・送信処理がいずれも非活性であれば画面を再読み込みする。
+   * 多重再読み込みを抑止し、モーダルおよび単価キーパッド閉鎖後や送信処理完了後に安全に最新版へ切り替える（RULE-CMN-004）。
+   * @returns {boolean} 再読み込みを実行した場合は `true`
+   */
+  applyPendingPwaReloadIfSafe() {
+    if (!this.#pendingPwaReload || this.#reloadingForPwaUpdate) {
+      return false;
+    }
+    if (this.hasPendingPwaInteraction()) {
+      return false;
+    }
+    this.#pendingPwaReload = false;
+    this.#reloadingForPwaUpdate = true;
+    if (this.#location && typeof this.#location.reload === 'function') {
+      this.#location.reload();
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Service Worker の制御切替イベント（`controllerchange`）を処理し、既存制御からの更新時のみ安全な自動再読み込みを発火または保留する。
+   * 初回インストール時の制御確立では再読み込みを行わず、以降のバージョン切替時のみ対象とする（RULE-CMN-004）。
+   */
+  handleServiceWorkerControllerChange() {
+    if (this.#reloadingForPwaUpdate) {
+      return;
+    }
+    if (!this.#hadInitialSwController) {
+      this.#hadInitialSwController = true;
+      return;
+    }
+    this.#pendingPwaReload = true;
+    this.applyPendingPwaReloadIfSafe();
+  }
+
+  /**
+   * 登録済み Service Worker に対しオンライン状態であれば最新版の有無を問い合わせる。
+   * オフライン状態または一時的な通信断による失敗はオフライン動作を妨げないようエラーバナー対象外とし、結果オブジェクトで返す（RULE-CMN-004）。
+   * @returns {Promise<{ status: 'updated'|'skipped-offline'|'skipped-unregistered'|'failed', error?: Error }>} 更新確認結果
+   */
+  async checkForPwaUpdate() {
+    if (!this.#pwaRegistration || typeof this.#pwaRegistration.update !== 'function') {
+      return { status: 'skipped-unregistered' };
+    }
+    if (this.#navigator && this.#navigator.onLine === false) {
+      return { status: 'skipped-offline' };
+    }
+    try {
+      await this.#pwaRegistration.update();
+      return { status: 'updated' };
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      return { status: 'failed', error };
+    }
+  }
+
+  /**
+   * PWAのフォアグラウンド復帰イベント（`visibilitychange`・`pageshow`）へ更新確認ハンドラを1回のみ登録する。
+   * ホーム画面からバックグラウンド復帰した際にも最新ビルドの Service Worker を自動検知できるようにする（RULE-CMN-004）。
+   */
+  bindPwaLifecycleListeners() {
+    if (this.#pwaLifecycleBound) {
+      return;
+    }
+    this.#pwaLifecycleBound = true;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          this.#lastPwaUpdatePromise = this.checkForPwaUpdate();
+        }
+      });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pageshow', (event) => {
+        if (event && event.persisted) {
+          this.#lastPwaUpdatePromise = this.checkForPwaUpdate();
+        }
+      });
+    }
+  }
+
+  /**
    * 直近のJSONエクスポート実行Promiseを返す。
    * Webファイルダウンロードまたはネイティブ共有シート完了・キャンセル・異常通知の待機検証に用いる。
    * @returns {Promise<any>|null} エクスポート実行Promise
@@ -780,6 +903,8 @@ export class JanboApp {
       return { status: 'unsupported' };
     }
 
+    this.#hadInitialSwController = Boolean(swContainer.controller);
+
     if (typeof swContainer.addEventListener === 'function' && !this.#swMessageBound) {
       this.#swMessageBound = true;
       swContainer.addEventListener('message', (event) => {
@@ -792,13 +917,21 @@ export class JanboApp {
           this.notifyPwaError(`オフラインキャッシュエラー: ${detail}`);
         }
       });
+      swContainer.addEventListener('controllerchange', () => {
+        this.handleServiceWorkerControllerChange();
+      });
     }
 
     try {
-      const registration = await swContainer.register('./sw.js', { scope: './' });
+      const registration = await swContainer.register('./sw.js', {
+        scope: './',
+        updateViaCache: 'none',
+      });
       if (!registration) {
         throw new Error('Service Worker の登録応答が空である');
       }
+      this.#pwaRegistration = registration;
+      this.bindPwaLifecycleListeners();
       const installingWorker = registration.installing;
       if (installingWorker) {
         const handleRedundantInstall = () => {
@@ -1271,8 +1404,9 @@ export class JanboApp {
   /**
    * 単価入力用の下部固定アプリ内数値キーパッドをDOM差分更新で閉じ、未確定の編集値を破棄して元の保存値へ戻す。
    * 外側タップ・`Escape` キー・他操作・モーダル起動または画面遷移時に呼び出す（RULE-00100-016・017）。
+   * @param {{ deferPwaReload?: boolean }} [options] 閉鎖直後の保留中PWA再読み込みを抑止するオプション
    */
-  closeUnitPriceKeypad() {
+  closeUnitPriceKeypad(options = {}) {
     if (this.#unitPriceKeypad === null) return;
     this.#unitPriceKeypad = null;
     this.#keypadOverwriteNext = false;
@@ -1297,6 +1431,9 @@ export class JanboApp {
       if (chipInput) {
         chipInput.value = String(session.chipPrice());
       }
+    }
+    if (!options?.deferPwaReload) {
+      this.applyPendingPwaReloadIfSafe();
     }
   }
 
@@ -1422,6 +1559,7 @@ export class JanboApp {
       this.#unitPriceKeypad = null;
       this.#keypadOverwriteNext = false;
       this.render();
+      this.applyPendingPwaReloadIfSafe();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.showToast(msg, { isError: true });
@@ -1833,7 +1971,7 @@ export class JanboApp {
    */
   openModal(modalState) {
     if (this.#unitPriceKeypad !== null) {
-      this.closeUnitPriceKeypad();
+      this.closeUnitPriceKeypad({ deferPwaReload: true });
     }
     if (this.#activeScreen === '00500') {
       this.#activeSwipeGesture = null;
@@ -1847,8 +1985,9 @@ export class JanboApp {
   /**
    * 現在開いている共通モーダルを閉じ、キーパッド選択状態と背面ページのスクロール固定を解除する。
    * キャンセル操作や `Escape` キー押下時に用いる。
+   * @param {{ deferPwaReload?: boolean }} [options] 閉鎖直後の保留中PWA再読み込みを抑止するオプション
    */
-  closeModal() {
+  closeModal(options = {}) {
     this.#activeModal = null;
     this.#keypadActivePlayerId = null;
     this.#keypadOverwriteNext = false;
@@ -1856,6 +1995,9 @@ export class JanboApp {
     this.#modalRoot.innerHTML = '';
     this.#editingGameId = null;
     this.unlockBodyScroll();
+    if (!options?.deferPwaReload) {
+      this.applyPendingPwaReloadIfSafe();
+    }
   }
 
   /**
@@ -2113,6 +2255,7 @@ export class JanboApp {
     if (screenId === '00500' && previousScreen !== '00500') {
       this.prepareInitialSelfModalIfEmpty();
     }
+    this.applyPendingPwaReloadIfSafe();
   }
 
   /**
@@ -6263,6 +6406,7 @@ export class JanboApp {
       if (result.status !== 'canceled') {
         this.showToast(`${backup.fileName} を出力しました。`);
       }
+      this.applyPendingPwaReloadIfSafe();
       return result;
     } catch (err) {
       this.#isSubmitting = false;
@@ -6271,6 +6415,7 @@ export class JanboApp {
       this.#inlineBannerError = fullMsg;
       this.showToast(fullMsg, { isError: true });
       this.render({ skipModal: true });
+      this.applyPendingPwaReloadIfSafe();
       return {
         status: 'failed',
         error: err instanceof Error ? err : new Error(reason),
@@ -6612,7 +6757,6 @@ export class JanboApp {
           .then((jsonText) => {
             this.#store.importJson(jsonText, { confirmed: false });
             this.#isSubmitting = false;
-            this.render();
             this.openModal({
               type: 'confirm',
               title: 'JSONバックアップを上書き復元',
@@ -6635,6 +6779,7 @@ export class JanboApp {
                 this.render();
               },
             });
+            this.render({ skipModal: true });
           })
           .catch((err) => {
             this.#isSubmitting = false;
@@ -6642,6 +6787,7 @@ export class JanboApp {
             this.#inlineBannerError = `JSONインポート失敗: ${msg}`;
             this.showToast(`JSONインポート失敗: ${msg}`, { isError: true });
             this.render();
+            this.applyPendingPwaReloadIfSafe();
           });
       }
     } catch (err) {
@@ -6681,6 +6827,7 @@ export class JanboApp {
       this.render();
     } finally {
       this.#isSubmitting = false;
+      this.applyPendingPwaReloadIfSafe();
     }
   }
 
@@ -6787,7 +6934,7 @@ export class JanboApp {
       }
       this.#isSubmitting = false;
       this.resetInlineDraftForCurrentSession();
-      this.closeModal();
+      this.closeModal({ deferPwaReload: true });
       this.render();
     } catch (err) {
       this.#isSubmitting = false;
@@ -6805,6 +6952,7 @@ export class JanboApp {
       this.showToast(msg, { isError: true });
     } finally {
       this.#isSubmitting = false;
+      this.applyPendingPwaReloadIfSafe();
     }
   }
 
@@ -6834,7 +6982,7 @@ export class JanboApp {
       }
       this.#store.updateSessionChips(session.id(), chipMap);
       this.#isSubmitting = false;
-      this.closeModal();
+      this.closeModal({ deferPwaReload: true });
       this.showToast('チップを更新しました。');
       this.render();
     } catch (err) {
@@ -6851,6 +6999,7 @@ export class JanboApp {
       this.showToast(msg, { isError: true });
     } finally {
       this.#isSubmitting = false;
+      this.applyPendingPwaReloadIfSafe();
     }
   }
 
@@ -6894,9 +7043,10 @@ export class JanboApp {
       if (action === 'close-modal') {
         this.closeModal();
       } else if (action === 'open-settings-for-restore' && this.#activeModal.type === 'initialSelf') {
-        this.closeModal();
+        this.closeModal({ deferPwaReload: true });
         this.setActiveScreen('00400', { ledgerTab: 'data' });
         this.render();
+        this.applyPendingPwaReloadIfSafe();
       } else if (action === 'clear-career-user-search' && this.#activeModal.type === 'careerUser') {
         this.#activeModal.query = '';
         this.#activeModal.limit = 20;
@@ -6912,8 +7062,9 @@ export class JanboApp {
       } else if (action === 'select-career-user' && this.#activeModal.type === 'careerUser') {
         const chosen = this.#store.players().getById(target.dataset.playerId);
         this.#careerPlayerId = chosen.id();
-        this.closeModal();
+        this.closeModal({ deferPwaReload: true });
         this.render();
+        this.applyPendingPwaReloadIfSafe();
       } else if (action === 'switch-fu-tab' && this.#activeModal.type === 'fuGuide') {
         const nextTab = target.dataset.fuTab;
         if (!['child', 'dealer', 'fu'].includes(nextTab)) {
@@ -6930,10 +7081,11 @@ export class JanboApp {
         this.renderModal();
       } else if (action === 'confirm-modal-ok') {
         const handler = this.#activeModal.onConfirm;
-        this.closeModal();
+        this.closeModal({ deferPwaReload: true });
         if (typeof handler === 'function') {
           handler();
         }
+        this.applyPendingPwaReloadIfSafe();
       } else if (action === 'select-copy-textarea') {
         const textarea = this.#modalRoot.querySelector('[data-copy-textarea]');
         if (textarea) {
@@ -7248,14 +7400,14 @@ export class JanboApp {
           name: rawName,
         });
         this.#isSubmitting = false;
-        this.closeModal();
+        this.closeModal({ deferPwaReload: true });
         this.showToast(`「${added.name()}」を自分として登録しました。`);
         this.render();
       } else if (formType === 'edit-player') {
         const fd = new FormData(form);
         this.#store.renamePlayer(this.#activeModal.playerId, String(fd.get('name') ?? ''));
         this.#isSubmitting = false;
-        this.closeModal();
+        this.closeModal({ deferPwaReload: true });
         this.showToast('プレイヤー名を変更しました。');
         this.render();
       } else if (formType === 'session') {
@@ -7282,14 +7434,14 @@ export class JanboApp {
           this.#isSubmitting = false;
           this.resetInlineDraftForCurrentSession();
           this.setActiveScreen('00100');
-          this.closeModal();
+          this.closeModal({ deferPwaReload: true });
           this.showToast('新しい対局セッションを作成しました。');
           this.render();
         } else {
           this.#store.updateSessionSettings(modal.sessionId, basePayload);
           this.#isSubmitting = false;
           this.resetInlineDraftForCurrentSession();
-          this.closeModal();
+          this.closeModal({ deferPwaReload: true });
           this.showToast('対局設定を更新しました。');
           this.render();
         }
@@ -7299,19 +7451,19 @@ export class JanboApp {
         if (modal.mode === 'create') {
           this.#store.addRule({ id: this.generateId('rule'), ...params });
           this.#isSubmitting = false;
-          this.closeModal();
+          this.closeModal({ deferPwaReload: true });
           this.showToast('カスタム計算ルールを作成しました。');
           this.render();
         } else if (modal.mode === 'duplicate') {
           this.#store.addRule({ id: this.generateId('rule'), ...params });
           this.#isSubmitting = false;
-          this.closeModal();
+          this.closeModal({ deferPwaReload: true });
           this.showToast('複製したカスタム計算ルールを保存しました。');
           this.render();
         } else if (modal.mode === 'edit') {
           this.#store.updateRule(modal.ruleId, params);
           this.#isSubmitting = false;
-          this.closeModal();
+          this.closeModal({ deferPwaReload: true });
           this.showToast('計算ルールを更新しました。');
           this.render();
         }
@@ -7326,6 +7478,7 @@ export class JanboApp {
       this.showToast(msg, { isError: true });
     } finally {
       this.#isSubmitting = false;
+      this.applyPendingPwaReloadIfSafe();
     }
   }
 }
