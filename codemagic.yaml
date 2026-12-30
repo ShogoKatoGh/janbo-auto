@@ -17,13 +17,13 @@ workflows:
       node: 22
       xcode: latest
     scripts:
-      - name: 依存パッケージ導入と単体テスト検証
+      - name: 依存パッケージ導入とWeb資産・Capacitor iOS 同期
         script: |
           npm ci
-          npm test
-      - name: Web資産・iOSアイコン/スプラッシュ生成と Capacitor iOS 同期
-        script: |
           npm run ios:sync
+      - name: 単体テスト検証
+        script: |
+          npm test
       - name: Xcode プロジェクトへの署名プロファイル適用
         script: |
           xcode-project use-profiles --project "$XCODE_PROJECT"

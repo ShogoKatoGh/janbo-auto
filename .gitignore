@@ -4,3 +4,6 @@ node_modules/
 .agents/
 .DS_Store
 Thumbs.db
+*.p8
+*.p12
+*.mobileprovision
