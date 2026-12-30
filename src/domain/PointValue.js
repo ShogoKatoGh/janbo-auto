@@ -1,8 +1,8 @@
-import { YenAmount } from './YenAmount.js';
+import { PointAmount } from './PointAmount.js';
 
 /**
  * 0.1pt単位の麻雀ポイントを表す小粒クラスである。
- * 浮動小数点誤差を防ぐため内部を0.1pt単位の整数で保持し、加減算・均等割の0.1pt端数調整・金額換算・表示整形を担う。
+ * 浮動小数点誤差を防ぐため内部を0.1pt単位の整数で保持し、加減算・均等割の0.1pt端数調整・ポイント換算・表示整形を担う。
  */
 export class PointValue {
   /** @type {number} */
@@ -155,18 +155,18 @@ export class PointValue {
   }
 
   /**
-   * 1ptあたりレート単価を乗じて1円単位に四捨五入した金額オブジェクトを返す。
-   * 対局精算のポイント収支算出に用いる。
-   * @param {number|YenAmount} rate 1ptあたりのレート単価（0以上の整数円）
-   * @returns {YenAmount} 1円単位に四捨五入した金額オブジェクト
+   * 1ptあたりの換算値（P/pt）を乗じて1P単位に四捨五入したポイント量オブジェクトを返す。
+   * 対局集計のスコア換算分算出に用いる。
+   * @param {number|PointAmount} rate 1ptあたりの換算値（0P以上の整数）
+   * @returns {PointAmount} 1P単位に四捨五入したポイント量オブジェクト
    */
-  multiplyRateToYen(rate) {
-    const rateYen = rate instanceof YenAmount ? rate : new YenAmount(rate, { nonNegative: true, label: 'レート' });
-    if (rateYen.isNegative()) {
-      throw new Error(`レートは0円以上の整数である必要がある: ${rateYen.value()}`);
+  multiplyToPointAmount(rate) {
+    const rateAmount = rate instanceof PointAmount ? rate : new PointAmount(rate, { nonNegative: true, label: '換算' });
+    if (rateAmount.isNegative()) {
+      throw new Error(`換算は0P以上の整数である必要がある: ${rateAmount.value()}`);
     }
-    const raw = (this.#tenths * rateYen.value()) / 10;
-    return new YenAmount(Math.round(raw));
+    const raw = (this.#tenths * rateAmount.value()) / 10;
+    return new PointAmount(Math.round(raw));
   }
 
   /**

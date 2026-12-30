@@ -1,9 +1,9 @@
+import { PointAmount } from './PointAmount.js';
 import { PointValue } from './PointValue.js';
-import { YenAmount } from './YenAmount.js';
 
 /**
  * 対戦相手別成績画面における同一半荘同卓基準の対戦相手1人分の直接差成績を表す不変結果クラスである。
- * 対局数・スコア差・チップ差・場代を含まない収支差の保持と表示書式・文字色トーン判定、および4段階決定論的整列比較を担う。
+ * 対局数・スコア差・チップ差・場代を含まない合計P差の保持と表示書式・文字色トーン判定、および4段階決定論的整列比較を担う。
  */
 export class OpponentStat {
   /** @type {string} */
@@ -18,12 +18,12 @@ export class OpponentStat {
   #directPointDiff;
   /** @type {number} */
   #directChipDiff;
-  /** @type {YenAmount} */
+  /** @type {PointAmount} */
   #directBalanceDiff;
 
   /**
    * 対戦相手1人分の直接差4指標を検証してオブジェクトを生成する。
-   * 相手ID・名称の非空性、台帳登録順インデックス0以上、対局数1回以上、ならびにスコア・チップ・収支の単位制約を検証する。
+   * 相手ID・名称の非空性、台帳登録順インデックス0以上、対局数1回以上、ならびにスコア・チップ・合計Pの単位制約を検証する。
    * @param {{
    *   opponentId: string,
    *   opponentName: string,
@@ -31,7 +31,7 @@ export class OpponentStat {
    *   coGamesPlayed: number,
    *   directPointDiff: number|PointValue,
    *   directChipDiff: number,
-   *   directBalanceDiff: number|YenAmount
+   *   directBalanceDiff: number|PointAmount
    * }} params 対戦相手別直接差成績1件の定義
    */
   constructor(params) {
@@ -71,9 +71,9 @@ export class OpponentStat {
     const parsedPointDiff =
       directPointDiff instanceof PointValue ? directPointDiff : new PointValue(directPointDiff);
     const parsedBalanceDiff =
-      directBalanceDiff instanceof YenAmount
+      directBalanceDiff instanceof PointAmount
         ? directBalanceDiff
-        : new YenAmount(directBalanceDiff, { label: '対戦相手別収支差' });
+        : new PointAmount(directBalanceDiff, { label: '対戦相手別合計P差' });
 
     this.#opponentId = opponentId.trim();
     this.#opponentName = opponentName.trim();
@@ -105,7 +105,7 @@ export class OpponentStat {
 
   /**
    * 対戦相手のプレイヤー台帳登録順インデックス（0始まり）を返す。
-   * 対局数・収支・スコアがすべて同値となった際の最終タイブレーク判定に用いる。
+   * 対局数・合計P・スコアがすべて同値となった際の最終タイブレーク判定に用いる。
    * @returns {number} 台帳登録順インデックス
    */
   registrationIndex() {
@@ -239,23 +239,23 @@ export class OpponentStat {
   }
 
   /**
-   * 同一半荘で1回以上同卓した各対象セッションにおける場代を含まない直接収支差の合計オブジェクトを返す。
-   * 相手別カードの収支表示および第2整列キーに用いる。
-   * @returns {YenAmount} 直接収支差
+   * 同一半荘で1回以上同卓した各対象セッションにおける場代を含まない直接合計P差の合計オブジェクトを返す。
+   * 相手別カードの合計P表示および第2整列キーに用いる。
+   * @returns {PointAmount} 直接合計P差
    */
   directBalanceDiff() {
     return this.#directBalanceDiff;
   }
 
   /**
-   * 損益項目の表示規則に従い、直接収支差を3桁カンマ区切り・正数 `+` 付与で文字列整形して返す。
-   * 既定では末尾に `円` を付与し、`withUnit: false` 指定時は数値と符号のみを返す。
+   * 増減値の表示規則に従い、直接合計P差を3桁カンマ区切り・正数 `+` 付与で文字列整形して返す。
+   * 既定では末尾に `P` を付与し、`withUnit: false` 指定時は数値と符号のみを返す。
    * @param {{ withUnit?: boolean }} [options] 書式オプション
-   * @returns {string} 整形済みの直接収支差文字列
+   * @returns {string} 整形済みの直接合計P差文字列
    */
   formatDirectBalanceDiff(options = {}) {
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-      throw new Error('収支差の書式オプションはオブジェクトである必要がある');
+      throw new Error('合計P差の書式オプションはオブジェクトである必要がある');
     }
     const withUnit = options.withUnit ?? true;
     if (typeof withUnit !== 'boolean') {
@@ -265,7 +265,7 @@ export class OpponentStat {
   }
 
   /**
-   * 直接収支差に対する文字色トーン区分を返す。
+   * 直接合計P差に対する文字色トーン区分を返す。
    * 正数は標準文字色 `positive`、0は補助文字色 `zero`、負数は赤字 `negative` を返し、未知区分はエラーを送出する。
    * @param {'signed'|'unsigned'} [kind] 表示区分値
    * @returns {'positive'|'zero'|'negative'} 表示トーン区分
@@ -275,7 +275,7 @@ export class OpponentStat {
   }
 
   /**
-   * 決定論的4段階整列規則（対局数降順 → 収支降順 → スコア降順 → 台帳登録順昇順）で別の相手成績と比較する。
+   * 決定論的4段階整列規則（対局数降順 → 合計P降順 → スコア降順 → 台帳登録順昇順）で別の相手成績と比較する。
    * 対戦相手別直接差カード一覧の表示順を一意に決定するために用いる。
    * @param {OpponentStat} other 比較対象の対戦相手別成績
    * @returns {number} 整列比較結果

@@ -1,15 +1,15 @@
 import { GameDate } from './GameDate.js';
 import { HalfGame } from './HalfGame.js';
+import { PointAmount } from './PointAmount.js';
 import { PointValue } from './PointValue.js';
 import { RawScore } from './RawScore.js';
 import { ScoringRule } from './ScoringRule.js';
 import { SettlementResult } from './SettlementResult.js';
 import { TransferItem } from './TransferItem.js';
-import { YenAmount } from './YenAmount.js';
 
 /**
  * 1件の対局セッションを表すヘッダ結果クラスである。
- * 参加メンバー4〜6人、入力方式（素点入力／ポイント入力）、計算ルール、チップ・立替場代・手動負担額、半荘一覧、および精算完了状態を保持し、更新制約・自動補完・精算・完了同期を担う。
+ * 参加メンバー4〜6人、入力方式（素点入力／ポイント入力）、計算ルール、チップ・場代立替・各自の場代負担、半荘一覧、およびポイント移動完了状態を保持し、更新制約・自動補完・集計・完了同期を担う。
  */
 export class GameSession {
   /** 通算成績・対戦相手別成績の共通絞り込みでポイント入力セッションを表すフィルタ識別値 */
@@ -27,17 +27,17 @@ export class GameSession {
   #ruleId;
   /** @type {string[]} */
   #playerIds;
-  /** @type {YenAmount} */
+  /** @type {PointAmount} */
   #rate;
-  /** @type {YenAmount} */
+  /** @type {PointAmount} */
   #chipPrice;
   /** @type {Map<string, number>} */
   #chips;
-  /** @type {Map<string, YenAmount>} */
+  /** @type {Map<string, PointAmount>} */
   #feePayments;
   /** @type {'equal'|'games'|'last'|'top'|'manual'} */
   #feeSplitMode;
-  /** @type {Map<string, YenAmount>} */
+  /** @type {Map<string, PointAmount>} */
   #manualFeeShares;
   /** @type {HalfGame[]} */
   #games;
@@ -45,8 +45,8 @@ export class GameSession {
   #settledTransfers;
 
   /**
-   * 対局セッションの基本情報・入力方式・参加者・精算条件・半荘を検証してセッションオブジェクトを生成する。
-   * 参加人数4〜6人・重複禁止、有効な日付、入力方式と計算ルールIDおよび半荘明細の整合、0円以上の整数単価、参加人数別場代方式初期値、および送金完了ペア重複禁止を適用し、旧形式データの余分な項目は無視する。
+   * 対局セッションの基本情報・入力方式・参加者・集計条件・半荘を検証してセッションオブジェクトを生成する。
+   * 参加人数4〜6人・重複禁止、有効な日付、入力方式と計算ルールIDおよび半荘明細の整合、0P以上の整数換算値、符号付き整数の場代立替、参加人数別場代方式初期値、および移動完了ペア重複禁止を適用し、旧形式データの余分な項目は無視する。
    * @param {{
    *   id: string,
    *   date: string|Date|GameDate,
@@ -54,8 +54,8 @@ export class GameSession {
    *   inputMode?: 'raw'|'point',
    *   ruleId?: string|null,
    *   playerIds: string[],
-   *   rate: number|YenAmount,
-   *   chipPrice: number|YenAmount,
+   *   rate: number|PointAmount,
+   *   chipPrice: number|PointAmount,
    *   chips?: Record<string, number>,
    *   feePayments?: Record<string, number>,
    *   feeSplitMode?: 'equal'|'games'|'last'|'top'|'manual',
@@ -123,18 +123,18 @@ export class GameSession {
       uniquePlayerIds.push(trimmedPid);
     }
 
-    const rateYen =
-      rate instanceof YenAmount
-        ? new YenAmount(rate.value(), { nonNegative: true, label: 'レート' })
-        : new YenAmount(rate, { nonNegative: true, label: 'レート' });
-    const chipPriceYen =
-      chipPrice instanceof YenAmount
-        ? new YenAmount(chipPrice.value(), { nonNegative: true, label: 'チップ単価' })
-        : new YenAmount(chipPrice, { nonNegative: true, label: 'チップ単価' });
+    const rateAmount =
+      rate instanceof PointAmount
+        ? new PointAmount(rate.value(), { nonNegative: true, label: '換算' })
+        : new PointAmount(rate, { nonNegative: true, label: '換算' });
+    const chipPriceAmount =
+      chipPrice instanceof PointAmount
+        ? new PointAmount(chipPrice.value(), { nonNegative: true, label: 'チップ換算' })
+        : new PointAmount(chipPrice, { nonNegative: true, label: 'チップ換算' });
 
     const resolvedFeeSplitMode = feeSplitMode ?? (uniquePlayerIds.length === 4 ? 'equal' : 'games');
     if (!['equal', 'games', 'last', 'top', 'manual'].includes(resolvedFeeSplitMode)) {
-      throw new Error(`未定義の場代割り勘方式である: ${String(resolvedFeeSplitMode)}`);
+      throw new Error(`未定義の場代割り勘方法である: ${String(resolvedFeeSplitMode)}`);
     }
 
     this.#id = id.trim();
@@ -143,8 +143,8 @@ export class GameSession {
     this.#inputMode = inputMode;
     this.#ruleId = resolvedRuleId;
     this.#playerIds = uniquePlayerIds;
-    this.#rate = rateYen;
-    this.#chipPrice = chipPriceYen;
+    this.#rate = rateAmount;
+    this.#chipPrice = chipPriceAmount;
     this.#feeSplitMode = resolvedFeeSplitMode;
 
     this.#chips = new Map();
@@ -155,17 +155,16 @@ export class GameSession {
       if (typeof chipVal !== 'number' || !Number.isSafeInteger(chipVal)) {
         throw new Error(`チップ枚数は1枚単位の整数である必要がある: ${pid}=${String(chipVal)}`);
       }
-      const feePaidYen = new YenAmount(feePayments[pid] ?? 0, {
-        nonNegative: true,
-        label: `立替場代支払額(${pid})`,
+      const feePaidAmount = new PointAmount(feePayments[pid] ?? 0, {
+        label: `場代立替(${pid})`,
       });
-      const manualShareYen = new YenAmount(manualFeeShares[pid] ?? 0, {
+      const manualShareAmount = new PointAmount(manualFeeShares[pid] ?? 0, {
         nonNegative: true,
-        label: `手動場代負担額(${pid})`,
+        label: `各自の場代負担(${pid})`,
       });
       this.#chips.set(pid, Object.is(chipVal, -0) ? 0 : chipVal);
-      this.#feePayments.set(pid, feePaidYen);
-      this.#manualFeeShares.set(pid, manualShareYen);
+      this.#feePayments.set(pid, feePaidAmount);
+      this.#manualFeeShares.set(pid, manualShareAmount);
     }
 
     if (!Array.isArray(games)) {
@@ -199,7 +198,7 @@ export class GameSession {
     }
 
     if (!Array.isArray(settledTransfers)) {
-      throw new Error('送金精算完了状態一覧は配列である必要がある');
+      throw new Error('ポイント移動完了状態一覧は配列である必要がある');
     }
     this.#settledTransfers = [];
     const stage1Transfers = [];
@@ -223,7 +222,7 @@ export class GameSession {
 
   /**
    * 対局日（`YYYY-MM-DD` 文字列）を返す。
-   * 共通ヘッダー・精算テキスト見出し・画面表示およびJSON出力に用いる。
+   * 共通ヘッダー・集計テキスト見出し・画面表示およびJSON出力に用いる。
    * @returns {string} 対局日文字列
    */
   date() {
@@ -298,27 +297,27 @@ export class GameSession {
   }
 
   /**
-   * 1ptあたりレート単価（整数円）を返す。
+   * 1ptあたりの換算値（整数P）を返す。
    * 画面表示および設定参照に用いる。
-   * @returns {number} レート単価（円/pt）
+   * @returns {number} 換算値（P/pt）
    */
   rate() {
     return this.#rate.value();
   }
 
   /**
-   * チップ1枚あたり単価（整数円）を返す。
+   * チップ1枚あたりの換算値（整数P）を返す。
    * 画面表示および設定参照に用いる。
-   * @returns {number} チップ単価（円/枚）
+   * @returns {number} チップ換算値（P/枚）
    */
   chipPrice() {
     return this.#chipPrice.value();
   }
 
   /**
-   * 現在の場代割り勘方式を返す。
-   * 場代配分計算および精算画面の表示選択状態に用いる。
-   * @returns {'equal'|'games'|'last'|'top'|'manual'} 場代割り勘方式
+   * 現在の場代割り勘方法を返す。
+   * 場代配分計算および集計画面の表示選択状態に用いる。
+   * @returns {'equal'|'games'|'last'|'top'|'manual'} 場代割り勘方法
    */
   feeSplitMode() {
     return this.#feeSplitMode;
@@ -363,7 +362,7 @@ export class GameSession {
 
   /**
    * 半荘を半荘順番号昇順で走査する反復子を返す。
-   * スコア帳描画および精算計算に用いる。
+   * スコア帳描画および集計計算に用いる。
    * @returns {Iterator<HalfGame>} 半荘反復子
    */
   gamesIterable() {
@@ -408,34 +407,34 @@ export class GameSession {
   }
 
   /**
-   * 指定参加者の立替場代支払額を返す。
+   * 指定参加者の場代立替を返す。
    * 非参加者が指定された場合はエラーを送出する。
    * @param {string} playerId プレイヤーID
-   * @returns {number} 立替場代支払額（円）
+   * @returns {number} 場代立替（P）
    */
   feePaidOf(playerId) {
     if (!this.#feePayments.has(playerId)) {
-      throw new Error(`セッション外のプレイヤーの立替場代は参照できない: ${String(playerId)}`);
+      throw new Error(`セッション外のプレイヤーの場代立替は参照できない: ${String(playerId)}`);
     }
     return this.#feePayments.get(playerId).value();
   }
 
   /**
-   * 指定参加者の手動場代負担額を返す。
+   * 指定参加者の各自の場代負担（手動指定）を返す。
    * 非参加者が指定された場合はエラーを送出する。
    * @param {string} playerId プレイヤーID
-   * @returns {number} 手動場代負担額（円）
+   * @returns {number} 各自の場代負担（P）
    */
   manualFeeShareOf(playerId) {
     if (!this.#manualFeeShares.has(playerId)) {
-      throw new Error(`セッション外の手動場代負担額は参照できない: ${String(playerId)}`);
+      throw new Error(`セッション外の各自の場代負担は参照できない: ${String(playerId)}`);
     }
     return this.#manualFeeShares.get(playerId).value();
   }
 
   /**
-   * 指定プレイヤーが本セッション内で対局または精算実績を持つかを判定する。
-   * 既存半荘への参加、またはチップ・立替場代・手動負担額のいずれかが非ゼロであれば `true` を返す。
+   * 指定プレイヤーが本セッション内で対局または集計実績を持つかを判定する。
+   * 既存半荘への参加、またはチップ・場代立替・各自の場代負担のいずれかが非ゼロであれば `true` を返す。
    * @param {string} playerId プレイヤーID
    * @returns {boolean} 実績を保持していれば `true`
    */
@@ -1077,7 +1076,7 @@ export class GameSession {
 
   /**
    * 対局セッションの設定（日付・メモ・入力方式・ルール・参加メンバー）を検証のうえ更新する。
-   * レート・チップ単価は現在の値を維持し、実績保持メンバーの除外禁止、半荘登録済みセッションでの入力方式変更禁止および素点入力時の持ち点変更禁止を検証した後に完了状態を同期する。
+   * 換算（P/pt）・チップ（P/枚）は現在の値を維持し、実績保持メンバーの除外禁止、半荘登録済みセッションでの入力方式変更禁止および素点入力時の持ち点変更禁止を検証した後に完了状態を同期する。
    * @param {{
    *   date: string|Date|GameDate,
    *   memo?: string,
@@ -1122,7 +1121,7 @@ export class GameSession {
     const nextPlayerSet = new Set(params.playerIds);
     for (const existingPid of this.#playerIds) {
       if (!nextPlayerSet.has(existingPid) && this.hasPlayerActivity(existingPid)) {
-        throw new Error(`半荘参加または収支実績があるメンバーは除外できない: ${existingPid}`);
+        throw new Error(`半荘参加または集計実績があるメンバーは除外できない: ${existingPid}`);
       }
     }
 
@@ -1148,8 +1147,8 @@ export class GameSession {
     const nextManual = new Map();
     for (const pid of params.playerIds) {
       nextChips.set(pid, this.#chips.get(pid) ?? 0);
-      nextFees.set(pid, this.#feePayments.get(pid) ?? new YenAmount(0));
-      nextManual.set(pid, this.#manualFeeShares.get(pid) ?? new YenAmount(0));
+      nextFees.set(pid, this.#feePayments.get(pid) ?? new PointAmount(0));
+      nextManual.set(pid, this.#manualFeeShares.get(pid) ?? new PointAmount(0));
     }
     this.#playerIds = [...params.playerIds];
     this.#chips = nextChips;
@@ -1160,24 +1159,24 @@ export class GameSession {
   }
 
   /**
-   * レート単価を更新し、送金明細変化に応じて精算完了状態を同期する。
-   * 0円以上の整数であることを検証する。
-   * @param {number} rate 新しいレート単価（円/pt）
-   * @param {ScoringRule} rule 適用計算ルール
+   * 換算（P/pt）を更新し、移動明細変化に応じてポイント移動完了状態を同期する。
+   * 0P以上の整数であることを検証する。
+   * @param {number} rate 新しい換算値（P/pt）
+   * @param {ScoringRule|null} rule 適用計算ルール
    */
   updateRate(rate, rule) {
-    this.#rate = new YenAmount(rate, { nonNegative: true, label: 'レート' });
+    this.#rate = new PointAmount(rate, { nonNegative: true, label: '換算' });
     this.syncSettledTransfers(rule);
   }
 
   /**
-   * チップ単価を更新し、送金明細変化に応じて精算完了状態を同期する。
-   * 0円以上の整数であることを検証する。
-   * @param {number} chipPrice 新しいチップ単価（円/枚）
-   * @param {ScoringRule} rule 適用計算ルール
+   * チップ換算（P/枚）を更新し、移動明細変化に応じてポイント移動完了状態を同期する。
+   * 0P以上の整数であることを検証する。
+   * @param {number} chipPrice 新しいチップ換算値（P/枚）
+   * @param {ScoringRule|null} rule 適用計算ルール
    */
   updateChipPrice(chipPrice, rule) {
-    this.#chipPrice = new YenAmount(chipPrice, { nonNegative: true, label: 'チップ単価' });
+    this.#chipPrice = new PointAmount(chipPrice, { nonNegative: true, label: 'チップ換算' });
     this.syncSettledTransfers(rule);
   }
 
@@ -1277,7 +1276,7 @@ export class GameSession {
   }
 
   /**
-   * 全参加メンバーのチップ増減枚数を一括検証・更新し、精算完了状態を1回で同期する。
+   * 全参加メンバーのチップ増減枚数を一括検証・更新し、ポイント移動完了状態を1回で同期する。
    * 非参加者キー・欠落メンバー・非整数を1件でも検知した場合は既存値を変更せずエラーを送出する。
    * @param {Record<string, number>} chipMap 全参加メンバーのチップ枚数マップ
    * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
@@ -1317,25 +1316,61 @@ export class GameSession {
   }
 
   /**
-   * 指定参加者の立替場代支払額を更新し、精算完了状態を同期する。
-   * 0円以上の整数であることを検証する。
-   * @param {string} playerId 対象プレイヤーID
-   * @param {number} amount 新しい立替場代支払額（円）
-   * @param {ScoringRule} rule 適用計算ルール
+   * 全参加メンバーの場代立替を一括検証・更新し、ポイント移動完了状態を1回で同期する。
+   * 非参加者キー・欠落メンバー・非整数を1件でも検知した場合は既存値を変更せずエラーを送出する。
+   * @param {Record<string, number>} feePaymentMap 全参加メンバーの場代立替マップ（P、符号付き整数）
+   * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
    */
-  updateFeePayment(playerId, amount, rule) {
-    if (!this.hasParticipant(playerId)) {
-      throw new Error(`セッション外のプレイヤーの立替場代は更新できない: ${String(playerId)}`);
+  updateAllFeePayments(feePaymentMap, rule = null) {
+    if (this.#inputMode === 'point') {
+      if (rule !== null && rule !== undefined) {
+        throw new Error('ポイント入力の対局セッションに計算ルールは指定できない');
+      }
+    } else if (!(rule instanceof ScoringRule)) {
+      throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
     }
-    this.#feePayments.set(playerId, new YenAmount(amount, { nonNegative: true, label: '立替場代支払額' }));
+    if (!feePaymentMap || typeof feePaymentMap !== 'object' || Array.isArray(feePaymentMap)) {
+      throw new Error('場代立替一括更新マップはオブジェクトである必要がある');
+    }
+    for (const key of Object.keys(feePaymentMap)) {
+      if (!this.hasParticipant(key)) {
+        throw new Error(`セッション外のプレイヤーの場代立替は更新できない: ${String(key)}`);
+      }
+    }
+    /** @type {Map<string, PointAmount>} */
+    const validated = new Map();
+    for (const pid of this.#playerIds) {
+      if (!(pid in feePaymentMap)) {
+        throw new Error(`参加メンバーの場代立替が不足している: ${pid}`);
+      }
+      validated.set(pid, new PointAmount(feePaymentMap[pid], { label: `場代立替(${pid})` }));
+    }
+    for (const [pid, amount] of validated.entries()) {
+      this.#feePayments.set(pid, amount);
+    }
     this.syncSettledTransfers(rule);
   }
 
   /**
-   * 場代割り勘方式を変更し、精算完了状態を同期する。
+   * 指定参加者の場代立替を更新し、ポイント移動完了状態を同期する。
+   * 飲食注文分の個人負担差引を含め1P単位の符号付き整数であることを検証する。
+   * @param {string} playerId 対象プレイヤーID
+   * @param {number} amount 新しい場代立替（P、符号付き整数）
+   * @param {ScoringRule|null} rule 適用計算ルール
+   */
+  updateFeePayment(playerId, amount, rule) {
+    if (!this.hasParticipant(playerId)) {
+      throw new Error(`セッション外のプレイヤーの場代立替は更新できない: ${String(playerId)}`);
+    }
+    this.#feePayments.set(playerId, new PointAmount(amount, { label: '場代立替' }));
+    this.syncSettledTransfers(rule);
+  }
+
+  /**
+   * 場代割り勘方法を変更し、ポイント移動完了状態を同期する。
    * 定義済み5区分以外の値が指定された場合は区分値エラーを送出する。
-   * @param {'equal'|'games'|'last'|'top'|'manual'} mode 新しい場代割り勘方式
-   * @param {ScoringRule} rule 適用計算ルール
+   * @param {'equal'|'games'|'last'|'top'|'manual'} mode 新しい場代割り勘方法
+   * @param {ScoringRule|null} rule 適用計算ルール
    */
   updateFeeSplitMode(mode, rule) {
     const previousMode = this.#feeSplitMode;
@@ -1349,22 +1384,22 @@ export class GameSession {
   }
 
   /**
-   * 手動指定時の指定参加者の場代負担額を更新し、精算完了状態を同期する。
-   * 0円以上の整数であることを検証する。
+   * 手動指定時の指定参加者の各自の場代負担を更新し、ポイント移動完了状態を同期する。
+   * 0P以上の整数であることを検証する。
    * @param {string} playerId 対象プレイヤーID
-   * @param {number} amount 新しい手動場代負担額（円）
-   * @param {ScoringRule} rule 適用計算ルール
+   * @param {number} amount 新しい各自の場代負担（P）
+   * @param {ScoringRule|null} rule 適用計算ルール
    */
   updateManualFeeShare(playerId, amount, rule) {
     if (!this.hasParticipant(playerId)) {
-      throw new Error(`セッション外の手動場代負担額は更新できない: ${String(playerId)}`);
+      throw new Error(`セッション外の各自の場代負担は更新できない: ${String(playerId)}`);
     }
-    this.#manualFeeShares.set(playerId, new YenAmount(amount, { nonNegative: true, label: '手動場代負担額' }));
+    this.#manualFeeShares.set(playerId, new PointAmount(amount, { nonNegative: true, label: '各自の場代負担' }));
     this.syncSettledTransfers(rule);
   }
 
   /**
-   * 新しい半荘を検証のうえセッション末尾へ追加し、精算完了状態を同期する。
+   * 新しい半荘を検証のうえセッション末尾へ追加し、ポイント移動完了状態を同期する。
    * セッション参加者所属検証、入力方式一致、合計一致、トビ・飛ばし相手整合、およびポイント計算整合性を検証してから追加する。
    * @param {{ id: string, entries: Array<object> }} params 半荘入力
    * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
@@ -1395,7 +1430,7 @@ export class GameSession {
   }
 
   /**
-   * 既存の半荘を検証のうえ更新し、精算完了状態を同期する。
+   * 既存の半荘を検証のうえ更新し、ポイント移動完了状態を同期する。
    * 対象半荘IDが存在しない場合は対象不在エラーを送出する。
    * @param {string} gameId 更新対象の半荘ID
    * @param {{ entries: Array<object> }} params 更新パラメータ
@@ -1428,7 +1463,7 @@ export class GameSession {
   }
 
   /**
-   * 指定IDの半荘を削除し、残存半荘の半荘順番号を1から昇順で連番再採番して精算完了状態を同期する。
+   * 指定IDの半荘を削除し、残存半荘の半荘順番号を1から昇順で連番再採番してポイント移動完了状態を同期する。
    * 対象半荘が存在しない場合は対象不在エラーを送出する。
    * @param {string} gameId 削除対象の半荘ID
    * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
@@ -1446,10 +1481,10 @@ export class GameSession {
   }
 
   /**
-   * 適用計算ルールに基づき本セッションの精算結果を算出して返す。
-   * メンバー別収支内訳、不一致警告、および最小送金明細を含む精算結果オブジェクトを生成する。
+   * 適用計算ルールに基づき本セッションの集計結果を算出して返す。
+   * メンバー別集計内訳、不一致警告、および最小移動明細を含む集計結果オブジェクトを生成する。
    * @param {ScoringRule|null} [rule=null] 適用計算ルール（ポイント入力時は `null`）
-   * @returns {SettlementResult} 精算結果オブジェクト
+   * @returns {SettlementResult} 集計結果オブジェクト
    */
   settle(rule = null) {
     if (this.#inputMode === 'point') {
@@ -1457,7 +1492,7 @@ export class GameSession {
         throw new Error('ポイント入力の対局セッションに計算ルールは指定できない');
       }
     } else if (!(rule instanceof ScoringRule)) {
-      throw new Error('精算計算の適用ルールは ScoringRule インスタンスである必要がある');
+      throw new Error('集計計算の適用ルールは ScoringRule インスタンスである必要がある');
     }
     return new SettlementResult({
       sessionId: this.#id,
@@ -1476,45 +1511,45 @@ export class GameSession {
   }
 
   /**
-   * 送金精算ストアの1レコードまたは送金明細インスタンスの第1段階整合性を本セッションに対して検証する。
-   * 必須構造、旧 `category` 項目存在時の許容値（`total` / `score` / `fee`）、台帳存在、正整数送金額、および本セッション参加者所属を検証し、第2段階の保持可否を返す。
+   * ポイント移動完了ストアの1レコードまたは移動明細インスタンスの第1段階整合性を本セッションに対して検証する。
+   * 必須構造、旧 `category` 項目存在時の許容値（`total` / `score` / `fee`）、台帳存在、正整数移動ポイント、および本セッション参加者所属を検証し、第2段階の保持可否を返す。
    * @param {TransferItem|{
    *   sessionId?: string,
    *   category?: 'total'|'score'|'fee',
    *   fromPlayerId: string,
    *   toPlayerId: string,
-   *   amount: number|YenAmount
-   * }} record 検証対象の送金精算レコードまたは送金明細
+   *   amount: number|PointAmount
+   * }} record 検証対象のポイント移動完了レコードまたは移動明細
    * @param {import('./PlayerList.js').PlayerList|null} [playerList=null] 台帳存在検証用のプレイヤー一覧
-   * @returns {{ keep: boolean, transfer: TransferItem }} 第2段階保持フラグと検証済み送金明細
+   * @returns {{ keep: boolean, transfer: TransferItem }} 第2段階保持フラグと検証済み移動明細
    */
   validateSettledTransferRecord(record, playerList = null) {
     if (record instanceof TransferItem) {
       const transfer = record.withSettled(true);
       if (playerList !== null && (!playerList.has(transfer.fromPlayerId()) || !playerList.has(transfer.toPlayerId()))) {
-        throw new Error('送金精算が参照するプレイヤーが存在しない');
+        throw new Error('ポイント移動完了レコードが参照するプレイヤーが存在しない');
       }
       if (!this.hasParticipant(transfer.fromPlayerId()) || !this.hasParticipant(transfer.toPlayerId())) {
-        throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
+        throw new Error(`ポイント移動完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
       }
       return { keep: true, transfer };
     }
 
     if (!record || typeof record !== 'object' || Array.isArray(record)) {
-      throw new Error('送金精算レコードが不正である');
+      throw new Error('ポイント移動完了レコードが不正である');
     }
     if (
       Object.prototype.hasOwnProperty.call(record, 'sessionId') &&
       record.sessionId !== undefined &&
       (typeof record.sessionId !== 'string' || record.sessionId.trim() !== this.#id)
     ) {
-      throw new Error(`送金精算レコードのセッションIDが一致しない: ${String(record.sessionId)}`);
+      throw new Error(`ポイント移動完了レコードのセッションIDが一致しない: ${String(record.sessionId)}`);
     }
 
     let keep = true;
     if (Object.prototype.hasOwnProperty.call(record, 'category')) {
       if (record.category !== 'total' && record.category !== 'score' && record.category !== 'fee') {
-        throw new Error(`未定義の精算区分値である: ${String(record.category)}`);
+        throw new Error(`未定義の旧区分値である: ${String(record.category)}`);
       }
       keep = record.category === 'total';
     }
@@ -1526,7 +1561,7 @@ export class GameSession {
         !playerList.has(record.fromPlayerId.trim()) ||
         !playerList.has(record.toPlayerId.trim())
       ) {
-        throw new Error('送金精算が参照するプレイヤーが存在しない');
+        throw new Error('ポイント移動完了レコードが参照するプレイヤーが存在しない');
       }
     }
 
@@ -1537,32 +1572,32 @@ export class GameSession {
       settled: true,
     });
     if (!this.hasParticipant(transfer.fromPlayerId()) || !this.hasParticipant(transfer.toPlayerId())) {
-      throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
+      throw new Error(`ポイント移動完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
     }
     return { keep, transfer };
   }
 
   /**
-   * 廃止区分除外後の完了送金明細一覧について同一セッション内の送金ペア一意性を検証し、本セッションへ反映する。
-   * セッション外プレイヤーや同一送金ペアの重複を検知した場合は既存状態を変更せず整合性エラーを送出して停止する。
-   * @param {TransferItem[]} transfers 反映対象の完了送金明細配列
+   * 廃止区分除外後の完了移動明細一覧について同一セッション内の移動ペア一意性を検証し、本セッションへ反映する。
+   * セッション外プレイヤーや同一移動ペアの重複を検知した場合は既存状態を変更せず整合性エラーを送出して停止する。
+   * @param {TransferItem[]} transfers 反映対象の完了移動明細配列
    */
   restoreSettledTransfers(transfers) {
     if (!Array.isArray(transfers)) {
-      throw new Error('送金精算完了状態一覧は配列である必要がある');
+      throw new Error('ポイント移動完了状態一覧は配列である必要がある');
     }
     const seenPairKeys = new Set();
     const nextList = [];
     for (const item of transfers) {
       if (!(item instanceof TransferItem)) {
-        throw new Error('完了済み送金明細は TransferItem インスタンスである必要がある');
+        throw new Error('完了済み移動明細は TransferItem インスタンスである必要がある');
       }
       const transfer = item.withSettled(true);
       if (!this.hasParticipant(transfer.fromPlayerId()) || !this.hasParticipant(transfer.toPlayerId())) {
-        throw new Error(`送金精算完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
+        throw new Error(`ポイント移動完了状態にセッション外のプレイヤーが含まれている: ${transfer.pairKey()}`);
       }
       if (seenPairKeys.has(transfer.pairKey())) {
-        throw new Error(`送金精算完了状態の送金ペアが重複している: ${transfer.pairKey()}`);
+        throw new Error(`ポイント移動完了状態の移動ペアが重複している: ${transfer.pairKey()}`);
       }
       seenPairKeys.add(transfer.pairKey());
       nextList.push(transfer);
@@ -1571,9 +1606,9 @@ export class GameSession {
   }
 
   /**
-   * 最新の単一送金精算明細と照合し、送金ペア・送金額が変化または不一致抑止となった精算完了状態を消去する。
-   * 同一送金ペアかつ同一送金金額が維持されている完了明細のみ保持する。
-   * @param {ScoringRule} rule 適用計算ルール
+   * 最新のポイント移動リストと照合し、移動ペア・移動ポイントが変化または不一致抑止となった移動完了状態を消去する。
+   * 同一移動ペアかつ同一移動ポイントが維持されている完了明細のみ保持する。
+   * @param {ScoringRule|null} rule 適用計算ルール
    */
   syncSettledTransfers(rule) {
     const result = this.settle(rule);
@@ -1581,11 +1616,11 @@ export class GameSession {
   }
 
   /**
-   * 指定された送金ペアの精算完了チェック状態を切り替える。
-   * 不一致による送金抑止中、または現在の最終精算送金リストに存在しないペアが指定された場合はエラーを送出して停止する。
-   * @param {string} fromPlayerId 支払者ID
-   * @param {string} toPlayerId 受取者ID
-   * @param {ScoringRule} rule 適用計算ルール
+   * 指定された移動ペアの完了チェック状態を切り替える。
+   * 不一致による移動抑止中、または現在のポイント移動リストに存在しないペアが指定された場合はエラーを送出して停止する。
+   * @param {string} fromPlayerId 移動元ID
+   * @param {string} toPlayerId 移動先ID
+   * @param {ScoringRule|null} rule 適用計算ルール
    * @returns {boolean} 切替後の完了状態（完了なら `true`）
    */
   toggleTransferSettled(fromPlayerId, toPlayerId, rule) {
@@ -1595,7 +1630,7 @@ export class GameSession {
     }
     const current = result.findTransfer(fromPlayerId, toPlayerId);
     if (!current) {
-      throw new Error(`対象の送金明細が存在しない: ${String(fromPlayerId)}->${String(toPlayerId)}`);
+      throw new Error(`対象の移動明細が存在しない: ${String(fromPlayerId)}->${String(toPlayerId)}`);
     }
     const existingIndex = this.#settledTransfers.findIndex((saved) => saved.matches(current));
     if (existingIndex !== -1) {
@@ -1603,7 +1638,7 @@ export class GameSession {
       return false;
     }
     if (this.#settledTransfers.some((saved) => saved.pairKey() === current.pairKey())) {
-      throw new Error(`送金精算完了状態の送金ペアが重複している: ${current.pairKey()}`);
+      throw new Error(`ポイント移動完了状態の移動ペアが重複している: ${current.pairKey()}`);
     }
     this.#settledTransfers.push(current.withSettled(true));
     return true;
@@ -1611,7 +1646,7 @@ export class GameSession {
 
   /**
    * 永続化およびJSON出力用に、5つの取引論理データストア形式のレコード束へ変換する。
-   * 対局セッション・対局参加者・半荘・半荘明細・送金精算の正規化レコードを返す。
+   * 対局セッション・対局参加者・半荘・半荘明細・ポイント移動完了の正規化レコードを返す。
    * @returns {{
    *   sessionRecord: object,
    *   participantRecords: Array<object>,
@@ -1636,8 +1671,8 @@ export class GameSession {
       playerId: pid,
       orderIndex,
       chips: this.#chips.get(pid) ?? 0,
-      feePaid: (this.#feePayments.get(pid) ?? new YenAmount(0)).value(),
-      manualFeeShare: (this.#manualFeeShares.get(pid) ?? new YenAmount(0)).value(),
+      feePaid: (this.#feePayments.get(pid) ?? new PointAmount(0)).value(),
+      manualFeeShare: (this.#manualFeeShares.get(pid) ?? new PointAmount(0)).value(),
     }));
     const halfGameRecords = this.#games.map((game) => game.toGameRecord(this.#id));
     const halfGameEntryRecords = [];

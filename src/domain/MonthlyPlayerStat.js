@@ -1,11 +1,11 @@
 import { AverageRank } from './AverageRank.js';
 import { GameDate } from './GameDate.js';
 import { PointValue } from './PointValue.js';
-import { YenAmount } from './YenAmount.js';
+import { PointAmount } from './PointAmount.js';
 
 /**
- * 通算成績画面における対局年月（`YYYY-MM`）1か月分の月別集計および累積収支を表す不変結果クラスである。
- * 月内の参加対局数・対局数・平均着順・総スコア・単月収支・期間先頭対象月からの累積収支を保持し、年月昇順および降順の比較を担う。
+ * 通算成績画面における対局年月（`YYYY-MM`）1か月分の月別集計および累積合計Pを表す不変結果クラスである。
+ * 月内の参加対局数・対局数・平均着順・総スコア・単月合計P・期間先頭対象月からの累積合計Pを保持し、年月昇順および降順の比較を担う。
  */
 export class MonthlyPlayerStat {
   /** @type {string} */
@@ -18,13 +18,13 @@ export class MonthlyPlayerStat {
   #averageRank;
   /** @type {PointValue} */
   #totalPoints;
-  /** @type {YenAmount} */
+  /** @type {PointAmount} */
   #balance;
-  /** @type {YenAmount} */
+  /** @type {PointAmount} */
   #cumulativeBalance;
 
   /**
-   * 1か月分のプレイヤー月別集計項目と累積収支を検証してオブジェクトを生成する。
+   * 1か月分のプレイヤー月別集計項目と累積合計Pを検証してオブジェクトを生成する。
    * 実在する `YYYY-MM` 年月書式、参加対局数1以上、および月内0回時と1回以上時の平均着順・総スコアの整合性を検証する。
    * @param {{
    *   yearMonth: string,
@@ -32,8 +32,8 @@ export class MonthlyPlayerStat {
    *   gamesPlayed: number,
    *   averageRank?: number|AverageRank|null,
    *   totalPoints: number|PointValue,
-   *   balance: number|YenAmount,
-   *   cumulativeBalance: number|YenAmount
+   *   balance: number|PointAmount,
+   *   cumulativeBalance: number|PointAmount
    * }} params 月別集計1件の定義
    */
   constructor(params) {
@@ -64,11 +64,11 @@ export class MonthlyPlayerStat {
 
     const parsedPoints = totalPoints instanceof PointValue ? totalPoints : new PointValue(totalPoints);
     const parsedBalance =
-      balance instanceof YenAmount ? balance : new YenAmount(balance, { label: '単月収支' });
+      balance instanceof PointAmount ? balance : new PointAmount(balance, { label: '単月合計P' });
     const parsedCumulativeBalance =
-      cumulativeBalance instanceof YenAmount
+      cumulativeBalance instanceof PointAmount
         ? cumulativeBalance
-        : new YenAmount(cumulativeBalance, { label: '累積収支' });
+        : new PointAmount(cumulativeBalance, { label: '累積合計P' });
 
     let parsedAverageRank = null;
     if (gamesPlayed === 0) {
@@ -215,18 +215,18 @@ export class MonthlyPlayerStat {
   }
 
   /**
-   * 場代を含まない当該月の単月収支（`ポイント収支 + チップ収支`）オブジェクトを返す。
-   * 月別集計一覧の収支表示および複合グラフの上下棒グラフ描画に用いる。
-   * @returns {YenAmount} 単月収支
+   * 場代を含まない当該月の単月合計P（`スコア換算分 + チップ換算分`）オブジェクトを返す。
+   * 月別集計一覧の合計P表示および複合グラフの上下棒グラフ描画に用いる。
+   * @returns {PointAmount} 単月合計P
    */
   balance() {
     return this.#balance;
   }
 
   /**
-   * 期間先頭対象月からの場代を含まない累積収支オブジェクトを返す。
-   * 複合グラフにおける期間内累積収支推移の折れ線グラフ描画に用いる。
-   * @returns {YenAmount} 期間内累積収支
+   * 期間先頭対象月からの場代を含まない累積合計Pオブジェクトを返す。
+   * 複合グラフにおける期間内累積合計P推移の折れ線グラフ描画に用いる。
+   * @returns {PointAmount} 期間内累積合計P
    */
   cumulativeBalance() {
     return this.#cumulativeBalance;

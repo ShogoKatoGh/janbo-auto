@@ -1,23 +1,23 @@
 import { MonthlyPlayerStat } from './MonthlyPlayerStat.js';
-import { YenAmount } from './YenAmount.js';
+import { PointAmount } from './PointAmount.js';
 
 /**
  * 通算成績画面における月別集計および複合グラフ推移データを封入する不変一覧クラスである。
- * 対局年月の一意性・累積収支連続性・期間内収支合計との一致検証、年月降順反復（月別一覧用）・年月昇順反復（複合グラフ用）、および複合縦軸最小最大値算出を担う。
+ * 対局年月の一意性・累積合計P連続性・期間内合計Pとの一致検証、年月降順反復（月別一覧用）・年月昇順反復（複合グラフ用）、および複合縦軸最小最大値算出を担う。
  */
 export class MonthlyPlayerStatList {
   /** @type {MonthlyPlayerStat[]} */
   #itemsDesc;
   /** @type {MonthlyPlayerStat[]} */
   #itemsAsc;
-  /** @type {YenAmount} */
+  /** @type {PointAmount} */
   #totalBalance;
 
   /**
    * 月別集計配列を検証し、年月降順および年月昇順の双方で整列・検算して一覧オブジェクトを生成する。
-   * 対局年月の重複禁止、先頭対象月からの単月収支累計と各月累積収支の一致、および指定時の期間内収支合計との一致を検証する。
+   * 対局年月の重複禁止、先頭対象月からの単月合計P累計と各月累積合計Pの一致、および指定時の期間内合計Pとの一致を検証する。
    * @param {MonthlyPlayerStat[]} [items] 月別集計配列
-   * @param {{ expectedTotalBalance?: number|YenAmount }} [options] 期間内収支合計の整合検証オプション
+   * @param {{ expectedTotalBalance?: number|PointAmount }} [options] 期間内合計Pの整合検証オプション
    */
   constructor(items = [], options = {}) {
     if (!Array.isArray(items)) {
@@ -43,12 +43,12 @@ export class MonthlyPlayerStatList {
     const itemsAsc = [...validated].sort((a, b) => a.compareByYearMonthAsc(b));
     const itemsDesc = [...validated].sort((a, b) => a.compareByYearMonthDesc(b));
 
-    let runningBalance = new YenAmount(0);
+    let runningBalance = new PointAmount(0);
     for (const item of itemsAsc) {
       runningBalance = runningBalance.add(item.balance());
       if (!item.cumulativeBalance().equals(runningBalance)) {
         throw new Error(
-          `月別集計の累積収支が先頭対象月からの単月収支累計と一致しない: 年月=${item.yearMonth()}, 期待=${runningBalance.value()}円, 実際=${item.cumulativeBalance().value()}円`
+          `月別集計の累積合計Pが先頭対象月からの単月合計P累計と一致しない: 年月=${item.yearMonth()}, 期待=${runningBalance.value()}P, 実際=${item.cumulativeBalance().value()}P`
         );
       }
     }
@@ -75,7 +75,7 @@ export class MonthlyPlayerStatList {
 
   /**
    * 古い年月順（昇順）で月別集計を走査する反復子を返す。
-   * 通算成績画面 `00600` の単月収支・期間内累積収支複合グラフ描画に用いる。
+   * 通算成績画面 `00600` の単月合計P・累積合計P複合グラフ描画に用いる。
    * @returns {IterableIterator<MonthlyPlayerStat>} 年月昇順の月別集計反復子
    */
   ascendingIterable() {
@@ -141,33 +141,33 @@ export class MonthlyPlayerStatList {
   }
 
   /**
-   * 全対象月の単月収支を合算した期間内収支合計オブジェクトを返す。
-   * 複合グラフ上部の期間内収支合計表示および整合検証に用いる。
-   * @returns {YenAmount} 単月収支の合計金額
+   * 全対象月の単月合計Pを合算した期間内合計Pオブジェクトを返す。
+   * 複合グラフ上部の期間内合計P表示および整合検証に用いる。
+   * @returns {PointAmount} 単月合計Pの合計
    */
   totalBalance() {
     return this.#totalBalance;
   }
 
   /**
-   * 各月の単月収支合計が指定された期間内収支合計と一致することを検証する。
+   * 各月の単月合計Pの合計が指定された期間内合計Pと一致することを検証する。
    * 不一致を検知した場合はデータ整合性エラーを送出して処理を停止する。
-   * @param {number|YenAmount} expectedTotalBalance 比較対象の期間内収支合計
+   * @param {number|PointAmount} expectedTotalBalance 比較対象の期間内合計P
    */
   validateTotalBalance(expectedTotalBalance) {
     const expected =
-      expectedTotalBalance instanceof YenAmount
+      expectedTotalBalance instanceof PointAmount
         ? expectedTotalBalance
-        : new YenAmount(expectedTotalBalance, { label: '期間内収支合計' });
+        : new PointAmount(expectedTotalBalance, { label: '期間内合計P' });
     if (!this.#totalBalance.equals(expected)) {
       throw new Error(
-        `各月の単月収支合計が期間内収支合計と一致しない: 単月収支合計=${this.#totalBalance.value()}円, 期間内収支合計=${expected.value()}円`
+        `各月の単月合計Pの合計が期間内合計Pと一致しない: 単月合計P合計=${this.#totalBalance.value()}P, 期間内合計P=${expected.value()}P`
       );
     }
   }
 
   /**
-   * 単月収支と期間内累積収支の双方を含む複合グラフ用の最小値・最大値および0基準線を含む縦軸境界を算出して返す。
+   * 単月合計Pと累積合計Pの双方を含む複合グラフ用の最小値・最大値および0基準線を含む縦軸境界を算出して返す。
    * 対象月が0件の場合は `null` を返す。
    * @returns {{ min: number, max: number, axisMin: number, axisMax: number }|null} 複合縦軸の最小最大範囲または `null`
    */

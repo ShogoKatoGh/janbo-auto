@@ -244,7 +244,7 @@ export class JanboStore {
   }
 
   /**
-   * カスタム計算ルールを更新し、参照セッションの精算完了状態を同期して即時保存する。
+   * カスタム計算ルールを更新し、参照セッションのポイント移動完了状態を同期して即時保存する。
    * プリセットルールの編集および半荘登録済みセッション参照中の持ち点変更はエラーで拒否する。
    * @param {string} ruleId 更新対象の計算ルールID
    * @param {object} params 更新パラメータ
@@ -399,7 +399,7 @@ export class JanboStore {
 
   /**
    * 指定対局セッションへ半荘を追加し、即時保存する。
-   * 半荘の参加4人検証、素点合計一致検証、トビ検証、および精算完了状態同期を実行する。
+   * 半荘の参加4人検証、素点合計一致検証、トビ検証、およびポイント移動完了状態同期を実行する。
    * @param {string} sessionId 対象セッションID
    * @param {{ id: string, entries: Array<object> }} params 半荘入力
    * @returns {HalfGame} 追加された半荘
@@ -414,7 +414,7 @@ export class JanboStore {
 
   /**
    * 指定対局セッションの既存半荘を更新し、即時保存する。
-   * 検証通過後に差し替え、精算完了状態を同期する。
+   * 検証通過後に差し替え、ポイント移動完了状態を同期する。
    * @param {string} sessionId 対象セッションID
    * @param {string} gameId 更新対象の半荘ID
    * @param {{ entries: Array<object> }} params 更新パラメータ
@@ -430,7 +430,7 @@ export class JanboStore {
 
   /**
    * 指定対局セッションから半荘を削除して残存半荘を再採番し、即時保存する。
-   * 削除後に精算完了状態を同期する。
+   * 削除後にポイント移動完了状態を同期する。
    * @param {string} sessionId 対象セッションID
    * @param {string} gameId 削除対象の半荘ID
    */
@@ -442,10 +442,10 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションのレート単価を更新し、即時保存する。
-   * 送金変化時の精算完了状態クリアを連動実行する。
+   * 指定対局セッションの換算（P/pt）を更新し、即時保存する。
+   * 移動明細変化時の移動完了状態クリアを連動実行する。
    * @param {string} sessionId 対象セッションID
-   * @param {number} rate 新しいレート単価
+   * @param {number} rate 新しい換算値（P/pt）
    */
   updateSessionRate(sessionId, rate) {
     const session = this.#sessions.getById(sessionId);
@@ -455,10 +455,10 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションのチップ単価を更新し、即時保存する。
-   * 送金変化時の精算完了状態クリアを連動実行する。
+   * 指定対局セッションのチップ換算（P/枚）を更新し、即時保存する。
+   * 移動明細変化時の移動完了状態クリアを連動実行する。
    * @param {string} sessionId 対象セッションID
-   * @param {number} chipPrice 新しいチップ単価
+   * @param {number} chipPrice 新しいチップ換算値（P/枚）
    */
   updateSessionChipPrice(sessionId, chipPrice) {
     const session = this.#sessions.getById(sessionId);
@@ -486,7 +486,7 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションの全参加メンバーのチップ増減枚数を一括検証・更新し、1回の保存と精算完了状態同期を実行する。
+   * 指定対局セッションの全参加メンバーのチップ増減枚数を一括検証・更新し、1回の保存とポイント移動完了状態同期を実行する。
    * チップ入力ポップアップの確定操作に用いる。
    * @param {string} sessionId 対象セッションID
    * @param {Record<string, number>} chipMap 全参加メンバーのチップ枚数マップ
@@ -499,11 +499,24 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションのメンバー別立替場代支払額を更新し、即時保存する。
-   * 送金変化時の精算完了状態クリアを連動実行する。
+   * 指定対局セッションの全参加メンバーの場代立替を一括検証・更新し、1回の保存とポイント移動完了状態同期を実行する。
+   * 対局集計画面の場代立替キーパッド確定操作に用いる。
+   * @param {string} sessionId 対象セッションID
+   * @param {Record<string, number>} feePaymentMap 全参加メンバーの場代立替マップ（P、符号付き整数）
+   */
+  updateSessionFeePayments(sessionId, feePaymentMap) {
+    const session = this.#sessions.getById(sessionId);
+    const rule = session.resolveRule(this.#rules);
+    session.updateAllFeePayments(feePaymentMap, rule);
+    this.save();
+  }
+
+  /**
+   * 指定対局セッションのメンバー別場代立替を更新し、即時保存する。
+   * 移動明細変化時の移動完了状態クリアを連動実行する。
    * @param {string} sessionId 対象セッションID
    * @param {string} playerId 対象プレイヤーID
-   * @param {number} amount 立替場代支払額（円）
+   * @param {number} amount 場代立替（P、符号付き整数）
    */
   updateSessionFeePayment(sessionId, playerId, amount) {
     const session = this.#sessions.getById(sessionId);
@@ -513,10 +526,10 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションの場代割り勘方式を更新し、即時保存する。
-   * 送金変化時の精算完了状態クリアを連動実行する。
+   * 指定対局セッションの場代割り勘方法を更新し、即時保存する。
+   * 移動明細変化時の移動完了状態クリアを連動実行する。
    * @param {string} sessionId 対象セッションID
-   * @param {'equal'|'games'|'last'|'top'|'manual'} mode 場代割り勘方式
+   * @param {'equal'|'games'|'last'|'top'|'manual'} mode 場代割り勘方法
    */
   updateSessionFeeSplitMode(sessionId, mode) {
     const session = this.#sessions.getById(sessionId);
@@ -526,11 +539,11 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションの手動場代負担額を更新し、即時保存する。
-   * 送金変化時の精算完了状態クリアを連動実行する。
+   * 指定対局セッションの各自の場代負担（手動指定）を更新し、即時保存する。
+   * 移動明細変化時の移動完了状態クリアを連動実行する。
    * @param {string} sessionId 対象セッションID
    * @param {string} playerId 対象プレイヤーID
-   * @param {number} amount 手動場代負担額（円）
+   * @param {number} amount 各自の場代負担（P）
    */
   updateSessionManualFeeShare(sessionId, playerId, amount) {
     const session = this.#sessions.getById(sessionId);
@@ -540,11 +553,11 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションにおける単一送金精算の送金明細完了チェックを切り替え、即時保存する。
-   * 参照先セッション不在、不一致による送金抑止中、または対象送金ペア不在時はエラーを送出して停止する。
+   * 指定対局セッションにおけるポイント移動リストの移動明細完了チェックを切り替え、即時保存する。
+   * 参照先セッション不在、不一致による移動抑止中、または対象移動ペア不在時はエラーを送出して停止する。
    * @param {string} sessionId 対象セッションID
-   * @param {string} fromPlayerId 支払者ID
-   * @param {string} toPlayerId 受取者ID
+   * @param {string} fromPlayerId 移動元ID
+   * @param {string} toPlayerId 移動先ID
    * @returns {boolean} 切替後の完了状態
    */
   toggleTransferSettled(sessionId, fromPlayerId, toPlayerId) {
@@ -556,10 +569,10 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションの精算結果を算出して返す。
-   * メンバー別収支内訳・不一致警告・最小送金明細を取得する。
+   * 指定対局セッションの集計結果を算出して返す。
+   * メンバー別集計内訳・不一致警告・最小移動明細を取得する。
    * @param {string} sessionId 対象セッションID
-   * @returns {import('./SettlementResult.js').SettlementResult} 精算結果オブジェクト
+   * @returns {import('./SettlementResult.js').SettlementResult} 集計結果オブジェクト
    */
   settleSession(sessionId) {
     const session = this.#sessions.getById(sessionId);
@@ -568,7 +581,7 @@ export class JanboStore {
   }
 
   /**
-   * 指定対局セッションにおける「自分」プレイヤーの対局内成績（平均着順・場代を含まない収支・着順獲得回数）を算出して返す。
+   * 指定対局セッションにおける「自分」プレイヤーの対局内成績（平均着順・場代を含まない合計P・着順獲得回数）を算出して返す。
    * 「自分」が未設定のとき、または当該対局の参加メンバーに「自分」が含まれないときは `null` を返す。
    * @param {string} sessionId 対象セッションID
    * @returns {object|null} 当該対局での自分の成績内訳または `null`
@@ -618,7 +631,7 @@ export class JanboStore {
   }
 
   /**
-   * 共通絞り込み条件に基づき、表示対象プレイヤーの4人戦成績・期間内収支合計・月別集計・対戦相手別成績を算出して返す。
+   * 共通絞り込み条件に基づき、表示対象プレイヤーの4人戦成績・期間内合計P・月別集計・対戦相手別成績を算出して返す。
    * プレイヤーID未指定時は `resolveCareerTargetPlayer` で解決し、0人登録時・存在しないプレイヤーID・期間逆転時はエラーを送出して停止する。
    * @param {{
    *   playerId?: string|null,
@@ -695,7 +708,7 @@ export class JanboStore {
   }
 
   /**
-   * 単一対局セッション・参加メンバー・適用計算ルール（素点入力時のみ）・半荘・半荘明細・送金精算完了状態一式をUTF-8向け対局JSON文字列へシリアライズして返す。
+   * 単一対局セッション・参加メンバー・適用計算ルール（素点入力時のみ）・半荘・半荘明細・ポイント移動完了状態一式をUTF-8向け対局JSON文字列へシリアライズして返す。
    * 対局単位のエクスポート出力および他端末への共有に用いる。
    * @param {string} sessionId 出力対象の対局セッションID
    * @returns {string} 単一対局セッション一式のJSON文字列
@@ -1055,10 +1068,10 @@ export class JanboStore {
     const activeTransfers = [];
     for (const trRec of parsed.settledTransfers) {
       if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
-        throw new Error('送金精算レコードが不正である');
+        throw new Error('ポイント移動完了レコードが不正である');
       }
       if (typeof trRec.sessionId !== 'string' || trRec.sessionId.trim() !== sid) {
-        throw new Error(`送金精算が参照するセッションIDが一致しない: ${String(trRec.sessionId)}`);
+        throw new Error(`ポイント移動完了レコードが参照するセッションIDが一致しない: ${String(trRec.sessionId)}`);
       }
       const validated = validatedSession.validateSettledTransferRecord(trRec, sourcePlayers);
       if (validated.keep) {
@@ -1266,7 +1279,7 @@ export class JanboStore {
   }
 
   /**
-   * JSON文字列を2段階検証（第1段階: 構文・7論理データストア構造・区分値・参照整合性・半荘素点合計一致、第2段階: 廃止区分除外後の同一セッション内送金ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
+   * JSON文字列を2段階検証（第1段階: 構文・7論理データストア構造・区分値・参照整合性・半荘素点合計一致、第2段階: 廃止区分除外後の同一セッション内移動ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
    * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
    * @param {string} jsonText 取込対象のJSON文字列
    * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
@@ -1525,7 +1538,7 @@ export class JanboStore {
       nextSessions.add(session);
     }
 
-    // 第1段階: 送金精算ストア全レコードの必須構造・参照先セッションID/プレイヤーID存在・旧category許容値・正整数送金額を一括検証する
+    // 第1段階: ポイント移動完了ストア全レコードの必須構造・参照先セッションID/プレイヤーID存在・旧category許容値・正整数移動ポイントを一括検証する
     /** @type {Map<string, Array<import('./TransferItem.js').TransferItem>>} */
     const activeSettledBySession = new Map();
     for (const sid of sessionIdSet) {
@@ -1533,10 +1546,10 @@ export class JanboStore {
     }
     for (const trRec of parsed.settledTransfers) {
       if (!trRec || typeof trRec !== 'object' || Array.isArray(trRec)) {
-        throw new Error('送金精算レコードが不正である');
+        throw new Error('ポイント移動完了レコードが不正である');
       }
       if (typeof trRec.sessionId !== 'string' || !sessionIdSet.has(trRec.sessionId)) {
-        throw new Error(`送金精算が参照するセッションが存在しない: ${String(trRec.sessionId)}`);
+        throw new Error(`ポイント移動完了レコードが参照するセッションが存在しない: ${String(trRec.sessionId)}`);
       }
       const targetSession = nextSessions.getById(trRec.sessionId);
       const validated = targetSession.validateSettledTransferRecord(trRec, nextPlayers);
@@ -1545,7 +1558,7 @@ export class JanboStore {
       }
     }
 
-    // 第2段階: 廃止区分 score / fee 除外後の完了レコードに対して同一セッション内の送金ペア一意性を検証し精算結果を検算する
+    // 第2段階: 廃止区分 score / fee 除外後の完了レコードに対して同一セッション内の移動ペア一意性を検証し集計結果を検算する
     for (const session of nextSessions) {
       const rule = session.resolveRule(nextRules);
       session.restoreSettledTransfers(activeSettledBySession.get(session.id()));

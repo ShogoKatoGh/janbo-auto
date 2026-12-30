@@ -2,10 +2,10 @@ import {
   GameSession,
   HalfGame,
   JanboStore,
+  PointAmount,
   PointValue,
   RawScore,
   ScoringRule,
-  YenAmount,
 } from '../domain/index.js';
 import { MahjongTile } from './MahjongTile.js';
 import { MahjongHandDiagram } from './MahjongHandDiagram.js';
@@ -459,7 +459,7 @@ const PRIVACY_SUPPORT_GUIDE = Object.freeze({
   title: 'プライバシーポリシー・サポート案内',
   policyHeading: '端末内保存方針（プライバシーポリシー）',
   policyItems: Object.freeze([
-    'プレイヤー台帳・計算ルール・対局記録・精算記録を含むすべてのデータは、当該端末内の保存領域（Web環境ではブラウザのローカルストレージ、iOSアプリ環境ではアプリ専用永続ファイル領域）のみに保存されます。',
+    'プレイヤー台帳・計算ルール・対局記録・集計記録を含むすべてのデータは、当該端末内の保存領域（Web環境ではブラウザのローカルストレージ、iOSアプリ環境ではアプリ専用永続ファイル領域）のみに保存されます。',
     '入力されたデータを外部サーバーへ送信・収集することはなく、アカウント登録・広告配信・行動追跡（トラッキング）も行いません。',
     'JSONバックアップファイルの出力またはOS標準共有シートの起動は、利用者が明示的にエクスポート操作を行ったときにのみ実行されます。',
   ]),
@@ -490,7 +490,7 @@ const SWIPE_CARD_CONFIG = Object.freeze({
 
 /**
  * 雀簿Autoの2階層画面（対局一覧・通算成績・対戦相手別成績・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
- * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUI・初回自分登録・外部依存ゼロの単月収支/累積収支複合SVGグラフ・固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
+ * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUI・初回自分登録・外部依存ゼロの単月合計P/累積合計P複合SVGグラフ・固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
  */
 export class JanboApp {
   /** @type {HTMLElement} */
@@ -586,6 +586,8 @@ export class JanboApp {
   #keypadOverwriteNext;
   /** @type {{ sessionId: string, activeField: 'rate'|'chip-price', draftRate: string, draftChipPrice: string }|null} */
   #unitPriceKeypad;
+  /** @type {{ sessionId: string, activePlayerId: string, draftByPlayerId: Record<string, string> }|null} */
+  #feePaidKeypad;
   /** @type {string|null} */
   #openSwipeSessionId;
   /** @type {Map<string, { currentX: number, velocity: number, targetX: number, rafId: number|null, lastFrameTime: number|null }>} */
@@ -701,6 +703,7 @@ export class JanboApp {
     this.#keypadActivePlayerId = null;
     this.#keypadOverwriteNext = false;
     this.#unitPriceKeypad = null;
+    this.#feePaidKeypad = null;
     this.#openSwipeSessionId = null;
     this.#swipeMotions = new Map();
     this.#activeSwipeGesture = null;
@@ -758,7 +761,7 @@ export class JanboApp {
   }
 
   /**
-   * 入力・編集モーダル、単価キーパッド、または送信処理が進行中であるかを判定する。
+   * 入力・編集モーダル、換算キーパッド、場代立替キーパッド、または送信処理が進行中であるかを判定する。
    * 新Service Worker切替時の自動再読み込みによって未確定入力や保存処理が中断されないよう保護するために用いる（RULE-CMN-004）。
    * @returns {boolean} 再読み込みを保留すべき操作が進行中であれば `true`
    */
@@ -766,13 +769,14 @@ export class JanboApp {
     return (
       this.#activeModal !== null ||
       this.#unitPriceKeypad !== null ||
+      this.#feePaidKeypad !== null ||
       this.#isSubmitting === true
     );
   }
 
   /**
    * 保留中のPWA最新版再読み込みが存在し、かつ入力・編集・送信処理がいずれも非活性であれば画面を再読み込みする。
-   * 多重再読み込みを抑止し、モーダルおよび単価キーパッド閉鎖後や送信処理完了後に安全に最新版へ切り替える（RULE-CMN-004）。
+   * 多重再読み込みを抑止し、モーダルおよび下部固定数値キーパッド閉鎖後や送信処理完了後に安全に最新版へ切り替える（RULE-CMN-004）。
    * @returns {boolean} 再読み込みを実行した場合は `true`
    */
   applyPendingPwaReloadIfSafe() {
@@ -963,7 +967,7 @@ export class JanboApp {
 
   /**
    * ルート要素・モーダル要素・キーボードイベントへ操作ハンドラを登録する。
-   * イベント委譲により画面遷移・入力文字制御・アプリ内数値キーパッド操作・精算更新・モーダル操作を一元処理する。
+   * イベント委譲により画面遷移・入力文字制御・アプリ内数値キーパッド操作・集計更新・モーダル操作を一元処理する。
    */
   bindEvents() {
     this.#root.addEventListener('mousedown', (event) => this.handleRootMouseDown(event));
@@ -995,6 +999,9 @@ export class JanboApp {
       } else if (event.key === 'Escape' && this.#unitPriceKeypad !== null) {
         event.preventDefault();
         this.closeUnitPriceKeypad();
+      } else if (event.key === 'Escape' && this.#feePaidKeypad !== null) {
+        event.preventDefault();
+        this.closeFeePaidKeypad();
       } else if (
         event.key === 'Escape' &&
         this.#activeScreen === '00500' &&
@@ -1007,44 +1014,79 @@ export class JanboApp {
   }
 
   /**
-   * アプリコンテナ外側の `document` 余白クリック時に、表示中の単価キーパッドを未確定値破棄のうえ閉じる。
-   * 半荘0件時の画面下部余白や幅広画面の左右余白タップでも単価キーパッドを確実に閉じられるようにする（RULE-00100-016・017）。
+   * アプリコンテナ外側の `document` 余白クリック時に、表示中の換算または場代立替キーパッドを未確定値破棄のうえ閉じる。
+   * 画面下部余白や幅広画面の左右余白タップでも下部固定キーパッドを確実に閉じられるようにする（RULE-00100-016・017）。
    * @param {MouseEvent} event クリックイベント
    */
   handleDocumentClick(event) {
-    if (this.#unitPriceKeypad === null) return;
-    if (
-      event.target?.closest?.('[data-unit-price-keypad]') ||
-      event.target?.closest?.('[data-unit-price-box]') ||
-      event.target?.closest?.('.app-shell')
-    ) {
-      return;
+    if (this.#unitPriceKeypad !== null) {
+      if (
+        !event.target?.closest?.('[data-unit-price-keypad]') &&
+        !event.target?.closest?.('[data-unit-price-box]') &&
+        !event.target?.closest?.('.app-shell')
+      ) {
+        this.closeUnitPriceKeypad();
+      }
     }
-    this.closeUnitPriceKeypad();
+    if (this.#feePaidKeypad !== null) {
+      if (
+        !event.target?.closest?.('[data-fee-paid-keypad]') &&
+        !event.target?.closest?.('[data-fee-paid-row]') &&
+        !event.target?.closest?.('.app-shell')
+      ) {
+        this.closeFeePaidKeypad();
+      }
+    }
   }
 
   /**
-   * メイン画面内の下部固定単価キーパッド押下時に、選択中の単価入力欄からフォーカスが外れることを防ぐ。
+   * メイン画面内の下部固定キーパッド押下時に、選択中の入力欄からフォーカスが外れることを防ぐ。
    * キーパッド操作による不要な `blur` を抑止し、物理キーボード併用時の入力位置を維持する。
    * @param {MouseEvent} event マウス押下イベント
    */
   handleRootMouseDown(event) {
-    if (event.target?.closest?.('[data-unit-price-keypad]')) {
+    if (
+      event.target?.closest?.('[data-unit-price-keypad]') ||
+      event.target?.closest?.('[data-fee-paid-keypad]')
+    ) {
       event.preventDefault();
     }
   }
 
   /**
-   * 対局スコア帳画面のツールバー内単価入力欄へフォーカスが入った際に、モーダルなしの単価キーパッドを起動・切替する。
-   * キーボードの Tab 移動や直接フォーカス操作でもアプリ内数値キーパッドと1打鍵目上書きを連動させる。
+   * 対局スコア帳画面のツールバー内換算入力欄および対局集計画面の場代立替入力欄へフォーカスが入った際に、モーダルなしの下部固定キーパッドを起動・切替する。
+   * キーボードの Tab 移動等でキーパッド対象外の要素へフォーカスが移った場合は未確定値を破棄してキーパッドを閉じる（RULE-00100-016）。
    * @param {FocusEvent} event フォーカスインイベント
    */
   handleRootFocusIn(event) {
+    if (this.#activeModal !== null) return;
     const field = event.target?.dataset?.unitPriceInput;
-    if (field !== 'rate' && field !== 'chip-price') return;
-    if (this.#activeScreen !== '00100' || this.#activeModal !== null) return;
-    if (this.#unitPriceKeypad === null || this.#unitPriceKeypad.activeField !== field) {
-      this.openUnitPriceKeypad(field, { focusDom: false });
+    if ((field === 'rate' || field === 'chip-price') && this.#activeScreen === '00100') {
+      if (this.#unitPriceKeypad === null || this.#unitPriceKeypad.activeField !== field) {
+        this.openUnitPriceKeypad(field, { focusDom: false });
+      }
+      return;
+    }
+    const feePaidPid = event.target?.dataset?.feePaidInput;
+    if (feePaidPid && this.#activeScreen === '00200') {
+      if (this.#feePaidKeypad === null || this.#feePaidKeypad.activePlayerId !== feePaidPid) {
+        this.openFeePaidKeypad(feePaidPid, { focusDom: false });
+      }
+      return;
+    }
+    if (
+      this.#unitPriceKeypad !== null &&
+      !event.target?.closest?.('[data-unit-price-keypad]') &&
+      !event.target?.closest?.('[data-unit-price-box]')
+    ) {
+      this.closeUnitPriceKeypad();
+    }
+    if (
+      this.#feePaidKeypad !== null &&
+      !event.target?.closest?.('[data-fee-paid-keypad]') &&
+      !event.target?.closest?.('[data-fee-paid-row]')
+    ) {
+      this.closeFeePaidKeypad();
     }
   }
 
@@ -1201,6 +1243,53 @@ export class JanboApp {
       }
     }
 
+    const feePaidPlayerId = target?.dataset?.feePaidInput || null;
+    if (
+      feePaidPlayerId !== null &&
+      this.#activeScreen === '00200' &&
+      this.#activeModal === null
+    ) {
+      if (this.#feePaidKeypad === null || this.#feePaidKeypad.activePlayerId !== feePaidPlayerId) {
+        this.openFeePaidKeypad(feePaidPlayerId, { focusDom: false });
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.submitFeePaidKeypad();
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.closeFeePaidKeypad();
+        return;
+      }
+      if (/^[0-9]$/.test(event.key) && this.#keypadOverwriteNext) {
+        event.preventDefault();
+        this.handleFeePaidKeypadPress(event.key);
+        const activeInput = this.#root.querySelector(`#fee-paid-${CSS.escape(feePaidPlayerId)}`);
+        if (activeInput && typeof activeInput.setSelectionRange === 'function') {
+          const len = String(activeInput.value ?? '').length;
+          activeInput.setSelectionRange(len, len);
+        }
+        return;
+      }
+      if (event.key === '-' && this.#keypadOverwriteNext) {
+        event.preventDefault();
+        this.#keypadOverwriteNext = false;
+        this.applyFeePaidFieldValue(feePaidPlayerId, '-');
+        const activeInput = this.#root.querySelector(`#fee-paid-${CSS.escape(feePaidPlayerId)}`);
+        if (activeInput && typeof activeInput.setSelectionRange === 'function') {
+          activeInput.setSelectionRange(1, 1);
+        }
+        return;
+      }
+      if (
+        ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+      ) {
+        this.#keypadOverwriteNext = false;
+        return;
+      }
+    }
+
     const keypadPlayerId = target?.dataset?.inlineScore || target?.dataset?.chipInput || null;
     const isKeypadField =
       keypadPlayerId !== null &&
@@ -1345,18 +1434,34 @@ export class JanboApp {
         }
         this.syncUnitPriceKeypadDom();
       }
+      return;
+    }
+    const feePaidPlayerId = target?.dataset?.feePaidInput;
+    if (
+      feePaidPlayerId &&
+      this.#activeScreen === '00200' &&
+      this.#activeModal === null
+    ) {
+      if (this.#feePaidKeypad === null) {
+        this.openFeePaidKeypad(feePaidPlayerId, { focusDom: false });
+      }
+      if (this.#feePaidKeypad !== null) {
+        this.#keypadOverwriteNext = false;
+        this.#feePaidKeypad.draftByPlayerId[feePaidPlayerId] = sanitized;
+        this.syncFeePaidKeypadDom();
+      }
     }
   }
 
   /**
-   * 対局スコア帳画面ツールバーの単価入力欄向けに、モーダルなしの画面下部固定アプリ内数値キーパッドを起動または欄切替する。
+   * 対局スコア帳画面ツールバーの換算・チップ入力欄向けに、モーダルなしの画面下部固定アプリ内数値キーパッドを起動または欄切替する。
    * 既存の `.app-shell` へ差分DOM挿入することで入力欄のフォーカスとイベント連続性を維持する（RULE-00100-016・017）。
-   * @param {'rate'|'chip-price'} fieldName 選択対象の単価欄識別子
+   * @param {'rate'|'chip-price'} fieldName 選択対象の換算欄識別子
    * @param {{ focusDom?: boolean }} [options] DOMフォーカス制御オプション
    */
   openUnitPriceKeypad(fieldName, options = {}) {
     if (fieldName !== 'rate' && fieldName !== 'chip-price') {
-      throw new Error(`未定義の単価入力欄である: ${String(fieldName)}`);
+      throw new Error(`未定義の換算入力欄である: ${String(fieldName)}`);
     }
     const session = this.#store.currentSession();
     if (!session || this.#activeScreen !== '00100' || this.#activeModal !== null) return;
@@ -1402,7 +1507,7 @@ export class JanboApp {
   }
 
   /**
-   * 単価入力用の下部固定アプリ内数値キーパッドをDOM差分更新で閉じ、未確定の編集値を破棄して元の保存値へ戻す。
+   * 換算・チップ入力用の下部固定アプリ内数値キーパッドをDOM差分更新で閉じ、未確定の編集値を破棄して元の保存値へ戻す。
    * 外側タップ・`Escape` キー・他操作・モーダル起動または画面遷移時に呼び出す（RULE-00100-016・017）。
    * @param {{ deferPwaReload?: boolean }} [options] 閉鎖直後の保留中PWA再読み込みを抑止するオプション
    */
@@ -1438,7 +1543,7 @@ export class JanboApp {
   }
 
   /**
-   * ツールバー内単価枠の選択ハイライトクラスと入力値をDOM差分同期する。
+   * ツールバー内換算枠の選択ハイライトクラスと入力値をDOM差分同期する。
    */
   syncUnitPriceKeypadDom() {
     const activeField = this.#unitPriceKeypad?.activeField ?? null;
@@ -1458,8 +1563,8 @@ export class JanboApp {
   }
 
   /**
-   * 単価キーパッドからの入力文字列を非負整数サニタイズ後にドラフトおよび入力欄DOMへ反映する。
-   * @param {'rate'|'chip-price'} fieldName 対象単価欄
+   * 換算キーパッドからの入力文字列を非負整数サニタイズ後にドラフトおよび入力欄DOMへ反映する。
+   * @param {'rate'|'chip-price'} fieldName 対象換算欄
    * @param {string} rawNextValue 反映する文字列
    */
   applyUnitPriceFieldValue(fieldName, rawNextValue) {
@@ -1474,7 +1579,7 @@ export class JanboApp {
   }
 
   /**
-   * ツールバー単価入力用の下部固定アプリ内数値キーパッド押下を処理する（RULE-00100-016・017）。
+   * ツールバー換算入力用の下部固定アプリ内数値キーパッド押下を処理する（RULE-00100-016・017）。
    * 非負整数入力のため `±` は無効とし、数字・1文字削除・欄クリア・前後移動・確定を実行する。
    * @param {string} key 押下キー識別子
    */
@@ -1523,7 +1628,7 @@ export class JanboApp {
   }
 
   /**
-   * 編集中のレートおよびチップ単価ドラフトを検証し、正常時のみ保存してキーパッドを閉じる（RULE-00100-017）。
+   * 編集中の換算（P/pt）およびチップ換算（P/枚）ドラフトを検証し、正常時のみ保存してキーパッドを閉じる（RULE-00100-017）。
    * 空欄または不正値時はエラーを通知して確定を拒否し、再入力のためキーパッドを維持する。
    */
   submitUnitPriceKeypad() {
@@ -1537,12 +1642,12 @@ export class JanboApp {
     const rateRaw = String(this.#unitPriceKeypad.draftRate ?? '').trim();
     const chipRaw = String(this.#unitPriceKeypad.draftChipPrice ?? '').trim();
     if (!/^\d+$/.test(rateRaw) || !Number.isSafeInteger(Number(rateRaw))) {
-      this.showToast('レートは0以上の安全な整数で入力してください。', { isError: true });
+      this.showToast('換算は0以上の安全な整数で入力してください。', { isError: true });
       this.openUnitPriceKeypad('rate', { focusDom: true });
       return;
     }
     if (!/^\d+$/.test(chipRaw) || !Number.isSafeInteger(Number(chipRaw))) {
-      this.showToast('チップ単価は0以上の安全な整数で入力してください。', { isError: true });
+      this.showToast('チップ換算は0以上の安全な整数で入力してください。', { isError: true });
       this.openUnitPriceKeypad('chip-price', { focusDom: true });
       return;
     }
@@ -1557,6 +1662,264 @@ export class JanboApp {
         this.#store.updateSessionChipPrice(session.id(), chipNum);
       }
       this.#unitPriceKeypad = null;
+      this.#keypadOverwriteNext = false;
+      this.render();
+      this.applyPendingPwaReloadIfSafe();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.showToast(msg, { isError: true });
+    }
+  }
+
+  /**
+   * 場代立替ドラフト文字列または整数値から文字色トーン区分（正数標準・0補助・負数赤字）を判定して返す。
+   * 編集中ドラフトおよび確定後の `場代立替` 入力欄の文字色同期に用いる（RULE-CMN-003）。
+   * @param {string|number} rawValue 判定対象の値
+   * @returns {'positive'|'zero'|'negative'} 表示トーン区分
+   */
+  resolveFeePaidTone(rawValue) {
+    const text = String(rawValue ?? '').trim();
+    if (text === '-') {
+      return 'negative';
+    }
+    if (/^-?\d+$/.test(text)) {
+      const num = Number(text);
+      if (num > 0) return 'positive';
+      if (num < 0) return 'negative';
+    }
+    return 'zero';
+  }
+
+  /**
+   * 対局集計画面（`00200`）の場代立替入力欄向けに、モーダルなしの画面下部固定アプリ内数値キーパッドを起動または欄切替する。
+   * 符号付き整数（`±` 有効）入力に対応し、既存の `.app-shell` へ差分DOM挿入することでフォーカスとイベント連続性を維持する（RULE-00100-016）。
+   * @param {string} playerId 選択対象の参加メンバーID
+   * @param {{ focusDom?: boolean }} [options] DOMフォーカス制御オプション
+   */
+  openFeePaidKeypad(playerId, options = {}) {
+    const session = this.#store.currentSession();
+    if (!session || this.#activeScreen !== '00200' || this.#activeModal !== null) return;
+    if (!session.hasParticipant(playerId)) {
+      throw new Error(`セッション外の場代立替入力欄である: ${String(playerId)}`);
+    }
+
+    const { focusDom = true } = options;
+    const wasOpen = this.#feePaidKeypad !== null && this.#feePaidKeypad.sessionId === session.id();
+    if (!wasOpen) {
+      /** @type {Record<string, string>} */
+      const draftByPlayerId = {};
+      for (const pid of session.participantIdsIterable()) {
+        draftByPlayerId[pid] = String(session.feePaidOf(pid));
+      }
+      this.#feePaidKeypad = {
+        sessionId: session.id(),
+        activePlayerId: playerId,
+        draftByPlayerId,
+      };
+      this.#keypadOverwriteNext = true;
+      const appShell = this.#root.querySelector('.app-shell');
+      if (appShell) {
+        appShell.classList.add('has-fee-paid-keypad');
+        if (!appShell.querySelector('[data-fee-paid-keypad]')) {
+          const doc = this.#root.ownerDocument || document;
+          const wrapper = doc.createElement('div');
+          wrapper.innerHTML = this.renderNumericKeypadHtml({ allowSign: true, isFeePaidDock: true });
+          const dockEl = wrapper.children[0];
+          if (dockEl) {
+            appShell.appendChild(dockEl);
+          }
+        }
+      }
+      this.syncFeePaidKeypadDom();
+    } else {
+      this.#feePaidKeypad.activePlayerId = playerId;
+      this.#keypadOverwriteNext = true;
+      this.syncFeePaidKeypadDom();
+    }
+
+    if (focusDom) {
+      const inputEl = this.#root.querySelector(`#fee-paid-${CSS.escape(playerId)}`);
+      if (inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
+        inputEl.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  /**
+   * 場代立替入力用の下部固定アプリ内数値キーパッドをDOM差分更新で閉じ、未確定の編集値を破棄して元の保存値へ戻す。
+   * 外側タップ・`Escape` キー・他操作・モーダル起動または画面遷移時に呼び出す（RULE-00100-016）。
+   * @param {{ deferPwaReload?: boolean }} [options] 閉鎖直後の保留中PWA再読み込みを抑止するオプション
+   */
+  closeFeePaidKeypad(options = {}) {
+    if (this.#feePaidKeypad === null) return;
+    this.#feePaidKeypad = null;
+    this.#keypadOverwriteNext = false;
+
+    const appShell = this.#root.querySelector('.app-shell');
+    if (appShell) {
+      appShell.classList.remove('has-fee-paid-keypad');
+      for (const dock of appShell.querySelectorAll('[data-fee-paid-keypad]')) {
+        dock.remove();
+      }
+    }
+    for (const row of this.#root.querySelectorAll('[data-fee-paid-row]')) {
+      row.classList.remove('is-keypad-active');
+    }
+    const session = this.#store.currentSession();
+    if (session) {
+      for (const pid of session.participantIdsIterable()) {
+        const inputEl = this.#root.querySelector(`#fee-paid-${CSS.escape(pid)}`);
+        if (inputEl) {
+          const savedVal = session.feePaidOf(pid);
+          inputEl.value = String(savedVal);
+          const tone = this.resolveFeePaidTone(savedVal);
+          inputEl.classList.remove('tone-positive', 'tone-zero', 'tone-negative');
+          inputEl.classList.add(`tone-${tone}`);
+        }
+      }
+    }
+    if (!options?.deferPwaReload) {
+      this.applyPendingPwaReloadIfSafe();
+    }
+  }
+
+  /**
+   * 場代立替行の選択ハイライトクラス・入力値・文字色トーンをDOM差分同期する。
+   */
+  syncFeePaidKeypadDom() {
+    const activePid = this.#feePaidKeypad?.activePlayerId ?? null;
+    for (const row of this.#root.querySelectorAll('[data-fee-paid-row]')) {
+      row.classList.toggle('is-keypad-active', row.dataset.feePaidRow === activePid);
+    }
+    if (this.#feePaidKeypad !== null) {
+      for (const [pid, draftVal] of Object.entries(this.#feePaidKeypad.draftByPlayerId)) {
+        const inputEl = this.#root.querySelector(`#fee-paid-${CSS.escape(pid)}`);
+        if (inputEl) {
+          if (inputEl.value !== draftVal) {
+            inputEl.value = draftVal;
+          }
+          const tone = this.resolveFeePaidTone(draftVal);
+          inputEl.classList.remove('tone-positive', 'tone-zero', 'tone-negative');
+          inputEl.classList.add(`tone-${tone}`);
+        }
+      }
+    }
+  }
+
+  /**
+   * 場代立替キーパッドからの入力文字列を符号付き整数サニタイズ後にドラフトおよび入力欄DOMへ反映する。
+   * @param {string} playerId 対象メンバーID
+   * @param {string} rawNextValue 反映する文字列
+   */
+  applyFeePaidFieldValue(playerId, rawNextValue) {
+    if (this.#feePaidKeypad === null) return;
+    const sanitized = this.sanitizeIntegerInput(rawNextValue, 'signed-int');
+    this.#feePaidKeypad.draftByPlayerId[playerId] = sanitized;
+    this.syncFeePaidKeypadDom();
+  }
+
+  /**
+   * 場代立替入力用の下部固定アプリ内数値キーパッド押下を処理する（RULE-00100-016）。
+   * 符号付き整数入力のため `±` を有効とし、数字・符号切替・1文字削除・欄クリア・メンバー間前後移動・確定を実行する。
+   * @param {string} key 押下キー識別子
+   */
+  handleFeePaidKeypadPress(key) {
+    if (this.#feePaidKeypad === null) return;
+    if (key === 'submit') {
+      this.submitFeePaidKeypad();
+      return;
+    }
+    const session = this.#store.currentSession();
+    if (!session || session.id() !== this.#feePaidKeypad.sessionId) {
+      this.closeFeePaidKeypad();
+      return;
+    }
+    const participantIds = [...session.participantIdsIterable()];
+    if (participantIds.length === 0) return;
+
+    if (key === 'prev' || key === 'next') {
+      const currentIdx = participantIds.indexOf(this.#feePaidKeypad.activePlayerId);
+      const delta = key === 'next' ? 1 : -1;
+      const nextIdx = (currentIdx + delta + participantIds.length) % participantIds.length;
+      this.openFeePaidKeypad(participantIds[nextIdx], { focusDom: true });
+      return;
+    }
+
+    const pid = this.#feePaidKeypad.activePlayerId;
+    const current = String(this.#feePaidKeypad.draftByPlayerId[pid] ?? '').trim();
+    let nextVal = current;
+
+    if (/^[0-9]$/.test(key)) {
+      if (this.#keypadOverwriteNext) {
+        nextVal = key;
+        this.#keypadOverwriteNext = false;
+      } else if (current === '' || current === '0') {
+        nextVal = key;
+      } else if (current === '-' || current === '-0') {
+        nextVal = key === '0' ? '-0' : `-${key}`;
+      } else {
+        nextVal = `${current}${key}`;
+      }
+    } else if (key === 'sign') {
+      this.#keypadOverwriteNext = false;
+      if (current === '' || current === '0') {
+        nextVal = '-';
+      } else if (current === '-' || current === '-0') {
+        nextVal = '';
+      } else if (current.startsWith('-')) {
+        nextVal = current.slice(1);
+      } else {
+        nextVal = `-${current}`;
+      }
+    } else if (key === 'backspace') {
+      this.#keypadOverwriteNext = false;
+      nextVal = current.length > 0 ? current.slice(0, -1) : '';
+    } else if (key === 'clear') {
+      this.#keypadOverwriteNext = false;
+      nextVal = '';
+    } else {
+      throw new Error(`未定義のキーパッドキーである: ${String(key)}`);
+    }
+
+    this.applyFeePaidFieldValue(pid, nextVal);
+  }
+
+  /**
+   * 編集中の全メンバーの場代立替ドラフトを検証し、正常時のみ一括保存してキーパッドを閉じる（RULE-00100-016）。
+   * 空欄・`-` のみ・非整数が1件でも含まれる場合はエラーを通知して確定を拒否し、対象欄を選択してキーパッドを維持する。
+   */
+  submitFeePaidKeypad() {
+    if (this.#feePaidKeypad === null) return;
+    const session = this.#store.currentSession();
+    if (!session || session.id() !== this.#feePaidKeypad.sessionId) {
+      this.closeFeePaidKeypad();
+      return;
+    }
+
+    const participantIds = [...session.participantIdsIterable()];
+    /** @type {Record<string, number>} */
+    const feePaymentMap = {};
+    let hasAnyChange = false;
+    for (const pid of participantIds) {
+      const raw = String(this.#feePaidKeypad.draftByPlayerId[pid] ?? '').trim();
+      if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+        this.showToast('場代立替は1P単位の整数で入力してください。', { isError: true });
+        this.openFeePaidKeypad(pid, { focusDom: true });
+        return;
+      }
+      const parsed = Number(raw);
+      const normalized = Object.is(parsed, -0) ? 0 : parsed;
+      feePaymentMap[pid] = normalized;
+      if (normalized !== session.feePaidOf(pid)) {
+        hasAnyChange = true;
+      }
+    }
+
+    try {
+      if (hasAnyChange) {
+        this.#store.updateSessionFeePayments(session.id(), feePaymentMap);
+      }
+      this.#feePaidKeypad = null;
       this.#keypadOverwriteNext = false;
       this.render();
       this.applyPendingPwaReloadIfSafe();
@@ -1973,6 +2336,9 @@ export class JanboApp {
     if (this.#unitPriceKeypad !== null) {
       this.closeUnitPriceKeypad({ deferPwaReload: true });
     }
+    if (this.#feePaidKeypad !== null) {
+      this.closeFeePaidKeypad({ deferPwaReload: true });
+    }
     if (this.#activeScreen === '00500') {
       this.#activeSwipeGesture = null;
       this.closeAllSwipeSessionCards();
@@ -1992,6 +2358,7 @@ export class JanboApp {
     this.#keypadActivePlayerId = null;
     this.#keypadOverwriteNext = false;
     this.#unitPriceKeypad = null;
+    this.#feePaidKeypad = null;
     this.#modalRoot.innerHTML = '';
     this.#editingGameId = null;
     this.unlockBodyScroll();
@@ -2238,6 +2605,10 @@ export class JanboApp {
       this.#unitPriceKeypad = null;
       this.#keypadOverwriteNext = false;
     }
+    if (screenId !== '00200' && this.#feePaidKeypad !== null) {
+      this.#feePaidKeypad = null;
+      this.#keypadOverwriteNext = false;
+    }
     if (screenId !== '00500') {
       this.resetSwipeState();
     }
@@ -2283,10 +2654,15 @@ export class JanboApp {
           this.#unitPriceKeypad = null;
           this.#keypadOverwriteNext = false;
         }
+        if (this.#feePaidKeypad !== null && this.#feePaidKeypad.sessionId !== session.id()) {
+          this.#feePaidKeypad = null;
+          this.#keypadOverwriteNext = false;
+        }
       } else if (!session) {
         this.#inlineDraft = null;
         this.#inlineDraftSessionId = null;
         this.#unitPriceKeypad = null;
+        this.#feePaidKeypad = null;
         if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
           this.setActiveScreen('00500');
         }
@@ -2325,10 +2701,20 @@ export class JanboApp {
       this.#activeScreen === '00100' &&
       this.#unitPriceKeypad !== null &&
       this.#activeModal === null;
-    const unitPriceKeypadHtml = showUnitPriceKeypad
+    const showFeePaidKeypad =
+      this.#activeScreen === '00200' &&
+      this.#feePaidKeypad !== null &&
+      this.#activeModal === null;
+    const bottomKeypadHtml = showUnitPriceKeypad
       ? this.renderNumericKeypadHtml({ allowSign: false, isUnitPriceDock: true })
-      : '';
-    const appShellClass = showUnitPriceKeypad ? 'app-shell has-unit-price-keypad' : 'app-shell';
+      : showFeePaidKeypad
+        ? this.renderNumericKeypadHtml({ allowSign: true, isFeePaidDock: true })
+        : '';
+    const appShellClass = showUnitPriceKeypad
+      ? 'app-shell has-unit-price-keypad'
+      : showFeePaidKeypad
+        ? 'app-shell has-fee-paid-keypad'
+        : 'app-shell';
 
     this.#root.innerHTML = `
       <div class="${appShellClass}">
@@ -2338,7 +2724,7 @@ export class JanboApp {
           ${bodyHtml}
         </main>
         <button type="button" class="btn scroll-top-btn" data-action="scroll-to-top" aria-label="ページのトップへ戻る">↑ トップへ戻る</button>
-        ${unitPriceKeypadHtml}
+        ${bottomKeypadHtml}
       </div>
     `;
 
@@ -2472,7 +2858,7 @@ export class JanboApp {
 
     const navItems = [
       { id: '00100', label: 'スコア帳' },
-      { id: '00200', label: '精算' },
+      { id: '00200', label: '集計' },
     ];
 
     return `
@@ -2551,7 +2937,7 @@ export class JanboApp {
 
   /**
    * 対局一覧画面（`00500`）の1対局分の独立カードHTMLを背面スワイプ削除ボタン付きで組み立てる。
-   * 背面に非露出時は誤Tabフォーカスを抑止した `44x44px` 以上の `削除` ボタンを配置し、前面本体の上部に対局日、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・場代を含まない収支、右カラムに半荘数と自分参加時の縦4行着順獲得回数）を描画する。
+   * 背面に非露出時は誤Tabフォーカスを抑止した `44x44px` 以上の `削除` ボタンを配置し、前面本体の上部に対局日、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・場代を含まない合計P、右カラムに半荘数と自分参加時の縦4行着順獲得回数）を描画する。
    * @param {import('../domain/GameSession.js').GameSession} session 描画対象の対局セッション
    * @returns {string} 1対局独立カードのHTML
    */
@@ -2578,8 +2964,8 @@ export class JanboApp {
       const avgRankTone = selfStat.averageRank
         ? `tone-${selfStat.averageRank.displayTone('unsigned')}`
         : 'tone-zero';
-      const balanceYen = selfStat.gameBalanceAmount;
-      const balanceTone = `tone-${balanceYen.displayTone('signed')}`;
+      const balanceAmount = selfStat.gameBalanceAmount;
+      const balanceTone = `tone-${balanceAmount.displayTone('signed')}`;
       const rankCounts = selfStat.rankCounts;
       rankCounts.validateTotalGames(selfStat.gamesPlayed);
 
@@ -2590,8 +2976,8 @@ export class JanboApp {
             <strong class="session-self-value num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
           </span>
           <span class="session-self-metric-row">
-            <span class="session-self-label muted">収支</span>
-            <strong class="session-self-value num ${balanceTone}" data-session-self-balance>${this.escapeHtml(balanceYen.format({ signed: true, withUnit: true }))}</strong>
+            <span class="session-self-label muted">合計P</span>
+            <strong class="session-self-value num ${balanceTone}" data-session-self-balance>${this.escapeHtml(balanceAmount.format({ signed: true, withUnit: true }))}</strong>
           </span>
         </span>
       `;
@@ -2989,10 +3375,10 @@ export class JanboApp {
   }
 
   /**
-   * 外部依存ゼロの単月 `収支`（上下棒グラフ）と期間内累積 `収支`（折れ線グラフ）の複合SVGグラフHTMLを組み立てる。
-   * 対象セッションが存在する対局年月（`YYYY-MM`）の昇順で無彩色濃淡および正負強調トーンの棒と折れ線を重ねて描画し、期間内収支合計と凡例を併記する。
+   * 外部依存ゼロの単月 `合計P`（上下棒グラフ）と期間内累積 `合計P`（折れ線グラフ）の複合SVGグラフHTMLを組み立てる。
+   * 対象セッションが存在する対局年月（`YYYY-MM`）の昇順で無彩色濃淡および正負強調トーンの棒と折れ線を重ねて描画し、期間内合計Pと凡例を併記する。
    * @param {import('../domain/PlayerCareerDetail.js').PlayerCareerDetail} detail プレイヤー通算成績オブジェクト
-   * @returns {string} 複合グラフおよび期間内収支合計・凡例HTML（0件時はデータなし案内）
+   * @returns {string} 複合グラフおよび期間内合計P・凡例HTML（0件時はデータなし案内）
    */
   renderMonthlyBalanceComboSvgHtml(detail) {
     const monthlyStats = detail.monthlyStats();
@@ -3002,18 +3388,18 @@ export class JanboApp {
     const headerHtml = `
       <div class="combo-chart-header">
         <div class="combo-total-balance">
-          <span class="muted">期間内収支合計</span>
+          <span class="muted">期間内合計P</span>
           <strong class="combo-total-balance-val num tone-${totalTone}" data-career-total-balance>${this.escapeHtml(totalBalance.format({ signed: true, withUnit: true }))}</strong>
         </div>
         <div class="combo-chart-legend" data-combo-chart-legend aria-label="グラフ凡例">
           <span class="combo-legend-item">
             <span class="combo-legend-swatch-bar" aria-hidden="true"></span>
             <span class="combo-legend-swatch-bar-neg" aria-hidden="true"></span>
-            <span>単月収支</span>
+            <span>単月合計P</span>
           </span>
           <span class="combo-legend-item">
             <span class="combo-legend-swatch-line" aria-hidden="true"></span>
-            <span>累積収支</span>
+            <span>累積合計P</span>
           </span>
         </div>
       </div>
@@ -3023,7 +3409,7 @@ export class JanboApp {
       return `
         ${headerHtml}
         <div class="empty-state" data-combo-chart-empty>
-          <p>表示対象の収支推移データがありません。</p>
+          <p>表示対象の合計P推移データがありません。</p>
         </div>
       `;
     }
@@ -3054,7 +3440,7 @@ export class JanboApp {
     const barWidth = Math.max(4, Math.min(28, Number((slotWidth * 0.52).toFixed(2))));
     const zeroY = toY(0);
 
-    const formatAxisTick = (val) => new YenAmount(val).format({ signed: true, withUnit: false });
+    const formatAxisTick = (val) => new PointAmount(val).format({ signed: true, withUnit: false });
 
     const barsSvg = [];
     const coords = [];
@@ -3145,7 +3531,7 @@ export class JanboApp {
           class="stats-svg-chart"
           viewBox="0 0 340 184"
           role="img"
-          aria-label="${this.escapeHtml(detail.playerName())}の単月収支・期間内累積収支複合グラフ"
+          aria-label="${this.escapeHtml(detail.playerName())}の単月合計P・累積合計P複合グラフ"
           data-balance-combo-svg
         >
           <line x1="${plotLeft}" y1="${plotTop}" x2="${plotLeft}" y2="${plotBottom}" class="svg-frame-line" />
@@ -3165,7 +3551,7 @@ export class JanboApp {
 
   /**
    * 通算成績画面（`00600`）のHTMLを組み立てる。
-   * 登録0人時は未登録案内を表示し、1人以上時は `ユーザ変更`、開閉式の共通絞り込み、開閉可能な `4人戦成績` カード、`相手毎成績を表示` ボタン、単月収支・期間内累積収支複合SVGグラフ、および新しい年月順の月別集計一覧を描画する。
+   * 登録0人時は未登録案内を表示し、1人以上時は `ユーザ変更`、開閉式の共通絞り込み、開閉可能な `4人戦成績` カード、`相手毎成績を表示` ボタン、単月合計P・累積合計P複合SVGグラフ、および新しい年月順の月別集計一覧を描画する。
    * @returns {string} 画面 `00600` HTML
    */
   renderCareerStatsScreen() {
@@ -3295,8 +3681,8 @@ export class JanboApp {
     `;
 
     const comboChartCardHtml = `
-      <section class="card" aria-label="収支推移" data-balance-combo-card>
-        <h2 class="card-title">収支推移</h2>
+      <section class="card" aria-label="合計P推移" data-balance-combo-card>
+        <h2 class="card-title">合計P推移</h2>
         ${this.renderMonthlyBalanceComboSvgHtml(detail)}
       </section>
     `;
@@ -3354,7 +3740,7 @@ export class JanboApp {
                 <th scope="col">対局数</th>
                 <th scope="col">平均着順</th>
                 <th scope="col">総スコア</th>
-                <th scope="col">収支</th>
+                <th scope="col">合計P</th>
               </tr>
             </thead>
             <tbody>${monthlyDesktopRows}</tbody>
@@ -3383,7 +3769,7 @@ export class JanboApp {
 
   /**
    * 対戦相手別成績画面（`00700`）のHTMLを組み立てる。
-   * 通算成績画面から引き継いだ表示対象プレイヤーと開閉式の共通絞り込み条件に基づき、同一半荘に1回以上同卓（抜け番除外）した相手別の独立カード一覧（相手名・スコア・チップ・収支・対局数）を多重枠入れ子なしで描画する。
+   * 通算成績画面から引き継いだ表示対象プレイヤーと開閉式の共通絞り込み条件に基づき、同一半荘に1回以上同卓（抜け番除外）した相手別の独立カード一覧（相手名・スコア・チップ・合計P・対局数）を多重枠入れ子なしで描画する。
    * @returns {string} 画面 `00700` HTML
    */
   renderOpponentStatsScreen() {
@@ -3440,7 +3826,7 @@ export class JanboApp {
                 <strong class="opponent-metric-val num tone-${opp.directChipDiffTone('signed')}" data-opp-chips>${this.escapeHtml(opp.formatDirectChipDiff({ withUnit: true }))}</strong>
               </div>
               <div class="opponent-metric-item">
-                <span class="muted">収支</span>
+                <span class="muted">合計P</span>
                 <strong class="opponent-metric-val num tone-${opp.directBalanceDiffTone('signed')}" data-opp-balance>${this.escapeHtml(opp.formatDirectBalanceDiff({ withUnit: true }))}</strong>
               </div>
               <div class="opponent-metric-item">
@@ -3458,8 +3844,8 @@ export class JanboApp {
 
   /**
    * 対局スコア帳画面（`00100`）のHTMLを組み立てる。
-   * スコア帳テーブル上部に多重枠のない常時横並び2列のレート・チップ単価設定欄を集約配置する。
-   * ツールバー操作は `＋ 半荘追加` の1箇所、チップ入力起動は表フッターの `チップ` 行の1箇所へ限定し、フッター `収支` 行には場代を含まない `収支` を表示する。
+   * スコア帳テーブル上部に多重枠のない常時横並び2列の換算（P/pt）・チップ（P/枚）設定欄を集約配置する。
+   * ツールバー操作は `＋ 半荘追加` の1箇所、チップ入力起動は表フッターの `チップ` 行の1箇所へ限定し、フッター `合計P` 行には場代を含まない `合計P` を表示する。
    * @returns {string} 画面 `00100` HTML
    */
   renderScoreLedgerScreen() {
@@ -3545,9 +3931,9 @@ export class JanboApp {
 
     const footerBalanceCells = participantIds
       .map((pid) => {
-        const balanceYen = settlement.memberStat(pid).gameBalanceAmount;
-        const tone = balanceYen.displayTone('signed');
-        return `<td class="num tone-${tone}" data-score-footer-balance="${this.escapeHtml(pid)}">${this.escapeHtml(balanceYen.format({ signed: true }))}</td>`;
+        const balanceAmount = settlement.memberStat(pid).gameBalanceAmount;
+        const tone = balanceAmount.displayTone('signed');
+        return `<td class="num tone-${tone}" data-score-footer-balance="${this.escapeHtml(pid)}">${this.escapeHtml(balanceAmount.format({ signed: true }))}</td>`;
       })
       .join('');
 
@@ -3569,11 +3955,11 @@ export class JanboApp {
     return `
       <section class="card score-card" aria-label="対局スコア帳">
         <div class="score-card-toolbar" data-score-toolbar>
-          <div class="unit-price-group" role="group" aria-label="レート・チップ単価設定" data-unit-price-card>
+          <div class="unit-price-group" role="group" aria-label="換算・チップ設定" data-unit-price-card>
             <div class="unit-price-box${rateActiveClass}" data-unit-price-box="rate">
               <div class="unit-price-head">
-                <label for="rate-input" class="unit-price-label">レート</label>
-                <span id="rate-unit" class="unit-price-unit">円/pt</span>
+                <label for="rate-input" class="unit-price-label">換算</label>
+                <span id="rate-unit" class="unit-price-unit">P/pt</span>
               </div>
               <input
                 id="rate-input"
@@ -3592,7 +3978,7 @@ export class JanboApp {
             <div class="unit-price-box${chipActiveClass}" data-unit-price-box="chip-price">
               <div class="unit-price-head">
                 <label for="chip-price-input" class="unit-price-label">チップ</label>
-                <span id="chip-price-unit" class="unit-price-unit">円/枚</span>
+                <span id="chip-price-unit" class="unit-price-unit">P/枚</span>
               </div>
               <input
                 id="chip-price-input"
@@ -3634,7 +4020,7 @@ export class JanboApp {
                 ${footerChipCells}
               </tr>
               <tr>
-                <th scope="row" class="sticky-col">収支</th>
+                <th scope="row" class="sticky-col">合計P</th>
                 ${footerBalanceCells}
               </tr>
             </tfoot>
@@ -3811,17 +4197,26 @@ export class JanboApp {
   /**
    * 画面下部に固定高さで表示するアプリ内数値キーパッドHTMLを生成する。
    * 数字 `0`〜`9`、符号切替 `±`（非負整数入力時は無効）、小数点 `.`（ポイント直接入力時のみ）、1文字削除、欄クリア、前後欄移動 `◀` / `▶`、および `確定` を同一の固定高さ（`220px`＋セーフエリア）内に配置する。
-   * @param {{ allowSign?: boolean, allowDecimal?: boolean, isUnitPriceDock?: boolean }} [options] キーパッド表示オプション
+   * @param {{ allowSign?: boolean, allowDecimal?: boolean, isUnitPriceDock?: boolean, isFeePaidDock?: boolean }} [options] キーパッド表示オプション
    * @returns {string} アプリ内数値キーパッドHTML
    */
   renderNumericKeypadHtml(options = {}) {
     const allowSign = options?.allowSign !== false;
     const allowDecimal = Boolean(options?.allowDecimal);
     const isUnitPriceDock = Boolean(options?.isUnitPriceDock);
+    const isFeePaidDock = Boolean(options?.isFeePaidDock);
     const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
     const signDisabledAttr = allowSign ? '' : 'disabled aria-disabled="true"';
-    const dockClass = isUnitPriceDock ? 'numeric-keypad-dock unit-price-keypad-dock' : 'numeric-keypad-dock';
-    const dockExtraAttr = isUnitPriceDock ? ' data-unit-price-keypad' : '';
+    const dockClass = isUnitPriceDock
+      ? 'numeric-keypad-dock unit-price-keypad-dock'
+      : isFeePaidDock
+        ? 'numeric-keypad-dock fee-paid-keypad-dock'
+        : 'numeric-keypad-dock';
+    const dockExtraAttr = isUnitPriceDock
+      ? ' data-unit-price-keypad'
+      : isFeePaidDock
+        ? ' data-fee-paid-keypad'
+        : '';
     if (allowDecimal) {
       return `
         <div class="${dockClass}" data-numeric-keypad${dockExtraAttr} role="group" aria-label="数値入力キーパッド">
@@ -4313,8 +4708,8 @@ export class JanboApp {
   }
 
   /**
-   * 対局精算画面（`00200`）のHTMLを組み立てる。
-   * 立替場代支払・割り勘5方式設定、多重枠なしの単一 `最終精算送金リスト` カード（完了チェック・不一致抑止案内・単一プライマリボタン `精算テキストをコピー`）、およびメンバー別収支・精算内訳7項目一覧で構成する。
+   * 対局集計画面（`00200`）のHTMLを組み立てる。
+   * 場代立替・割り勘5方式設定（`場代立替` は下部固定アプリ内数値キーパッドによる符号付き整数入力）、多重枠なしの単一 `ポイント移動リスト` カード（完了チェック・不一致抑止案内・単一プライマリボタン `集計テキストをコピー`）、およびメンバー別集計内訳7項目一覧で構成する。
    * @returns {string} 画面 `00200` HTML
    */
   renderSettlementScreen() {
@@ -4322,7 +4717,7 @@ export class JanboApp {
     if (!session) {
       return `
         <section class="empty-state">
-          <h2 class="card-title">精算対象の対局が選択されていません</h2>
+          <h2 class="card-title">集計対象の対局が選択されていません</h2>
           <p>対局一覧から対象の対局を選択してください。</p>
           <button type="button" class="btn" data-action="switch-screen" data-screen="00500">← 対局一覧へ戻る</button>
         </section>
@@ -4337,31 +4732,57 @@ export class JanboApp {
       { id: 'games', label: '参加半荘数で按分' },
       { id: 'last', label: 'ラス払い' },
       { id: 'top', label: 'トップ払い' },
-      { id: 'manual', label: '手動で各自の負担額を指定' },
+      { id: 'manual', label: '手動で各自の負担を指定' },
     ];
+
+    const activeFeePaidPid =
+      this.#feePaidKeypad && this.#feePaidKeypad.sessionId === session.id()
+        ? this.#feePaidKeypad.activePlayerId
+        : null;
 
     const feePaidRowsHtml = participantIds
       .map((pid) => {
         const name = this.#store.players().getById(pid).name();
-        const paid = session.feePaidOf(pid);
+        const displayValue =
+          this.#feePaidKeypad && this.#feePaidKeypad.sessionId === session.id()
+            ? String(this.#feePaidKeypad.draftByPlayerId[pid] ?? '')
+            : String(session.feePaidOf(pid));
+        const feePaidTone = this.resolveFeePaidTone(displayValue);
+        const activeClass = activeFeePaidPid === pid ? ' is-keypad-active' : '';
         return `
-          <div class="member-input-row">
+          <div class="member-input-row fee-paid-row${activeClass}" data-fee-paid-row="${this.escapeHtml(pid)}">
             <label class="member-row-name" for="fee-paid-${this.escapeHtml(pid)}" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</label>
-            <input id="fee-paid-${this.escapeHtml(pid)}" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="money-input num" data-action="change-fee-paid" data-player-id="${this.escapeHtml(pid)}" value="${paid}" />
+            <input
+              id="fee-paid-${this.escapeHtml(pid)}"
+              type="text"
+              inputmode="none"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              data-numeric-mode="signed-int"
+              data-fee-paid-input="${this.escapeHtml(pid)}"
+              data-player-id="${this.escapeHtml(pid)}"
+              class="money-input fee-paid-input num tone-${feePaidTone}"
+              value="${this.escapeHtml(displayValue)}"
+            />
           </div>
         `;
       })
       .join('');
 
+    const negativeTotalFeeWarningHtml = settlement.hasNegativeTotalFee()
+      ? `<div class="banner banner-warning" role="status" data-negative-total-fee-warning>${this.escapeHtml(settlement.negativeTotalFeeWarningMessage())}</div>`
+      : '';
+
     const manualFeeSectionHtml =
       session.feeSplitMode() === 'manual'
         ? `
           <div class="field">
-            <h3 class="section-subtitle">各自の場代負担額（手動指定）</h3>
+            <h3 class="section-subtitle">各自の場代負担（手動指定）</h3>
             ${
               settlement.hasManualFeeMismatch()
                 ? `<div class="banner banner-warning" role="status" data-manual-fee-warning>${this.escapeHtml(settlement.manualFeeWarningMessage())}</div>`
-                : `<div class="banner banner-success" data-manual-fee-ok>負担額合計: ${new YenAmount(settlement.feeShareSum()).format({ withUnit: true })}（場代総額と一致）</div>`
+                : `<div class="banner banner-success" data-manual-fee-ok>負担合計: ${new PointAmount(settlement.feeShareSum()).format({ withUnit: true })}（場代総額と一致）</div>`
             }
             ${participantIds
               .map((pid) => {
@@ -4383,12 +4804,12 @@ export class JanboApp {
     if (settlement.isTransferSuppressed()) {
       transferBodyHtml = `
         <div class="banner banner-warning" role="status" data-transfer-suppressed>
-          <span>${this.escapeHtml(settlement.warningMessage())} 不一致を解消すると最終精算送金リストが算出されます。</span>
+          <span>${this.escapeHtml(settlement.warningMessage())} 不一致を解消するとポイント移動リストが算出されます。</span>
         </div>
       `;
     } else if (settlement.transferCount() === 0) {
       transferBodyHtml =
-        '<p class="transfer-empty muted" data-transfer-empty>送金はありません（全員の精算差額が0円です）。</p>';
+        '<p class="transfer-empty muted" data-transfer-empty>移動はありません（全員の差引が0Pです）。</p>';
     } else {
       const rowsHtml = [...settlement]
         .map((item) => {
@@ -4405,7 +4826,7 @@ export class JanboApp {
                 aria-pressed="${item.isSettled() ? 'true' : 'false'}"
               >
                 <span class="transfer-label">${item.isSettled() ? '\u2611' : '\u2610'} ${this.escapeHtml(fromName)} → ${this.escapeHtml(toName)}</span>
-                <span class="transfer-amount num">${this.escapeHtml(item.yenAmount().format({ withUnit: true }))}</span>
+                <span class="transfer-amount num">${this.escapeHtml(item.pointAmount().format({ withUnit: true }))}</span>
               </button>
             </div>
           `;
@@ -4415,18 +4836,18 @@ export class JanboApp {
     }
 
     const finalSettlementCardHtml = `
-      <section class="card" aria-label="最終精算送金リスト" data-final-settlement-card>
+      <section class="card" aria-label="ポイント移動リスト" data-final-settlement-card>
         <div class="card-header">
-          <h2 class="card-title">最終精算送金リスト</h2>
+          <h2 class="card-title">ポイント移動リスト</h2>
           <button type="button" class="btn btn-primary" data-action="copy-settlement-text" ${settlement.isTransferSuppressed() ? 'disabled' : ''}>
-            精算テキストをコピー
+            集計テキストをコピー
           </button>
         </div>
         ${transferBodyHtml}
       </section>
     `;
 
-    const totalFeeYen = new YenAmount(settlement.totalFee());
+    const totalFeeAmount = settlement.totalFeeAmount();
 
     const desktopBreakdownRows = participantIds
       .map((pid) => {
@@ -4467,13 +4888,13 @@ export class JanboApp {
           <article class="flat-breakdown-row" data-mobile-settlement-row="${this.escapeHtml(pid)}">
             <div class="flat-breakdown-head">
               <span class="flat-breakdown-name ellipsis-text" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</span>
-              <span class="flat-breakdown-metric"><span class="flat-breakdown-metric-label muted">精算受取/支払</span> <strong class="num tone-${settlementNet.displayTone('signed')}" data-mobile-net="${this.escapeHtml(pid)}">${this.escapeHtml(settlementNet.format({ signed: true, withUnit: true }))}</strong></span>
+              <span class="flat-breakdown-metric"><span class="flat-breakdown-metric-label muted">差引</span> <strong class="num tone-${settlementNet.displayTone('signed')}" data-mobile-net="${this.escapeHtml(pid)}">${this.escapeHtml(settlementNet.format({ signed: true, withUnit: true }))}</strong></span>
             </div>
             <div class="flat-breakdown-grid">
               <div class="kv-pair"><span class="muted">参加半荘</span><span class="num tone-${gamesTone}" data-mobile-games="${this.escapeHtml(pid)}">${st.gamesPlayed}戦</span></div>
               <div class="kv-pair"><span class="muted">平均着順</span><span class="num ${avgRankTone}" data-mobile-avg-rank="${this.escapeHtml(pid)}">${this.escapeHtml(st.averageRankText)}</span></div>
               <div class="kv-pair"><span class="muted">合計pt</span><span class="num tone-${st.totalPoints.displayTone('signed')}" data-mobile-points="${this.escapeHtml(pid)}">${this.escapeHtml(st.totalPoints.format({ signed: true }))}</span></div>
-              <div class="kv-pair"><span class="muted">収支</span><span class="num tone-${gameBal.displayTone('signed')}" data-mobile-balance="${this.escapeHtml(pid)}">${this.escapeHtml(gameBal.format({ signed: true, withUnit: true }))}</span></div>
+              <div class="kv-pair"><span class="muted">合計P</span><span class="num tone-${gameBal.displayTone('signed')}" data-mobile-balance="${this.escapeHtml(pid)}">${this.escapeHtml(gameBal.format({ signed: true, withUnit: true }))}</span></div>
               <div class="kv-pair"><span class="muted">場代負担</span><span class="num tone-${feeShare.displayTone('unsigned')}" data-mobile-fee-share="${this.escapeHtml(pid)}">${this.escapeHtml(feeShare.format({ withUnit: true }))}</span></div>
               <div class="kv-pair"><span class="muted">場代立替</span><span class="num tone-${feePaid.displayTone('unsigned')}" data-mobile-fee-paid="${this.escapeHtml(pid)}">${this.escapeHtml(feePaid.format({ withUnit: true }))}</span></div>
             </div>
@@ -4483,11 +4904,12 @@ export class JanboApp {
       .join('');
 
     return `
-      <section class="card" aria-label="立替場代支払・割り勘方法" data-fee-settings-card>
+      <section class="card" aria-label="場代立替・割り勘方法" data-fee-settings-card>
         <div class="card-header">
-          <h2 class="card-title">立替場代支払・割り勘方法</h2>
-          <strong class="num tone-${totalFeeYen.displayTone('unsigned')}" data-settlement-total-fee>場代総額: ${this.escapeHtml(totalFeeYen.format({ withUnit: true }))}</strong>
+          <h2 class="card-title">場代立替・割り勘方法</h2>
+          <strong class="num tone-${totalFeeAmount.displayTone('unsigned')}" data-settlement-total-fee>場代総額: ${this.escapeHtml(totalFeeAmount.format({ withUnit: true }))}</strong>
         </div>
+        ${negativeTotalFeeWarningHtml}
         <div>${feePaidRowsHtml}</div>
         <div class="field">
           <label for="fee-split-select" class="field-label">場代割り勘方法</label>
@@ -4505,8 +4927,8 @@ export class JanboApp {
 
       ${finalSettlementCardHtml}
 
-      <section class="card" aria-label="メンバー別収支・精算内訳" data-member-breakdown-card>
-        <h2 class="card-title">メンバー別収支・精算内訳</h2>
+      <section class="card" aria-label="メンバー別集計内訳" data-member-breakdown-card>
+        <h2 class="card-title">メンバー別集計内訳</h2>
         <div class="desktop-table-wrap">
           <table class="data-table">
             <thead>
@@ -4515,10 +4937,10 @@ export class JanboApp {
                 <th scope="col">参加半荘</th>
                 <th scope="col">平均着順</th>
                 <th scope="col">合計pt</th>
-                <th scope="col">収支</th>
+                <th scope="col">合計P</th>
                 <th scope="col">場代負担</th>
                 <th scope="col">場代立替</th>
-                <th scope="col">精算受取/支払</th>
+                <th scope="col">差引</th>
               </tr>
             </thead>
             <tbody>${desktopBreakdownRows}</tbody>
@@ -4692,11 +5114,13 @@ export class JanboApp {
       return `
         <div role="tabpanel" id="ledger-panel-data" aria-labelledby="ledger-tab-data" data-ledger-panel="data">
           <section class="card">
-            <h2 class="card-title">端末内保存・JSONバックアップ</h2>
-            <div class="preset-row">
-              <button type="button" class="btn" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>全データバックアップ出力</button>
-              <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>データ取込（全データ / 対局）</label>
+            <h2 class="card-title">データ管理</h2>
+            <div class="data-action-grid">
+              <button type="button" class="btn" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>バックアップ出力</button>
+              <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>データ取込</label>
               <input id="ledger-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
+            </div>
+            <div class="data-danger-row">
               <button type="button" class="btn btn-danger" data-action="open-confirm-init" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>全データ初期化</button>
             </div>
           </section>
@@ -5837,7 +6261,7 @@ export class JanboApp {
     this.openModal({
       type: 'confirm',
       title: '対局セッションを削除',
-      message: `「${session.date()}」の対局とすべての半荘・精算記録を削除します。よろしいですか？`,
+      message: `「${session.date()}」の対局とすべての半荘・集計記録を削除します。よろしいですか？`,
       confirmLabel: '対局を削除する',
       danger: true,
       onConfirm: () => {
@@ -5954,7 +6378,7 @@ export class JanboApp {
 
   /**
    * 対局セッション新規作成・設定編集モーダルの内部HTMLを組み立てる。
-   * 日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、単価設定は対局スコア帳画面（`00100`）へ集約する。
+   * 日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、換算（P/pt）・チップ（P/枚）設定は対局スコア帳画面（`00100`）へ集約する。
    * @param {object} modal セッションモーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -6578,7 +7002,7 @@ export class JanboApp {
 
   /**
    * メイン画面領域のクリックイベントをアクション別に処理する。
-   * 単価枠クリック時の入力欄フォーカス移動、タブ切替、ポップアップ起動、精算操作、台帳保守、およびバックアップ操作を委譲する。
+   * 換算枠・場代立替枠クリック時のキーパッド起動、タブ切替、ポップアップ起動、集計操作、台帳保守、およびバックアップ操作を委譲する。
    * @param {MouseEvent} event クリックイベント
    */
   handleRootClick(event) {
@@ -6600,9 +7024,30 @@ export class JanboApp {
       return;
     }
 
+    const feePaidKeypad = event.target?.closest?.('[data-fee-paid-keypad]');
+    if (feePaidKeypad) {
+      const keyBtn = event.target?.closest?.('[data-action="keypad-press"]');
+      if (keyBtn && !keyBtn.disabled) {
+        this.handleFeePaidKeypadPress(keyBtn.dataset.keypadKey);
+      }
+      return;
+    }
+
+    const feePaidRow = event.target?.closest?.('[data-fee-paid-row]');
+    if (feePaidRow) {
+      const pid = feePaidRow.dataset.feePaidRow;
+      if (pid) {
+        this.openFeePaidKeypad(pid, { focusDom: true });
+      }
+      return;
+    }
+
     const target = event.target.closest('[data-action]');
     if (this.#unitPriceKeypad !== null) {
       this.closeUnitPriceKeypad();
+    }
+    if (this.#feePaidKeypad !== null) {
+      this.closeFeePaidKeypad();
     }
     if (!target) {
       return;
@@ -6736,7 +7181,7 @@ export class JanboApp {
       } else if (action === 'copy-settlement-text') {
         const session = this.#store.currentSession();
         const text = this.#store.settleSession(session.id()).formatShareText(this.#store.players());
-        this.copyTextWithFallback(text, '精算テキスト');
+        this.copyTextWithFallback(text, '集計テキスト');
       } else if (action === 'clear-ledger-player-search') {
         this.#playerLedgerQuery = '';
         this.#playerLedgerLimit = 20;
@@ -6885,15 +7330,16 @@ export class JanboApp {
         }
         this.#statsFilter.ruleId = nextRuleId;
         this.render();
-      } else if (action === 'change-fee-paid') {
-        const raw = String(target.value).trim();
-        const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
-        this.#store.updateSessionFeePayment(session.id(), target.dataset.playerId, num);
-        this.render();
       } else if (action === 'change-fee-split-mode') {
+        if (this.#feePaidKeypad !== null) {
+          this.closeFeePaidKeypad();
+        }
         this.#store.updateSessionFeeSplitMode(session.id(), target.value);
         this.render();
       } else if (action === 'change-manual-fee') {
+        if (this.#feePaidKeypad !== null) {
+          this.closeFeePaidKeypad();
+        }
         const raw = String(target.value).trim();
         const num = /^\d+$/.test(raw) ? Number(raw) : NaN;
         this.#store.updateSessionManualFeeShare(session.id(), target.dataset.playerId, num);

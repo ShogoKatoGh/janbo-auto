@@ -7,14 +7,14 @@ import { OpponentStat } from './OpponentStat.js';
 import { OpponentStatList } from './OpponentStatList.js';
 import { PercentageRate } from './PercentageRate.js';
 import { PlayerList } from './PlayerList.js';
+import { PointAmount } from './PointAmount.js';
 import { PointValue } from './PointValue.js';
 import { RankCounts } from './RankCounts.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
-import { YenAmount } from './YenAmount.js';
 
 /**
  * 通算成績画面および対戦相手別成績画面で表示する1プレイヤーの通算成績を集約保持する不変結果クラスである。
- * 4人戦成績（1〜4着回数と構成比・連対率・平均着順・総チップ・総スコア・対局数・飛び率）、期間内収支合計、月別集計一覧、および対戦相手別直接差一覧を一括算出・整合検証する。
+ * 4人戦成績（1〜4着回数と構成比・連対率・平均着順・総チップ・総スコア・対局数・飛び率）、期間内合計P、月別集計一覧、および対戦相手別直接差一覧を一括算出・整合検証する。
  */
 export class PlayerCareerDetail {
   /** @type {string} */
@@ -33,7 +33,7 @@ export class PlayerCareerDetail {
   #totalPoints;
   /** @type {number} */
   #totalChips;
-  /** @type {YenAmount} */
+  /** @type {PointAmount} */
   #totalBalance;
   /** @type {AverageRank|null} */
   #averageRank;
@@ -54,7 +54,7 @@ export class PlayerCareerDetail {
 
   /**
    * 絞り込み済みの対局セッション一覧と台帳、または構築済み集計値からプレイヤー通算成績オブジェクトを生成する。
-   * 対象プレイヤーの実在、着順獲得回数合計と対局数の一致、0回時の `—` 補助文字色状態、単月収支合計と期間内収支合計の一致、および対戦相手別一覧の整合性を検証する。
+   * 対象プレイヤーの実在、着順獲得回数合計と対局数の一致、0回時の `—` 補助文字色状態、単月合計Pの合計と期間内合計Pの一致、および対戦相手別一覧の整合性を検証する。
    * @param {{
    *   playerId: string,
    *   sessions?: GameSessionList,
@@ -67,7 +67,7 @@ export class PlayerCareerDetail {
    *   gamesPlayed?: number,
    *   totalPoints?: number|PointValue,
    *   totalChips?: number,
-   *   totalBalance?: number|YenAmount,
+   *   totalBalance?: number|PointAmount,
    *   averageRank?: number|AverageRank|null,
    *   rankCounts?: RankCounts|{ first?: number, second?: number, third?: number, fourth?: number },
    *   tobiCount?: number,
@@ -138,7 +138,7 @@ export class PlayerCareerDetail {
       let gamesPlayed = 0;
       let totalPoints = new PointValue(0);
       let totalChips = 0;
-      let totalBalance = new YenAmount(0);
+      let totalBalance = new PointAmount(0);
       let effectiveRankSum = new EffectiveRank(0);
       let rankCounts = new RankCounts();
       let tobiCount = 0;
@@ -149,7 +149,7 @@ export class PlayerCareerDetail {
        *   gamesPlayed: number,
        *   effectiveRankSum: EffectiveRank,
        *   totalPoints: PointValue,
-       *   balance: YenAmount
+       *   balance: PointAmount
        * }>} */
       const monthlyBuckets = new Map();
       /** @type {Map<string, {
@@ -158,7 +158,7 @@ export class PlayerCareerDetail {
        *   coGamesPlayed: number,
        *   directPointDiff: PointValue,
        *   directChipDiff: number,
-       *   directBalanceDiff: YenAmount
+       *   directBalanceDiff: PointAmount
        * }>} */
       const opponentBuckets = new Map();
 
@@ -168,9 +168,9 @@ export class PlayerCareerDetail {
         const selfStat = settlement.memberStat(targetId);
 
         sessionsPlayed += 1;
-        const sessBalanceYen = selfStat.gameBalanceAmount;
+        const sessBalanceAmount = selfStat.gameBalanceAmount;
 
-        totalBalance = totalBalance.add(sessBalanceYen);
+        totalBalance = totalBalance.add(sessBalanceAmount);
         totalChips += selfStat.chips;
         gamesPlayed += selfStat.gamesPlayed;
         totalPoints = totalPoints.add(selfStat.totalPoints);
@@ -186,7 +186,7 @@ export class PlayerCareerDetail {
             gamesPlayed: 0,
             effectiveRankSum: new EffectiveRank(0),
             totalPoints: new PointValue(0),
-            balance: new YenAmount(0),
+            balance: new PointAmount(0),
           };
           monthlyBuckets.set(yearMonth, mBucket);
         }
@@ -194,7 +194,7 @@ export class PlayerCareerDetail {
         mBucket.gamesPlayed += selfStat.gamesPlayed;
         mBucket.effectiveRankSum = mBucket.effectiveRankSum.add(selfStat.effectiveRankSum);
         mBucket.totalPoints = mBucket.totalPoints.add(selfStat.totalPoints);
-        mBucket.balance = mBucket.balance.add(sessBalanceYen);
+        mBucket.balance = mBucket.balance.add(sessBalanceAmount);
 
         /** @type {Map<string, {
          *   oppMeta: { player: import('./Player.js').Player, registrationIndex: number },
@@ -238,20 +238,20 @@ export class PlayerCareerDetail {
           }
         }
 
-        // 同一半荘で1回以上同卓したセッションに限り相手別の直接差（スコア・チップ・収支・対局数）を加算する（RULE-00700-001）
+        // 同一半荘で1回以上同卓したセッションに限り相手別の直接差（スコア・チップ・合計P・対局数）を加算する（RULE-00700-001）
         const sessionRate = session.rate();
-        const selfChipYen = new YenAmount(selfStat.chipMoney);
+        const selfChipAmount = new PointAmount(selfStat.chipAmount);
         for (const sOpp of sessionOpponentCoMap.values()) {
           const oppId = sOpp.oppMeta.player.id();
           const oppSessionStat = settlement.memberStat(oppId);
           const sessionPointDiff = sOpp.selfSessionPoints.subtract(sOpp.oppSessionPoints);
           const sessionChipDiff = selfStat.chips - oppSessionStat.chips;
-          const selfCoPtYen = sOpp.selfSessionPoints.multiplyRateToYen(sessionRate);
-          const oppCoPtYen = sOpp.oppSessionPoints.multiplyRateToYen(sessionRate);
-          const oppChipYen = new YenAmount(oppSessionStat.chipMoney);
-          const sessionBalanceDiff = selfCoPtYen
-            .subtract(oppCoPtYen)
-            .add(selfChipYen.subtract(oppChipYen));
+          const selfCoPtAmount = sOpp.selfSessionPoints.multiplyToPointAmount(sessionRate);
+          const oppCoPtAmount = sOpp.oppSessionPoints.multiplyToPointAmount(sessionRate);
+          const oppChipAmount = new PointAmount(oppSessionStat.chipAmount);
+          const sessionBalanceDiff = selfCoPtAmount
+            .subtract(oppCoPtAmount)
+            .add(selfChipAmount.subtract(oppChipAmount));
 
           let oBucket = opponentBuckets.get(oppId);
           if (!oBucket) {
@@ -261,7 +261,7 @@ export class PlayerCareerDetail {
               coGamesPlayed: 0,
               directPointDiff: new PointValue(0),
               directChipDiff: 0,
-              directBalanceDiff: new YenAmount(0),
+              directBalanceDiff: new PointAmount(0),
             };
             opponentBuckets.set(oppId, oBucket);
           }
@@ -276,7 +276,7 @@ export class PlayerCareerDetail {
         a.yearMonth.localeCompare(b.yearMonth)
       );
       const monthlyItems = [];
-      let runningCumulativeBalance = new YenAmount(0);
+      let runningCumulativeBalance = new PointAmount(0);
       for (const mBucket of sortedMonthBuckets) {
         runningCumulativeBalance = runningCumulativeBalance.add(mBucket.balance);
         const monthlyAvgRank =
@@ -389,9 +389,9 @@ export class PlayerCareerDetail {
     const parsedTotalPoints =
       resolvedTotalPoints instanceof PointValue ? resolvedTotalPoints : new PointValue(resolvedTotalPoints);
     const parsedTotalBalance =
-      resolvedTotalBalance instanceof YenAmount
+      resolvedTotalBalance instanceof PointAmount
         ? resolvedTotalBalance
-        : new YenAmount(resolvedTotalBalance, { label: '期間内収支合計' });
+        : new PointAmount(resolvedTotalBalance, { label: '期間内合計P' });
 
     const parsedRankCounts =
       resolvedRankCounts instanceof RankCounts ? resolvedRankCounts : new RankCounts(resolvedRankCounts);
@@ -610,9 +610,9 @@ export class PlayerCareerDetail {
   }
 
   /**
-   * 場代を含まない期間内収支合計（`ポイント収支 + チップ収支` の合計）オブジェクトを返す。
-   * 複合グラフの期間内収支合計表示および月別単月収支合計との整合確認に用いる。
-   * @returns {YenAmount} 期間内収支合計
+   * 場代を含まない期間内合計P（`スコア換算分 + チップ換算分` の合計）オブジェクトを返す。
+   * 複合グラフの期間内合計P表示および月別単月合計P合計との整合確認に用いる。
+   * @returns {PointAmount} 期間内合計P
    */
   totalBalance() {
     return this.#totalBalance;
@@ -801,7 +801,7 @@ export class PlayerCareerDetail {
 
   /**
    * 月別集計および複合グラフ推移データ一覧オブジェクトを返す。
-   * 通算成績画面 `00600` の単月収支・期間内累積収支複合グラフおよび月別集計一覧描画に用いる。
+   * 通算成績画面 `00600` の単月合計P・累積合計P複合グラフおよび月別集計一覧描画に用いる。
    * @returns {MonthlyPlayerStatList} 月別集計一覧
    */
   monthlyStats() {

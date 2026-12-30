@@ -316,7 +316,7 @@ export class SessionImportPlan {
 
   /**
    * 解決済みのプレイヤーID・計算ルールID・対象セッションID・重複回避済み半荘IDをすべて適用した取込用 `GameSession` を再構築して返す。
-   * 参加者・チップ・立替場代・手動負担額・半荘明細・飛ばし相手（`bustedBy`）・送金精算完了状態（`fromPlayerId`/`toPlayerId`）を漏れなく解決先IDへ置換する。
+   * 参加者・チップ・場代立替・各自の場代負担・半荘明細・飛ばし相手（`bustedBy`）・ポイント移動完了状態（`fromPlayerId`/`toPlayerId`）を漏れなく解決先IDへ置換する。
    * @param {{
    *   targetSessionId: string,
    *   allocateHalfGameId: (sourceGameId: string) => string
