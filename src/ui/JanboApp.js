@@ -2532,17 +2532,9 @@ export class JanboApp {
       `;
     }
 
-    const importToolbarHtml = `
-      <div class="session-list-toolbar" data-session-list-toolbar>
-        <label class="btn" for="sessions-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONインポート</label>
-        <input id="sessions-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
-      </div>
-    `;
-
     if (sortedSessions.count() === 0) {
       return `
         ${unsetGuideHtml}
-        ${importToolbarHtml}
         <section class="empty-state">
           <h2 class="card-title">対局がありません</h2>
           <p>「＋ 新規対局」から対局を作成してください。</p>
@@ -2554,7 +2546,7 @@ export class JanboApp {
       .map((session) => this.renderSessionCardHtml(session))
       .join('');
 
-    return `${unsetGuideHtml}${importToolbarHtml}${sessionsHtml}`;
+    return `${unsetGuideHtml}${sessionsHtml}`;
   }
 
   /**
@@ -4702,8 +4694,8 @@ export class JanboApp {
           <section class="card">
             <h2 class="card-title">端末内保存・JSONバックアップ</h2>
             <div class="preset-row">
-              <button type="button" class="btn" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>JSONエクスポート</button>
-              <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONインポート</label>
+              <button type="button" class="btn" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>全データバックアップ出力</button>
+              <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>データ取込（全データ / 対局）</label>
               <input id="ledger-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
               <button type="button" class="btn btn-danger" data-action="open-confirm-init" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>全データ初期化</button>
             </div>
@@ -6070,7 +6062,7 @@ export class JanboApp {
           isEdit
             ? `
               <div class="session-export-row">
-                <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局をJSONエクスポート</button>
+                <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局データを出力</button>
               </div>
             `
             : ''
