@@ -6,6 +6,7 @@ import {
   BatchSessionImportPlan,
   EffectiveRank,
   GameDate,
+  GameFormat,
   GameSession,
   GameSessionList,
   HalfGame,
@@ -130,7 +131,7 @@ function seedStandardFivePlayerSession(store, dateText = '2026-04-15') {
 }
 
 describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () => {
-  it('RULE-CMN-001: 初回起動時はプリセット5種のみ・プレイヤー0人・対局0件で初期化し、既存データ読込と破損データ停止を検証する', () => {
+  it('RULE-CMN-001: 初回起動時はプリセット8種（4人用5種・3人用3種）のみ・プレイヤー0人・対局0件で初期化し、既存データ読込と破損データ停止を検証する', () => {
     assert.equal('loadDefaultMembers' in PlayerList.prototype, false);
     assert.equal('resetToSample' in JanboStore.prototype, false);
     assert.equal('playerRankings' in JanboStore.prototype, false);
@@ -140,7 +141,9 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     const firstLoad = store.load();
 
     assert.equal(firstLoad.initialized, true);
-    assert.equal(store.rules().count(), 5);
+    assert.equal(store.rules().count(), 8);
+    assert.equal(store.rules().countByFormat(GameFormat.FOUR_PLAYER), 5);
+    assert.equal(store.rules().countByFormat(GameFormat.THREE_PLAYER), 3);
     assert.equal(store.players().count(), 0);
     assert.equal(store.selfPlayerId(), null);
     assert.equal(store.selfPlayer(), null);
@@ -153,7 +156,7 @@ describe('横断共通・データ整合性ルール (RULE-CMN-001〜003)', () =
     assert.deepEqual(initialSaved.players, []);
     assert.equal(initialSaved.selfPlayerId, null);
     assert.deepEqual(initialSaved.sessions, []);
-    assert.equal(initialSaved.rules.length, 5);
+    assert.equal(initialSaved.rules.length, 8);
 
     // メンバー登録＋対局保存後の再起動読込（初期化されず登録内容・「自分」指定が維持される）
     seedStandardFivePlayerSession(store, '2026-04-15');
@@ -395,6 +398,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.equal('title' in draftZero, false);
     assert.deepEqual(draftZero, {
       date: '2026-09-05',
+      gameFormat: 'FOUR_PLAYER',
       memo: '',
       inputMode: 'raw',
       ruleId: 'rule-one-three',
@@ -428,6 +432,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     const draft = store.createDefaultSessionDraft(new Date(2026, 8, 5));
     assert.deepEqual(draft, {
       date: '2026-09-05',
+      gameFormat: 'FOUR_PLAYER',
       memo: '',
       inputMode: 'raw',
       ruleId: 'rule-one-three',
@@ -467,6 +472,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
     assert.deepEqual(session.toStoreRecords().sessionRecord, {
       id: 's1',
       date: '2026-09-05',
+      gameFormat: 'FOUR_PLAYER',
       memo: '',
       inputMode: 'raw',
       ruleId: 'rule-one-three',
@@ -2498,16 +2504,25 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.equal(store.selfPlayerId(), 'p1');
   });
 
-  it('RULE-00400-002〜004: プリセット5種初期値・全ルール編集削除・先頭追加・復元順序維持・カスタム制約・参照中と最後1件の削除拒否・持ち点変更拒否を検証する', () => {
+  it('RULE-00400-002〜004 & 013: プリセット8種（4人用5種・3人用3種）初期値・全ルール編集削除・先頭追加・復元順序維持・カスタム制約・参照中と各形式最後1件の削除拒否・持ち点変更拒否を検証する', () => {
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
     seedStandardFivePlayers(store);
 
-    // プリセット5種検証（初期定義順）
-    assert.equal(store.rules().count(), 5);
+    // プリセット8種検証（初期定義順: 4人用5種 → 3人用3種）
+    assert.equal(store.rules().count(), 8);
     assert.deepEqual(
       [...store.rules()].map((r) => r.id()),
-      ['rule-one-three', 'rule-one-two', 'rule-gotto', 'rule-mleague', 'rule-yakitori-set']
+      [
+        'rule-one-three',
+        'rule-one-two',
+        'rule-gotto',
+        'rule-mleague',
+        'rule-yakitori-set',
+        'rule-sanma-0-20',
+        'rule-sanma-0-30',
+        'rule-sanma-simple',
+      ]
     );
     const r13 = store.rules().getById('rule-one-three');
     const r12 = store.rules().getById('rule-one-two');
@@ -2622,7 +2637,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       assert.equal(tr.isSettled(), false);
     }
 
-    // 未参照のプリセットルールも削除でき、台帳最後の1件は未参照でも削除拒否されること
+    // 未参照のプリセットルールも削除でき、各対局形式の最後の1件は未参照でも削除拒否されること
     const minStore = new JanboStore();
     minStore.initializeEmpty({ confirmed: true });
     assert.equal(minStore.canRemoveRule('rule-one-two'), true);
@@ -2630,9 +2645,15 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     minStore.removeRule('rule-gotto');
     minStore.removeRule('rule-mleague');
     minStore.removeRule('rule-yakitori-set');
-    assert.equal(minStore.rules().count(), 1);
+    assert.equal(minStore.rules().countByFormat(GameFormat.FOUR_PLAYER), 1);
+    assert.equal(minStore.rules().countByFormat(GameFormat.THREE_PLAYER), 3);
     assert.equal(minStore.canRemoveRule('rule-one-three'), false);
     assert.throws(() => minStore.removeRule('rule-one-three'), /最後の1件は削除できない/);
+    minStore.removeRule('rule-sanma-0-30');
+    minStore.removeRule('rule-sanma-simple');
+    assert.equal(minStore.rules().countByFormat(GameFormat.THREE_PLAYER), 1);
+    assert.equal(minStore.canRemoveRule('rule-sanma-0-20'), false);
+    assert.throws(() => minStore.removeRule('rule-sanma-0-20'), /最後の1件は削除できない/);
   });
 
   it('RULE-00400-005〜007: JSON出力・旧区分2段階一括検証復元・不正JSON遮断・0人への全データ初期化を検証する', () => {
@@ -2925,11 +2946,11 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.throws(() => targetStore.initializeEmpty(null), /初期化オプションはオブジェクトである必要がある/);
     assert.throws(() => targetStore.initializeEmpty([]), /初期化オプションはオブジェクトである必要がある/);
 
-    // 承認時の全データ初期化（プリセット5種のみ＋プレイヤー台帳0人＋自分: null＋対局0件）
+    // 承認時の全データ初期化（プリセット8種のみ＋プレイヤー台帳0人＋自分: null＋対局0件）
     targetStore.duplicateRule('rule-one-three', 'rule-extra-custom', '追加カスタム');
-    assert.equal(targetStore.rules().count(), 6);
+    assert.equal(targetStore.rules().count(), 9);
     assert.equal(targetStore.initializeEmpty({ confirmed: true }), true);
-    assert.equal(targetStore.rules().count(), 5);
+    assert.equal(targetStore.rules().count(), 8);
     assert.equal(targetStore.players().count(), 0);
     assert.deepEqual([...targetStore.players()], []);
     assert.equal(targetStore.selfPlayerId(), null);
@@ -3452,6 +3473,9 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     const brokenLowGame = {
       id() {
         return 'g-broken-low';
+      },
+      gameFormat() {
+        return GameFormat.FOUR_PLAYER;
       },
       calculate() {
         const entries = [
@@ -7505,5 +7529,1453 @@ describe('対局別ルール調整 (RuleAdjustment) と対局一覧メンバー�
       ['s3']
     );
     assert.throws(() => store.filterSessions({ memberQuery: 123 }), /メンバー検索語は文字列/);
+  });
+});
+
+
+describe('3人麻雀セット対応 (Phase A: FOUR_PLAYER / THREE_PLAYER 両対応ドメインルール)', () => {
+  it('GameFormat 区分クラスと小粒クラス（AverageRank / EffectiveRank / RankCounts）の3人セット対応および異常系を検証する', () => {
+    assert.equal(domainExports.GameFormat, GameFormat);
+    assert.deepEqual(
+      [...GameFormat].map((f) => f.code()),
+      ['FOUR_PLAYER', 'THREE_PLAYER']
+    );
+    assert.throws(() => new GameFormat({ code: 'FOUR_PLAYER' }), /GameFormat\.of/);
+
+    const f4 = GameFormat.FOUR_PLAYER;
+    const f3 = GameFormat.THREE_PLAYER;
+    assert.equal(GameFormat.of('FOUR_PLAYER'), f4);
+    assert.equal(GameFormat.of(f3), f3);
+    assert.equal(f4.isFourPlayer(), true);
+    assert.equal(f4.isThreePlayer(), false);
+    assert.equal(f4.tableSize(), 4);
+    assert.equal(f4.minParticipants(), 4);
+    assert.equal(f4.maxParticipants(), 6);
+    assert.equal(f4.maxSeatOrder(), 3);
+    assert.equal(f4.maxRank(), 4);
+    assert.deepEqual([...f4.ranksIterable()], [1, 2, 3, 4]);
+    assert.equal(f4.expectedEffectiveRankSum(), 10);
+    assert.equal(f4.expectedEffectiveRankHalves(), 20);
+    assert.equal(f4.maxAverageRankHundredths(), 400);
+    assert.equal(f4.defaultFeeSplitMode(4), 'equal');
+    assert.equal(f4.defaultFeeSplitMode(5), 'games');
+    assert.equal(f4.label(), '4人セット');
+    assert.equal(f4.ruleTabLabel(), '4人用');
+    assert.equal(f4.careerCardTitle(), '4人戦成績');
+    assert.equal(f4.badgeLabel(), null);
+
+    assert.equal(f3.isFourPlayer(), false);
+    assert.equal(f3.isThreePlayer(), true);
+    assert.equal(f3.tableSize(), 3);
+    assert.equal(f3.minParticipants(), 3);
+    assert.equal(f3.maxParticipants(), 5);
+    assert.equal(f3.maxSeatOrder(), 2);
+    assert.equal(f3.maxRank(), 3);
+    assert.deepEqual([...f3.ranksIterable()], [1, 2, 3]);
+    assert.equal(f3.expectedEffectiveRankSum(), 6);
+    assert.equal(f3.expectedEffectiveRankHalves(), 12);
+    assert.equal(f3.maxAverageRankHundredths(), 300);
+    assert.equal(f3.defaultFeeSplitMode(3), 'equal');
+    assert.equal(f3.defaultFeeSplitMode(4), 'games');
+    assert.equal(f3.label(), '3人セット');
+    assert.equal(f3.ruleTabLabel(), '3人用');
+    assert.equal(f3.careerCardTitle(), '3人戦成績');
+    assert.equal(f3.badgeLabel(), '三麻');
+
+    for (const invalid of ['FREE_SOLO', 'all', '', null, undefined, 3, {}]) {
+      assert.throws(() => GameFormat.of(invalid), /未定義の対局形式/);
+    }
+
+    // AverageRank: 3人セットは 1.00〜3.00 のみ許可
+    const avg3Max = new AverageRank(3.0, { gameFormat: 'THREE_PLAYER' });
+    assert.equal(avg3Max.format(), '3.00');
+    assert.equal(avg3Max.gameFormat(), f3);
+    assert.equal(new AverageRank(1.0, { gameFormat: f3 }).format(), '1.00');
+    assert.throws(() => new AverageRank(3.01, { gameFormat: 'THREE_PLAYER' }), /1\.00〜3\.00/);
+    assert.throws(() => new AverageRank(0.99, { gameFormat: 'THREE_PLAYER' }), /1\.00〜3\.00/);
+    assert.throws(() => new AverageRank(2.0, { gameFormat: null }), /未定義の対局形式/);
+
+    // EffectiveRank: 3人セットは順位枠 1〜3、合計 6、平均着順上限 3.00
+    const er12 = new EffectiveRank({ startRank: 1, endRank: 2 }, { gameFormat: 'THREE_PLAYER' });
+    const er3 = new EffectiveRank({ startRank: 3, endRank: 3 }, { gameFormat: 'THREE_PLAYER' });
+    assert.equal(er12.value(), 1.5);
+    assert.equal(er3.value(), 3);
+    assert.doesNotThrow(() => er12.add(er12).add(er3).validateHalfGameTotal('THREE_PLAYER'));
+    assert.throws(() => er12.add(er12).add(er3).validateHalfGameTotal('FOUR_PLAYER'), /実効着順合計が10と一致しない/);
+    assert.throws(
+      () => new EffectiveRank({ startRank: 3, endRank: 4 }, { gameFormat: 'THREE_PLAYER' }),
+      /順位枠が不正/
+    );
+    assert.throws(() => new EffectiveRank(10).validateHalfGameTotal('THREE_PLAYER'), /実効着順合計が6と一致しない/);
+    assert.equal(new EffectiveRank(6).toAverageRank(2, 'THREE_PLAYER').format(), '3.00');
+    assert.throws(() => new EffectiveRank(7).toAverageRank(2, 'THREE_PLAYER'), /1\.00〜3\.00/);
+
+    // RankCounts: 3人セットは 1〜3着のみ（4着非ゼロ・rank=4参照・4Pとの合算を拒否、連対率は1〜2着）
+    const rc3 = new RankCounts({ gameFormat: 'THREE_PLAYER', first: 2, second: 1, third: 2, gamesPlayed: 5 });
+    assert.equal(rc3.gameFormat(), f3);
+    assert.equal(rc3.maxRank(), 3);
+    assert.deepEqual([...rc3.ranksIterable()], [1, 2, 3]);
+    assert.equal(rc3.totalGames(), 5);
+    assert.equal(rc3.shareRateOf(1).format(), '40.0%');
+    assert.equal(rc3.shareRateOf(2).format(), '20.0%');
+    assert.equal(rc3.shareRateOf(3).format(), '40.0%');
+    assert.equal(rc3.rentaiRate().format(), '60.0%');
+    assert.throws(() => rc3.countOf(4), /順位番号は1〜3/);
+    assert.throws(() => rc3.addRank(4), /順位番号は1〜3/);
+    assert.throws(() => rc3.shareRateOf(4), /順位番号は1〜3/);
+    assert.throws(() => rc3.formatOf(4), /順位番号は1〜3/);
+    assert.throws(() => rc3.displayToneOf(4), /順位番号は1〜3/);
+    assert.throws(
+      () => new RankCounts({ gameFormat: 'THREE_PLAYER', first: 1, fourth: 1 }),
+      /3人セットの着順獲得回数に4着は指定できない/
+    );
+    assert.throws(
+      () => rc3.add(new RankCounts({ gameFormat: 'FOUR_PLAYER', first: 1 })),
+      /対局形式の異なる着順獲得回数/
+    );
+  });
+
+  it('RULE-00400-004 & 013 & RULE-CMN-001 & 00400-006: 三麻プリセット3種・形式別ルール管理・4位ウマnull制約・旧形式互換読込と0件時末尾補充を検証する', () => {
+    const store = new JanboStore({ storage: new MemoryStorage() });
+    store.initializeEmpty({ confirmed: true });
+
+    // プリセット8種（4人用5種 + 3人用3種）の内容検証
+    const fourRules = store.rules().filterByFormat(GameFormat.FOUR_PLAYER);
+    const threeRules = store.rules().filterByFormat(GameFormat.THREE_PLAYER);
+    assert.equal(fourRules.count(), 5);
+    assert.equal(threeRules.count(), 3);
+    assert.deepEqual(
+      [...threeRules].map((r) => r.id()),
+      ['rule-sanma-0-20', 'rule-sanma-0-30', 'rule-sanma-simple']
+    );
+
+    const s020 = store.rules().getById('rule-sanma-0-20');
+    assert.equal(s020.name(), '三麻定番 (0-20)');
+    assert.equal(s020.gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(s020.gameFormatCode(), 'THREE_PLAYER');
+    assert.equal(s020.isPreset(), true);
+    assert.equal(s020.startPoints().value(), 35000);
+    assert.equal(s020.returnPoints().value(), 40000);
+    assert.equal(s020.expectedTotalScore().value(), 105000);
+    assert.equal(s020.umaAt(0).value(), 20);
+    assert.equal(s020.umaAt(1).value(), 0);
+    assert.equal(s020.umaAt(2).value(), -20);
+    assert.throws(() => s020.umaAt(3), /順位インデックスは0〜2/);
+    assert.deepEqual(s020.toRecord().uma, [20, 0, -20, null]);
+    assert.equal(s020.toRecord().gameFormat, 'THREE_PLAYER');
+    assert.equal(s020.roundingUnit(), 1000);
+    assert.equal(s020.roundingMethod(), 'goshya');
+    assert.equal(s020.tieRule(), 'split');
+    assert.equal(s020.tobiEnabled(), true);
+    assert.equal(s020.tobiBonus().value(), 10);
+    assert.equal(s020.hakoshita(), true);
+    assert.equal(s020.yakitoriEnabled(), false);
+    assert.equal(s020.yakitoriPenalty().value(), 0);
+
+    const s030 = store.rules().getById('rule-sanma-0-30');
+    assert.equal(s030.name(), '三麻定番 (0-30)');
+    assert.deepEqual(s030.toRecord().uma, [30, 0, -30, null]);
+    assert.equal(s030.startPoints().value(), 35000);
+    assert.equal(s030.returnPoints().value(), 40000);
+
+    const sSimple = store.rules().getById('rule-sanma-simple');
+    assert.equal(sSimple.name(), '三麻シンプル (ウマなし)');
+    assert.equal(sSimple.startPoints().value(), 35000);
+    assert.equal(sSimple.returnPoints().value(), 35000);
+    assert.deepEqual(sSimple.toRecord().uma, [0, 0, 0, null]);
+    assert.equal(sSimple.tobiEnabled(), false);
+    assert.equal(sSimple.tobiBonus().value(), 0);
+
+    // 3人用・4人用のウマ制約と異常系
+    const base3 = s020.toRecord();
+    assert.throws(() => new ScoringRule({ ...base3, id: 'bad-3p-u4-num', uma: [20, 0, -20, 0] }), /4位ウマは null/);
+    assert.throws(() => new ScoringRule({ ...base3, id: 'bad-3p-u4-neg', uma: [20, 0, -10, -10] }), /4位ウマは null/);
+    assert.throws(() => new ScoringRule({ ...base3, id: 'bad-3p-len3', uma: [20, 0, -20] }), /4要素/);
+    assert.throws(() => new ScoringRule({ ...base3, id: 'bad-3p-sum', uma: [20, 10, -20, null] }), /3順位合計は0/);
+    assert.throws(() => new ScoringRule({ ...base3, id: 'bad-3p-order', uma: [0, 20, -20, null] }), /1位 >= 2位 >= 3位/);
+    assert.throws(() => new ScoringRule({ ...base3, id: 'bad-fmt-null', gameFormat: null }), /未定義の対局形式/);
+    assert.throws(() => new ScoringRule({ ...base3, id: 'bad-fmt-free', gameFormat: 'FREE_SOLO' }), /未定義の対局形式/);
+    assert.throws(
+      () => new ScoringRule({ ...store.rules().getById('rule-one-three').toRecord(), id: 'bad-4p-null4', uma: [20, 0, -20, null] }),
+      /ポイント値が不正/
+    );
+
+    // 既存ルールの対局形式変更禁止（updateRule / ScoringRule.update）
+    assert.throws(
+      () => store.updateRule('rule-sanma-0-20', { ...base3, gameFormat: 'FOUR_PLAYER', uma: [20, 10, -10, -20] }),
+      /対局形式は変更できない/
+    );
+    assert.throws(
+      () => store.updateRule('rule-one-three', { ...store.rules().getById('rule-one-three').toRecord(), gameFormat: 'THREE_PLAYER', uma: [20, 0, -20, null] }),
+      /対局形式は変更できない/
+    );
+
+    // 3人用ルールの新規追加・複製は同一形式を維持して先頭配置される
+    const dup3 = store.duplicateRule('rule-sanma-0-20', 'rule-sanma-dup', '三麻カスタム複製');
+    assert.equal(dup3.gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(dup3.isPreset(), false);
+    assert.equal(store.rules().first().id(), 'rule-sanma-dup');
+    assert.equal(store.rules().firstByFormat('THREE_PLAYER').id(), 'rule-sanma-dup');
+    assert.equal(store.rules().firstByFormat('FOUR_PLAYER').id(), 'rule-one-three');
+
+    // 旧形式データ（gameFormat省略・3人用ルール0件）の load() / importJson() 互換読込＋末尾補充
+    const legacyBackup = JSON.parse(store.exportJson());
+    legacyBackup.rules = legacyBackup.rules
+      .filter((r) => r.gameFormat === 'FOUR_PLAYER')
+      .map((r) => {
+        const copy = { ...r };
+        delete copy.gameFormat;
+        return copy;
+      });
+    assert.equal(legacyBackup.rules.length, 5);
+
+    const legacyStorage = new MemoryStorage();
+    legacyStorage.setItem('janbo_auto_state_v1', JSON.stringify(legacyBackup));
+    const loadedStore = new JanboStore({ storage: legacyStorage });
+    const loadRes = loadedStore.load();
+    assert.equal(loadRes.initialized, false);
+    assert.equal(loadedStore.rules().count(), 8);
+    assert.deepEqual(
+      [...loadedStore.rules()].map((r) => r.id()),
+      [
+        'rule-one-three',
+        'rule-one-two',
+        'rule-gotto',
+        'rule-mleague',
+        'rule-yakitori-set',
+        'rule-sanma-0-20',
+        'rule-sanma-0-30',
+        'rule-sanma-simple',
+      ]
+    );
+
+    // 既に3人用ルールが1件（カスタムのみ）存在するバックアップ復元時は、三麻プリセット3種を補充しない
+    const oneCustom3pBackup = JSON.parse(store.exportJson());
+    oneCustom3pBackup.rules = [
+      store.rules().getById('rule-one-three').toRecord(),
+      { ...base3, id: 'rule-sanma-only-custom', name: '独自三麻', isPreset: false },
+    ];
+    const noSupStore = new JanboStore({ storage: new MemoryStorage() });
+    noSupStore.importJson(JSON.stringify(oneCustom3pBackup), { confirmed: true });
+    assert.equal(noSupStore.rules().count(), 2);
+    assert.equal(noSupStore.rules().countByFormat('THREE_PLAYER'), 1);
+    assert.equal(noSupStore.rules().firstByFormat('THREE_PLAYER').id(), 'rule-sanma-only-custom');
+  });
+
+  it('RULE-00100-001 & 002: 3人セットの参加人数3〜5人・直前形式初期選択・形式別ルール候補・0半荘形式切替・半荘登録後変更禁止を検証する', () => {
+    const store = new JanboStore({ storage: new MemoryStorage() });
+    store.initializeEmpty({ confirmed: true });
+    for (const [id, name] of [
+      ['p1', '自分'],
+      ['p2', '東'],
+      ['p3', '南'],
+      ['p4', '西'],
+      ['p5', '北'],
+      ['p6', '予備'],
+    ]) {
+      store.addPlayer({ id, name });
+    }
+    store.setSelfPlayer('p1');
+
+    // 履歴0件時: 初期形式 FOUR_PLAYER、3人指定ドラフトは最大3人・rule-sanma-0-20・equal
+    const draft0 = store.createDefaultSessionDraft('2026-06-01');
+    assert.equal(draft0.gameFormat, 'FOUR_PLAYER');
+    assert.equal(draft0.ruleId, 'rule-one-three');
+    assert.deepEqual(draft0.playerIds, ['p1', 'p2', 'p3', 'p4']);
+
+    const draft3Init = store.createDefaultSessionDraft('2026-06-01', { gameFormat: 'THREE_PLAYER' });
+    assert.equal(draft3Init.gameFormat, 'THREE_PLAYER');
+    assert.equal(draft3Init.ruleId, 'rule-sanma-0-20');
+    assert.equal(draft3Init.ruleAdjustment, null);
+    assert.deepEqual(draft3Init.playerIds, ['p1', 'p2', 'p3']);
+    assert.equal(draft3Init.feeSplitMode, 'equal');
+
+    // 参加人数境界（3人セット: 3〜5人許容、2人・6人拒否；4人セット: 3人・7人拒否）
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 's3-too-few',
+          date: '2026-06-01',
+          gameFormat: 'THREE_PLAYER',
+          ruleId: 'rule-sanma-0-20',
+          playerIds: ['p1', 'p2'],
+          rate: 50,
+          chipPrice: 100,
+        }),
+      /3人以上5人以下/
+    );
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 's3-too-many',
+          date: '2026-06-01',
+          gameFormat: 'THREE_PLAYER',
+          ruleId: 'rule-sanma-0-20',
+          playerIds: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'],
+          rate: 50,
+          chipPrice: 100,
+        }),
+      /3人以上5人以下/
+    );
+    // 形式不一致ルール指定は即エラー
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 's3-wrong-rule',
+          date: '2026-06-01',
+          gameFormat: 'THREE_PLAYER',
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3'],
+          rate: 50,
+          chipPrice: 100,
+        }),
+      /対局形式が一致しない/
+    );
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 's4-wrong-rule',
+          date: '2026-06-01',
+          gameFormat: 'FOUR_PLAYER',
+          ruleId: 'rule-sanma-0-20',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 100,
+        }),
+      /対局形式が一致しない/
+    );
+
+    // 4人セット(ルール調整あり) → 3人セット(4人回し・ルール調整あり)を作成
+    store.createSession({
+      id: 's4-1',
+      date: '2026-06-01',
+      gameFormat: 'FOUR_PLAYER',
+      ruleId: 'rule-one-two',
+      ruleAdjustment: { tieRule: 'seat' },
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    const s3 = store.createSession({
+      id: 's3-1',
+      date: '2026-06-05',
+      gameFormat: 'THREE_PLAYER',
+      ruleId: 'rule-sanma-0-30',
+      ruleAdjustment: { yakitoriEnabled: true, yakitoriPenalty: 10, yakitoriMode: 'split' },
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 100,
+      chipPrice: 200,
+    });
+    assert.equal(s3.gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(s3.isThreePlayer(), true);
+    assert.equal(s3.feeSplitMode(), 'games'); // 3人セットの4人回しは games
+
+    // 直前対局が THREE_PLAYER なので次期ドラフトは THREE_PLAYER、換算 100/200、3人用最新ルール＋調整を引き継ぐ
+    const draftNext = store.createDefaultSessionDraft('2026-06-06');
+    assert.equal(draftNext.gameFormat, 'THREE_PLAYER');
+    assert.equal(draftNext.ruleId, 'rule-sanma-0-30');
+    assert.deepEqual(draftNext.ruleAdjustment.toRecord(), {
+      yakitoriEnabled: true,
+      yakitoriPenalty: 10,
+      yakitoriMode: 'split',
+    });
+    assert.equal(draftNext.rate, 100);
+    assert.equal(draftNext.chipPrice, 200);
+    assert.deepEqual(draftNext.playerIds, ['p1', 'p2', 'p3']);
+
+    // 4人セットへ切り替えた候補は 4人セットの過去最新素点対局（rule-one-two + seat）を返す
+    const cand4 = store.defaultRuleCandidateForFormat('FOUR_PLAYER');
+    assert.equal(cand4.gameFormat, 'FOUR_PLAYER');
+    assert.equal(cand4.ruleId, 'rule-one-two');
+    assert.deepEqual(cand4.ruleAdjustment.toRecord(), { tieRule: 'seat' });
+
+    // 0半荘セッションでは対局形式の切替（THREE_PLAYER → FOUR_PLAYER → THREE_PLAYER）が可能
+    assert.equal(s3.canChangeGameFormat(), true);
+    store.updateSessionSettings('s3-1', {
+      date: '2026-06-05',
+      gameFormat: 'FOUR_PLAYER',
+      inputMode: 'raw',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+    });
+    assert.equal(store.sessions().getById('s3-1').gameFormat(), GameFormat.FOUR_PLAYER);
+    assert.equal(store.sessions().getById('s3-1').ruleAdjustment(), null);
+
+    store.updateSessionSettings('s3-1', {
+      date: '2026-06-05',
+      gameFormat: 'THREE_PLAYER',
+      inputMode: 'raw',
+      ruleId: 'rule-sanma-0-20',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+    });
+    assert.equal(store.sessions().getById('s3-1').gameFormat(), GameFormat.THREE_PLAYER);
+
+    // 1半荘登録後は対局形式変更・入力方式変更を拒否
+    store.addHalfGame('s3-1', {
+      id: 'g3-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 50000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+      ],
+    });
+    assert.equal(store.sessions().getById('s3-1').canChangeGameFormat(), false);
+    assert.throws(
+      () =>
+        store.updateSessionSettings('s3-1', {
+          date: '2026-06-05',
+          gameFormat: 'FOUR_PLAYER',
+          inputMode: 'raw',
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+        }),
+      /半荘登録済みセッションでは対局形式を変更できない/
+    );
+    assert.throws(
+      () =>
+        store.updateSessionSettings('s3-1', {
+          date: '2026-06-05',
+          gameFormat: 'THREE_PLAYER',
+          inputMode: 'point',
+          ruleId: null,
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+        }),
+      /入力方式を変更できない/
+    );
+  });
+
+  it('RULE-00100-003〜013: 3人セットの自動計算・素点計算（オカ/ウマ/同点折半/席順優先/箱下なし/トビ/焼き鳥1〜2人＆全員3人）およびポイント直接入力を検証する', () => {
+    const store = new JanboStore({ storage: new MemoryStorage() });
+    store.initializeEmpty({ confirmed: true });
+    for (const [id, name] of [
+      ['p1', '東'],
+      ['p2', '南'],
+      ['p3', '西'],
+      ['p4', '抜け番'],
+    ]) {
+      store.addPlayer({ id, name });
+    }
+
+    const s3 = store.createSession({
+      id: 's3-calc',
+      date: '2026-06-10',
+      gameFormat: 'THREE_PLAYER',
+      ruleId: 'rule-sanma-0-20',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    const rule020 = store.rules().getById('rule-sanma-0-20');
+
+    // 初回参加初期選択は先頭3人
+    assert.deepEqual(
+      [...s3.defaultNextParticipants(store.players())].map((p) => p.id()),
+      ['p1', 'p2', 'p3']
+    );
+
+    // 素点ドラフト自動計算（2人入力で3人目が 105000 - 2人合計 自動入力）
+    const draftRaw = s3.recalculateInlineDraft(
+      [
+        { playerId: 'p1', hundredsInput: '500' },
+        { playerId: 'p2', hundredsInput: '350' },
+        { playerId: 'p3', hundredsInput: null },
+      ],
+      rule020
+    );
+    assert.equal(draftRaw.isReady, true);
+    assert.equal(draftRaw.expectedSum.value(), 105000);
+    assert.equal(draftRaw.entries[2].hundredsInput, '200');
+    assert.equal(draftRaw.entries[2].autoFilled, true);
+
+    // 差分発生時のフォーカス補完
+    const focusRaw = s3.fillFocusedDraftSlot(
+      [
+        { playerId: 'p1', hundredsInput: '550' },
+        { playerId: 'p2', hundredsInput: '350' },
+        { playerId: 'p3', hundredsInput: '200' },
+      ],
+      'p3',
+      rule020,
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(focusRaw.filled, true);
+    assert.equal(focusRaw.entries[2].hundredsInput, '150');
+    assert.equal(focusRaw.isReady, true);
+
+    // 不正人数明細・seatOrder=3・合計不一致は拒否
+    assert.throws(
+      () =>
+        store.addHalfGame('s3-calc', {
+          id: 'bad-4entries',
+          entries: [
+            { playerId: 'p1', seatOrder: 0, rawScore: 35000 },
+            { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+            { playerId: 'p3', seatOrder: 2, rawScore: 35000 },
+            { playerId: 'p4', seatOrder: 3, rawScore: 0 },
+          ],
+        }),
+      /厳密に3人/
+    );
+    assert.throws(
+      () =>
+        store.addHalfGame('s3-calc', {
+          id: 'bad-seat3',
+          entries: [
+            { playerId: 'p1', seatOrder: 0, rawScore: 50000 },
+            { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+            { playerId: 'p3', seatOrder: 3, rawScore: 20000 },
+          ],
+        }),
+      /席順は0〜2/
+    );
+    assert.throws(
+      () =>
+        store.addHalfGame('s3-calc', {
+          id: 'bad-sum',
+          entries: [
+            { playerId: 'p1', seatOrder: 0, rawScore: 50000 },
+            { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+            { playerId: 'p3', seatOrder: 2, rawScore: 15000 },
+          ],
+        }),
+      /素点合計が持ち点×3と一致しない/
+    );
+
+    // 1. 標準計算（オカ+15ptトップ吸収＋ウマ+20/0/-20）
+    // p1=50000, p2=35000, p3=20000 -> p2:-5, p3:-20, p1:+25 / ウマ +20,0,-20 -> +45, -5, -40
+    const g1 = new HalfGame({
+      id: 'g3-std',
+      gameNumber: 1,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 50000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+      ],
+    });
+    const c1 = g1.calculate(rule020);
+    assert.equal(c1.pointSum.isZero(), true);
+    assert.equal(c1.effectiveRankSum.value(), 6);
+    assert.equal(c1.entryResultFor('p1').totalPoint.value(), 45);
+    assert.equal(c1.entryResultFor('p2').totalPoint.value(), -5);
+    assert.equal(c1.entryResultFor('p3').totalPoint.value(), -40);
+    assert.equal(c1.entryResultFor('p1').rank, 1);
+    assert.equal(c1.entryResultFor('p2').rank, 2);
+    assert.equal(c1.entryResultFor('p3').rank, 3);
+
+    // 2. 同点折半（1-2位同点: 45000, 45000, 15000）
+    // 非1位 p3=(15000-40000)/1000=-25 -> 1位プール +25 -> 各 +12.5
+    // ウマ1-2位 (+20+0)/2 = +10 各、p3=-20 -> p1:+22.5, p2:+22.5, p3:-45
+    // 実効着順: 1.5, 1.5, 3 -> 合計 6
+    const gTieSplit = new HalfGame({
+      id: 'g3-tie-split',
+      gameNumber: 2,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 45000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 45000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 15000 },
+      ],
+    });
+    const cTieSplit = gTieSplit.calculate(rule020);
+    assert.equal(cTieSplit.entryResultFor('p1').rank, 1);
+    assert.equal(cTieSplit.entryResultFor('p2').rank, 1);
+    assert.equal(cTieSplit.entryResultFor('p1').effectiveRank.value(), 1.5);
+    assert.equal(cTieSplit.entryResultFor('p2').effectiveRank.value(), 1.5);
+    assert.equal(cTieSplit.entryResultFor('p3').effectiveRank.value(), 3);
+    assert.equal(cTieSplit.entryResultFor('p1').totalPoint.value(), 22.5);
+    assert.equal(cTieSplit.entryResultFor('p2').totalPoint.value(), 22.5);
+    assert.equal(cTieSplit.entryResultFor('p3').totalPoint.value(), -45);
+
+    // 3人同点（35000×3）の同点折半: 全員 rank=1, effectiveRank=2.0, totalPoint=0
+    const g3WayTie = new HalfGame({
+      id: 'g3-all-tie',
+      gameNumber: 3,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 35000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 35000 },
+      ],
+    });
+    const c3WaySplit = g3WayTie.calculate(rule020);
+    for (const pid of ['p1', 'p2', 'p3']) {
+      assert.equal(c3WaySplit.entryResultFor(pid).rank, 1);
+      assert.equal(c3WaySplit.entryResultFor(pid).effectiveRank.value(), 2);
+      assert.equal(c3WaySplit.entryResultFor(pid).totalPoint.value(), 0);
+    }
+
+    // 3. 席順優先 + 3人同点 + 同点グループ検出/並替
+    const ruleSeat = new RuleAdjustment({ tieRule: 'seat' }).applyTo(rule020);
+    const tieGroups = s3.detectTieGroups(
+      [
+        { playerId: 'p1', rawScore: new RawScore(35000) },
+        { playerId: 'p2', rawScore: new RawScore(35000) },
+        { playerId: 'p3', rawScore: new RawScore(35000) },
+      ],
+      ruleSeat
+    );
+    assert.equal(tieGroups.length, 1);
+    assert.deepEqual([...tieGroups[0].playerIds], ['p1', 'p2', 'p3']);
+    const reordered = s3.applyTieGroupOrder(['p1', 'p2', 'p3'], tieGroups[0].playerIds, ['p3', 'p1', 'p2']);
+    assert.deepEqual(reordered, ['p3', 'p1', 'p2']);
+
+    const c3WaySeat = g3WayTie.calculate(ruleSeat);
+    // p1(1位): +10(素点逆算)+20(ウマ)=+30, p2(2位): -5+0=-5, p3(3位): -5-20=-25
+    assert.equal(c3WaySeat.entryResultFor('p1').totalPoint.value(), 30);
+    assert.equal(c3WaySeat.entryResultFor('p2').totalPoint.value(), -5);
+    assert.equal(c3WaySeat.entryResultFor('p3').totalPoint.value(), -25);
+
+    // 4. 箱下なし（0点止め）＋トビ賞
+    // p1=70000, p2=40000, p3=-5000 (bustedBy: p2) -> 箱下なし: p3=0, p2=35000, p1=70000
+    // 素点換算: p2=-5, p3=-40, p1=+45 / ウマ +20,0,-20 / トビ賞 p2:+10, p3:-10 -> p1:+65, p2:+5, p3:-70
+    const ruleNoHako = new RuleAdjustment({ tobiEnabled: true, tobiBonus: 10, hakoshita: false }).applyTo(rule020);
+    const gTobi = new HalfGame({
+      id: 'g3-tobi',
+      gameNumber: 4,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 70000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 40000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: -5000, bustedBy: 'p2' },
+      ],
+    });
+    const cTobi = gTobi.calculate(ruleNoHako);
+    assert.equal(cTobi.entryResultFor('p2').effectiveRawScore.value(), 35000);
+    assert.equal(cTobi.entryResultFor('p3').effectiveRawScore.value(), 0);
+    assert.equal(cTobi.entryResultFor('p1').totalPoint.value(), 65);
+    assert.equal(cTobi.entryResultFor('p2').totalPoint.value(), 5);
+    assert.equal(cTobi.entryResultFor('p3').totalPoint.value(), -70);
+
+    // 5. 焼き鳥（3人セット: 1〜2人該当時は移動発生、3人全員該当時は0pt移動）
+    const ruleYakiSplit = new RuleAdjustment({
+      yakitoriEnabled: true,
+      yakitoriPenalty: 10,
+      yakitoriMode: 'split',
+    }).applyTo(rule020);
+    const gYaki2 = new HalfGame({
+      id: 'g3-yaki-2',
+      gameNumber: 5,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 50000, yakitori: false },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000, yakitori: true },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000, yakitori: true },
+      ],
+    });
+    const cYaki2 = gYaki2.calculate(ruleYakiSplit);
+    assert.equal(cYaki2.entryResultFor('p1').yakitoriPoint.value(), 20);
+    assert.equal(cYaki2.entryResultFor('p2').yakitoriPoint.value(), -10);
+    assert.equal(cYaki2.entryResultFor('p3').yakitoriPoint.value(), -10);
+
+    // 3人全員焼き鳥は 0pt 移動（RULE-00100-012）
+    const gYakiAll3 = new HalfGame({
+      id: 'g3-yaki-all3',
+      gameNumber: 6,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 50000, yakitori: true },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000, yakitori: true },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000, yakitori: true },
+      ],
+    });
+    const cYakiAll3 = gYakiAll3.calculate(ruleYakiSplit);
+    for (const pid of ['p1', 'p2', 'p3']) {
+      assert.equal(cYakiAll3.entryResultFor(pid).yakitoriPoint.value(), 0);
+    }
+
+    // 6. 3人セットのポイント直接入力（2人入力で3人目自動補完・同点折半・合計0.0pt・実効着順合計6）
+    const s3Point = store.createSession({
+      id: 's3-point',
+      date: '2026-06-11',
+      gameFormat: 'THREE_PLAYER',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['p1', 'p2', 'p3'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    const draftPt = s3Point.recalculatePointInlineDraft([
+      { playerId: 'p1', pointInput: '25.5' },
+      { playerId: 'p2', pointInput: '-10.2' },
+      { playerId: 'p3', pointInput: null },
+    ]);
+    assert.equal(draftPt.isReady, true);
+    assert.equal(draftPt.entries[2].pointInput, '-15.3');
+
+    const focusPt = s3Point.fillFocusedPointDraftSlot(
+      [
+        { playerId: 'p1', pointInput: '30' },
+        { playerId: 'p2', pointInput: '-10' },
+        { playerId: 'p3', pointInput: '-15' },
+      ],
+      'p3',
+      { lastEditedPlayerId: 'p1' }
+    );
+    assert.equal(focusPt.filled, true);
+    assert.equal(focusPt.entries[2].pointInput, '-20');
+
+    store.addHalfGame('s3-point', {
+      id: 'g3-pt-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, directPoint: 20 },
+        { playerId: 'p2', seatOrder: 1, directPoint: -10 },
+        { playerId: 'p3', seatOrder: 2, directPoint: -10 },
+      ],
+    });
+    const ptSettle = store.settleSession('s3-point');
+    const ptCalc = ptSettle.gameCalculation('g3-pt-1');
+    assert.equal(ptCalc.effectiveRankSum.value(), 6);
+    assert.equal(ptCalc.entryResultFor('p1').rank, 1);
+    assert.equal(ptCalc.entryResultFor('p2').rank, 2);
+    assert.equal(ptCalc.entryResultFor('p3').rank, 2);
+    assert.equal(ptCalc.entryResultFor('p2').effectiveRank.value(), 2.5);
+    assert.equal(ptCalc.entryResultFor('p3').effectiveRank.value(), 2.5);
+  });
+
+  it('RULE-00200-002〜007 & RULE-00500-002/004 & RULE-00600-001〜004 & RULE-00700-001〜002: 3人セット精算・形式フィルター・通算成績/年別月別推移/相手別成績の完全分離を検証する', () => {
+    const store = new JanboStore({ storage: new MemoryStorage() });
+    store.initializeEmpty({ confirmed: true });
+    for (const [id, name] of [
+      ['p1', '自分'],
+      ['p2', '相手A'],
+      ['p3', '相手B'],
+      ['p4', '相手C'],
+      ['p5', '相手D'],
+    ]) {
+      store.addPlayer({ id, name });
+    }
+    store.setSelfPlayer('p1');
+
+    // 4人セット対局（2025年）
+    store.createSession({
+      id: 'sess-4p-2025',
+      date: '2025-11-10',
+      gameFormat: 'FOUR_PLAYER',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    store.addHalfGame('sess-4p-2025', {
+      id: 'g4-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 10000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 40000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 30000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 20000 },
+      ],
+    });
+    store.updateSessionChips('sess-4p-2025', { p1: -2, p2: 2, p3: 0, p4: 0 });
+
+    // 3人セット対局1（2025年、4人回し、場代参加半荘数按分・トビ発生）
+    store.createSession({
+      id: 'sess-3p-2025',
+      date: '2025-12-20',
+      gameFormat: 'THREE_PLAYER',
+      ruleId: 'rule-sanma-0-20',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    // 半荘1: p1(1着 55000), p2(2着 55000 → 1着同点折半!), p3(3着 -5000 トビ)
+    // p3=-45(素点)-20(ウマ)-10(トビ)=-75, 1位プール+45→+22.5各, ウマ(+20+0)/2=+10各, p1トビ+10 -> p1:+42.5, p2:+32.5, p3:-75
+    store.addHalfGame('sess-3p-2025', {
+      id: 'g3-a1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 55000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 55000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: -5000, bustedBy: 'p1' },
+      ],
+    });
+    // 半荘2: p1(3着 -5000 トビ), p2(1着 65000), p4(2着 45000) -> p3は抜け番
+    // p1: -45-20-10=-75, p4: +5+0=+5, p2: +40+20+10=+70
+    store.addHalfGame('sess-3p-2025', {
+      id: 'g3-a2',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: -5000, bustedBy: 'p2' },
+        { playerId: 'p2', seatOrder: 1, rawScore: 65000 },
+        { playerId: 'p4', seatOrder: 2, rawScore: 45000 },
+      ],
+    });
+    store.updateSessionChips('sess-3p-2025', { p1: 3, p2: -1, p3: -2, p4: 0 });
+    store.updateSessionFeePayment('sess-3p-2025', 'p1', 6000);
+
+    // 3人セット対局2（2026年、3人固定、ポイント入力）
+    store.createSession({
+      id: 'sess-3p-2026',
+      date: '2026-02-14',
+      gameFormat: 'THREE_PLAYER',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['p1', 'p2', 'p5'],
+      rate: 100,
+      chipPrice: 0,
+    });
+    store.addHalfGame('sess-3p-2026', {
+      id: 'g3-b1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, directPoint: 30 },
+        { playerId: 'p2', seatOrder: 1, directPoint: -10 },
+        { playerId: 'p5', seatOrder: 2, directPoint: -20 },
+      ],
+    });
+
+    // 対局集計・場代按分（p1:2戦, p2:2戦, p3:1戦, p4:1戦 -> 延べ6戦、場代6000P -> 2000, 2000, 1000, 1000）
+    const s3Settle = store.settleSession('sess-3p-2025');
+    assert.equal(s3Settle.gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(s3Settle.memberStat('p1').feeShare, 2000);
+    assert.equal(s3Settle.memberStat('p2').feeShare, 2000);
+    assert.equal(s3Settle.memberStat('p3').feeShare, 1000);
+    assert.equal(s3Settle.memberStat('p4').feeShare, 1000);
+    assert.equal(s3Settle.settlementSum(), 0);
+    assert.ok(s3Settle.transferCount() > 0);
+    assert.ok(s3Settle.formatShareText(store.players()).includes('【雀卓 集計】2025-12-20'));
+
+    // 参加対局別自分成績（3人セット: 1〜3着 RankCounts, 平均着順 (1.5+3)/2 = 2.25）
+    const selfStat3 = store.selfSessionStat('sess-3p-2025');
+    assert.equal(selfStat3.averageRankText, '2.25');
+    assert.equal(selfStat3.rankCounts.gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(selfStat3.rankCounts.first(), 1);
+    assert.equal(selfStat3.rankCounts.second(), 0);
+    assert.equal(selfStat3.rankCounts.third(), 1);
+
+    // 対局一覧の形式フィルター（all / FOUR_PLAYER / THREE_PLAYER + 異常系）
+    assert.equal(store.filterSessions({ gameFormat: 'all' }).count(), 3);
+    assert.deepEqual(
+      [...store.filterSessions({ gameFormat: 'FOUR_PLAYER' })].map((s) => s.id()),
+      ['sess-4p-2025']
+    );
+    assert.deepEqual(
+      [...store.filterSessions({ gameFormat: 'THREE_PLAYER' })].map((s) => s.id()),
+      ['sess-3p-2025', 'sess-3p-2026']
+    );
+    assert.deepEqual(
+      [...store.filterSessions({ gameFormat: 'THREE_PLAYER', ruleId: GameSession.POINT_INPUT_FILTER_ID })].map((s) => s.id()),
+      ['sess-3p-2026']
+    );
+    assert.throws(
+      () => store.filterSessions({ gameFormat: 'THREE_PLAYER', ruleId: 'rule-one-three' }),
+      /対局形式が一致しない/
+    );
+    assert.throws(() => store.filterSessions({ gameFormat: 'FREE_SOLO' }), /未定義の対局形式/);
+    assert.throws(() => store.filterSessions({ gameFormat: null }), /未定義の対局形式/);
+
+    // 通算成績の完全分離検証（4人戦 vs 3人戦）
+    const career4 = store.playerCareerDetail({ playerId: 'p1', gameFormat: 'FOUR_PLAYER' });
+    assert.equal(career4.gameFormat(), GameFormat.FOUR_PLAYER);
+    assert.equal(career4.sessionsPlayed(), 1);
+    assert.equal(career4.gamesPlayed(), 1);
+    assert.equal(career4.rankCounts().fourth(), 1);
+    assert.equal(career4.averageRankText(), '4.00');
+    assert.equal(career4.totalChips(), -2);
+    assert.equal(career4.opponentStats().findByOpponentId('p5'), null);
+
+    const career3 = store.playerCareerDetail({ playerId: 'p1', gameFormat: 'THREE_PLAYER' });
+    assert.equal(career3.gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(career3.gameFormatCode(), 'THREE_PLAYER');
+    assert.deepEqual([...career3.ranksIterable()], [1, 2, 3]);
+    assert.equal(career3.sessionsPlayed(), 2);
+    assert.equal(career3.gamesPlayed(), 3);
+    assert.equal(career3.rankCounts().first(), 2);
+    assert.equal(career3.rankCounts().second(), 0);
+    assert.equal(career3.rankCounts().third(), 1);
+    assert.throws(() => career3.rankShareRateOf(4), /順位番号は1〜3/);
+    // 連対率: (2 + 0) / 3 = 66.7%
+    assert.equal(career3.rentaiRateText(), '66.7%');
+    // 平均着順: (1.5 + 3 + 1) / 3 = 5.5 / 3 = 1.833... -> 1.83
+    assert.equal(career3.averageRankText(), '1.83');
+    // 飛び率: 3戦中1戦トビ（g3-a2のみ、ポイント入力g3-b1は対象外） -> 33.3%
+    assert.equal(career3.tobiCount(), 1);
+    assert.equal(career3.tobiRateText(), '33.3%');
+    // 総チップ: 3枚（4人セットの-2枚は混ざらない）
+    assert.equal(career3.totalChips(), 3);
+    // 年別推移（2025年・2026年の2年 -> 初期粒度 yearly）
+    assert.equal(career3.yearlyStats().count(), 2);
+    assert.equal(career3.defaultTrendGranularity(), 'yearly');
+    assert.equal(career3.monthlyStatsForYear('2025').count(), 1);
+    assert.equal(career3.monthlyStatsForYear('2026').count(), 1);
+    // 対戦相手別成績（3人戦のみの同卓回数: p2=3回, p3=1回, p4=1回, p5=1回）
+    assert.equal(career3.opponentStats().findByOpponentId('p2').coGamesPlayed(), 3);
+    assert.equal(career3.opponentStats().findByOpponentId('p3').coGamesPlayed(), 1);
+    assert.equal(career3.opponentStats().findByOpponentId('p4').coGamesPlayed(), 1);
+    assert.equal(career3.opponentStats().findByOpponentId('p5').coGamesPlayed(), 1);
+
+    // 通算成績異常系: gameFormat='all'・null・FREE_SOLO・形式不一致ルールID・混在セッション拒否
+    assert.throws(() => store.playerCareerDetail({ playerId: 'p1', gameFormat: 'all' }), /未定義の対局形式/);
+    assert.throws(() => store.playerCareerDetail({ playerId: 'p1', gameFormat: null }), /未定義の対局形式/);
+    assert.throws(() => store.playerCareerDetail({ playerId: 'p1', gameFormat: 'FREE_SOLO' }), /未定義の対局形式/);
+    assert.throws(
+      () => store.playerCareerDetail({ playerId: 'p1', gameFormat: 'THREE_PLAYER', ruleId: 'rule-one-three' }),
+      /対局形式が一致しない/
+    );
+    assert.throws(
+      () =>
+        new PlayerCareerDetail({
+          playerId: 'p1',
+          gameFormat: 'THREE_PLAYER',
+          sessions: store.sessions(),
+          players: store.players(),
+          rules: store.rules(),
+        }),
+      /異なる対局形式のセッションが混在/
+    );
+  });
+
+  it('RULE-00400-006 & 010〜012: 3人セットの対局JSON・バックアップJSON・一括マージ入出力および全異常系遮断を検証する', () => {
+    const srcStore = new JanboStore({ storage: new MemoryStorage() });
+    srcStore.initializeEmpty({ confirmed: true });
+    for (const [id, name] of [
+      ['p1', '自分'],
+      ['p2', '三麻B'],
+      ['p3', '三麻C'],
+      ['p4', '四麻D'],
+    ]) {
+      srcStore.addPlayer({ id, name });
+    }
+    srcStore.setSelfPlayer('p1');
+
+    // 独自3人用カスタムルール
+    srcStore.addRule({
+      id: 'rule-sanma-custom-src',
+      name: 'オリジナル三麻',
+      gameFormat: 'THREE_PLAYER',
+      startPoints: 35000,
+      returnPoints: 40000,
+      uma: [25, 0, -25, null],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'seat',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+
+    // 3人セット素点対局（ルール調整＋チップ＋場代＋完了移動明細）
+    srcStore.createSession({
+      id: 'sess-3p-export',
+      date: '2026-07-01',
+      gameFormat: 'THREE_PLAYER',
+      ruleId: 'rule-sanma-custom-src',
+      ruleAdjustment: { tieRule: 'split' },
+      playerIds: ['p1', 'p2', 'p3'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    srcStore.addHalfGame('sess-3p-export', {
+      id: 'hg-3p-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 55000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 15000 },
+      ],
+    });
+    srcStore.updateSessionChips('sess-3p-export', { p1: 2, p2: -1, p3: -1 });
+    srcStore.updateSessionFeePayment('sess-3p-export', 'p1', 3000);
+    const firstTr = srcStore.settleSession('sess-3p-export').transferAt(0);
+    srcStore.toggleTransferSettled('sess-3p-export', firstTr.fromPlayerId(), firstTr.toPlayerId());
+
+    // 4人セット対局も同居させる
+    srcStore.createSession({
+      id: 'sess-4p-export',
+      date: '2026-07-02',
+      gameFormat: 'FOUR_PLAYER',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 0,
+    });
+    srcStore.addHalfGame('sess-4p-export', {
+      id: 'hg-4p-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000 },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+      ],
+    });
+
+    // 対局JSONエクスポート＆別ストアへインポート（新規カスタム3人用ルール自動先頭追加・gameFormat維持）
+    const sessionJson = srcStore.exportSessionJson('sess-3p-export');
+    const parsedSessionJson = JSON.parse(sessionJson);
+    assert.equal(parsedSessionJson.session.gameFormat, 'THREE_PLAYER');
+    assert.equal(parsedSessionJson.rule.gameFormat, 'THREE_PLAYER');
+    assert.deepEqual(parsedSessionJson.rule.uma, [25, 0, -25, null]);
+
+    const destStore = new JanboStore({ storage: new MemoryStorage() });
+    destStore.initializeEmpty({ confirmed: true });
+    destStore.addPlayer({ id: 'dest-p1', name: '自分' });
+    destStore.setSelfPlayer('dest-p1');
+
+    const plan = destStore.planSessionImport(sessionJson);
+    assert.equal(plan.gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(plan.gameFormatCode(), 'THREE_PLAYER');
+    assert.equal(plan.matchedPlayerCount(), 1);
+    assert.equal(plan.newPlayerCount(), 2);
+    assert.equal(plan.ruleAction(), 'new');
+
+    const impRes = destStore.importSessionJson(sessionJson, { confirmed: true });
+    assert.equal(impRes.imported, true);
+    assert.equal(destStore.rules().first().id(), 'rule-sanma-custom-src');
+    assert.equal(destStore.rules().first().gameFormat(), GameFormat.THREE_PLAYER);
+    const importedSess = destStore.sessions().getById('sess-3p-export');
+    assert.equal(importedSess.gameFormat(), GameFormat.THREE_PLAYER);
+    assert.deepEqual(importedSess.ruleAdjustment().toRecord(), { tieRule: 'split' });
+    assert.equal(destStore.settleSession('sess-3p-export').transferAt(0).isSettled(), true);
+
+    // 4人セット＆3人セット混在のバックアップJSON一括マージ
+    const backupJson = srcStore.exportJson();
+    const mergeStore = new JanboStore({ storage: new MemoryStorage() });
+    mergeStore.initializeEmpty({ confirmed: true });
+    const batchRes = mergeStore.importBatchSessions([backupJson], { confirmed: true });
+    assert.equal(batchRes.imported, true);
+    assert.equal(mergeStore.sessions().count(), 2);
+    assert.equal(mergeStore.sessions().getById('sess-3p-export').gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(mergeStore.sessions().getById('sess-4p-export').gameFormat(), GameFormat.FOUR_PLAYER);
+
+    // バックアップJSON上書き復元
+    const restoreStore = new JanboStore({ storage: new MemoryStorage() });
+    restoreStore.importJson(backupJson, { confirmed: true });
+    assert.equal(restoreStore.sessions().getById('sess-3p-export').gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(restoreStore.sessions().getById('sess-4p-export').gameFormat(), GameFormat.FOUR_PLAYER);
+
+    // 異常系JSON遮断（対局JSON・バックアップJSON双方）
+    const badFormatSessionJson = JSON.parse(sessionJson);
+    badFormatSessionJson.session.gameFormat = 'FREE_SOLO';
+    assert.throws(() => destStore.planSessionImport(JSON.stringify(badFormatSessionJson)), /未定義の対局形式/);
+
+    const nullFormatSessionJson = JSON.parse(sessionJson);
+    nullFormatSessionJson.session.gameFormat = null;
+    assert.throws(() => destStore.planSessionImport(JSON.stringify(nullFormatSessionJson)), /未定義の対局形式/);
+
+    const mismatchRuleFormatJson = JSON.parse(sessionJson);
+    mismatchRuleFormatJson.rule = srcStore.rules().getById('rule-one-three').toRecord();
+    mismatchRuleFormatJson.session.ruleId = 'rule-one-three';
+    assert.throws(() => destStore.planSessionImport(JSON.stringify(mismatchRuleFormatJson)), /対局形式が一致しない/);
+
+    const badSeat3Json = JSON.parse(sessionJson);
+    badSeat3Json.halfGameEntries[2].seatOrder = 3;
+    assert.throws(() => destStore.planSessionImport(JSON.stringify(badSeat3Json)), /席順は0〜2/);
+
+    const badUma4Json = JSON.parse(sessionJson);
+    badUma4Json.rule.uma = [25, 0, -25, 0];
+    assert.throws(() => destStore.planSessionImport(JSON.stringify(badUma4Json)), /4位ウマは null/);
+
+    const badBackupRuleMismatch = JSON.parse(backupJson);
+    const s3Rec = badBackupRuleMismatch.sessions.find((s) => s.id === 'sess-3p-export');
+    s3Rec.ruleId = 'rule-one-three';
+    assert.throws(
+      () => restoreStore.importJson(JSON.stringify(badBackupRuleMismatch), { confirmed: true }),
+      /対局形式が一致しない/
+    );
+
+    const badBackupNullFormat = JSON.parse(backupJson);
+    badBackupNullFormat.rules[0].gameFormat = null;
+    assert.throws(
+      () => restoreStore.importJson(JSON.stringify(badBackupNullFormat), { confirmed: true }),
+      /未定義の対局形式/
+    );
+  });
+
+  it('RULE-00100-001 & 00400-004: roundingUnit=100 時の roundingMethod!==none 拒否（RawScore / RuleAdjustment / ScoringRule）および gameFormat: undefined 明示指定拒否を検証する', () => {
+    for (const badMethod of ['goshya', 'round', 'floor', 'ceil', 'invalid', null]) {
+      assert.throws(() => new RawScore(25000).round(100, badMethod), /丸め方式は none/);
+      assert.throws(
+        () => new RuleAdjustment({ roundingUnit: 100, roundingMethod: badMethod }),
+        /丸め方式は none/
+      );
+      assert.throws(
+        () =>
+          new ScoringRule({
+            id: 'bad-r100',
+            name: '100点丸め不正',
+            gameFormat: 'THREE_PLAYER',
+            startPoints: 35000,
+            returnPoints: 40000,
+            uma: [20, 0, -20, null],
+            roundingUnit: 100,
+            roundingMethod: badMethod,
+            tieRule: 'split',
+            tobiEnabled: false,
+            tobiBonus: 0,
+            hakoshita: true,
+            yakitoriEnabled: false,
+            yakitoriPenalty: 0,
+            yakitoriMode: 'top',
+          }),
+        /丸め方式は none/
+      );
+    }
+    // 100点 + none は正常受理
+    const adj100 = new RuleAdjustment({ roundingUnit: 100, roundingMethod: 'none' });
+    assert.deepEqual(adj100.toRecord(), { roundingUnit: 100, roundingMethod: 'none' });
+
+    // GameFormat.resolveCompatibleFrom と明示的 gameFormat: undefined 拒否（filterSessions / playerCareerDetail / ScoringRule）
+    assert.equal(GameFormat.resolveCompatibleFrom({}), GameFormat.FOUR_PLAYER);
+    assert.equal(GameFormat.resolveCompatibleFrom({ gameFormat: 'THREE_PLAYER' }), GameFormat.THREE_PLAYER);
+    assert.throws(() => GameFormat.resolveCompatibleFrom({ gameFormat: undefined }), /未定義の対局形式/);
+    assert.throws(() => GameFormat.resolveCompatibleFrom({ gameFormat: null }), /未定義の対局形式/);
+    assert.throws(() => GameFormat.resolveCompatibleFrom(null), /オブジェクトである必要がある/);
+
+    const store = new JanboStore({ storage: new MemoryStorage() });
+    store.initializeEmpty({ confirmed: true });
+    store.addPlayer({ id: 'p1', name: 'A' });
+    assert.throws(() => store.filterSessions({ gameFormat: undefined }), /未定義の対局形式/);
+    assert.throws(() => store.playerCareerDetail({ playerId: 'p1', gameFormat: undefined }), /未定義の対局形式/);
+    assert.throws(
+      () =>
+        new ScoringRule({
+          ...store.rules().getById('rule-one-three').toRecord(),
+          id: 'r-undef-fmt',
+          gameFormat: undefined,
+        }),
+      /未定義の対局形式/
+    );
+  });
+
+  it('三麻固有の境界・異常系（形式別ルール非統合・point対局JSON・5人回し・焼き鳥1人/0人・箱下なし未指定/他トビ拒否・0半荘切替・ID衝突連番補充・0半荘「—」表示）を網羅検証する', () => {
+    // ① 同一IDまたは同名・同条件（gameFormatのみ異なる）ルールに対する findMatchingRule / importSessionJson / importBatchSessions の形式分離
+    const rule4Same = new ScoringRule({
+      id: 'rule-shared-id',
+      name: '共通名ルール',
+      gameFormat: 'FOUR_PLAYER',
+      isPreset: false,
+      startPoints: 35000,
+      returnPoints: 35000,
+      uma: [0, 0, 0, 0],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: false,
+      tobiBonus: 0,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    const rule3Same = new ScoringRule({
+      id: 'rule-shared-id',
+      name: '共通名ルール',
+      gameFormat: 'THREE_PLAYER',
+      isPreset: false,
+      startPoints: 35000,
+      returnPoints: 35000,
+      uma: [0, 0, 0, null],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: false,
+      tobiBonus: 0,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    assert.equal(rule4Same.hasSameSettings(rule3Same), false);
+    const listWith4 = new ScoringRuleList([rule4Same]);
+    assert.equal(listWith4.findMatchingRule(rule3Same), null);
+
+    // 同一ID・同名の4人用ルールが存在するストアへ3人用同ID・同名ルールの対局JSONを取り込むと別IDで新規追加される
+    const sepSrc = new JanboStore({ storage: new MemoryStorage() });
+    sepSrc.initializeEmpty({ confirmed: true });
+    for (const [id, name] of [['p1', 'A'], ['p2', 'B'], ['p3', 'C']]) sepSrc.addPlayer({ id, name });
+    sepSrc.addRule(rule3Same.toRecord());
+    sepSrc.createSession({
+      id: 's3-sep',
+      date: '2026-08-01',
+      gameFormat: 'THREE_PLAYER',
+      ruleId: 'rule-shared-id',
+      playerIds: ['p1', 'p2', 'p3'],
+      rate: 50,
+      chipPrice: 0,
+    });
+    const sepSessionJson = sepSrc.exportSessionJson('s3-sep');
+
+    const sepDest = new JanboStore({ storage: new MemoryStorage() });
+    sepDest.initializeEmpty({ confirmed: true });
+    sepDest.addRule(rule4Same.toRecord());
+    const sepPlan = sepDest.planSessionImport(sepSessionJson);
+    assert.equal(sepPlan.ruleAction(), 'new');
+    assert.notEqual(sepPlan.resolvedRuleId(), 'rule-shared-id');
+    assert.equal(sepPlan.newRuleCandidate().gameFormat(), GameFormat.THREE_PLAYER);
+    sepDest.importSessionJson(sepSessionJson, { confirmed: true });
+    assert.equal(sepDest.rules().getById('rule-shared-id').gameFormat(), GameFormat.FOUR_PLAYER);
+    assert.equal(sepDest.rules().getById(sepPlan.resolvedRuleId()).gameFormat(), GameFormat.THREE_PLAYER);
+
+    // 一括マージでも同一ID・同名の4人用ルールと3人用ルールが統合されず別ID採番される
+    const sepBatchDest = new JanboStore({ storage: new MemoryStorage() });
+    sepBatchDest.initializeEmpty({ confirmed: true });
+    sepBatchDest.addRule(rule4Same.toRecord());
+    const batchSepRes = sepBatchDest.importBatchSessions([sepSessionJson], { confirmed: true });
+    assert.equal(batchSepRes.resolved.newRuleCandidates.length, 1);
+    assert.notEqual(batchSepRes.resolved.newRuleCandidates[0].id(), 'rule-shared-id');
+    assert.equal(batchSepRes.resolved.newRuleCandidates[0].gameFormat(), GameFormat.THREE_PLAYER);
+
+    // ② 3人セット point 対局JSON入出力・session.gameFormat省略とrule.gameFormat:THREE_PLAYER混在拒否・参加2人/6人および半荘明細4人拒否
+    sepSrc.createSession({
+      id: 's3-pt-export',
+      date: '2026-08-02',
+      gameFormat: 'THREE_PLAYER',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['p1', 'p2', 'p3'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    sepSrc.addHalfGame('s3-pt-export', {
+      id: 'hg-pt-3p',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, directPoint: 15.5 },
+        { playerId: 'p2', seatOrder: 1, directPoint: -5.5 },
+        { playerId: 'p3', seatOrder: 2, directPoint: -10 },
+      ],
+    });
+    const ptSessionJson = sepSrc.exportSessionJson('s3-pt-export');
+    const parsedPtSession = JSON.parse(ptSessionJson);
+    assert.equal(parsedPtSession.session.gameFormat, 'THREE_PLAYER');
+    assert.equal(parsedPtSession.session.inputMode, 'point');
+    assert.equal(parsedPtSession.rule, null);
+    const ptDest = new JanboStore({ storage: new MemoryStorage() });
+    ptDest.initializeEmpty({ confirmed: true });
+    const ptImp = ptDest.importSessionJson(ptSessionJson, { confirmed: true });
+    assert.equal(ptImp.imported, true);
+    assert.equal(ptDest.sessions().getById('s3-pt-export').gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(ptDest.sessions().getById('s3-pt-export').isPointInput(), true);
+    assert.equal(ptDest.settleSession('s3-pt-export').memberStat('p1').totalPoints.value(), 15.5);
+
+    // session.gameFormat 省略（FOUR_PLAYER互換）かつ rule.gameFormat='THREE_PLAYER' の混在拒否
+    const mixedOmittedSession = JSON.parse(sepSessionJson);
+    delete mixedOmittedSession.session.gameFormat;
+    assert.throws(() => ptDest.planSessionImport(JSON.stringify(mixedOmittedSession)), /対局形式が一致しない/);
+
+    // 3人セットJSONの参加人数2人・6人・半荘明細4人拒否
+    const twoPlayersJson = JSON.parse(ptSessionJson);
+    twoPlayersJson.players = twoPlayersJson.players.slice(0, 2);
+    twoPlayersJson.sessionParticipants = twoPlayersJson.sessionParticipants.slice(0, 2);
+    twoPlayersJson.halfGames = [];
+    twoPlayersJson.halfGameEntries = [];
+    assert.throws(() => ptDest.planSessionImport(JSON.stringify(twoPlayersJson)), /3人以上5人以下/);
+
+    const sixPlayersJson = JSON.parse(ptSessionJson);
+    sixPlayersJson.halfGames = [];
+    sixPlayersJson.halfGameEntries = [];
+    for (const [idx, id, name] of [[3, 'p4', 'D'], [4, 'p5', 'E'], [5, 'p6', 'F']]) {
+      sixPlayersJson.players.push({ id, name });
+      sixPlayersJson.sessionParticipants.push({
+        sessionId: 's3-pt-export',
+        playerId: id,
+        orderIndex: idx,
+        chips: 0,
+        feePaid: 0,
+        manualFeeShare: 0,
+      });
+    }
+    assert.throws(() => ptDest.planSessionImport(JSON.stringify(sixPlayersJson)), /3人以上5人以下/);
+
+    const fourEntriesJson = JSON.parse(ptSessionJson);
+    fourEntriesJson.players.push({ id: 'p4', name: 'D' });
+    fourEntriesJson.sessionParticipants.push({
+      sessionId: 's3-pt-export',
+      playerId: 'p4',
+      orderIndex: 3,
+      chips: 0,
+      feePaid: 0,
+      manualFeeShare: 0,
+    });
+    fourEntriesJson.halfGameEntries.push({
+      halfGameId: 'hg-pt-3p',
+      playerId: 'p4',
+      seatOrder: 3,
+      rawScore: null,
+      directPoint: 0,
+      bustedBy: null,
+      yakitori: false,
+    });
+    assert.throws(() => ptDest.planSessionImport(JSON.stringify(fourEntriesJson)), /席順は0〜2|厳密に3人/);
+
+    // ③ 3人セット5人回し・焼き鳥1人該当(top/split 0.1pt端数調整)&0人該当・箱下なしbustedBy:null(最上位同点加算)&他トビ指定拒否・0半荘point⇔raw＋形式切替
+    const playStore = new JanboStore({ storage: new MemoryStorage() });
+    playStore.initializeEmpty({ confirmed: true });
+    for (const [id, name] of [['p1', '自分'], ['p2', 'B'], ['p3', 'C'], ['p4', 'D'], ['p5', 'E']]) {
+      playStore.addPlayer({ id, name });
+    }
+    playStore.setSelfPlayer('p1');
+
+    const s3Five = playStore.createSession({
+      id: 's3-5rot',
+      date: '2026-08-03',
+      gameFormat: 'THREE_PLAYER',
+      ruleId: 'rule-sanma-0-20',
+      playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+      rate: 50,
+      chipPrice: 0,
+    });
+    assert.equal(s3Five.participantCount(), 5);
+    assert.equal(s3Five.feeSplitMode(), 'games');
+
+    // 焼き鳥1人該当: penalty=10.5pt -> split (2人へ均等割: 5.3pt / 5.2pt -> 端数差分は席順先頭者へ)、top (1位総取り +10.5pt)、0人該当 (0pt)
+    const rule020 = playStore.rules().getById('rule-sanma-0-20');
+    const ruleYakiSplit = new RuleAdjustment({
+      yakitoriEnabled: true,
+      yakitoriPenalty: 10.5,
+      yakitoriMode: 'split',
+    }).applyTo(rule020);
+    const ruleYakiTop = new RuleAdjustment({
+      yakitoriEnabled: true,
+      yakitoriPenalty: 10.5,
+      yakitoriMode: 'top',
+    }).applyTo(rule020);
+
+    const gYaki1 = new HalfGame({
+      id: 'g3-yaki-1',
+      gameNumber: 1,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 50000, yakitori: false },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000, yakitori: false },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000, yakitori: true },
+      ],
+    });
+    const cYaki1Split = gYaki1.calculate(ruleYakiSplit);
+    assert.equal(cYaki1Split.entryResultFor('p1').yakitoriPoint.value(), 5.2);
+    assert.equal(cYaki1Split.entryResultFor('p2').yakitoriPoint.value(), 5.3);
+    assert.equal(cYaki1Split.entryResultFor('p3').yakitoriPoint.value(), -10.5);
+    assert.equal(cYaki1Split.pointSum.isZero(), true);
+
+    const cYaki1Top = gYaki1.calculate(ruleYakiTop);
+    assert.equal(cYaki1Top.entryResultFor('p1').yakitoriPoint.value(), 10.5);
+    assert.equal(cYaki1Top.entryResultFor('p2').yakitoriPoint.value(), 0);
+    assert.equal(cYaki1Top.entryResultFor('p3').yakitoriPoint.value(), -10.5);
+
+    const gYaki0 = new HalfGame({
+      id: 'g3-yaki-0',
+      gameNumber: 2,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 50000, yakitori: false },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000, yakitori: false },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000, yakitori: false },
+      ],
+    });
+    const cYaki0 = gYaki0.calculate(ruleYakiSplit);
+    for (const pid of ['p1', 'p2', 'p3']) {
+      assert.equal(cYaki0.entryResultFor(pid).yakitoriPoint.value(), 0);
+    }
+
+    // 箱下なしトビで bustedBy: null（最上位2人同点時は同点優先順の先頭者 p1 へ加算・トビ賞移動は0pt）
+    const ruleNoHako = new RuleAdjustment({ tobiEnabled: true, tobiBonus: 10, hakoshita: false }).applyTo(rule020);
+    const gTobiNull = new HalfGame({
+      id: 'g3-tobi-null',
+      gameNumber: 3,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 55000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 55000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: -5000, bustedBy: null },
+      ],
+    });
+    const cTobiNull = gTobiNull.calculate(ruleNoHako);
+    assert.equal(cTobiNull.entryResultFor('p1').effectiveRawScore.value(), 50000);
+    assert.equal(cTobiNull.entryResultFor('p2').effectiveRawScore.value(), 55000);
+    assert.equal(cTobiNull.entryResultFor('p3').effectiveRawScore.value(), 0);
+    assert.equal(cTobiNull.entryResultFor('p1').tobiPoint.value(), 0);
+    assert.equal(cTobiNull.entryResultFor('p3').tobiPoint.value(), 0);
+
+    // 他トビ該当者（負素点）を飛ばし相手に指定した場合は拒否
+    const gTobiNegTarget = new HalfGame({
+      id: 'g3-tobi-bad-target',
+      gameNumber: 4,
+      gameFormat: 'THREE_PLAYER',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 115000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: -5000, bustedBy: 'p3' },
+        { playerId: 'p3', seatOrder: 2, rawScore: -5000, bustedBy: 'p1' },
+      ],
+    });
+    assert.throws(() => gTobiNegTarget.calculate(ruleNoHako), /他トビ該当者を飛ばし相手に指定できない/);
+
+    // 0半荘セッションでの point ⇔ raw かつ 4人 ⇔ 3人 同時切替
+    playStore.updateSessionSettings('s3-5rot', {
+      date: '2026-08-03',
+      gameFormat: 'FOUR_PLAYER',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+    });
+    assert.equal(playStore.sessions().getById('s3-5rot').gameFormat(), GameFormat.FOUR_PLAYER);
+    assert.equal(playStore.sessions().getById('s3-5rot').isPointInput(), true);
+
+    playStore.updateSessionSettings('s3-5rot', {
+      date: '2026-08-03',
+      gameFormat: 'THREE_PLAYER',
+      inputMode: 'raw',
+      ruleId: 'rule-sanma-0-20',
+      playerIds: ['p1', 'p2', 'p3'],
+    });
+    assert.equal(playStore.sessions().getById('s3-5rot').gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(playStore.sessions().getById('s3-5rot').isPointInput(), false);
+
+    // ⑤ 3人セット0半荘時の selfSessionStat / SettlementResult / PlayerCareerDetail の「—」表示
+    const zeroSettle = playStore.settleSession('s3-5rot');
+    assert.equal(zeroSettle.memberStat('p1').gamesPlayed, 0);
+    assert.equal(zeroSettle.memberStat('p1').averageRank, null);
+    assert.equal(zeroSettle.memberStat('p1').averageRankText, '—');
+    const zeroSelfStat = playStore.selfSessionStat('s3-5rot');
+    assert.equal(zeroSelfStat.averageRank, null);
+    assert.equal(zeroSelfStat.averageRankText, '—');
+    assert.equal(zeroSelfStat.rankCounts.gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(zeroSelfStat.rankCounts.totalGames(), 0);
+    const zeroCareer = playStore.playerCareerDetail({ playerId: 'p1', gameFormat: 'THREE_PLAYER' });
+    assert.equal(zeroCareer.sessionsPlayed(), 1);
+    assert.equal(zeroCareer.gamesPlayed(), 0);
+    assert.equal(zeroCareer.averageRank(), null);
+    assert.equal(zeroCareer.averageRankText(), '—');
+    assert.equal(zeroCareer.averageRankTone(), 'zero');
+    assert.equal(zeroCareer.rankShareTextOf(1), '—');
+    assert.equal(zeroCareer.rankShareTextOf(2), '—');
+    assert.equal(zeroCareer.rankShareTextOf(3), '—');
+    assert.equal(zeroCareer.rentaiRateText(), '—');
+    assert.equal(zeroCareer.tobiRateText(), '—');
+
+    // ④ appendThreePlayerPresetsIfMissing のID衝突連番回避、および importJson({ confirmed: false }) 非補充・既存不変
+    const collideList = new ScoringRuleList([
+      new ScoringRule({
+        ...rule4Same.toRecord(),
+        id: 'rule-sanma-0-20',
+        name: '既存4人用で衝突ID',
+        gameFormat: 'FOUR_PLAYER',
+      }),
+    ]);
+    assert.equal(collideList.appendThreePlayerPresetsIfMissing(), true);
+    assert.equal(collideList.count(), 4);
+    assert.equal(collideList.getById('rule-sanma-0-20').gameFormat(), GameFormat.FOUR_PLAYER);
+    assert.equal(collideList.getById('rule-sanma-0-20-1').gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(collideList.getById('rule-sanma-0-30').gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(collideList.getById('rule-sanma-simple').gameFormat(), GameFormat.THREE_PLAYER);
+    assert.equal(collideList.appendThreePlayerPresetsIfMissing(), false);
+
+    // confirmed: false では3人用ルール補充も既存ストア上書きも起きない
+    const dryTarget = new JanboStore({ storage: new MemoryStorage() });
+    dryTarget.initializeEmpty({ confirmed: true });
+    dryTarget.addPlayer({ id: 'keep-p', name: '既存維持' });
+    const legacyNo3p = JSON.stringify({
+      version: 1,
+      currentSessionId: null,
+      selfPlayerId: null,
+      players: [],
+      rules: [rule4Same.toRecord()],
+      sessions: [],
+      sessionParticipants: [],
+      halfGames: [],
+      halfGameEntries: [],
+      settledTransfers: [],
+    });
+    const dryResult = dryTarget.importJson(legacyNo3p, { confirmed: false });
+    assert.deepEqual(dryResult, { validated: true, restored: false });
+    assert.equal(dryTarget.players().count(), 1);
+    assert.equal(dryTarget.rules().count(), 8);
   });
 });
