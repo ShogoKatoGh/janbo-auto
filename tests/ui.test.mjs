@@ -3086,14 +3086,15 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
 
     root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
 
-    // 30年分では初期表示「年別」・30本の棒と30個のドットがスロット幅(260/30≒8.67)内に収まり重ならないこと
+    // 30年分では初期表示「年別」・30本の棒と30個のドットが実スロット幅内に収まり重ならないこと
     const svgYearly = root.querySelector('svg[data-balance-combo-svg]');
     assert.equal(svgYearly.dataset.trendGranularity, 'yearly');
+    assert.equal(svgYearly.getAttribute('viewBox'), '0 0 360 284');
     const yearlyBars = svgYearly.querySelectorAll('rect[data-combo-bar]');
     const yearlyDots = svgYearly.querySelectorAll('circle[data-combo-dot]');
     assert.equal(yearlyBars.length, 30);
     assert.equal(yearlyDots.length, 30);
-    const slotWidth30 = 260 / 30;
+    const slotWidth30 = Number(svgYearly.dataset.plotWidth) / 30;
     const barWidth30 = Number(yearlyBars[0].getAttribute('width'));
     const dotRadius30 = Number(yearlyDots[0].getAttribute('r'));
     const dotStroke30 = Number(yearlyDots[0].getAttribute('stroke-width'));
@@ -3102,6 +3103,11 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
       dotRadius30 * 2 + dotStroke30 < slotWidth30,
       `ドット外径(${dotRadius30 * 2 + dotStroke30})がスロット幅(${slotWidth30})未満で重ならないこと`
     );
+    // 30年分X軸ラベルは重ならない本数に間引かれつつ先頭・末尾を含む
+    const yearlyXLabels = svgYearly.querySelectorAll('text[data-combo-x-label]');
+    assert.ok(yearlyXLabels.length >= 4 && yearlyXLabels.length <= 10);
+    assert.equal(yearlyXLabels[0].textContent, '1997');
+    assert.equal(yearlyXLabels[yearlyXLabels.length - 1].textContent, '2026');
 
     // モバイル用年別カード（2021年）のボタン内に div を入れ子せず、タップで2021年の月別12か月表示へ切り替わる
     const mobileYearlyTrigger2021 = root.querySelector(
@@ -3119,6 +3125,11 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.equal(svg2021.querySelectorAll('rect[data-combo-bar]').length, 12);
     assert.equal(root.querySelectorAll('[data-monthly-desktop-table] tbody tr').length, 12);
     assert.equal(root.querySelector('[data-career-total-balance-label]').textContent, '2021年 合計P');
+    // 月別12か月は全月の短縮ラベル（1月〜12月）を重複なく表示する
+    assert.deepEqual(
+      svg2021.querySelectorAll('text[data-combo-x-label]').map((el) => el.textContent),
+      ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']
+    );
 
     // 新設コントロールのCSS定量基準（タップ領域44px以上・隣接間隔8px以上・select 16px以上・active状態定義）を検証する
     const stylesCss = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
@@ -3130,6 +3141,13 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.match(stylesCss, /\.flat-breakdown-trigger\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;[\s\S]*?gap:\s*5px;/);
     assert.match(stylesCss, /\.flat-breakdown-trigger:active\s*\{/);
     assert.match(stylesCss, /\.yearly-row-trigger:active\s*\{/);
+    assert.match(stylesCss, /\.combo-detail-close\s*\{[\s\S]*?min-width:\s*44px;[\s\S]*?min-height:\s*44px;/);
+    assert.match(stylesCss, /\.stats-svg-wrap\s*\{[\s\S]*?margin-inline:\s*-8px;/);
+    assert.doesNotMatch(stylesCss, /\.combo-card-head\s*\{[^}]*margin-bottom:/);
+    assert.doesNotMatch(stylesCss, /\.trend-year-nav\s*\{[^}]*margin-bottom:/);
+    assert.match(stylesCss, /\.svg-grid-line\s*\{/);
+    assert.match(stylesCss, /\.svg-selected-band\s*\{/);
+    assert.match(stylesCss, /\.svg-combo-hit:focus-visible\s*\{/);
 
     // 不正粒度・対象外年指定時はエラーを通知して描画を拒否する
     const granularityBtn = root.querySelector('[data-action="set-career-trend-granularity"][data-granularity="yearly"]');
@@ -3141,6 +3159,183 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     yearSelect.value = '1990';
     yearSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     assert.match(root.querySelector('[role="alert"]').textContent, /対象データに存在しない年/);
+  });
+
+  it('合計P推移グラフの等間隔Y軸目盛り・水平グリッド・左余白最適化・タップおよびキーボードによる詳細数値表示と選択ハイライトを検証する', () => {
+    const { app, root, doc } = mountTestApp(seedMultiSessionStatsData, { referenceDate: '2026-05-15' });
+
+    // 1. 等間隔Y軸スケール算出（正負混在・正のみ・負のみ・全0P・極小値・異常入力）を検証する
+    const scaleMixed = app.computeNiceAxisScale(-29300, 82153);
+    assert.equal(scaleMixed.step, 25000);
+    assert.deepEqual(scaleMixed.ticks, [-50000, -25000, 0, 25000, 50000, 75000, 100000]);
+
+    const scalePos = app.computeNiceAxisScale(0, 6250);
+    assert.equal(scalePos.step, 2000);
+    assert.deepEqual(scalePos.ticks, [0, 2000, 4000, 6000, 8000]);
+
+    const scaleNeg = app.computeNiceAxisScale(-3250, 0);
+    assert.equal(scaleNeg.step, 1000);
+    assert.deepEqual(scaleNeg.ticks, [-4000, -3000, -2000, -1000, 0]);
+
+    const scaleZero = app.computeNiceAxisScale(0, 0);
+    assert.deepEqual(scaleZero.ticks, [-1000, 0, 1000]);
+
+    const scaleTiny = app.computeNiceAxisScale(0, 3);
+    assert.equal(scaleTiny.step, 1);
+    assert.deepEqual(scaleTiny.ticks, [0, 1, 2, 3]);
+
+    assert.throws(() => app.computeNiceAxisScale(100, 500), /0 を含む有限数値/);
+    assert.throws(() => app.computeNiceAxisScale(-500, -100), /0 を含む有限数値/);
+
+    // 1-b. 縦軸目盛り短縮表記（1万未満はカンマ表記、1万以上は万/億/兆で軸内単位統一）と安全側幅推定を検証する
+    assert.deepEqual(
+      scaleMixed.ticks.map((t) => app.formatComboAxisTick(t, 100000)),
+      ['-5万', '-2.5万', '0', '+2.5万', '+5万', '+7.5万', '+10万']
+    );
+    assert.deepEqual(
+      [0, 200000, 1000000].map((t) => app.formatComboAxisTick(t, 1000000)),
+      ['0', '+20万', '+100万']
+    );
+    assert.deepEqual(
+      [-2500000, 0, 10000000].map((t) => app.formatComboAxisTick(t, 10000000)),
+      ['-250万', '0', '+1,000万']
+    );
+    assert.deepEqual(
+      [-50000000, 0, 250000000].map((t) => app.formatComboAxisTick(t, 250000000)),
+      ['-0.5億', '0', '+2.5億']
+    );
+    assert.equal(app.formatComboAxisTick(1500000000000, 1500000000000), '+1.5兆');
+    assert.throws(() => app.formatComboAxisTick(Number.NaN, 1000), /縦軸目盛りの入力値が不正/);
+    assert.throws(() => app.formatComboAxisTick(1000, -1), /縦軸目盛りの入力値が不正/);
+
+    // 2. 通算成績画面(00600)の年別グラフで等間隔目盛り・水平グリッド・左余白最小化を確認する
+    root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+    const yearlySvg = root.querySelector('svg[data-balance-combo-svg]');
+    assert.equal(yearlySvg.dataset.axisStep, '2000');
+    assert.ok(
+      Number(yearlySvg.dataset.plotLeft) >= 44 && Number(yearlySvg.dataset.plotLeft) <= 52,
+      `左余白(${yearlySvg.dataset.plotLeft})が左端欠けを防ぎつつ最小化されていること`
+    );
+    assert.ok(
+      Number(yearlySvg.dataset.plotWidth) >= 300,
+      `プロット幅(${yearlySvg.dataset.plotWidth})が広く確保されていること`
+    );
+    assert.deepEqual(
+      yearlySvg.querySelectorAll('text[data-combo-y-tick]').map((el) => el.textContent),
+      ['0', '+2,000', '+4,000', '+6,000', '+8,000']
+    );
+    assert.equal(yearlySvg.querySelectorAll('line[data-combo-grid-line]').length, 4);
+    assert.ok(yearlySvg.querySelector('line[data-combo-zero-line]'));
+
+    // 2-b. 10万P規模の対局データでも縦軸が万単位短縮表記で左端欠けせず収まり、タップ詳細では1P実数値が表示される
+    const largeEnv = mountTestApp((store) => {
+      store.initializeEmpty({ confirmed: true });
+      store.addPlayer({ id: 'p1', name: '自分' });
+      store.addPlayer({ id: 'p2', name: '相手B' });
+      store.addPlayer({ id: 'p3', name: '相手C' });
+      store.addPlayer({ id: 'p4', name: '相手D' });
+      store.setSelfPlayer('p1');
+      const s = store.createSession({
+        id: 's-large-1',
+        date: '2026-01-10',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 1000,
+        chipPrice: 0,
+      });
+      store.addHalfGame(s.id(), {
+        id: 'g-large-1',
+        entries: [
+          { playerId: 'p1', rawScore: 55000, seatOrder: 0 },
+          { playerId: 'p2', rawScore: 25000, seatOrder: 1 },
+          { playerId: 'p3', rawScore: 15000, seatOrder: 2 },
+          { playerId: 'p4', rawScore: 5000, seatOrder: 3 },
+        ],
+      });
+    }, { referenceDate: '2026-05-15' });
+    largeEnv.root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+    const largeSvg = largeEnv.root.querySelector('svg[data-balance-combo-svg]');
+    const largeTickLabels = largeSvg.querySelectorAll('text[data-combo-y-tick]').map((el) => el.textContent);
+    assert.deepEqual(largeTickLabels, ['0', '+2万', '+4万', '+6万', '+8万']);
+    const largePlotLeft = Number(largeSvg.dataset.plotLeft);
+    const largeMaxEstWidth = Math.max(...largeTickLabels.map((t) => largeEnv.app.estimateAxisLabelWidth(t)));
+    assert.ok(
+      largePlotLeft - 6 >= largeMaxEstWidth + 4,
+      `万単位目盛りでも左余白(x=${largePlotLeft - 6})が推定幅(${largeMaxEstWidth})+4px以上あること`
+    );
+    assert.ok(Number(largeSvg.dataset.plotWidth) >= 300);
+    largeEnv.root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026-01"]').click();
+    assert.equal(
+      largeEnv.root.querySelector('[data-combo-detail-bar-value]').textContent,
+      '+75,000P'
+    );
+
+    // 3. 未選択状態 → 2025年タップで選択詳細とハイライト表示 → 2026年へ切替 → 再タップ解除を検証する
+    const idleDetail = root.querySelector('[data-combo-chart-detail]');
+    assert.equal(idleDetail.dataset.comboDetailState, 'idle');
+
+    root.querySelector('[data-action="select-career-trend-point"][data-point-key="2025"]').click();
+    const detail2025 = root.querySelector('[data-combo-chart-detail]');
+    assert.equal(detail2025.dataset.comboDetailState, 'selected');
+    assert.equal(detail2025.dataset.comboDetailKey, '2025');
+    assert.equal(detail2025.querySelector('[data-combo-detail-period]').textContent, '2025年');
+    assert.equal(detail2025.querySelector('[data-combo-detail-meta]').textContent, '1対局 / 1回');
+    assert.equal(detail2025.querySelector('[data-combo-detail-bar-value]').textContent, '+3,250P');
+    assert.equal(detail2025.querySelector('[data-combo-detail-cum-value]').textContent, '+3,250P');
+    assert.ok(root.querySelector('[data-combo-selected-band="2025"]'));
+    assert.ok(root.querySelector('[data-combo-selected-guide="2025"]'));
+    assert.ok(root.querySelector('[data-combo-dot-halo="2025"]'));
+    assert.equal(
+      root.querySelector('[data-action="select-career-trend-point"][data-point-key="2025"]').getAttribute('aria-pressed'),
+      'true'
+    );
+
+    // 2026年へ切替すると累積合計P（+6,250P）と単年合計P（+3,000P）が切り替わる
+    root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026"]').click();
+    const detail2026 = root.querySelector('[data-combo-chart-detail]');
+    assert.equal(detail2026.dataset.comboDetailKey, '2026');
+    assert.equal(detail2026.querySelector('[data-combo-detail-period]').textContent, '2026年');
+    assert.equal(detail2026.querySelector('[data-combo-detail-bar-value]').textContent, '+3,000P');
+    assert.equal(detail2026.querySelector('[data-combo-detail-cum-value]').textContent, '+6,250P');
+
+    // 同じ列を再タップすると選択解除される
+    root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026"]').click();
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailState, 'idle');
+
+    // キーボード Enter / ArrowRight / Escape 操作を検証する
+    const hit2025 = root.querySelector('[data-action="select-career-trend-point"][data-point-key="2025"]');
+    hit2025.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailKey, '2025');
+    root
+      .querySelector('[data-action="select-career-trend-point"][data-point-key="2025"]')
+      .dispatchEvent(new FakeEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailKey, '2026');
+    doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailState, 'idle');
+
+    // 4. 月別へ切り替えると選択が初期化され、各月タップで日本語月名・単月合計P・年内累積合計Pが表示され × で解除できる
+    root.querySelector('[data-action="set-career-trend-granularity"][data-granularity="monthly"]').click();
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailState, 'idle');
+    assert.deepEqual(
+      root.querySelectorAll('svg[data-balance-combo-svg] text[data-combo-x-label]').map((el) => el.textContent),
+      ['4月', '5月']
+    );
+
+    root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026-05"]').click();
+    const detailMay = root.querySelector('[data-combo-chart-detail]');
+    assert.equal(detailMay.dataset.comboDetailKey, '2026-05');
+    assert.equal(detailMay.querySelector('[data-combo-detail-period]').textContent, '2026年5月');
+    assert.equal(detailMay.querySelector('[data-combo-detail-bar-value]').textContent, '+650P');
+    assert.equal(detailMay.querySelector('[data-combo-detail-cum-value]').textContent, '+3,000P');
+
+    root.querySelector('[data-action="clear-career-trend-point"]').click();
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailState, 'idle');
+
+    // 5. 存在しない期間キー指定時はエラーを通知して拒否する
+    const badHit = root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026-04"]');
+    badHit.dataset.pointKey = '2026-99';
+    badHit.click();
+    assert.match(root.querySelector('[role="alert"]').textContent, /存在しないグラフ期間/);
   });
 });
 
@@ -8451,8 +8646,12 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     );
     assert.equal(fullEnv.root.querySelector('#account-display-name').value, '他端末更新名');
     assert.equal(fullEnv.app.cloudClient().currentUser().lockVersion, 2);
+    assert.equal(
+      JSON.parse(fullEnv.storage.getItem('janbo_auto_state_v1')).players.find((p) => p.id === 'u-apple-1').name,
+      '他端末更新名'
+    );
 
-    // 最新 lockVersion=2 で再送すると更新成功
+    // 最新 lockVersion=2 で再送すると更新成功しローカル台帳の本人名も即時同期される
     fullEnv.root.querySelector('#account-display-name').value = '確定表示名';
     fullEnv.root.querySelector('form[data-form="account-update-display-name"]').dispatchEvent(
       new FakeEvent('submit', { bubbles: true, cancelable: true })
@@ -8460,6 +8659,10 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     await fullEnv.app.lastCloudActionResult();
     assert.equal(fullEnv.root.querySelector('#account-display-name').value, '確定表示名');
     assert.equal(fullEnv.app.cloudClient().currentUser().lockVersion, 3);
+    assert.equal(
+      JSON.parse(fullEnv.storage.getItem('janbo_auto_state_v1')).players.find((p) => p.id === 'u-apple-1').name,
+      '確定表示名'
+    );
 
     // 5段階アカウント削除確認モーダル: 同意前非活性・キャンセル時無変更・503失敗時停止・確定後未ログイン復帰
     fullEnv.root.querySelector('[data-action="open-delete-account-modal"]').click();
@@ -8972,10 +9175,20 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
         throw new Error(`未想定API: ${url}`);
       },
     });
+    // 復元完了前は「招待を受取」ボタンを消さずに非活性（aria-busy="true"）で保持する
+    const restoringInviteBtn = bootOkEnv.root.querySelector('[data-action="open-invite-input-modal"]');
+    assert.ok(restoringInviteBtn, 'セッション復元中も「招待を受取」ボタンを保持すること');
+    assert.equal(restoringInviteBtn.disabled, true);
+    assert.equal(restoringInviteBtn.getAttribute('aria-busy'), 'true');
     const okRes = await bootOkEnv.app.cloudRestoreResult();
     assert.equal(okRes.restored, true);
     assert.equal(okTokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-boot-ok-2');
     assert.equal(bootOkEnv.root.querySelector('[data-pending-approval-badge]').textContent, '4');
+    // 復元完了後は即座に有効化される
+    const restoredInviteBtn = bootOkEnv.root.querySelector('[data-action="open-invite-input-modal"]');
+    assert.ok(restoredInviteBtn);
+    assert.equal(restoredInviteBtn.disabled, false);
+    assert.equal(restoredInviteBtn.getAttribute('aria-busy'), null);
 
     // 2. mount() 時の restoreCloudSessionOnBoot: ②401 失効時はストレージの Refresh Token を破棄しエラー通知
     const expiredTokenStorage = new MemoryStorage();
@@ -8992,9 +9205,11 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
         throw new Error(`未想定API: ${url}`);
       },
     });
+    assert.equal(boot401Env.root.querySelector('[data-action="open-invite-input-modal"]').disabled, true);
     const expiredRes = await boot401Env.app.cloudRestoreResult();
     assert.equal(expiredRes.restored, false);
     assert.equal(expiredTokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), null);
+    assert.equal(boot401Env.root.querySelector('[data-action="open-invite-input-modal"]'), null);
     assert.match(boot401Env.root.querySelector('.banner-error[role="alert"]').textContent, /復元に失敗/);
 
     // 3. mount() 時の restoreCloudSessionOnBoot: ③503/通信断時は Refresh Token を保持したままエラー通知
@@ -9012,9 +9227,11 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
         throw new Error(`未想定API: ${url}`);
       },
     });
+    assert.equal(boot503Env.root.querySelector('[data-action="open-invite-input-modal"]').disabled, true);
     const res503 = await boot503Env.app.cloudRestoreResult();
     assert.equal(res503.restored, false);
     assert.equal(offlineTokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-boot-503');
+    assert.equal(boot503Env.root.querySelector('[data-action="open-invite-input-modal"]'), null);
     assert.match(boot503Env.root.querySelector('.banner-error[role="alert"]').textContent, /復元に失敗/);
 
     // 4. 通信中 disabled/aria-busy・二重送信抑止・初回統合未選択キャンセル保護＆再実行・通信中モーダル閉鎖抑止

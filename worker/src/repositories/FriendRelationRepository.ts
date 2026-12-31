@@ -1,6 +1,8 @@
 import type { D1DatabaseGateway } from '../db/D1DatabaseGateway.js';
+import type { DisplayName } from '../values/DisplayName.js';
 import { FriendRelationList } from '../values/FriendRelationList.js';
 import {
+  type FriendAliasOwnerSide,
   FriendRelationRecord,
   type RawFriendRelationRow,
 } from '../values/FriendRelationRecord.js';
@@ -12,6 +14,11 @@ const SELECT_FRIEND_RELATION_COLUMNS = `f.REQUESTER_USER_ID,
        f.BLOCKED_BY_USER_ID,
        f.REQUESTED_DATETIME,
        f.RESPONDED_DATETIME,
+       CASE
+         WHEN f.REQUESTER_USER_ID = ? THEN f.REQUESTER_ALIAS_NAME
+         WHEN f.ADDRESSEE_USER_ID = ? THEN f.ADDRESSEE_ALIAS_NAME
+         ELSE NULL
+       END AS COUNTERPART_ALIAS_NAME,
        f.LOCK_VERSION,
        u.USER_ID AS COUNTERPART_USER_ID,
        u.FRIEND_CODE AS COUNTERPART_FRIEND_CODE,
@@ -59,7 +66,7 @@ export class FriendRelationRepository {
         WHERE (f.REQUESTER_USER_ID = ? OR f.ADDRESSEE_USER_ID = ?)
           AND NOT (f.FRIEND_STATUS = 'BLOCKED' AND f.BLOCKED_BY_USER_ID <> ?)
         ORDER BY f.REQUESTED_DATETIME DESC, f.REQUESTER_USER_ID ASC, f.ADDRESSEE_USER_ID ASC`,
-      [userId, userId, userId, userId],
+      [userId, userId, userId, userId, userId, userId],
     );
     return new FriendRelationList(
       rows.map((row) => new FriendRelationRecord(row).toResponseItem()),
@@ -87,7 +94,15 @@ export class FriendRelationRepository {
            END
         WHERE (f.REQUESTER_USER_ID = ? AND f.ADDRESSEE_USER_ID = ?)
            OR (f.REQUESTER_USER_ID = ? AND f.ADDRESSEE_USER_ID = ?)`,
-      [viewerUserId, viewerUserId, counterpartUserId, counterpartUserId, viewerUserId],
+      [
+        viewerUserId,
+        viewerUserId,
+        viewerUserId,
+        viewerUserId,
+        counterpartUserId,
+        counterpartUserId,
+        viewerUserId,
+      ],
     );
     if (row === null) {
       return null;
@@ -113,10 +128,10 @@ export class FriendRelationRepository {
       const result = await this.gateway.execute(
         `INSERT INTO T_FRIEND_RELATION (
            REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID,
-           REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION,
-           SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
+           REQUESTED_DATETIME, RESPONDED_DATETIME, REQUESTER_ALIAS_NAME, ADDRESSEE_ALIAS_NAME,
+           LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
          )
-         SELECT ?, ?, 'PENDING', NULL, ?, NULL, 1, ?, ?
+         SELECT ?, ?, 'PENDING', NULL, ?, NULL, NULL, NULL, 1, ?, ?
           WHERE NOT EXISTS (
             SELECT 1
               FROM T_FRIEND_RELATION
@@ -167,6 +182,8 @@ export class FriendRelationRepository {
               BLOCKED_BY_USER_ID = NULL,
               REQUESTED_DATETIME = ?,
               RESPONDED_DATETIME = NULL,
+              REQUESTER_ALIAS_NAME = NULL,
+              ADDRESSEE_ALIAS_NAME = NULL,
               LOCK_VERSION = LOCK_VERSION + 1,
               SYS_UPDATED_DATETIME = ?
         WHERE REQUESTER_USER_ID = ?
@@ -201,10 +218,10 @@ export class FriendRelationRepository {
         {
           sql: `INSERT INTO T_FRIEND_RELATION (
                   REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID,
-                  REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION,
-                  SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
+                  REQUESTED_DATETIME, RESPONDED_DATETIME, REQUESTER_ALIAS_NAME, ADDRESSEE_ALIAS_NAME,
+                  LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
                 )
-                SELECT ?, ?, 'PENDING', NULL, ?, NULL, 1, ?, ?
+                SELECT ?, ?, 'PENDING', NULL, ?, NULL, NULL, NULL, 1, ?, ?
                  WHERE EXISTS (
                    SELECT 1
                      FROM T_FRIEND_RELATION
@@ -416,6 +433,8 @@ export class FriendRelationRepository {
                  SET FRIEND_STATUS = 'BLOCKED',
                      BLOCKED_BY_USER_ID = ?,
                      RESPONDED_DATETIME = ?,
+                     REQUESTER_ALIAS_NAME = NULL,
+                     ADDRESSEE_ALIAS_NAME = NULL,
                      LOCK_VERSION = LOCK_VERSION + 1,
                      SYS_UPDATED_DATETIME = ?
                WHERE REQUESTER_USER_ID = ?
@@ -472,6 +491,55 @@ export class FriendRelationRepository {
           AND LOCK_VERSION = ?`,
       [nowIso, nowIso, requesterUserId, addresseeUserId, blockedByUserId, expectedLockVersion],
     );
+    return result.meta.changes === 1;
+  }
+
+  /**
+   * ACCEPTED 状態のフレンド関係について、操作者本人の別名カラム（REQUESTER_ALIAS_NAME または ADDRESSEE_ALIAS_NAME）のみを楽観ロック付きで更新する（STATE-T_FRIEND_RELATION-012）。
+   *
+   * @param requesterUserId 申請元ユーザー ID
+   * @param addresseeUserId 申請先ユーザー ID
+   * @param ownerSide 更新対象側（REQUESTER または ADDRESSEE）
+   * @param aliasName 設定する別名（解除時は null）
+   * @param expectedLockVersion 期待する楽観ロックバージョン
+   * @param now 更新日時（UTC）
+   * @returns 更新成功時は true、競合または状態不一致時は false
+   */
+  async updateAliasWithLock(
+    requesterUserId: string,
+    addresseeUserId: string,
+    ownerSide: FriendAliasOwnerSide,
+    aliasName: DisplayName | null,
+    expectedLockVersion: number,
+    now: UtcTimestamp,
+  ): Promise<boolean> {
+    const nowIso = now.toIsoString();
+    const aliasValue = aliasName === null ? null : aliasName.toString();
+    const sql =
+      ownerSide === 'REQUESTER'
+        ? `UPDATE T_FRIEND_RELATION
+              SET REQUESTER_ALIAS_NAME = ?,
+                  LOCK_VERSION = LOCK_VERSION + 1,
+                  SYS_UPDATED_DATETIME = ?
+            WHERE REQUESTER_USER_ID = ?
+              AND ADDRESSEE_USER_ID = ?
+              AND FRIEND_STATUS = 'ACCEPTED'
+              AND LOCK_VERSION = ?`
+        : `UPDATE T_FRIEND_RELATION
+              SET ADDRESSEE_ALIAS_NAME = ?,
+                  LOCK_VERSION = LOCK_VERSION + 1,
+                  SYS_UPDATED_DATETIME = ?
+            WHERE REQUESTER_USER_ID = ?
+              AND ADDRESSEE_USER_ID = ?
+              AND FRIEND_STATUS = 'ACCEPTED'
+              AND LOCK_VERSION = ?`;
+    const result = await this.gateway.execute(sql, [
+      aliasValue,
+      nowIso,
+      requesterUserId,
+      addresseeUserId,
+      expectedLockVersion,
+    ]);
     return result.meta.changes === 1;
   }
 }

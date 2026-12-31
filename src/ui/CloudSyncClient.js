@@ -1094,6 +1094,8 @@ export class CloudSyncClient {
 
   /**
    * クラウド `GET /api/v1/sync/bootstrap` の応答一式を、ローカル `JanboStore.importJson` の2段階整合性検証へ適合する JSON 文字列へ変換する。
+   * 空アカウントを含め常に `accountUser.userId` を最優先登録して `selfPlayerId` を固定し、成立済フレンド（`ACCEPTED`）を `sessions` 展開前に
+   * `counterpartAliasName ?? counterpartUser.displayName` で登録し、引き継ぎ済み旧ゲスト（`linkedUserId !== null`）は `players` から除外する。
    * 0.1pt の10倍整数（`*_TENTH`）から pt 値への変換、対局時点凍結ルールの再現、およびスロット番号からプレイヤーIDへの解決を行う。
    * @param {object} bootstrap `GET /api/v1/sync/bootstrap` 応答オブジェクト
    * @returns {string} ローカルストア復元用 JSON 文字列
@@ -1104,18 +1106,17 @@ export class CloudSyncClient {
       typeof bootstrap !== 'object' ||
       !bootstrap.account ||
       !bootstrap.account.user ||
+      typeof bootstrap.account.user.userId !== 'string' ||
+      bootstrap.account.user.userId.trim().length === 0 ||
       !Array.isArray(bootstrap.guests) ||
       !Array.isArray(bootstrap.rules) ||
-      !Array.isArray(bootstrap.sessions)
+      !Array.isArray(bootstrap.sessions) ||
+      !Array.isArray(bootstrap.friends)
     ) {
       throw new Error('bootstrap データの必須構造が欠落している');
     }
 
     const accountUser = bootstrap.account.user;
-    const isCompletelyEmpty =
-      bootstrap.guests.length === 0 &&
-      bootstrap.rules.length === 0 &&
-      bootstrap.sessions.length === 0;
 
     /**
      * 0.1pt の10倍整数（*_TENTH）を厳格検証して pt 数値へ変換する。非整数・null・undefined は補完せず例外を送出する。
@@ -1178,25 +1179,6 @@ export class CloudSyncClient {
       ruleById.set(r.id, r);
     }
 
-    if (isCompletelyEmpty) {
-      return JSON.stringify(
-        {
-          version: 1,
-          currentSessionId: null,
-          selfPlayerId: null,
-          players: [],
-          rules: ruleRecords,
-          sessions: [],
-          sessionParticipants: [],
-          halfGames: [],
-          halfGameEntries: [],
-          settledTransfers: [],
-        },
-        null,
-        2
-      );
-    }
-
     /** @type {Map<string, { id: string, name: string }>} */
     const playerById = new Map();
     /** @type {Set<string>} */
@@ -1230,25 +1212,42 @@ export class CloudSyncClient {
       throw new Error(`プレイヤー名の一意割り当てに失敗した: ${base}`);
     };
 
-    const selfParticipatesInSession = bootstrap.sessions.some((s) =>
-      Array.isArray(s.participants) &&
-      s.participants.some((p) => p.participantType === 'USER' && p.userId === accountUser.userId)
-    );
-    const trimmedAccountName = String(accountUser.displayName ?? '').trim();
-    const guestHasSameNameAsAccount = bootstrap.guests.some(
-      (g) => String(g.playerName ?? '').trim() === trimmedAccountName
-    );
+    // ① 空のクラウドアカウントを含め常に accountUser.userId を最優先登録し selfPlayerId を固定する (RULE-00400-001)
+    const selfPlayerId = accountUser.userId;
+    playerById.set(accountUser.userId, {
+      id: accountUser.userId,
+      name: allocateUniqueName(accountUser.displayName),
+    });
 
-    let selfPlayerId = null;
-    if (selfParticipatesInSession || !guestHasSameNameAsAccount) {
-      selfPlayerId = accountUser.userId;
-      playerById.set(accountUser.userId, {
-        id: accountUser.userId,
-        name: allocateUniqueName(accountUser.displayName),
-      });
+    // ② 成立済フレンド（ACCEPTED）を sessions 展開前に counterpartAliasName ?? counterpartUser.displayName で登録する (RULE-CLD-005)
+    for (const friend of bootstrap.friends) {
+      if (!friend || typeof friend !== 'object' || friend.friendStatus !== 'ACCEPTED') {
+        continue;
+      }
+      const cp = friend.counterpartUser;
+      if (!cp || typeof cp !== 'object' || typeof cp.userId !== 'string' || cp.userId.trim().length === 0) {
+        throw new Error('成立済フレンドの counterpartUser.userId が欠落または不正である');
+      }
+      if (!playerById.has(cp.userId)) {
+        const preferredFriendName =
+          friend.counterpartAliasName !== null && friend.counterpartAliasName !== undefined
+            ? friend.counterpartAliasName
+            : cp.displayName;
+        playerById.set(cp.userId, {
+          id: cp.userId,
+          name: allocateUniqueName(preferredFriendName),
+        });
+      }
     }
 
+    // ③ 自己所有の未引き継ぎゲストのみ登録し、引き継ぎ済み旧ゲスト（linkedUserId !== null）は除外する (RULE-00400-001)
     for (const guest of bootstrap.guests) {
+      if (!guest || typeof guest !== 'object') {
+        throw new Error('ゲスト台帳レコードが不正である');
+      }
+      if (guest.linkedUserId !== null && guest.linkedUserId !== undefined) {
+        continue;
+      }
       if (!playerById.has(guest.guestPlayerId)) {
         playerById.set(guest.guestPlayerId, {
           id: guest.guestPlayerId,
@@ -1953,9 +1952,25 @@ export class CloudSyncClient {
         currentUserId,
       });
       if (!playerById.has(localPlayerId)) {
+        let resolvedDisplayName = part.displayName;
+        if (part.participantType === 'USER') {
+          const matchedFriend = this.#friends.find(
+            (f) =>
+              f.friendStatus === 'ACCEPTED' &&
+              f.counterpartUser &&
+              f.counterpartUser.userId === localPlayerId
+          );
+          if (matchedFriend) {
+            resolvedDisplayName =
+              matchedFriend.counterpartAliasName !== null &&
+              matchedFriend.counterpartAliasName !== undefined
+                ? matchedFriend.counterpartAliasName
+                : matchedFriend.counterpartUser.displayName;
+          }
+        }
         playerById.set(localPlayerId, {
           id: localPlayerId,
-          name: allocateUniqueName(part.displayName),
+          name: allocateUniqueName(resolvedDisplayName),
         });
       }
       slotToPlayerId.set(part.slotNo, localPlayerId);
@@ -2803,6 +2818,66 @@ export class CloudSyncClient {
         deleted: true,
         counterpartUserId: targetId,
       };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.friend) {
+        this.upsertFriendMeta(err.details.friend);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * 成立済みフレンドに対する自分専用の別名を設定または解除（`PATCH /api/v1/friends/:userId/alias`）し、`#friends` を同期する（`RULE-CLD-005`）。
+   * `aliasName` は `null`（解除）または前後空白除去後 1〜16 文字の文字列のみ許可し、空文字・17文字以上・不正 `baseVersion` はエラーを送出する。
+   * `409 Conflict` 応答に `details.friend` が含まれる場合は最新フレンド状態を `#friends` へ同期したうえで明示エラーを送出する。
+   * @param {string} userId 対象フレンドのユーザー ID
+   * @param {{ aliasName: string|null, baseVersion: number }} params 別名更新パラメータ
+   * @returns {Promise<{ friend: object }>} 更新後フレンド関係
+   */
+  async updateFriendAlias(userId, params) {
+    this.assertCloudAvailable();
+    const targetId = typeof userId === 'string' ? userId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('userId は非空文字列である必要があります。');
+    }
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('フレンド別名更新パラメータはオブジェクトである必要があります。');
+    }
+    let resolvedAliasName;
+    if (params.aliasName === null) {
+      resolvedAliasName = null;
+    } else if (typeof params.aliasName === 'string') {
+      const trimmed = params.aliasName.trim();
+      if (trimmed.length === 0 || trimmed.length > 16) {
+        throw new Error('フレンドの別名は1文字以上16文字以下で入力してください。');
+      }
+      resolvedAliasName = trimmed;
+    } else {
+      throw new Error('aliasName は1文字以上16文字以下の文字列または null で指定してください。');
+    }
+    if (!Number.isSafeInteger(params.baseVersion) || params.baseVersion < 1) {
+      throw new Error('フレンド別名更新の楽観ロックバージョンが不正です。');
+    }
+    try {
+      const result = await this.requestJson({
+        method: 'PATCH',
+        pathname: `/api/v1/friends/${encodeURIComponent(targetId)}/alias`,
+        body: {
+          aliasName: resolvedAliasName,
+          baseVersion: params.baseVersion,
+        },
+        requiresAuth: true,
+      });
+      if (
+        !result.friend ||
+        typeof result.friend !== 'object' ||
+        (result.friend.counterpartAliasName !== null &&
+          typeof result.friend.counterpartAliasName !== 'string')
+      ) {
+        throw new Error('フレンド別名更新応答の形式が不正です。');
+      }
+      this.upsertFriendMeta(result.friend);
+      return { friend: JSON.parse(JSON.stringify(result.friend)) };
     } catch (err) {
       if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.friend) {
         this.upsertFriendMeta(err.details.friend);

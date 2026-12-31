@@ -2248,7 +2248,7 @@ describe('UI検証 Phase 2: 対局招待発行・QR・取消・受取（/invite/
     assert.equal(env.modalRoot.querySelector('[data-invite-qr="2"]'), null);
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
 
-    // 5. アプリ内入力導線（00500「招待を受取」および 00400 招待URL入力フォーム）からもプレビュー可能
+    // 5. アプリ内入力導線（00500「招待を受取」）からプレビュー可能（00400 アカウントタブには重複カードを持たない）
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     env.root.querySelector('[data-action="open-invite-input-modal"]').click();
     env.modalRoot.querySelector('#modal-invite-token-input').value = 'https://janbo.example.com/invite/tok-boot-123';
@@ -2258,6 +2258,12 @@ describe('UI検証 Phase 2: 対局招待発行・QR・取消・受取（/invite/
     await env.app.lastCloudActionResult();
     assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局招待の確認');
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    env.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
+    env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    assert.ok(env.root.querySelector('[data-account-auth-providers-card]'));
+    assert.equal(env.root.querySelector('[data-account-invite-receive-card]'), null);
+    assert.equal(env.root.querySelector('form[data-form="account-open-invite"]'), null);
   });
 
   it('クエリ?invite=<token>およびアプリ内入力導線からの招待プレビュー・単一HTMLビルド（cloudQueueStorage配線・file:互換・CSS定量基準）を検証する', async () => {
@@ -2463,14 +2469,15 @@ describe('UI検証 Phase 2 監査強化: 00600回帰・起動/再取得同期整
     assert.equal(env.modalRoot.querySelector('[data-session-friend-candidates]'), null);
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
 
-    // ⑥ 00500 → 新規対局（point 入力モード）→ sessionMemberPicker「フレンドから追加」→ createSession
+    // ⑥ 00500 → 新規対局（point 入力モード）→ 成立済フレンドが台帳統合済みで sessionMemberPicker から直接選択でき createSession へ USER 送信される
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     env.root.querySelector('[data-action="open-new-session"]').click();
     env.modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="point"]').click();
     env.modalRoot.querySelector('[data-action="open-session-member-picker"]').click();
-    const friendPill = env.modalRoot.querySelector('[data-action="select-cloud-friend-participant"][data-user-id="u-fr-unadded"]');
-    assert.ok(friendPill, 'sessionMemberPicker にフレンドから追加候補が表示されること');
-    friendPill.click();
+    const friendTogglePill = env.modalRoot.querySelector('[data-action="toggle-modal-player"][data-player-id="u-fr-unadded"]');
+    assert.ok(friendTogglePill, '成立済フレンドが sessionMemberPicker の候補に統合表示されること');
+    assert.equal(friendTogglePill.getAttribute('aria-pressed'), 'true');
+    assert.equal(env.modalRoot.querySelector('[data-session-friend-candidates]'), null);
     env.modalRoot.querySelector('[data-action="apply-session-member-picker"]').click();
     env.modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
       new FakeEvent('submit', { bubbles: true, cancelable: true })
@@ -2483,9 +2490,9 @@ describe('UI検証 Phase 2 監査強化: 00600回帰・起動/再取得同期整
     assert.equal('ruleAdjustment' in createRequests[0], false);
     assert.deepEqual(createRequests[0].participants, [
       { participantType: 'USER', userId: 'u-self' },
+      { participantType: 'USER', userId: 'u-fr-unadded' },
       { participantType: 'GUEST', ownerUserId: 'u-self', guestPlayerId: 'g-a' },
       { participantType: 'GUEST', ownerUserId: 'u-self', guestPlayerId: 'g-b' },
-      { participantType: 'USER', userId: 'u-fr-unadded' },
     ]);
 
     // point 入力の ADD_HALF_GAME（directPointTenth 整数検証）
@@ -3215,5 +3222,557 @@ describe('UI検証 Phase 2: 3人麻雀セット (THREE_PLAYER) のクラウド�
       recordedMutations[1].payload.entries.map((e) => e.tiePriorityOrder),
       [0, 1, 2]
     );
+  });
+});
+
+describe('UI検証: ログイン時プレイヤー台帳5種別バッジ・アカウント表示名即時同期・引継済旧ゲスト除外・フレンド別名モーダル・防御ガード (RULE-00400-001 / RULE-00400-009 / RULE-CLD-005 / SCN-MJA-017〜019)', () => {
+  it('未ログイン時のローカル2ボタン維持、ログイン時の空アカウント本人固定・5種別バッジ・引継済旧ゲスト除外・別名モーダル双方向起動・表示名即時同期・フレンド/引継連動・防御ガード・CSS基準を一貫検証する', async () => {
+    // 0. 未ログイン時は従来どおり「自分」「編集」の2ボタン構成を維持し、ログイン用種別バッジは表示しない
+    const unauthEnv = mountPhase2TestApp((store) => {
+      store.addPlayer({ id: 'p-local-1', name: 'ローカル太郎' });
+      store.addPlayer({ id: 'p-local-2', name: 'ローカル花子' });
+    });
+    unauthEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
+    assert.ok(unauthEnv.root.querySelector('[data-ledger-player-row="p-local-1"] [data-action="toggle-self-player"]'));
+    assert.ok(unauthEnv.root.querySelector('[data-ledger-player-row="p-local-1"] [data-action="open-edit-player"]'));
+    assert.equal(unauthEnv.root.querySelector('[data-ledger-player-badge]'), null);
+
+    // 1. 空のクラウドアカウントでログインしても本人が selfPlayerId 固定で登録され、00500 で初回自分登録モーダルが出ない
+    const emptyCloudEnv = mountPhase2TestApp(undefined, {
+      fetch: async (url) => {
+        if (url === '/api/v1/auth/otp/request') {
+          return createJsonResponse(202, { challengeId: 'ch-emp', expiresAt: '2026-07-01T00:10:00.000Z' });
+        }
+        if (url === '/api/v1/auth/otp/verify') {
+          return createJsonResponse(200, {
+            accessToken: 'at-emp',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-emp',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: { userId: 'u-empty-self', friendCode: 'EMPT0001', displayName: '空アカウント本人', userStatus: 'ACTIVE' },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap') {
+          return createJsonResponse(200, {
+            account: {
+              user: {
+                userId: 'u-empty-self',
+                friendCode: 'EMPT0001',
+                displayName: '空アカウント本人',
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-07-01T00:00:00.000Z',
+                lockVersion: 1,
+              },
+              authProviders: [],
+            },
+            guests: [],
+            rules: [],
+            sessions: [],
+            friends: [],
+            guestClaims: [],
+            pendingApprovalCount: 0,
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      },
+    });
+    emptyCloudEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+    await loginViaEmailOtp(emptyCloudEnv);
+    const emptySaved = JSON.parse(emptyCloudEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(emptySaved.selfPlayerId, 'u-empty-self');
+    assert.deepEqual(emptySaved.players, [{ id: 'u-empty-self', name: '空アカウント本人' }]);
+    emptyCloudEnv.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    assert.equal(emptyCloudEnv.modalRoot.querySelector('[role="dialog"]'), null, '空クラウドアカウントでも本人登録済みのため初回自分モーダルを出さない');
+
+    // 2. 全5種別＋引継済旧ゲスト＋承認待ちフレンド申請＋過去ゲスト引き継ぎを含むクラウド環境
+    let selfDisplayName = '自分本人';
+    let selfLockVersion = 1;
+    let aliceAlias = null;
+    let aliceLockVersion = 2;
+    let aliasConflictOnce = true;
+    let charlieRemoved = false;
+    let daveApproved = false;
+    let claimApproved = false;
+    const aliasApiCalls = [];
+
+    const buildFriendsState = () => {
+      const list = [
+        {
+          requesterUserId: 'u-self',
+          addresseeUserId: 'u-alice',
+          friendStatus: 'ACCEPTED',
+          blockedByUserId: null,
+          requestedDatetime: '2026-06-01T00:00:00.000Z',
+          respondedDatetime: '2026-06-01T01:00:00.000Z',
+          counterpartAliasName: aliceAlias,
+          lockVersion: aliceLockVersion,
+          counterpartUser: { userId: 'u-alice', friendCode: 'ALIC1111', displayName: 'アリス', userStatus: 'ACTIVE' },
+        },
+        {
+          requesterUserId: 'u-dave',
+          addresseeUserId: 'u-self',
+          friendStatus: daveApproved ? 'ACCEPTED' : 'PENDING',
+          blockedByUserId: null,
+          requestedDatetime: '2026-06-20T00:00:00.000Z',
+          respondedDatetime: daveApproved ? '2026-07-01T02:00:00.000Z' : null,
+          counterpartAliasName: null,
+          lockVersion: daveApproved ? 2 : 1,
+          counterpartUser: { userId: 'u-dave', friendCode: 'DAVE4444', displayName: 'デイブ', userStatus: 'ACTIVE' },
+        },
+      ];
+      if (!charlieRemoved) {
+        list.push({
+          requesterUserId: 'u-self',
+          addresseeUserId: 'u-charlie',
+          friendStatus: 'ACCEPTED',
+          blockedByUserId: null,
+          requestedDatetime: '2026-06-02T00:00:00.000Z',
+          respondedDatetime: '2026-06-02T01:00:00.000Z',
+          counterpartAliasName: null,
+          lockVersion: 2,
+          counterpartUser: { userId: 'u-charlie', friendCode: 'CHAR3333', displayName: 'チャーリー', userStatus: 'ACTIVE' },
+        });
+      }
+      return list;
+    };
+
+    const env = mountPhase2TestApp(undefined, {
+      fetch: async (url, init = {}) => {
+        const method = init.method ?? 'GET';
+        const body = init.body ? JSON.parse(init.body) : null;
+
+        if (url === '/api/v1/auth/otp/request') {
+          return createJsonResponse(202, { challengeId: 'ch-p', expiresAt: '2026-07-01T00:10:00.000Z' });
+        }
+        if (url === '/api/v1/auth/otp/verify') {
+          return createJsonResponse(200, {
+            accessToken: 'at-p',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-p',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: { userId: 'u-self', friendCode: 'SELF9999', displayName: selfDisplayName, userStatus: 'ACTIVE' },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap') {
+          return createJsonResponse(200, {
+            account: {
+              user: {
+                userId: 'u-self',
+                friendCode: 'SELF9999',
+                displayName: selfDisplayName,
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-06-01T00:00:00.000Z',
+                lockVersion: selfLockVersion,
+              },
+              authProviders: [],
+            },
+            guests: [
+              { guestPlayerId: 'g-own-unlinked', playerName: 'マイゲスト', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+              {
+                guestPlayerId: 'g-own-claim-target',
+                playerName: '引継予定ゲスト',
+                linkedUserId: claimApproved ? 'u-alice' : null,
+                linkedDatetime: claimApproved ? '2026-07-02T00:00:00.000Z' : null,
+                lockVersion: claimApproved ? 2 : 1,
+              },
+              {
+                guestPlayerId: 'g-already-linked',
+                playerName: '引継済旧ゲスト',
+                linkedUserId: 'u-alice',
+                linkedDatetime: '2026-06-15T00:00:00.000Z',
+                lockVersion: 2,
+              },
+            ],
+            rules: [createSampleRule()],
+            sessions: [
+              createCloudSessionSnapshot({
+                gameSessionId: 'sess-5types',
+                shareScopeType: 'SHARED',
+                participants: [
+                  { slotNo: 1, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: selfDisplayName, chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+                  { slotNo: 2, participantType: 'USER', userId: 'u-alice', ownerUserId: null, guestPlayerId: null, displayName: 'アリス', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+                  { slotNo: 3, participantType: 'USER', userId: 'u-stranger', ownerUserId: null, guestPlayerId: null, displayName: '非フレンド利用者', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+                  { slotNo: 4, participantType: 'GUEST', userId: null, ownerUserId: 'u-alice', guestPlayerId: 'g-other-1', displayName: '他者ゲスト', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+                  { slotNo: 5, participantType: 'WITHDRAWN', userId: null, ownerUserId: null, guestPlayerId: null, displayName: '退会太郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+                ],
+              }),
+            ],
+            friends: buildFriendsState(),
+            guestClaims: claimApproved
+              ? []
+              : [
+                  {
+                    claimRequestId: 'cl-sync-1',
+                    ownerUserId: 'u-alice',
+                    guestPlayerId: 'g-past-alice',
+                    targetUserId: 'u-self',
+                    claimStatus: 'PENDING',
+                    requestedDatetime: '2026-06-25T00:00:00.000Z',
+                    respondedDatetime: null,
+                    lockVersion: 1,
+                    guestPlayerName: '過去自分枠',
+                    ownerDisplayName: 'アリス',
+                    targetDisplayName: selfDisplayName,
+                  },
+                ],
+            pendingApprovalCount: claimApproved ? 0 : 2,
+          });
+        }
+        if (url === '/api/v1/friends/u-alice/alias' && method === 'PATCH') {
+          aliasApiCalls.push(body);
+          if (aliasConflictOnce) {
+            aliasConflictOnce = false;
+            aliceLockVersion = 3;
+            aliceAlias = '別端末仮別名';
+            return createJsonResponse(409, {
+              error: {
+                code: 'VERSION_CONFLICT',
+                message: 'フレンド情報が他の端末で更新されています。',
+                details: {
+                  currentVersion: 3,
+                  friend: {
+                    requesterUserId: 'u-self',
+                    addresseeUserId: 'u-alice',
+                    friendStatus: 'ACCEPTED',
+                    blockedByUserId: null,
+                    requestedDatetime: '2026-06-01T00:00:00.000Z',
+                    respondedDatetime: '2026-06-01T01:00:00.000Z',
+                    counterpartAliasName: aliceAlias,
+                    lockVersion: aliceLockVersion,
+                    counterpartUser: { userId: 'u-alice', friendCode: 'ALIC1111', displayName: 'アリス', userStatus: 'ACTIVE' },
+                  },
+                },
+              },
+            });
+          }
+          assert.equal(body.baseVersion, aliceLockVersion);
+          aliceAlias = body.aliasName;
+          aliceLockVersion += 1;
+          return createJsonResponse(200, {
+            friend: {
+              requesterUserId: 'u-self',
+              addresseeUserId: 'u-alice',
+              friendStatus: 'ACCEPTED',
+              blockedByUserId: null,
+              requestedDatetime: '2026-06-01T00:00:00.000Z',
+              respondedDatetime: '2026-06-01T01:00:00.000Z',
+              counterpartAliasName: aliceAlias,
+              lockVersion: aliceLockVersion,
+              counterpartUser: { userId: 'u-alice', friendCode: 'ALIC1111', displayName: 'アリス', userStatus: 'ACTIVE' },
+            },
+          });
+        }
+        if (url === '/api/v1/account' && method === 'PATCH') {
+          assert.equal(body.baseVersion, selfLockVersion);
+          selfDisplayName = body.displayName;
+          selfLockVersion += 1;
+          return createJsonResponse(200, {
+            user: {
+              userId: 'u-self',
+              friendCode: 'SELF9999',
+              displayName: selfDisplayName,
+              userStatus: 'ACTIVE',
+              registeredDatetime: '2026-06-01T00:00:00.000Z',
+              lockVersion: selfLockVersion,
+            },
+          });
+        }
+        if (url === '/api/v1/friends/requests/u-dave/respond' && method === 'POST') {
+          daveApproved = true;
+          return createJsonResponse(200, {
+            friend: {
+              requesterUserId: 'u-dave',
+              addresseeUserId: 'u-self',
+              friendStatus: 'ACCEPTED',
+              blockedByUserId: null,
+              requestedDatetime: '2026-06-20T00:00:00.000Z',
+              respondedDatetime: '2026-07-01T02:00:00.000Z',
+              counterpartAliasName: null,
+              lockVersion: 2,
+              counterpartUser: { userId: 'u-dave', friendCode: 'DAVE4444', displayName: 'デイブ', userStatus: 'ACTIVE' },
+            },
+          });
+        }
+        if (url === '/api/v1/friends/u-charlie' && method === 'DELETE') {
+          charlieRemoved = true;
+          return createJsonResponse(200, { deleted: true, counterpartUserId: 'u-charlie' });
+        }
+        if (url === '/api/v1/friends/u-alice/block' && method === 'POST') {
+          aliceAlias = null;
+          aliceLockVersion += 1;
+          return createJsonResponse(200, {
+            friend: {
+              requesterUserId: 'u-self',
+              addresseeUserId: 'u-alice',
+              friendStatus: 'BLOCKED',
+              blockedByUserId: 'u-self',
+              requestedDatetime: '2026-06-01T00:00:00.000Z',
+              respondedDatetime: '2026-07-01T03:00:00.000Z',
+              counterpartAliasName: null,
+              lockVersion: aliceLockVersion,
+              counterpartUser: { userId: 'u-alice', friendCode: 'ALIC1111', displayName: 'アリス', userStatus: 'ACTIVE' },
+            },
+            cancelledGuestClaimCount: 0,
+          });
+        }
+        if (url === '/api/v1/guest-claims/cl-sync-1/approve' && method === 'POST') {
+          claimApproved = true;
+          return createJsonResponse(200, {
+            mutationId: body.mutationId,
+            claim: {
+              claimRequestId: 'cl-sync-1',
+              ownerUserId: 'u-alice',
+              guestPlayerId: 'g-past-alice',
+              targetUserId: 'u-self',
+              claimStatus: 'APPROVED',
+              requestedDatetime: '2026-06-25T00:00:00.000Z',
+              respondedDatetime: '2026-07-02T00:00:00.000Z',
+              lockVersion: 2,
+              guestPlayerName: '過去自分枠',
+              ownerDisplayName: 'アリス',
+              targetDisplayName: selfDisplayName,
+            },
+            transferredSlotCount: 1,
+            updatedSessionCount: 1,
+          });
+        }
+        throw new Error(`未想定API: ${method} ${url}`);
+      },
+    });
+
+    env.modalRoot.querySelector('[data-action="close-modal"]').click();
+    await loginViaEmailOtp(env);
+
+    // 2-1. プレイヤー台帳タブ: 自分切替ボタン非表示・5種別1対1バッジ・引継済旧ゲスト除外
+    env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').click();
+    assert.equal(env.root.querySelector('[data-action="toggle-self-player"]'), null, 'ログイン時は自分切替ボタン非表示');
+    assert.equal(env.root.querySelector('[data-ledger-player-row="g-already-linked"]'), null, '引き継ぎ済み旧ゲストはプレイヤー台帳から除外');
+
+    // ① 本人行: 自分バッジ + アカウントボタン
+    const selfRow = env.root.querySelector('[data-ledger-player-row="u-self"]');
+    assert.equal(selfRow.getAttribute('data-ledger-player-kind'), 'self');
+    assert.equal(selfRow.querySelector('[data-ledger-player-badge="self"]').textContent, '自分');
+    assert.ok(selfRow.querySelector('[data-action="go-account-display-name"]'));
+    assert.equal(selfRow.querySelector('[data-action="open-edit-player"]'), null);
+
+    // ② フレンド行: フレンドバッジ + 別名ボタンのみ（編集・削除なし）
+    const aliceRow = env.root.querySelector('[data-ledger-player-row="u-alice"]');
+    assert.equal(aliceRow.getAttribute('data-ledger-player-kind'), 'friend');
+    assert.equal(aliceRow.querySelector('[data-ledger-player-badge="friend"]').textContent, 'フレンド');
+    assert.ok(aliceRow.querySelector('[data-action="open-friend-alias-modal"]'));
+    assert.equal(aliceRow.querySelector('[data-action="open-edit-player"]'), null);
+    assert.equal(aliceRow.querySelector('[data-friend-account-name]'), null, '別名未設定時はアカウント名併記なし');
+
+    // ③ 自己所有未引き継ぎゲスト行: ゲストバッジ + 編集ボタン
+    const guestRow = env.root.querySelector('[data-ledger-player-row="g-own-unlinked"]');
+    assert.equal(guestRow.getAttribute('data-ledger-player-kind'), 'guest');
+    assert.equal(guestRow.querySelector('[data-ledger-player-badge="guest"]').textContent, 'ゲスト');
+    assert.ok(guestRow.querySelector('[data-action="open-edit-player"]'));
+
+    // ④ 非フレンドログイン利用者 & 他者所有ゲスト: ゲストバッジのみ（読取専用）
+    const strangerRow = env.root.querySelector('[data-ledger-player-row="u-stranger"]');
+    assert.equal(strangerRow.getAttribute('data-ledger-player-kind'), 'sharedMember');
+    assert.equal(strangerRow.querySelector('[data-ledger-player-badge="sharedMember"]').textContent, 'ゲスト');
+    assert.equal(strangerRow.querySelector('button'), null);
+
+    const otherGuestRow = env.root.querySelector('[data-ledger-player-row="guest_u-alice_g-other-1"]');
+    assert.equal(otherGuestRow.getAttribute('data-ledger-player-kind'), 'sharedMember');
+    assert.equal(otherGuestRow.querySelector('[data-ledger-player-badge="sharedMember"]').textContent, 'ゲスト');
+    assert.equal(otherGuestRow.querySelector('button'), null);
+
+    // ⑤ 退会済み: ゲストバッジのみ（読取専用）
+    const withdrawnRow = env.root.querySelector('[data-ledger-player-row="withdrawn_sess-5types_s5"]');
+    assert.equal(withdrawnRow.getAttribute('data-ledger-player-kind'), 'withdrawn');
+    assert.equal(withdrawnRow.querySelector('[data-ledger-player-badge="withdrawn"]').textContent, 'ゲスト');
+    assert.equal(withdrawnRow.querySelector('button'), null);
+
+    // 本人行の「アカウント」ボタンでアカウントタブへ切替
+    selfRow.querySelector('[data-action="go-account-display-name"]').click();
+    assert.ok(env.root.querySelector('[data-ledger-panel="account"]'));
+
+    // 2-2. プレイヤー台帳からフレンド別名設定モーダルを起動・重複名検証・409同期・保存・アカウントタブ双方の反映確認
+    env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').click();
+    env.root.querySelector('[data-ledger-player-row="u-alice"] [data-action="open-friend-alias-modal"]').click();
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, 'フレンドの別名設定');
+    assert.equal(env.modalRoot.querySelector('[data-friend-alias-account-name]').textContent, 'アリス');
+    assert.equal(env.modalRoot.querySelector('[data-friend-alias-friend-code]').textContent, 'ALIC1111');
+    assert.ok(env.modalRoot.querySelector('[data-friend-alias-note]'));
+    assert.equal(env.modalRoot.querySelector('[data-action="clear-friend-alias"]'), null, '別名未設定時は解除ボタン非表示');
+
+    // 端末内他プレイヤー名と重複する別名は API 送信前に拒否される (RULE-CLD-005)
+    env.modalRoot.querySelector('#friend-alias-input').value = 'マイゲスト';
+    env.modalRoot.querySelector('form[data-modal-form="friend-alias"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    assert.equal(aliasApiCalls.length, 0);
+    assert.match(env.modalRoot.querySelector('[data-friend-alias-error]').textContent, /既に登録されています/);
+
+    // 1回目送信: 409 Conflict → 最新 lockVersion=3・別端末仮別名へ同期しモーダル維持＋エラー表示
+    env.modalRoot.querySelector('#friend-alias-input').value = 'アリちゃん';
+    env.modalRoot.querySelector('form[data-modal-form="friend-alias"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    assert.equal(aliasApiCalls.length, 1);
+    assert.match(env.modalRoot.querySelector('[data-friend-alias-error]').textContent, /他の端末で更新/);
+    assert.ok(env.modalRoot.querySelector('[data-action="clear-friend-alias"]'), '409同期で別名あり状態になると解除ボタン表示');
+    assert.equal(JSON.parse(env.storage.getItem('janbo_auto_state_v1')).players.find((p) => p.id === 'u-alice').name, '別端末仮別名');
+
+    // 2回目送信（lockVersion=3）: 別名保存成功 → ローカル即時反映・アカウント名併記
+    env.modalRoot.querySelector('#friend-alias-input').value = 'アリちゃん';
+    env.modalRoot.querySelector('form[data-modal-form="friend-alias"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    assert.equal(env.modalRoot.querySelector('[role="dialog"]'), null);
+    const aliceRowAfterAlias = env.root.querySelector('[data-ledger-player-row="u-alice"]');
+    assert.equal(aliceRowAfterAlias.querySelector('.flat-row-name').textContent, 'アリちゃん');
+    assert.match(aliceRowAfterAlias.querySelector('[data-friend-account-name]').textContent, /アリス/);
+
+    // アカウントタブ側からも同一モーダルを開き、空欄保存で解除扱い＋「別名を解除」ボタン双方を検証
+    env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    const accountAliceRow = env.root.querySelector('[data-friend-accepted-row="u-alice"]');
+    assert.equal(accountAliceRow.querySelector('.flat-row-name').textContent, 'アリちゃん');
+    assert.match(accountAliceRow.querySelector('[data-friend-account-name]').textContent, /アリス/);
+    accountAliceRow.querySelector('[data-action="open-friend-alias-modal"]').click();
+    assert.ok(env.modalRoot.querySelector('[data-action="clear-friend-alias"]'));
+
+    // 空欄保存で解除（aliasName: null）
+    env.modalRoot.querySelector('#friend-alias-input').value = '   ';
+    env.modalRoot.querySelector('form[data-modal-form="friend-alias"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    assert.equal(aliasApiCalls[aliasApiCalls.length - 1].aliasName, null);
+    assert.equal(JSON.parse(env.storage.getItem('janbo_auto_state_v1')).players.find((p) => p.id === 'u-alice').name, 'アリス');
+
+    // 再設定してから「別名を解除」ボタンで解除（さらに本人名を「アリス」にして別名解除時の同名衝突サフィックス並存も検証）
+    env.root.querySelector('[data-friend-accepted-row="u-alice"] [data-action="open-friend-alias-modal"]').click();
+    env.modalRoot.querySelector('#friend-alias-input').value = 'アリス別名';
+    env.modalRoot.querySelector('form[data-modal-form="friend-alias"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+
+    // 2-3. アカウント表示名更新の即時ローカル同期（同名ゲスト「マイゲスト」との衝突並存→「アリス」へ更新）
+    env.root.querySelector('#account-display-name').value = 'マイゲスト';
+    env.root.querySelector('form[data-form="account-update-display-name"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    let saved = JSON.parse(env.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(saved.players.find((p) => p.id === 'u-self').name, 'マイゲスト', '本人表示名が即時同期される');
+    assert.equal(saved.players.find((p) => p.id === 'g-own-unlinked').name, 'マイゲスト(2)', '同名衝突ゲストは一意サフィックスで並存');
+
+    env.root.querySelector('#account-display-name').value = 'アリス';
+    env.root.querySelector('form[data-form="account-update-display-name"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    // 「別名を解除」ボタン押下 → 本人名「アリス」と衝突するため u-alice が「アリス(2)」で並存
+    env.root.querySelector('[data-friend-accepted-row="u-alice"] [data-action="open-friend-alias-modal"]').click();
+    env.modalRoot.querySelector('[data-action="clear-friend-alias"]').click();
+    await env.app.lastCloudActionResult();
+    saved = JSON.parse(env.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(saved.players.find((p) => p.id === 'u-self').name, 'アリス');
+    assert.equal(saved.players.find((p) => p.id === 'u-alice').name, 'アリス(2)');
+    assert.equal(saved.players.find((p) => p.id === 'g-own-unlinked').name, 'マイゲスト', '衝突解消後にゲスト元名が復帰');
+
+    // 本人名を元に戻す
+    env.root.querySelector('#account-display-name').value = '自分本人改';
+    env.root.querySelector('form[data-form="account-update-display-name"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+
+    // 2-4. フレンド承認・解除・ブロックおよび過去ゲスト引き継ぎ承認後のローカル台帳整合
+    // フレンド承認（u-dave）→ ローカル台帳へ即時追加
+    env.root.querySelector('[data-friend-incoming-row="u-dave"] [data-action="approve-friend-request"]').click();
+    await env.app.lastCloudActionResult();
+    assert.ok(JSON.parse(env.storage.getItem('janbo_auto_state_v1')).players.some((p) => p.id === 'u-dave'));
+
+    // 未対局フレンド解除（u-charlie）→ ローカル台帳から即時除去
+    env.root.querySelector('[data-friend-accepted-row="u-charlie"] [data-action="remove-friend-user"]').click();
+    env.modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    await env.app.lastCloudActionResult();
+    assert.equal(JSON.parse(env.storage.getItem('janbo_auto_state_v1')).players.some((p) => p.id === 'u-charlie'), false);
+
+    // 共有対局参加中フレンド（u-alice）へ別名設定→ブロック → 別名クリア・共有メンバー読取専用へ即時降格
+    env.root.querySelector('[data-friend-accepted-row="u-alice"] [data-action="open-friend-alias-modal"]').click();
+    env.modalRoot.querySelector('#friend-alias-input').value = 'ブロック前別名';
+    env.modalRoot.querySelector('form[data-modal-form="friend-alias"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    env.root.querySelector('[data-friend-accepted-row="u-alice"] [data-action="block-friend-user"]').click();
+    env.modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    await env.app.lastCloudActionResult();
+    saved = JSON.parse(env.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(saved.players.find((p) => p.id === 'u-alice').name, 'アリス', 'ブロック後は別名クリアされ元アカウント名で残存');
+    env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').click();
+    assert.equal(
+      env.root.querySelector('[data-ledger-player-row="u-alice"]').getAttribute('data-ledger-player-kind'),
+      'sharedMember'
+    );
+
+    // 過去ゲスト引き継ぎ承認 → bootstrap 再取得で linkedUserId !== null となった旧ゲストが除外される
+    env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    env.root.querySelector('[data-guest-claim-incoming-row="cl-sync-1"] [data-action="approve-guest-claim"]').click();
+    await env.app.lastCloudActionResult();
+    saved = JSON.parse(env.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(saved.players.some((p) => p.id === 'g-own-claim-target'), false, '引継承認後の旧ゲストはローカル台帳から除外');
+
+    // 2-5. 防御ガード: ログイン中の toggle-self-player / 未引き継ぎゲスト以外への open-edit-player・edit-player・confirm-delete-player を拒否
+    env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').click();
+    const doc = env.root.ownerDocument;
+    const fakeSelfToggle = doc.createElement('button');
+    fakeSelfToggle.setAttribute('data-action', 'toggle-self-player');
+    fakeSelfToggle.setAttribute('data-player-id', 'g-own-unlinked');
+    env.root.appendChild(fakeSelfToggle);
+    fakeSelfToggle.click();
+    assert.equal(JSON.parse(env.storage.getItem('janbo_auto_state_v1')).selfPlayerId, 'u-self');
+    assert.match(env.root.querySelector('.banner-error[role="alert"]').textContent, /切り替えできません/);
+
+    for (const nonEditableId of ['u-self', 'u-dave', 'u-stranger', 'withdrawn_sess-5types_s5']) {
+      const fakeEditBtn = doc.createElement('button');
+      fakeEditBtn.setAttribute('data-action', 'open-edit-player');
+      fakeEditBtn.setAttribute('data-player-id', nonEditableId);
+      env.root.appendChild(fakeEditBtn);
+      fakeEditBtn.click();
+      assert.equal(env.modalRoot.querySelector('[role="dialog"]'), null, `非ゲスト ${nonEditableId} の編集モーダルが開かないこと`);
+      assert.throws(
+        () => env.app.openConfirmDeletePlayerModal(nonEditableId),
+        /未引き継ぎゲストのみ削除できます/
+      );
+      // 強制的に editPlayer モーダルを開いた場合の edit-player 送信もローカル単独すり抜けを拒否すること
+      env.app.openModal({ type: 'editPlayer', playerId: nonEditableId, currentName: '元名' });
+      assert.equal(env.modalRoot.querySelector('[data-action="confirm-delete-player"]'), null);
+      env.modalRoot.querySelector('#edit-player-name-input').value = '不正改名';
+      env.modalRoot.querySelector('form[data-modal-form="edit-player"]').dispatchEvent(
+        new FakeEvent('submit', { bubbles: true, cancelable: true })
+      );
+      assert.match(env.root.querySelector('.banner-error[role="alert"]').textContent, /未引き継ぎゲストのみ編集できます/);
+      assert.notEqual(
+        JSON.parse(env.storage.getItem('janbo_auto_state_v1')).players.find((p) => p.id === nonEditableId).name,
+        '不正改名'
+      );
+      env.app.closeModal({ force: true });
+    }
+
+    // 2-6. CSS・配置基準検証: 種別バッジが各行の先頭（左端）かつ固定幅・中央揃えで無彩色トークン・min-width: 0 で定義されていること
+    const ledgerRows = env.root.querySelectorAll('[data-ledger-player-row]');
+    assert.ok(ledgerRows.length > 0);
+    for (const row of ledgerRows) {
+      const firstChild = row.children[0];
+      assert.ok(firstChild && firstChild.classList.contains('ledger-player-badge'));
+      const secondChild = row.children[1];
+      assert.ok(secondChild && secondChild.classList.contains('ledger-player-main'));
+    }
+    const cssText = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+    assert.match(cssText, /\.ledger-player-badge\s*\{[\s\S]*?justify-content:\s*center[\s\S]*?width:\s*calc\(4em \+ 14px\)[\s\S]*?var\(--surface-subtle\)/);
+    assert.match(cssText, /\.ledger-player-badge-self\s*\{[\s\S]*?var\(--fg\)/);
+    assert.match(cssText, /\.ledger-player-main\s*\{[\s\S]*?min-width:\s*0/);
+    assert.match(cssText, /\.friend-alias-meta\s*\{[\s\S]*?border-top:\s*1px solid var\(--border\)/);
   });
 });

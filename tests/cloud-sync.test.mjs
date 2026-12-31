@@ -3282,6 +3282,224 @@ describe('SessionRoomConnection: WebSocket 接続・全メッセージ・ハー�
   });
 });
 
+describe('CloudSyncClient: フレンド別名更新(updateFriendAlias)およびログイン時プレイヤー台帳整合(buildLocalStoreJsonFromBootstrap) (RULE-00400-001 / RULE-CLD-005)', () => {
+  it('updateFriendAlias の設定・解除・409詳細同期・入力検証エラー・file:遮断を検証する', async () => {
+    const calls = [];
+    let conflictOnce = true;
+    const { client } = await createAuthenticatedClient(async (url, init = {}) => {
+      const method = init.method ?? 'GET';
+      const body = init.body ? JSON.parse(init.body) : null;
+      calls.push({ method, url, body });
+      if (url === '/api/v1/friends/u-alice/alias' && method === 'PATCH') {
+        if (conflictOnce) {
+          conflictOnce = false;
+          return createJsonResponse(409, {
+            error: {
+              code: 'VERSION_CONFLICT',
+              message: 'フレンド情報が他の端末で更新されています。',
+              details: {
+                currentVersion: 3,
+                friend: {
+                  requesterUserId: 'u-self',
+                  addresseeUserId: 'u-alice',
+                  friendStatus: 'ACCEPTED',
+                  blockedByUserId: null,
+                  requestedDatetime: '2026-06-01T00:00:00.000Z',
+                  respondedDatetime: '2026-06-01T01:00:00.000Z',
+                  counterpartAliasName: '旧端末別名',
+                  lockVersion: 3,
+                  counterpartUser: {
+                    userId: 'u-alice',
+                    friendCode: 'ALIC1234',
+                    displayName: 'アリス',
+                    userStatus: 'ACTIVE',
+                  },
+                },
+              },
+            },
+          });
+        }
+        return createJsonResponse(200, {
+          friend: {
+            requesterUserId: 'u-self',
+            addresseeUserId: 'u-alice',
+            friendStatus: 'ACCEPTED',
+            blockedByUserId: null,
+            requestedDatetime: '2026-06-01T00:00:00.000Z',
+            respondedDatetime: '2026-06-01T01:00:00.000Z',
+            counterpartAliasName: body.aliasName,
+            lockVersion: body.baseVersion + 1,
+            counterpartUser: {
+              userId: 'u-alice',
+              friendCode: 'ALIC1234',
+              displayName: 'アリス',
+              userStatus: 'ACTIVE',
+            },
+          },
+        });
+      }
+      throw new Error(`未想定API: ${method} ${url}`);
+    });
+
+    // 入力検証エラー（fetch は呼ばれない）
+    await assert.rejects(() => client.updateFriendAlias('', { aliasName: '別名', baseVersion: 1 }), /userId/);
+    await assert.rejects(() => client.updateFriendAlias('u-alice', null), /オブジェクト/);
+    await assert.rejects(() => client.updateFriendAlias('u-alice', { aliasName: '', baseVersion: 1 }), /1文字以上16文字以下/);
+    await assert.rejects(() => client.updateFriendAlias('u-alice', { aliasName: '   ', baseVersion: 1 }), /1文字以上16文字以下/);
+    await assert.rejects(
+      () => client.updateFriendAlias('u-alice', { aliasName: 'あいうえおかきくけこさしすせそたち', baseVersion: 1 }),
+      /1文字以上16文字以下/
+    );
+    await assert.rejects(() => client.updateFriendAlias('u-alice', { aliasName: 123, baseVersion: 1 }), /文字列または null/);
+    await assert.rejects(() => client.updateFriendAlias('u-alice', { aliasName: '別名', baseVersion: 0 }), /楽観ロックバージョン/);
+    await assert.rejects(() => client.updateFriendAlias('u-alice', { aliasName: '別名', baseVersion: 1.5 }), /楽観ロックバージョン/);
+    assert.equal(calls.length, 0);
+
+    // 409 Conflict 時は details.friend が #friends へ同期される
+    await assert.rejects(
+      () => client.updateFriendAlias('u-alice', { aliasName: '  アリちゃん  ', baseVersion: 2 }),
+      (err) => err.status === 409 && err.code === 'VERSION_CONFLICT'
+    );
+    assert.equal(calls[0].body.aliasName, 'アリちゃん');
+    assert.equal(client.friends()[0].lockVersion, 3);
+    assert.equal(client.friends()[0].counterpartAliasName, '旧端末別名');
+
+    // 最新 lockVersion=3 で別名設定成功
+    const setRes = await client.updateFriendAlias('u-alice', { aliasName: '  アリちゃん  ', baseVersion: 3 });
+    assert.equal(setRes.friend.counterpartAliasName, 'アリちゃん');
+    assert.equal(setRes.friend.lockVersion, 4);
+    assert.equal(client.friends()[0].counterpartAliasName, 'アリちゃん');
+
+    // aliasName: null で別名解除成功
+    const clearRes = await client.updateFriendAlias('u-alice', { aliasName: null, baseVersion: 4 });
+    assert.equal(clearRes.friend.counterpartAliasName, null);
+    assert.equal(clearRes.friend.lockVersion, 5);
+    assert.equal(client.friends()[0].counterpartAliasName, null);
+
+    // file: 環境では遮断
+    const fileClient = new CloudSyncClient({ location: { protocol: 'file:' }, fetch: async () => createJsonResponse(200, {}) });
+    await assert.rejects(
+      () => fileClient.updateFriendAlias('u-alice', { aliasName: '別名', baseVersion: 1 }),
+      /file: 環境ではオフライン専用/
+    );
+  });
+
+  it('buildLocalStoreJsonFromBootstrap が空アカウント本人固定・成立済フレンド別名優先登録・引継済旧ゲスト除外・同名衝突並存を正しく処理する', () => {
+    const client = new CloudSyncClient({ location: { protocol: 'https:' }, fetch: async () => createJsonResponse(200, {}) });
+
+    // 1. 空のクラウドアカウントでも常に accountUser.userId を登録し selfPlayerId 固定
+    const emptyJson = client.buildLocalStoreJsonFromBootstrap({
+      account: {
+        user: { userId: 'u-empty', friendCode: 'EMPT1234', displayName: '新規太郎', userStatus: 'ACTIVE', lockVersion: 1 },
+        authProviders: [],
+      },
+      guests: [],
+      rules: [],
+      sessions: [],
+      friends: [],
+      guestClaims: [],
+      pendingApprovalCount: 0,
+    });
+    const emptyParsed = JSON.parse(emptyJson);
+    assert.equal(emptyParsed.selfPlayerId, 'u-empty');
+    assert.deepEqual(emptyParsed.players, [{ id: 'u-empty', name: '新規太郎' }]);
+    assert.equal(emptyParsed.rules.length, 8);
+    const emptyStore = new JanboStore({ storage: new MemoryStorage() });
+    emptyStore.importJson(emptyJson, { confirmed: true });
+    assert.equal(emptyStore.selfPlayerId(), 'u-empty');
+
+    // 2. 成立済フレンド優先登録（別名あり／なし）・引継済旧ゲスト除外・同名衝突サフィックス並存
+    const complexJson = client.buildLocalStoreJsonFromBootstrap({
+      account: {
+        user: { userId: 'u-self', friendCode: 'SELF1234', displayName: '佐藤', userStatus: 'ACTIVE', lockVersion: 1 },
+        authProviders: [],
+      },
+      friends: [
+        {
+          requesterUserId: 'u-self',
+          addresseeUserId: 'u-fr-alias',
+          friendStatus: 'ACCEPTED',
+          blockedByUserId: null,
+          requestedDatetime: '2026-06-01T00:00:00.000Z',
+          respondedDatetime: '2026-06-01T01:00:00.000Z',
+          counterpartAliasName: '別名フレンド',
+          lockVersion: 2,
+          counterpartUser: { userId: 'u-fr-alias', friendCode: 'FR01AAAA', displayName: '佐藤', userStatus: 'ACTIVE' },
+        },
+        {
+          requesterUserId: 'u-self',
+          addresseeUserId: 'u-fr-collide',
+          friendStatus: 'ACCEPTED',
+          blockedByUserId: null,
+          requestedDatetime: '2026-06-01T00:00:00.000Z',
+          respondedDatetime: '2026-06-01T01:00:00.000Z',
+          counterpartAliasName: null,
+          lockVersion: 2,
+          counterpartUser: { userId: 'u-fr-collide', friendCode: 'FR02BBBB', displayName: '佐藤', userStatus: 'ACTIVE' },
+        },
+        {
+          requesterUserId: 'u-self',
+          addresseeUserId: 'u-fr-pending',
+          friendStatus: 'PENDING',
+          blockedByUserId: null,
+          requestedDatetime: '2026-06-01T00:00:00.000Z',
+          respondedDatetime: null,
+          counterpartAliasName: null,
+          lockVersion: 1,
+          counterpartUser: { userId: 'u-fr-pending', friendCode: 'FR03CCCC', displayName: '申請中', userStatus: 'ACTIVE' },
+        },
+      ],
+      guests: [
+        { guestPlayerId: 'g-linked', playerName: '引継済旧ゲスト', linkedUserId: 'u-fr-alias', linkedDatetime: '2026-06-10T00:00:00.000Z', lockVersion: 2 },
+        { guestPlayerId: 'g-unlinked', playerName: '佐藤', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+      ],
+      rules: [],
+      sessions: [
+        {
+          gameSessionId: 'sess-mix',
+          gameDate: '2026-07-01',
+          gameFormatType: 'FOUR_PLAYER',
+          inputModeType: 'point',
+          scoringRuleId: null,
+          appliedRule: null,
+          pointRateAmount: 50,
+          chipRateAmount: 100,
+          tableFeeSplitType: 'equal',
+          memoText: '',
+          shareScopeType: 'SHARED',
+          sessionStatus: 'ACTIVE',
+          createdUserId: 'u-self',
+          lockVersion: 1,
+          participants: [
+            { slotNo: 1, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '佐藤', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 2, participantType: 'USER', userId: 'u-fr-alias', ownerUserId: null, guestPlayerId: null, displayName: '佐藤', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 3, participantType: 'USER', userId: 'u-non-friend', ownerUserId: null, guestPlayerId: null, displayName: '佐藤', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 4, participantType: 'WITHDRAWN', userId: null, ownerUserId: null, guestPlayerId: null, displayName: '退会太郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          ],
+          halfGames: [],
+          settledTransfers: [],
+          publicShare: null,
+          openInvites: [],
+        },
+      ],
+      guestClaims: [],
+      pendingApprovalCount: 0,
+    });
+
+    const complexStore = new JanboStore({ storage: new MemoryStorage() });
+    complexStore.importJson(complexJson, { confirmed: true });
+    assert.equal(complexStore.selfPlayerId(), 'u-self');
+    assert.equal(complexStore.players().getById('u-self').name(), '佐藤');
+    assert.equal(complexStore.players().getById('u-fr-alias').name(), '別名フレンド');
+    assert.equal(complexStore.players().getById('u-fr-collide').name(), '佐藤(2)');
+    assert.equal(complexStore.players().getById('g-unlinked').name(), '佐藤(3)');
+    assert.equal(complexStore.players().getById('u-non-friend').name(), '佐藤(4)');
+    assert.equal(complexStore.players().getById('withdrawn_sess-mix_s4').name(), '退会太郎');
+    assert.equal(complexStore.players().has('g-linked'), false, '引き継ぎ済み旧ゲストは players に含めない');
+    assert.equal(complexStore.players().has('u-fr-pending'), false, '未成立フレンドは players に含めない');
+  });
+});
+
 describe('単一HTMLビルド統合: GameFormat・QrCodeSvg・PendingMutationQueue・CloudSyncClient・SessionRoomConnection のバンドル整合検証', () => {
   it('SingleFileHtmlBuilder が GameFormat を依存順で含め、CloudSyncClient 直後・JanboApp 直前に SessionRoomConnection を配置した構文正常な単一HTMLを生成する', () => {
     const builder = new SingleFileHtmlBuilder(rootDir);

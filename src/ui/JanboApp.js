@@ -582,6 +582,8 @@ export class JanboApp {
   /** @type {Promise<any>|null} */
   #cloudRestorePromise;
   /** @type {boolean} */
+  #isRestoringCloudSession;
+  /** @type {boolean} */
   #onlineSyncBound;
   /** @type {boolean} */
   #nativeAppUrlBound;
@@ -630,6 +632,8 @@ export class JanboApp {
   #careerTrendGranularity;
   /** @type {string|null} */
   #careerTrendYear;
+  /** @type {string|null} */
+  #careerTrendSelectedKey;
   /** @type {boolean} */
   #fourPlayerStatsOpen;
   /** @type {number|null} */
@@ -866,6 +870,7 @@ export class JanboApp {
     this.#lastCloudActionPromise = null;
     this.#lastSyncFlushPromise = null;
     this.#cloudRestorePromise = null;
+    this.#isRestoringCloudSession = false;
     this.#onlineSyncBound = false;
     this.#nativeAppUrlBound = false;
     this.#nativeAppUrlListenerHandle = null;
@@ -884,6 +889,7 @@ export class JanboApp {
     this.#careerPlayerId = null;
     this.#careerTrendGranularity = null;
     this.#careerTrendYear = null;
+    this.#careerTrendSelectedKey = null;
     this.#fourPlayerStatsOpen = true;
     this.#lockedScrollY = null;
     this.#bootError = null;
@@ -931,13 +937,16 @@ export class JanboApp {
     } else {
       this.prepareInitialSelfModalIfEmpty();
     }
-    this.render();
-    this.#pwaReadyPromise = this.registerPwaServiceWorker();
-    if (
+    const shouldRestoreCloudSession =
       this.#bootError === null &&
       this.#cloudClient.isCloudAvailable() &&
-      this.#cloudClient.hasStoredRefreshToken()
-    ) {
+      this.#cloudClient.hasStoredRefreshToken();
+    if (shouldRestoreCloudSession) {
+      this.#isRestoringCloudSession = true;
+    }
+    this.render();
+    this.#pwaReadyPromise = this.registerPwaServiceWorker();
+    if (shouldRestoreCloudSession) {
       this.#cloudRestorePromise = this.restoreCloudSessionOnBoot();
     } else if (bootInviteToken !== null && !this.#cloudClient.isAuthenticated()) {
       this.openModal({
@@ -1180,6 +1189,20 @@ export class JanboApp {
     return (
       this.#cloudClient.isCloudAvailable() &&
       this.#cloudClient.isAuthenticated() &&
+      !this.#pendingCloudInitialSync
+    );
+  }
+
+  /**
+   * 起動時のクラウドセッション復元（保管済み Refresh Token による再認証・初期同期）が進行中かを判定する。
+   * ページ再読み込み直後にログイン済み端末のクラウド操作ボタンが一時的に消失するちらつきを防ぐために用いる。
+   * @returns {boolean} セッション復元中であれば `true`
+   */
+  isCloudSessionRestoring() {
+    return (
+      this.#isRestoringCloudSession &&
+      this.#cloudClient.isCloudAvailable() &&
+      this.#cloudClient.hasStoredRefreshToken() &&
       !this.#pendingCloudInitialSync
     );
   }
@@ -1766,8 +1789,10 @@ export class JanboApp {
    * @returns {Promise<{ restored: boolean, error?: Error }>} 復元結果
    */
   async restoreCloudSessionOnBoot() {
+    this.#isRestoringCloudSession = true;
     try {
       const result = await this.#cloudClient.restoreSession();
+      this.#isRestoringCloudSession = false;
       if (result.restored) {
         const user = this.#cloudClient.currentUser();
         this.#accountDisplayNameDraft = user ? user.displayName : null;
@@ -1791,11 +1816,19 @@ export class JanboApp {
             }
           }
         } else if (!this.#pendingCloudInitialSync && result.bootstrap) {
+          const alreadySyncedAsCurrentUser =
+            typeof result.bootstrap.account?.user?.userId === 'string' &&
+            this.#store.selfPlayerId() === result.bootstrap.account.user.userId;
           const hasCloudData =
             result.bootstrap.guests.length > 0 ||
             result.bootstrap.rules.length > 0 ||
-            result.bootstrap.sessions.length > 0;
-          if (hasCloudData || !this.#cloudClient.hasLocalUserData(this.#store)) {
+            result.bootstrap.sessions.length > 0 ||
+            result.bootstrap.friends.some((f) => f.friendStatus === 'ACCEPTED');
+          if (
+            hasCloudData ||
+            alreadySyncedAsCurrentUser ||
+            !this.#cloudClient.hasLocalUserData(this.#store)
+          ) {
             this.applyBootstrapToLocalStore(result.bootstrap);
           }
           this.render({ skipModal: true });
@@ -1809,9 +1842,12 @@ export class JanboApp {
         ) {
           await this.openInviteReceiveModalWithToken(this.#pendingInviteToken);
         }
+      } else {
+        this.render({ skipModal: true });
       }
       return { restored: Boolean(result.restored) };
     } catch (err) {
+      this.#isRestoringCloudSession = false;
       const error = err instanceof Error ? err : new Error(String(err));
       this.#inlineBannerError = `クラウドセッション復元に失敗しました: ${error.message}`;
       this.showToast(this.#inlineBannerError, { isError: true });
@@ -1825,6 +1861,8 @@ export class JanboApp {
         });
       }
       return { restored: false, error };
+    } finally {
+      this.#isRestoringCloudSession = false;
     }
   }
 
@@ -2108,6 +2146,14 @@ export class JanboApp {
       ) {
         event.preventDefault();
         this.closeAllSwipeSessionCards();
+      } else if (
+        event.key === 'Escape' &&
+        this.#activeScreen === '00600' &&
+        this.#careerTrendSelectedKey !== null
+      ) {
+        event.preventDefault();
+        this.#careerTrendSelectedKey = null;
+        this.render();
       }
     });
   }
@@ -2289,6 +2335,44 @@ export class JanboApp {
    */
   handleNumericKeyDown(event) {
     const target = event.target;
+    const hitTarget = typeof target?.closest === 'function' ? target.closest('[data-action="select-career-trend-point"]') : null;
+    if (hitTarget && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        try {
+          this.#inlineBannerError = null;
+          this.toggleCareerTrendPointSelection(String(hitTarget.dataset.pointKey ?? '').trim());
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.#inlineBannerError = msg;
+          this.showToast(msg, { isError: true });
+          this.render();
+        }
+        return;
+      }
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        try {
+          this.#inlineBannerError = null;
+          const nextKey = this.stepCareerTrendPointSelection(
+            String(hitTarget.dataset.pointKey ?? '').trim(),
+            event.key === 'ArrowRight' ? 1 : -1
+          );
+          if (nextKey !== null) {
+            const nextEl = this.#root.querySelector(
+              `[data-action="select-career-trend-point"][data-point-key="${CSS.escape(nextKey)}"]`
+            );
+            nextEl?.focus?.();
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.#inlineBannerError = msg;
+          this.showToast(msg, { isError: true });
+          this.render();
+        }
+        return;
+      }
+    }
     if (
       event.key === 'Enter' &&
       !event.ctrlKey &&
@@ -3512,7 +3596,8 @@ export class JanboApp {
         this.#activeModal?.type === 'syncConflict' ||
         this.#activeModal?.type === 'sessionInvite' ||
         this.#activeModal?.type === 'inviteReceive' ||
-        this.#activeModal?.type === 'publicShare')
+        this.#activeModal?.type === 'publicShare' ||
+        this.#activeModal?.type === 'friendAlias')
     );
   }
 
@@ -3760,6 +3845,7 @@ export class JanboApp {
     this.#careerPlayerId = null;
     this.#careerTrendGranularity = null;
     this.#careerTrendYear = null;
+    this.#careerTrendSelectedKey = null;
     this.#fourPlayerStatsOpen = true;
     this.resetSwipeState();
   }
@@ -4334,9 +4420,14 @@ export class JanboApp {
     const modalFilterCount = this.activeSessionListModalFilterCount();
     const totalCount = this.#store.sessions().count();
 
-    const inviteReceiveBtnHtml = this.isCloudSyncActive()
-      ? `<button type="button" class="btn session-list-invite-btn" data-action="open-invite-input-modal" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>招待を受取</button>`
-      : '';
+    const isInviteActive = this.isCloudSyncActive();
+    const isInviteRestoring = !isInviteActive && this.isCloudSessionRestoring();
+    const inviteReceiveBtnHtml =
+      isInviteActive || isInviteRestoring
+        ? `<button type="button" class="btn session-list-invite-btn" data-action="open-invite-input-modal" ${
+            this.#isSubmitting || isInviteRestoring ? 'disabled aria-busy="true"' : ''
+          }>招待を受取</button>`
+        : '';
 
     return `
       <div class="session-list-toolbar" data-session-list-toolbar>
@@ -4791,6 +4882,206 @@ export class JanboApp {
   resetCareerTrendSelection() {
     this.#careerTrendGranularity = null;
     this.#careerTrendYear = null;
+    this.#careerTrendSelectedKey = null;
+  }
+
+  /**
+   * 合計P推移複合グラフの指定期間キー（`YYYY` または `YYYY-MM`）の選択状態を切り替える。
+   * 現在の表示対象データに存在しないキーが指定された場合はエラーを送出する。
+   * @param {string} pointKey 対象期間キー
+   */
+  toggleCareerTrendPointSelection(pointKey) {
+    if (typeof pointKey !== 'string' || pointKey.length === 0) {
+      throw new Error('合計P推移グラフの選択期間キーが未指定である');
+    }
+    const detail = this.computeCurrentCareerDetail();
+    const trendView = this.resolveCareerTrendView(detail);
+    if (trendView.isEmpty) {
+      throw new Error('表示対象データが存在しないためグラフ期間を選択できない');
+    }
+    const isYearly = trendView.granularity === 'yearly';
+    const exists = isYearly
+      ? trendView.yearlyStats.findByYear(pointKey) !== null
+      : trendView.activeMonthlyStats?.findByYearMonth(pointKey) !== null;
+    if (!exists) {
+      throw new Error(`表示対象データに存在しないグラフ期間が指定されている: ${pointKey}`);
+    }
+    this.#careerTrendSelectedKey = this.#careerTrendSelectedKey === pointKey ? null : pointKey;
+    this.render();
+  }
+
+  /**
+   * 合計P推移複合グラフで指定期間キーから前後1スロット隣へ選択を移動する。
+   * @param {string} currentKey 現在の期間キー
+   * @param {-1|1} delta 移動方向（`-1`: 前、 `1`: 次）
+   * @returns {string|null} 移動後の期間キー（移動不可時は現在キー）
+   */
+  stepCareerTrendPointSelection(currentKey, delta) {
+    const detail = this.computeCurrentCareerDetail();
+    const trendView = this.resolveCareerTrendView(detail);
+    if (trendView.isEmpty) {
+      return null;
+    }
+    const isYearly = trendView.granularity === 'yearly';
+    const ascKeys = isYearly
+      ? [...trendView.yearlyStats.ascendingIterable()].map((item) => item.year())
+      : [...trendView.activeMonthlyStats.ascendingIterable()].map((item) => item.yearMonth());
+    const idx = ascKeys.indexOf(currentKey);
+    if (idx === -1) {
+      throw new Error(`表示対象データに存在しないグラフ期間が指定されている: ${currentKey}`);
+    }
+    const nextIdx = Math.max(0, Math.min(ascKeys.length - 1, idx + delta));
+    const nextKey = ascKeys[nextIdx];
+    this.#careerTrendSelectedKey = nextKey;
+    this.render();
+    return nextKey;
+  }
+
+  /**
+   * 0基準線を含むデータ範囲から、1P単位のキリの良い等間隔縦軸目盛り（`1 / 2 / 2.5 / 5 × 10^n`）を算出する。
+   * 常に `0` を目盛りに含み、整数刻みで全データ点が軸範囲内に収まる目盛り配列を返す。
+   * @param {number} rawMin データ範囲の最小値（`<= 0`）
+   * @param {number} rawMax データ範囲の最大値（`>= 0`）
+   * @returns {{ axisMin: number, axisMax: number, step: number, ticks: number[] }} 等間隔縦軸スケール
+   */
+  computeNiceAxisScale(rawMin, rawMax) {
+    if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax) || rawMin > 0 || rawMax < 0) {
+      throw new Error(`縦軸範囲は 0 を含む有限数値である必要がある: min=${String(rawMin)}, max=${String(rawMax)}`);
+    }
+    if (rawMin === 0 && rawMax === 0) {
+      return {
+        axisMin: -1000,
+        axisMax: 1000,
+        step: 1000,
+        ticks: [-1000, 0, 1000],
+      };
+    }
+
+    const span = rawMax - rawMin;
+    const targetIntervals = 5;
+    const baseExp = Math.floor(Math.log10(Math.max(1, span / targetIntervals)));
+    const candidateSteps = new Set();
+    const minExp = Math.max(0, baseExp - 1);
+    const maxExp = baseExp + 2;
+    for (let exp = minExp; exp <= maxExp; exp += 1) {
+      const pow10 = 10 ** exp;
+      for (const mult of [1, 2, 2.5, 5]) {
+        const step = mult * pow10;
+        if (Number.isInteger(step) && step >= 1) {
+          candidateSteps.add(step);
+        }
+      }
+    }
+    candidateSteps.add(1);
+
+    const evaluated = [];
+    for (const step of candidateSteps) {
+      const niceMin = rawMin < 0 ? Math.floor(rawMin / step) * step : 0;
+      const niceMax = rawMax > 0 ? Math.ceil(rawMax / step) * step : 0;
+      const intervals = Math.round((niceMax - niceMin) / step);
+      if (intervals < 1) continue;
+      const fill = span / (niceMax - niceMin);
+      evaluated.push({ axisMin: niceMin, axisMax: niceMax, step, intervals, fill });
+    }
+
+    const inPreferredRange = evaluated.filter((item) => item.intervals >= 3 && item.intervals <= 7);
+    const pool = inPreferredRange.length > 0 ? inPreferredRange : evaluated;
+    pool.sort((a, b) => {
+      const distDiff = Math.abs(a.intervals - targetIntervals) - Math.abs(b.intervals - targetIntervals);
+      if (distDiff !== 0) return distDiff;
+      const compactA = a.intervals <= 6 ? 0 : 1;
+      const compactB = b.intervals <= 6 ? 0 : 1;
+      if (compactA !== compactB) return compactA - compactB;
+      if (b.fill !== a.fill) return b.fill - a.fill;
+      return a.step - b.step;
+    });
+
+    const chosen = pool[0];
+    const ticks = [];
+    for (let i = 0; i <= chosen.intervals; i += 1) {
+      ticks.push(chosen.axisMin + i * chosen.step);
+    }
+    return {
+      axisMin: chosen.axisMin,
+      axisMax: chosen.axisMax,
+      step: chosen.step,
+      ticks,
+    };
+  }
+
+  /**
+   * 合計P推移グラフの縦軸目盛り値を軸スケール全体の最大絶対値に応じた単位（`万` / `億` / `兆`）で整形する。
+   * 同一軸内の全目盛りで単位を統一し、最大絶対値が `10,000` 未満のときは通常のカンマ区切り表記を返す。
+   * @param {number} value 目盛り値（整数）
+   * @param {number} maxAbs 軸範囲の最大絶対値（`>= 0`）
+   * @returns {string} 整形済み縦軸目盛り文字列
+   */
+  formatComboAxisTick(value, maxAbs) {
+    if (!Number.isFinite(value) || !Number.isFinite(maxAbs) || maxAbs < 0) {
+      throw new Error(`縦軸目盛りの入力値が不正である: value=${String(value)}, maxAbs=${String(maxAbs)}`);
+    }
+    if (value === 0) {
+      return '0';
+    }
+    const sign = value > 0 ? '+' : '-';
+    const absVal = Math.abs(Math.round(value));
+    /** @type {{ divisor: number, suffix: string, pad: number } | null} */
+    let unitDef = null;
+    if (maxAbs >= 1_000_000_000_000) {
+      unitDef = { divisor: 1_000_000_000_000, suffix: '兆', pad: 12 };
+    } else if (maxAbs >= 100_000_000) {
+      unitDef = { divisor: 100_000_000, suffix: '億', pad: 8 };
+    } else if (maxAbs >= 10_000) {
+      unitDef = { divisor: 10_000, suffix: '万', pad: 4 };
+    }
+    if (unitDef === null) {
+      return new PointAmount(value).format({ signed: true, withUnit: false });
+    }
+    const intPart = Math.trunc(absVal / unitDef.divisor);
+    const rem = absVal % unitDef.divisor;
+    const intStr = intPart.toLocaleString('en-US');
+    const fracStr =
+      rem === 0
+        ? ''
+        : `.${String(rem).padStart(unitDef.pad, '0').replace(/0+$/, '')}`;
+    return `${sign}${intStr}${fracStr}${unitDef.suffix}`;
+  }
+
+  /**
+   * 縦軸目盛り文字列（10px・太さ600・等幅数字前提）の実描画に対する安全側SVG幅を推定する。
+   * iOS Safari 等のフォント差でも左端欠けを起こさず、かつ不要な余白を抑えるために用いる。
+   * @param {string} text 目盛り表示文字列
+   * @returns {number} 推定SVGピクセル幅
+   */
+  estimateAxisLabelWidth(text) {
+    let width = 0;
+    for (const ch of String(text)) {
+      if (ch === ',' || ch === '.') {
+        width += 3.6;
+      } else if ((ch >= '0' && ch <= '9') || ch === '+' || ch === '-') {
+        width += 6.8;
+      } else if (ch.codePointAt(0) > 0x7f) {
+        width += 10.5;
+      } else {
+        width += 6.8;
+      }
+    }
+    return width;
+  }
+
+  /**
+   * 期間キー（`YYYY` または `YYYY-MM`）をグラフ詳細パネルおよびアクセシビリティ用の日本語表記へ整形する。
+   * @param {string} key 期間キー
+   * @param {boolean} isYearly 年別表示であれば `true`
+   * @returns {string} 日本語期間表記（例: `2026年` / `2026年3月`）
+   */
+  formatTrendPeriodLabel(key, isYearly) {
+    if (isYearly) {
+      return `${key}年`;
+    }
+    const year = key.slice(0, 4);
+    const monthNum = Number(key.slice(5, 7));
+    return `${year}年${monthNum}月`;
   }
 
   /**
@@ -4967,16 +5258,33 @@ export class JanboApp {
     const ascItems = isYearly ? [...yearlyStats.ascendingIterable()] : [...activeMonthlyStats.ascendingIterable()];
     const range = isYearly ? yearlyStats.balanceRange() : activeMonthlyStats.balanceRange();
     const count = ascItems.length;
+    const itemKeyOf = (item) => (isYearly ? item.year() : item.yearMonth());
 
-    const plotLeft = 68;
-    const plotRight = 328;
-    const plotTop = 18;
-    const plotBottom = 156;
+    const selectedItem =
+      this.#careerTrendSelectedKey !== null
+        ? ascItems.find((item) => itemKeyOf(item) === this.#careerTrendSelectedKey) ?? null
+        : null;
+    const selectedKey = selectedItem !== null ? itemKeyOf(selectedItem) : null;
+
+    const scale = this.computeNiceAxisScale(range.axisMin, range.axisMax);
+    const axisMin = scale.axisMin;
+    const axisMax = scale.axisMax;
+    const maxAbsAxis = Math.max(Math.abs(axisMin), Math.abs(axisMax));
+    const formatAxisTick = (val) => this.formatComboAxisTick(val, maxAbsAxis);
+    const maxTickLabelWidth = scale.ticks.reduce(
+      (maxW, tick) => Math.max(maxW, this.estimateAxisLabelWidth(formatAxisTick(tick))),
+      0
+    );
+
+    const viewBoxWidth = 360;
+    const viewBoxHeight = 284;
+    const plotLeft = Math.ceil(Math.max(28, Math.min(82, maxTickLabelWidth + 10)));
+    const plotRight = 356;
+    const plotTop = 12;
+    const plotBottom = 252;
     const plotWidth = plotRight - plotLeft;
     const plotHeight = plotBottom - plotTop;
 
-    const axisMin = range.axisMin;
-    const axisMax = range.axisMax;
     const toY = (val) => {
       if (axisMax === axisMin) {
         return Number(((plotTop + plotBottom) / 2).toFixed(2));
@@ -4990,24 +5298,52 @@ export class JanboApp {
     const maxBarWidth = Math.max(0.8, slotWidth * 0.72);
     const barWidth = Number(Math.max(0.8, Math.min(28, Math.min(maxBarWidth, slotWidth * 0.58))).toFixed(2));
     const dotRadius =
-      slotWidth >= 14 ? 3.5 : Number(Math.max(1.0, Math.min(3.5, slotWidth * 0.24)).toFixed(2));
+      slotWidth >= 14 ? 3.8 : Number(Math.max(1.0, Math.min(3.8, slotWidth * 0.24)).toFixed(2));
     const dotStrokeWidth =
       slotWidth >= 14 ? 1.5 : Number(Math.max(0.4, Math.min(1.5, dotRadius * 0.42)).toFixed(2));
     const lineStrokeWidth = count > 24 ? 1.75 : 2.25;
     const zeroY = toY(0);
 
-    const formatAxisTick = (val) => new PointAmount(val).format({ signed: true, withUnit: false });
-    const itemKeyOf = (item) => (isYearly ? item.year() : item.yearMonth());
+    const gridLinesSvg = [];
+    const yTicksSvg = [];
+    for (const tick of scale.ticks) {
+      const ty = toY(tick);
+      if (tick === 0) {
+        gridLinesSvg.push(
+          `<line x1="${plotLeft}" y1="${ty}" x2="${plotRight}" y2="${ty}" class="svg-zero-line" data-combo-zero-line />`
+        );
+      } else {
+        gridLinesSvg.push(
+          `<line x1="${plotLeft}" y1="${ty}" x2="${plotRight}" y2="${ty}" class="svg-grid-line" data-combo-grid-line="${tick}" />`
+        );
+      }
+      yTicksSvg.push(
+        `<text x="${plotLeft - 6}" y="${Number((ty + 3.5).toFixed(2))}" text-anchor="end" class="svg-axis-tick num" data-combo-y-tick="${tick}">${this.escapeHtml(formatAxisTick(tick))}</text>`
+      );
+    }
 
+    const selectedOverlaySvg = [];
     const barsSvg = [];
     const coords = [];
     const dotsSvg = [];
+    const hitAreasSvg = [];
 
     for (let idx = 0; idx < count; idx += 1) {
       const item = ascItems[idx];
       const key = itemKeyOf(item);
+      const isSelected = key === selectedKey;
+      const slotLeft = Number((plotLeft + idx * slotWidth).toFixed(2));
       const cx = centerX(idx);
       const barX = Number((cx - barWidth / 2).toFixed(2));
+
+      if (isSelected) {
+        selectedOverlaySvg.push(
+          `<rect x="${slotLeft}" y="${plotTop}" width="${Number(slotWidth.toFixed(2))}" height="${plotHeight}" class="svg-selected-band" data-combo-selected-band="${this.escapeHtml(key)}" />`
+        );
+        selectedOverlaySvg.push(
+          `<line x1="${cx}" y1="${plotTop}" x2="${cx}" y2="${plotBottom}" class="svg-selected-guide" data-combo-selected-guide="${this.escapeHtml(key)}" />`
+        );
+      }
 
       const barVal = item.balance().value();
       const barTone = item.balance().displayTone('signed');
@@ -5028,15 +5364,29 @@ export class JanboApp {
         barDirection = 'zero';
       }
       barsSvg.push(
-        `<rect x="${barX}" y="${barY}" width="${barWidth}" height="${barH}" rx="${Math.min(1.5, Number((barWidth / 2).toFixed(2)))}" class="svg-combo-bar is-${barTone}" data-combo-bar="${this.escapeHtml(key)}" data-bar-direction="${barDirection}" />`
+        `<rect x="${barX}" y="${barY}" width="${barWidth}" height="${barH}" rx="${Math.min(2, Number((barWidth / 2).toFixed(2)))}" class="svg-combo-bar is-${barTone}${isSelected ? ' is-selected' : ''}" data-combo-bar="${this.escapeHtml(key)}" data-bar-direction="${barDirection}" />`
       );
 
       const cumVal = item.cumulativeBalance().value();
       const cumTone = item.cumulativeBalance().displayTone('signed');
       const cy = toY(cumVal);
       coords.push(`${cx},${cy}`);
+      if (isSelected) {
+        dotsSvg.push(
+          `<circle cx="${cx}" cy="${cy}" r="${Number((Math.max(dotRadius + 3, 6.5)).toFixed(2))}" class="svg-trend-dot-halo is-${cumTone}" data-combo-dot-halo="${this.escapeHtml(key)}" />`
+        );
+      }
+      const activeDotRadius = isSelected ? Number(Math.max(dotRadius + 1, 4.6).toFixed(2)) : dotRadius;
       dotsSvg.push(
-        `<circle cx="${cx}" cy="${cy}" r="${dotRadius}" stroke-width="${dotStrokeWidth}" class="svg-trend-dot is-${cumTone}" data-combo-dot="${this.escapeHtml(key)}" />`
+        `<circle cx="${cx}" cy="${cy}" r="${activeDotRadius}" stroke-width="${dotStrokeWidth}" class="svg-trend-dot is-${cumTone}${isSelected ? ' is-selected' : ''}" data-combo-dot="${this.escapeHtml(key)}" />`
+      );
+
+      const periodLabel = this.formatTrendPeriodLabel(key, isYearly);
+      const barText = item.balance().format({ signed: true, withUnit: true });
+      const cumText = item.cumulativeBalance().format({ signed: true, withUnit: true });
+      const hitAriaLabel = `${periodLabel} ${barLegendLabel} ${barText} 累積合計P ${cumText}`;
+      hitAreasSvg.push(
+        `<rect x="${slotLeft}" y="${plotTop}" width="${Number(slotWidth.toFixed(2))}" height="${plotHeight}" class="svg-combo-hit" data-action="select-career-trend-point" data-point-key="${this.escapeHtml(key)}" role="button" tabindex="0" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="${this.escapeHtml(hitAriaLabel)}" />`
       );
     }
 
@@ -5045,41 +5395,81 @@ export class JanboApp {
         ? `<polyline points="${coords.join(' ')}" stroke-width="${lineStrokeWidth}" class="svg-trend-line is-${totalTone}" data-combo-line />`
         : '';
 
-    const topTickSvg =
-      axisMax > 0
-        ? `<text x="${plotLeft - 6}" y="${plotTop + 4}" text-anchor="end" class="svg-axis-tick num">${this.escapeHtml(formatAxisTick(axisMax))}</text>`
-        : '';
-    const bottomTickSvg =
-      axisMin < 0
-        ? `<text x="${plotLeft - 6}" y="${plotBottom + 3}" text-anchor="end" class="svg-axis-tick num">${this.escapeHtml(formatAxisTick(axisMin))}</text>`
-        : '';
-
-    let xAxisLabelsSvg = '';
-    if (count <= 4) {
-      xAxisLabelsSvg = ascItems
-        .map((item, idx) => {
-          const key = itemKeyOf(item);
-          return `<text x="${centerX(idx)}" y="176" text-anchor="middle" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(key)}">${this.escapeHtml(key)}</text>`;
-        })
-        .join('');
+    const xLabelMinWidth = isYearly ? 34 : 22;
+    const maxXLabels = Math.max(2, Math.floor(plotWidth / xLabelMinWidth));
+    /** @type {number[]} */
+    const xLabelIndices = [];
+    if (count <= maxXLabels) {
+      for (let i = 0; i < count; i += 1) {
+        xLabelIndices.push(i);
+      }
     } else {
-      const firstKey = itemKeyOf(ascItems[0]);
-      const midIdx = Math.floor(count / 2);
-      const midKey = itemKeyOf(ascItems[midIdx]);
-      const lastKey = itemKeyOf(ascItems[count - 1]);
-      xAxisLabelsSvg = [
-        `<text x="${plotLeft}" y="176" text-anchor="start" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(firstKey)}">${this.escapeHtml(firstKey)}</text>`,
-        `<text x="${centerX(midIdx)}" y="176" text-anchor="middle" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(midKey)}">${this.escapeHtml(midKey)}</text>`,
-        `<text x="${plotRight}" y="176" text-anchor="end" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(lastKey)}">${this.escapeHtml(lastKey)}</text>`,
-      ].join('');
+      const labelStep = Math.ceil((count - 1) / (maxXLabels - 1));
+      for (let i = 0; i < count; i += labelStep) {
+        xLabelIndices.push(i);
+      }
+      const lastIdx = count - 1;
+      if (xLabelIndices[xLabelIndices.length - 1] !== lastIdx) {
+        const prevIdx = xLabelIndices[xLabelIndices.length - 1];
+        if ((lastIdx - prevIdx) * slotWidth < xLabelMinWidth * 0.85 && xLabelIndices.length > 1) {
+          xLabelIndices[xLabelIndices.length - 1] = lastIdx;
+        } else {
+          xLabelIndices.push(lastIdx);
+        }
+      }
     }
 
-    const zeroLabelY =
-      axisMax > 0 && zeroY - plotTop < 12
-        ? plotTop + 16
-        : axisMin < 0 && plotBottom - zeroY < 12
-          ? plotBottom - 10
-          : Number((zeroY + 4).toFixed(2));
+    const formatXLabel = (item) => (isYearly ? item.year() : `${Number(item.yearMonth().slice(5, 7))}月`);
+    const xAxisLabelsSvg = xLabelIndices
+      .map((idx) => {
+        const item = ascItems[idx];
+        const key = itemKeyOf(item);
+        const isSelected = key === selectedKey;
+        return `<text x="${centerX(idx)}" y="${plotBottom + 18}" text-anchor="middle" class="svg-axis-tick svg-x-axis-tick num${isSelected ? ' is-selected' : ''}" data-combo-x-label="${this.escapeHtml(key)}">${this.escapeHtml(formatXLabel(item))}</text>`;
+      })
+      .join('');
+
+    const detailPanelHtml =
+      selectedItem !== null && selectedKey !== null
+        ? (() => {
+            const periodLabel = this.formatTrendPeriodLabel(selectedKey, isYearly);
+            const barTone = selectedItem.balance().displayTone('signed');
+            const cumTone = selectedItem.cumulativeBalance().displayTone('signed');
+            const barText = selectedItem.balance().format({ signed: true, withUnit: true });
+            const cumText = selectedItem.cumulativeBalance().format({ signed: true, withUnit: true });
+            const metaText = `${selectedItem.sessionsPlayed()}対局 / ${selectedItem.gamesPlayed()}回`;
+            return `
+              <div class="combo-chart-detail is-selected" data-combo-chart-detail data-combo-detail-state="selected" data-combo-detail-key="${this.escapeHtml(selectedKey)}">
+                <div class="combo-detail-head">
+                  <div class="combo-detail-period-wrap">
+                    <strong class="combo-detail-period num" data-combo-detail-period>${this.escapeHtml(periodLabel)}</strong>
+                    <span class="combo-detail-meta num" data-combo-detail-meta>${this.escapeHtml(metaText)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="combo-detail-close"
+                    data-action="clear-career-trend-point"
+                    aria-label="選択を解除"
+                  >×</button>
+                </div>
+                <div class="combo-detail-metrics">
+                  <div class="combo-detail-metric">
+                    <span class="muted">${this.escapeHtml(barLegendLabel)}</span>
+                    <strong class="combo-detail-val num tone-${barTone}" data-combo-detail-bar-value>${this.escapeHtml(barText)}</strong>
+                  </div>
+                  <div class="combo-detail-metric">
+                    <span class="muted">累積合計P</span>
+                    <strong class="combo-detail-val num tone-${cumTone}" data-combo-detail-cum-value>${this.escapeHtml(cumText)}</strong>
+                  </div>
+                </div>
+              </div>
+            `;
+          })()
+        : `
+          <div class="combo-chart-detail is-idle" data-combo-chart-detail data-combo-detail-state="idle">
+            <span class="muted">グラフをタップすると各${isYearly ? '年' : '月'}の詳細を表示します</span>
+          </div>
+        `;
 
     const chartAriaLabel = isYearly
       ? `${detail.playerName()}の年別合計P推移複合グラフ`
@@ -5087,26 +5477,30 @@ export class JanboApp {
 
     return `
       ${headerHtml}
+      ${detailPanelHtml}
       <div class="stats-svg-wrap">
         <svg
           class="stats-svg-chart"
-          viewBox="0 0 340 184"
+          viewBox="0 0 ${viewBoxWidth} ${viewBoxHeight}"
           role="img"
           aria-label="${this.escapeHtml(chartAriaLabel)}"
           data-balance-combo-svg
           data-trend-granularity="${this.escapeHtml(granularity)}"
+          data-axis-step="${scale.step}"
+          data-plot-left="${plotLeft}"
+          data-plot-width="${plotWidth}"
           ${!isYearly && selectedYear !== null ? `data-trend-year="${this.escapeHtml(selectedYear)}"` : ''}
         >
+          ${gridLinesSvg.join('')}
           <line x1="${plotLeft}" y1="${plotTop}" x2="${plotLeft}" y2="${plotBottom}" class="svg-frame-line" />
           <line x1="${plotLeft}" y1="${plotBottom}" x2="${plotRight}" y2="${plotBottom}" class="svg-frame-line" />
-          <line x1="${plotLeft}" y1="${zeroY}" x2="${plotRight}" y2="${zeroY}" class="svg-zero-line" />
-          ${topTickSvg}
-          <text x="${plotLeft - 6}" y="${zeroLabelY}" text-anchor="end" class="svg-axis-tick num">0</text>
-          ${bottomTickSvg}
+          ${yTicksSvg.join('')}
+          ${selectedOverlaySvg.join('')}
           ${barsSvg.join('')}
           ${polylineSvg}
           ${dotsSvg.join('')}
           ${xAxisLabelsSvg}
+          ${hitAreasSvg.join('')}
         </svg>
       </div>
     `;
@@ -6707,8 +7101,260 @@ export class JanboApp {
   }
 
   /**
+   * 指定プレイヤー ID がログイン中本人の自己所有かつ未引き継ぎゲストであるかを判定する（`RULE-00400-001`）。
+   * 本人・フレンド・引き継ぎ済み旧ゲスト・他者所有ゲスト・非フレンド利用者・退会済みはすべて `false` を返す。
+   * @param {string} playerId 判定対象のローカルプレイヤー ID
+   * @returns {boolean} 編集・削除可能な自己所有未引き継ぎゲストであれば `true`
+   */
+  isEditableCloudGuest(playerId) {
+    if (typeof playerId !== 'string' || playerId.trim().length === 0) {
+      return false;
+    }
+    const targetId = playerId.trim();
+    const currentUserId = this.#cloudClient.currentUser()?.userId ?? null;
+    if (currentUserId !== null && targetId === currentUserId) {
+      return false;
+    }
+    const guestMeta = this.#cloudClient.guestMeta(targetId);
+    return (
+      guestMeta !== null &&
+      (guestMeta.linkedUserId === null || guestMeta.linkedUserId === undefined)
+    );
+  }
+
+  /**
+   * ログイン時（`isCloudSyncActive()`）のプレイヤー台帳行を権限区分（本人・フレンド・自己所有未引き継ぎゲスト・その他共有参加者・退会済み）へ分類し、
+   * 3種類の種別バッジ（`自分`・`フレンド`・`ゲスト`）を割り当てる（`RULE-00400-001`）。
+   * @param {string} playerId ローカルプレイヤー ID
+   * @returns {{
+   *   kind: 'self'|'friend'|'guest'|'sharedMember'|'withdrawn',
+   *   badgeLabel: string,
+   *   friend?: object,
+   *   accountDisplayName?: string,
+   *   aliasName?: string|null,
+   *   guestMeta?: object
+   * }} プレイヤー分類情報
+   */
+  classifyLedgerPlayer(playerId) {
+    const currentUser = this.#cloudClient.currentUser();
+    if (currentUser && playerId === currentUser.userId) {
+      return { kind: 'self', badgeLabel: '自分' };
+    }
+    const acceptedFriend =
+      this.#cloudClient
+        .friends()
+        .find(
+          (f) =>
+            f.friendStatus === 'ACCEPTED' &&
+            f.counterpartUser &&
+            f.counterpartUser.userId === playerId
+        ) ?? null;
+    if (acceptedFriend !== null) {
+      const aliasName =
+        typeof acceptedFriend.counterpartAliasName === 'string' &&
+        acceptedFriend.counterpartAliasName.trim().length > 0
+          ? acceptedFriend.counterpartAliasName.trim()
+          : null;
+      return {
+        kind: 'friend',
+        badgeLabel: 'フレンド',
+        friend: acceptedFriend,
+        accountDisplayName: acceptedFriend.counterpartUser.displayName,
+        aliasName,
+      };
+    }
+    const guestMeta = this.#cloudClient.guestMeta(playerId);
+    if (
+      guestMeta !== null &&
+      (guestMeta.linkedUserId === null || guestMeta.linkedUserId === undefined)
+    ) {
+      return { kind: 'guest', badgeLabel: 'ゲスト', guestMeta };
+    }
+    if (
+      playerId.startsWith('withdrawn_') ||
+      this.#cloudClient
+        .sessionsMeta()
+        .some((sm) =>
+          sm.participants.some(
+            (part) => part.localPlayerId === playerId && part.participantType === 'WITHDRAWN'
+          )
+        )
+    ) {
+      return { kind: 'withdrawn', badgeLabel: 'ゲスト' };
+    }
+    return { kind: 'sharedMember', badgeLabel: 'ゲスト' };
+  }
+
+  /**
+   * クラウド側の最新アカウント・フレンド・ゲスト・対局メタデータからローカル `JanboStore` のプレイヤー台帳および `selfPlayerId` を即時再整合する（`RULE-00400-001`・`RULE-CLD-005`）。
+   * 本人最優先・成立済フレンド（`counterpartAliasName ?? counterpartUser.displayName`）・自己所有未引き継ぎゲスト・対局参照中メンバーの順で一意サフィックス付き並存を保証し、
+   * 対局未参照のフレンド解除・ブロック対象や引き継ぎ済み旧ゲストを除去する。
+   * @param {{ accountNameOverrides?: Map<string, string>|null }} [options] 解除直後の相手アカウント名フォールバック指定
+   */
+  syncLocalPlayersWithCloudState(options = {}) {
+    if (!this.isCloudSyncActive()) {
+      return;
+    }
+    const currentUser = this.#cloudClient.currentUser();
+    if (!currentUser || typeof currentUser.userId !== 'string' || currentUser.userId.trim().length === 0) {
+      throw new Error('ログイン中のアカウント情報が取得できません。');
+    }
+
+    const currentData = JSON.parse(this.#store.exportJson());
+    const referencedIds = new Set();
+    for (const part of currentData.sessionParticipants ?? []) {
+      referencedIds.add(part.playerId);
+    }
+    for (const entry of currentData.halfGameEntries ?? []) {
+      referencedIds.add(entry.playerId);
+      if (entry.bustedBy) {
+        referencedIds.add(entry.bustedBy);
+      }
+    }
+    for (const tr of currentData.settledTransfers ?? []) {
+      referencedIds.add(tr.fromPlayerId);
+      referencedIds.add(tr.toPlayerId);
+    }
+
+    const accountNameOverrides =
+      options.accountNameOverrides instanceof Map ? options.accountNameOverrides : new Map();
+    const nonAcceptedCounterpartNameById = new Map();
+    for (const f of this.#cloudClient.friends()) {
+      if (
+        f.counterpartUser &&
+        typeof f.counterpartUser.userId === 'string' &&
+        typeof f.counterpartUser.displayName === 'string' &&
+        f.counterpartUser.displayName.trim().length > 0
+      ) {
+        nonAcceptedCounterpartNameById.set(
+          f.counterpartUser.userId,
+          f.counterpartUser.displayName.trim()
+        );
+      }
+    }
+    const sessionParticipantNameById = new Map();
+    for (const sm of this.#cloudClient.sessionsMeta()) {
+      for (const part of sm.participants ?? []) {
+        if (
+          typeof part.localPlayerId === 'string' &&
+          part.localPlayerId.length > 0 &&
+          typeof part.displayName === 'string' &&
+          part.displayName.trim().length > 0
+        ) {
+          sessionParticipantNameById.set(part.localPlayerId, part.displayName.trim());
+        }
+      }
+    }
+
+    /** @type {Map<string, { id: string, name: string }>} */
+    const playerById = new Map();
+    /** @type {Set<string>} */
+    const usedNames = new Set();
+
+    const allocateUniqueName = (rawName) => {
+      if (typeof rawName !== 'string' || rawName.trim().length === 0) {
+        throw new Error(`プレイヤー表示名が未設定または不正である: ${String(rawName)}`);
+      }
+      const base = rawName.trim().slice(0, 16);
+      if (!usedNames.has(base)) {
+        usedNames.add(base);
+        return base;
+      }
+      let suffixNum = 2;
+      while (suffixNum < 1000) {
+        const suffix = `(${suffixNum})`;
+        const candidate = `${base.slice(0, 16 - suffix.length)}${suffix}`;
+        if (!usedNames.has(candidate)) {
+          usedNames.add(candidate);
+          return candidate;
+        }
+        suffixNum += 1;
+      }
+      throw new Error(`プレイヤー名の一意割り当てに失敗した: ${base}`);
+    };
+
+    // ① 本人を最優先で登録し selfPlayerId を固定
+    playerById.set(currentUser.userId, {
+      id: currentUser.userId,
+      name: allocateUniqueName(currentUser.displayName),
+    });
+
+    // ② 成立済フレンドを counterpartAliasName ?? counterpartUser.displayName で登録
+    for (const friend of this.#cloudClient.friends()) {
+      if (friend.friendStatus !== 'ACCEPTED') continue;
+      const cp = friend.counterpartUser;
+      if (!cp || typeof cp.userId !== 'string' || cp.userId.trim().length === 0) {
+        throw new Error('成立済フレンドの counterpartUser.userId が欠落または不正である');
+      }
+      if (!playerById.has(cp.userId)) {
+        const preferredName =
+          friend.counterpartAliasName !== null && friend.counterpartAliasName !== undefined
+            ? friend.counterpartAliasName
+            : cp.displayName;
+        playerById.set(cp.userId, {
+          id: cp.userId,
+          name: allocateUniqueName(preferredName),
+        });
+      }
+    }
+
+    // ③ 自己所有の未引き継ぎゲストを登録（linkedUserId !== null は除外）
+    for (const guest of this.#cloudClient.guestsMeta()) {
+      if (guest.linkedUserId !== null && guest.linkedUserId !== undefined) continue;
+      if (!playerById.has(guest.guestPlayerId)) {
+        playerById.set(guest.guestPlayerId, {
+          id: guest.guestPlayerId,
+          name: allocateUniqueName(guest.playerName),
+        });
+      }
+    }
+
+    // ④ 対局から参照中の既存プレイヤー（非フレンド利用者・他者ゲスト・退会済み・解除/ブロック済みの過去同卓者）を維持
+    for (const p of currentData.players ?? []) {
+      if (playerById.has(p.id)) continue;
+      if (!referencedIds.has(p.id)) continue;
+      const preferredName =
+        accountNameOverrides.get(p.id) ??
+        nonAcceptedCounterpartNameById.get(p.id) ??
+        sessionParticipantNameById.get(p.id) ??
+        p.name;
+      playerById.set(p.id, {
+        id: p.id,
+        name: allocateUniqueName(preferredName),
+      });
+    }
+
+    // ⑤ 万一 referencedIds に残る未登録 ID があればセッションメタデータから補完（不正参照防止）
+    for (const refId of referencedIds) {
+      if (playerById.has(refId)) continue;
+      const refName =
+        accountNameOverrides.get(refId) ??
+        nonAcceptedCounterpartNameById.get(refId) ??
+        sessionParticipantNameById.get(refId);
+      playerById.set(refId, {
+        id: refId,
+        name: allocateUniqueName(refName),
+      });
+    }
+
+    currentData.selfPlayerId = currentUser.userId;
+    currentData.players = [...playerById.values()];
+    this.#store.importJson(JSON.stringify(currentData), { confirmed: true });
+
+    this.#statsFilter.participantIds = this.#statsFilter.participantIds.filter((pid) =>
+      this.#store.players().has(pid)
+    );
+    if (this.#careerPlayerId !== null && !this.#store.players().has(this.#careerPlayerId)) {
+      this.#careerPlayerId = null;
+      this.resetCareerTrendSelection();
+    }
+  }
+
+  /**
    * 設定・台帳管理画面（`00400`）のプレイヤー台帳一覧HTMLを現在の検索語と表示上限で絞り込んで生成する。
    * 1人1行のフラット構成とし、初期上限20件を超過する分は `さらに表示` ボタンで20件ずつ追加表示する。
+   * 未ログイン時は `自分`・`編集` の2ボタン構成を維持し、ログイン時（`isCloudSyncActive()`）は `自分` 切替ボタンを非表示にして
+   * 3種類の種別バッジ（`自分`・`フレンド`・`ゲスト`）と種別ごとの操作ボタンを表示する（`RULE-00400-001`）。
    * @returns {string} プレイヤー台帳一覧HTML
    */
   renderLedgerPlayerItems() {
@@ -6727,23 +7373,54 @@ export class JanboApp {
     }
     const visiblePlayers = filteredPlayers.takeFirst(this.#playerLedgerLimit);
     const remainingCount = Math.max(0, filteredPlayers.count() - visiblePlayers.count());
+    const isCloudActive = this.isCloudSyncActive();
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
     const rowsHtml = [...visiblePlayers]
       .map((player) => {
-        const isSelf = this.#store.players().isSelf(player.id());
-        return `
-          <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}">
-            <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
-            <div class="flat-row-actions">
-              <button
-                type="button"
-                class="btn flat-row-btn ledger-self-btn"
-                data-action="toggle-self-player"
-                data-player-id="${this.escapeHtml(player.id())}"
-                aria-pressed="${isSelf ? 'true' : 'false'}"
-                aria-label="${this.escapeHtml(player.name())}を${isSelf ? '自分から解除' : '自分に設定'}"
-              >自分</button>
-              <button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}">編集</button>
+        if (!isCloudActive) {
+          const isSelf = this.#store.players().isSelf(player.id());
+          return `
+            <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}">
+              <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
+              <div class="flat-row-actions">
+                <button
+                  type="button"
+                  class="btn flat-row-btn ledger-self-btn"
+                  data-action="toggle-self-player"
+                  data-player-id="${this.escapeHtml(player.id())}"
+                  aria-pressed="${isSelf ? 'true' : 'false'}"
+                  aria-label="${this.escapeHtml(player.name())}を${isSelf ? '自分から解除' : '自分に設定'}"
+                >自分</button>
+                <button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}">編集</button>
+              </div>
             </div>
+          `;
+        }
+
+        const classified = this.classifyLedgerPlayer(player.id());
+        const badgeHtml = `<span class="ledger-player-badge ledger-player-badge-${classified.kind}" data-ledger-player-badge="${classified.kind}">${this.escapeHtml(classified.badgeLabel)}</span>`;
+        const subnameHtml =
+          classified.kind === 'friend' && classified.aliasName !== null
+            ? `<span class="muted ellipsis-text ledger-player-subname" data-friend-account-name title="アカウント名: ${this.escapeHtml(classified.accountDisplayName)}">アカウント名: ${this.escapeHtml(classified.accountDisplayName)}</span>`
+            : '';
+
+        let actionsHtml = '';
+        if (classified.kind === 'self') {
+          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="go-account-display-name" ${busyAttr}>アカウント</button></div>`;
+        } else if (classified.kind === 'friend') {
+          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="open-friend-alias-modal" data-user-id="${this.escapeHtml(player.id())}" ${busyAttr}>別名</button></div>`;
+        } else if (classified.kind === 'guest') {
+          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}" ${busyAttr}>編集</button></div>`;
+        }
+
+        return `
+          <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}" data-ledger-player-kind="${classified.kind}">
+            ${badgeHtml}
+            <div class="ledger-player-main">
+              <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
+              ${subnameHtml}
+            </div>
+            ${actionsHtml}
           </div>
         `;
       })
@@ -7234,15 +7911,27 @@ export class JanboApp {
             ${acceptedFriends
               .map((f) => {
                 const cp = f.counterpartUser;
+                const aliasName =
+                  typeof f.counterpartAliasName === 'string' &&
+                  f.counterpartAliasName.trim().length > 0
+                    ? f.counterpartAliasName.trim()
+                    : null;
+                const effectiveName = aliasName ?? cp.displayName;
+                const accountSubHtml =
+                  aliasName !== null
+                    ? `<span class="muted ellipsis-text ledger-player-subname" data-friend-account-name title="アカウント名: ${this.escapeHtml(cp.displayName)}">アカウント名: ${this.escapeHtml(cp.displayName)}</span>`
+                    : '';
                 return `
                   <div class="flat-row account-social-row" data-friend-accepted-row="${this.escapeHtml(cp.userId)}">
                     <div class="account-item-info">
-                      <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(cp.displayName)}">${this.escapeHtml(cp.displayName)}</span>
+                      <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(effectiveName)}">${this.escapeHtml(effectiveName)}</span>
+                      ${accountSubHtml}
                       <span class="muted num account-sub-code">${this.escapeHtml(cp.friendCode)}</span>
                     </div>
                     <div class="flat-row-actions">
-                      <button type="button" class="btn" data-action="remove-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(cp.displayName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>解除</button>
-                      <button type="button" class="btn btn-danger" data-action="block-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(cp.displayName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>ブロック</button>
+                      <button type="button" class="btn" data-action="open-friend-alias-modal" data-user-id="${this.escapeHtml(cp.userId)}" ${busyAttr}>別名</button>
+                      <button type="button" class="btn" data-action="remove-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(effectiveName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>解除</button>
+                      <button type="button" class="btn btn-danger" data-action="block-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(effectiveName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>ブロック</button>
                     </div>
                   </div>
                 `;
@@ -7382,10 +8071,17 @@ export class JanboApp {
               <label for="guest-claim-friend-select" class="field-label">引き継ぎ先フレンド</label>
               <select id="guest-claim-friend-select" name="targetUserId" required>
                 ${acceptedFriends
-                  .map(
-                    (f) =>
-                      `<option value="${this.escapeHtml(f.counterpartUser.userId)}">${this.escapeHtml(f.counterpartUser.displayName)}</option>`
-                  )
+                  .map((f) => {
+                    const aliasName =
+                      typeof f.counterpartAliasName === 'string' &&
+                      f.counterpartAliasName.trim().length > 0
+                        ? f.counterpartAliasName.trim()
+                        : null;
+                    const label = aliasName
+                      ? `${aliasName}（${f.counterpartUser.displayName}）`
+                      : f.counterpartUser.displayName;
+                    return `<option value="${this.escapeHtml(f.counterpartUser.userId)}">${this.escapeHtml(label)}</option>`;
+                  })
                   .join('')}
               </select>
             </div>
@@ -7469,26 +8165,6 @@ export class JanboApp {
           ${incomingClaimsHtml}
           ${createGuestClaimFormHtml}
           ${outgoingClaimsHtml}
-        </section>
-
-        <section class="card" data-account-invite-receive-card>
-          <h2 class="card-title">対局招待を受け取る</h2>
-          <form data-form="account-open-invite" class="form-grid">
-            <div class="field">
-              <label for="account-invite-token-input" class="field-label">招待 URL またはトークン</label>
-              <div class="account-inline-form">
-                <input
-                  id="account-invite-token-input"
-                  name="inviteInput"
-                  type="text"
-                  autocomplete="off"
-                  placeholder="https://.../invite/... またはトークン"
-                  required
-                />
-                <button type="submit" class="btn" ${busyAttr}>招待を確認</button>
-              </div>
-            </div>
-          </form>
         </section>
 
         <section class="card" data-account-auth-providers-card>
@@ -7598,6 +8274,92 @@ export class JanboApp {
         <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
         <button type="button" class="btn btn-danger" data-action="execute-delete-account" ${deleteDisabledAttr}${deleteBusyAttr}>アカウントを完全に削除する</button>
       </div>
+    `;
+  }
+
+  /**
+   * 成立済みフレンドの自分専用別名設定・解除モーダル HTML を組み立てる（`RULE-CLD-005`・要件定義書 5.2 第1項）。
+   * `プレイヤー` タブおよび `アカウント` タブ双方から共通起動し、相手のアカウント表示名・フレンドコード・1行説明・別名入力欄・別名設定中のみの `別名を解除` ボタンを表示する。
+   * @param {{
+   *   userId: string,
+   *   accountDisplayName: string,
+   *   friendCode: string,
+   *   currentAlias: string|null,
+   *   draftAlias: string,
+   *   lockVersion: number,
+   *   errorMessage?: string|null
+   * }} modal フレンド別名設定モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderFriendAliasModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const latestFriend =
+      this.#cloudClient
+        .friends()
+        .find(
+          (f) =>
+            f.friendStatus === 'ACCEPTED' &&
+            f.counterpartUser &&
+            f.counterpartUser.userId === modal.userId
+        ) ?? null;
+    const accountDisplayName = latestFriend
+      ? latestFriend.counterpartUser.displayName
+      : modal.accountDisplayName;
+    const friendCode = latestFriend
+      ? latestFriend.counterpartUser.friendCode
+      : modal.friendCode;
+    const currentAlias = latestFriend
+      ? typeof latestFriend.counterpartAliasName === 'string' &&
+        latestFriend.counterpartAliasName.trim().length > 0
+        ? latestFriend.counterpartAliasName.trim()
+        : null
+      : modal.currentAlias;
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-friend-alias-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+
+    return `
+      <form data-modal-form="friend-alias" class="form-grid">
+        <div class="modal-header">
+          <h2 id="janbo-modal-title" class="modal-title">フレンドの別名設定</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        ${errorHtml}
+        <div class="friend-alias-meta">
+          <div class="friend-alias-meta-row">
+            <span class="muted">アカウント表示名</span>
+            <span class="friend-alias-meta-value ellipsis-text" data-friend-alias-account-name title="${this.escapeHtml(accountDisplayName)}">${this.escapeHtml(accountDisplayName)}</span>
+          </div>
+          <div class="friend-alias-meta-row">
+            <span class="muted">フレンドコード</span>
+            <span class="friend-alias-meta-value num account-sub-code" data-friend-alias-friend-code>${this.escapeHtml(friendCode)}</span>
+          </div>
+        </div>
+        <p class="muted friend-alias-note" data-friend-alias-note>自分の画面にのみ表示される別名です。相手や他メンバーには表示されません。</p>
+        <div class="field">
+          <label for="friend-alias-input" class="field-label">自分専用の別名</label>
+          <input
+            id="friend-alias-input"
+            name="aliasName"
+            type="text"
+            maxlength="16"
+            value="${this.escapeHtml(modal.draftAlias ?? '')}"
+            placeholder="未設定（空欄保存で解除）"
+            autocomplete="off"
+            data-friend-alias-input
+            ${busyAttr}
+          />
+        </div>
+        <div class="modal-footer">
+          ${
+            currentAlias !== null
+              ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="clear-friend-alias" ${busyAttr}>別名を解除</button>`
+              : ''
+          }
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+          <button type="submit" class="btn btn-primary" ${busyAttr}>保存</button>
+        </div>
+      </form>
     `;
   }
 
@@ -8278,7 +9040,9 @@ export class JanboApp {
         </div>
       `;
     } else if (modal.type === 'editPlayer') {
-      const canDelete = !this.#store.sessions().isPlayerReferenced(modal.playerId);
+      const canDelete =
+        !this.#store.sessions().isPlayerReferenced(modal.playerId) &&
+        (!this.isCloudSyncActive() || this.isEditableCloudGuest(modal.playerId));
       innerHtml = `
         <form data-modal-form="edit-player" class="form-grid">
           <div class="modal-header">
@@ -8328,6 +9092,8 @@ export class JanboApp {
       innerHtml = this.renderDeleteAccountModalContent(modal);
     } else if (modal.type === 'friendCodeQr') {
       innerHtml = this.renderFriendCodeQrModalContent(modal);
+    } else if (modal.type === 'friendAlias') {
+      innerHtml = this.renderFriendAliasModalContent(modal);
     } else if (modal.type === 'syncConflict') {
       innerHtml = this.renderSyncConflictModalContent(modal);
     } else if (modal.type === 'sessionInvite') {
@@ -9324,11 +10090,24 @@ export class JanboApp {
       const unaddedFriends = this.#cloudClient
         .friends()
         .filter((f) => f.friendStatus === 'ACCEPTED')
-        .map((f) => f.counterpartUser)
+        .map((f) => {
+          const cp = f.counterpartUser;
+          const aliasName =
+            typeof f.counterpartAliasName === 'string' && f.counterpartAliasName.trim().length > 0
+              ? f.counterpartAliasName.trim()
+              : null;
+          return {
+            userId: cp.userId,
+            displayName: aliasName ?? cp.displayName,
+            accountDisplayName: cp.displayName,
+          };
+        })
         .filter(
           (cp) =>
             !this.#store.players().has(cp.userId) &&
-            (qLower.length === 0 || cp.displayName.toLowerCase().includes(qLower))
+            (qLower.length === 0 ||
+              cp.displayName.toLowerCase().includes(qLower) ||
+              cp.accountDisplayName.toLowerCase().includes(qLower))
         );
       if (unaddedFriends.length > 0) {
         cloudFriendsCandidateHtml = `
@@ -10772,6 +11551,7 @@ export class JanboApp {
           throw new Error(`未定義の推移粒度区分である: ${nextGranularity}`);
         }
         this.#careerTrendGranularity = nextGranularity;
+        this.#careerTrendSelectedKey = null;
         this.render();
       } else if (action === 'select-career-trend-year' || action === 'select-career-trend-year-from-list') {
         const nextYear = String(target.dataset.year ?? '').trim();
@@ -10779,6 +11559,13 @@ export class JanboApp {
         detail.monthlyStatsForYear(nextYear);
         this.#careerTrendGranularity = 'monthly';
         this.#careerTrendYear = nextYear;
+        this.#careerTrendSelectedKey = null;
+        this.render();
+      } else if (action === 'select-career-trend-point') {
+        const pointKey = String(target.dataset.pointKey ?? '').trim();
+        this.toggleCareerTrendPointSelection(pointKey);
+      } else if (action === 'clear-career-trend-point') {
+        this.#careerTrendSelectedKey = null;
         this.render();
       } else if (action === 'open-career-user-modal') {
         const currentTarget = this.#store.resolveCareerTargetPlayer(this.#careerPlayerId);
@@ -10909,6 +11696,9 @@ export class JanboApp {
         this.#playerLedgerLimit += 20;
         this.syncLedgerPlayerListDom();
       } else if (action === 'toggle-self-player') {
+        if (this.isCloudSyncActive()) {
+          throw new Error('ログイン中は自分プレイヤーを切り替えできません。');
+        }
         const player = this.#store.players().getById(target.dataset.playerId);
         const nextSelfId = this.#store.toggleSelfPlayer(player.id());
         if (nextSelfId === null) {
@@ -10922,11 +11712,23 @@ export class JanboApp {
         }
       } else if (action === 'open-edit-player') {
         const player = this.#store.players().getById(target.dataset.playerId);
+        if (this.isCloudSyncActive() && !this.isEditableCloudGuest(player.id())) {
+          throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ編集できます。');
+        }
         this.openModal({
           type: 'editPlayer',
           playerId: player.id(),
           currentName: player.name(),
         });
+      } else if (action === 'go-account-display-name') {
+        this.setActiveLedgerTab('account');
+        this.render();
+        const displayNameInput = this.#root.querySelector('#account-display-name');
+        if (displayNameInput && typeof displayNameInput.focus === 'function') {
+          displayNameInput.focus();
+        }
+      } else if (action === 'open-friend-alias-modal') {
+        this.openFriendAliasModal(target.dataset.userId ?? '');
       } else if (action === 'open-new-rule') {
         const baseRule = this.#store.rules().firstByFormat(this.#activeRuleFormat);
         this.openModal({
@@ -11175,6 +11977,7 @@ export class JanboApp {
         detail.monthlyStatsForYear(nextYear);
         this.#careerTrendGranularity = 'monthly';
         this.#careerTrendYear = nextYear;
+        this.#careerTrendSelectedKey = null;
         this.render();
       } else if (action === 'change-fee-split-mode') {
         if (this.#feePaidKeypad !== null) {
@@ -11421,13 +12224,6 @@ export class JanboApp {
       return;
     }
 
-    if (formName === 'account-open-invite') {
-      event.preventDefault();
-      const fd = new FormData(form);
-      void this.openInviteReceiveModalWithToken(String(fd.get('inviteInput') ?? ''));
-      return;
-    }
-
     if (formName !== 'add-player') return;
     event.preventDefault();
     if (this.isCloudSyncActive()) {
@@ -11464,7 +12260,7 @@ export class JanboApp {
    * 処理中は全送信ボタンを非活性・`aria-busy="true"` とし、二重送信要求時は進行中の `#lastCloudActionPromise` を上書きせず `null` を返す。
    * 失敗時はエラーを握り潰さずインラインバナーおよびトーストへ明示通知する。
    * @param {() => Promise<any>} taskFn 実行する非同期処理
-   * @param {{ modalErrorTarget?: 'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'publicShare'|'inviteReceive'|null }} [options] モーダル内エラー表示オプション
+   * @param {{ modalErrorTarget?: 'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'publicShare'|'inviteReceive'|'friendAlias'|null }} [options] モーダル内エラー表示オプション
    * @returns {Promise<{ ok: boolean, value?: any, error?: Error }>|null} 実行結果 Promise（二重送信抑止時は `null`）
    */
   runCloudAction(taskFn, options = {}) {
@@ -11704,7 +12500,7 @@ export class JanboApp {
 
   /**
    * ログイン中アカウントの表示名を楽観ロック付き（`PATCH /api/v1/account`）で更新する。
-   * `409 Conflict` 検知時は最新プロフィールを画面へ反映し、自動上書きせず競合エラーを明示通知する。
+   * 更新成功時および `409 Conflict` 最新プロフィール同期時はローカルストアの本人表示名も即時同期する（同名衝突時は一意サフィックス付与で並存維持）。
    * @param {string} displayName 更新後の表示名
    * @returns {Promise<any>} 実行結果
    */
@@ -11719,12 +12515,18 @@ export class JanboApp {
       try {
         const result = await this.#cloudClient.updateDisplayName(displayName, baseVersion);
         this.#accountDisplayNameDraft = result.user.displayName;
+        if (this.isCloudSyncActive()) {
+          this.syncLocalPlayersWithCloudState();
+        }
         this.showToast('表示名を更新しました。');
         return result;
       } catch (err) {
         if (err && err.status === 409) {
           const latestUser = this.#cloudClient.currentUser();
           this.#accountDisplayNameDraft = latestUser ? latestUser.displayName : null;
+          if (this.isCloudSyncActive()) {
+            this.syncLocalPlayersWithCloudState();
+          }
         }
         throw err;
       }
@@ -11777,11 +12579,19 @@ export class JanboApp {
       return await this.runCloudAction(async () => {
         const bootstrap = await this.#cloudClient.getBootstrap();
         if (!this.#pendingCloudInitialSync) {
+          const alreadySyncedAsCurrentUser =
+            typeof bootstrap.account?.user?.userId === 'string' &&
+            this.#store.selfPlayerId() === bootstrap.account.user.userId;
           const hasCloudData =
             bootstrap.guests.length > 0 ||
             bootstrap.rules.length > 0 ||
-            bootstrap.sessions.length > 0;
-          if (hasCloudData || !this.#cloudClient.hasLocalUserData(this.#store)) {
+            bootstrap.sessions.length > 0 ||
+            bootstrap.friends.some((f) => f.friendStatus === 'ACCEPTED');
+          if (
+            hasCloudData ||
+            alreadySyncedAsCurrentUser ||
+            !this.#cloudClient.hasLocalUserData(this.#store)
+          ) {
             this.applyBootstrapToLocalStore(bootstrap);
           }
         }
@@ -12202,7 +13012,7 @@ export class JanboApp {
         return { participantType: 'USER', userId: pid };
       }
       const guestMeta = this.#cloudClient.guestMeta(pid);
-      if (guestMeta !== null) {
+      if (guestMeta !== null && (guestMeta.linkedUserId === null || guestMeta.linkedUserId === undefined)) {
         return {
           participantType: 'GUEST',
           ownerUserId: currentUser.userId,
@@ -12257,7 +13067,7 @@ export class JanboApp {
         return { participantType: 'USER', userId: pid };
       }
       const guestMeta = this.#cloudClient.guestMeta(pid);
-      if (guestMeta !== null) {
+      if (guestMeta !== null && (guestMeta.linkedUserId === null || guestMeta.linkedUserId === undefined)) {
         return {
           participantType: 'GUEST',
           ownerUserId: currentUser.userId,
@@ -12391,6 +13201,9 @@ export class JanboApp {
    */
   async handleCloudRenameGuest(playerId, rawName) {
     return this.runCloudAction(async () => {
+      if (!this.isEditableCloudGuest(playerId)) {
+        throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ編集できます。');
+      }
       const trimmedName = String(rawName ?? '').trim();
       if (trimmedName.length === 0 || trimmedName.length > 16) {
         throw new Error('プレイヤー名は1文字以上16文字以下で入力してください。');
@@ -12421,6 +13234,9 @@ export class JanboApp {
    */
   async handleCloudDeleteGuest(playerId) {
     return this.runCloudAction(async () => {
+      if (!this.isEditableCloudGuest(playerId)) {
+        throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ削除できます。');
+      }
       const player = this.#store.players().getById(playerId);
       const guestMeta = this.#cloudClient.guestMeta(playerId);
       if (!guestMeta) {
@@ -12621,6 +13437,7 @@ export class JanboApp {
 
   /**
    * 受信フレンド申請の承認または拒否（`POST /api/v1/friends/requests/:requesterId/respond`）を実行する（`RULE-CLD-005`）。
+   * 承認成功時はローカル台帳へ成立済フレンドを即時同期する。
    * @param {string} requesterId 申請元ユーザー ID
    * @param {'APPROVE'|'REJECT'} action 応答区分
    * @param {number} baseVersion 楽観ロックバージョン
@@ -12628,18 +13445,161 @@ export class JanboApp {
    */
   async handleRespondFriendRequest(requesterId, action, baseVersion) {
     return this.runCloudAction(async () => {
-      const result = await this.#cloudClient.respondFriendRequest(
-        requesterId,
-        action,
-        baseVersion
-      );
-      this.showToast(
-        action === 'APPROVE'
-          ? 'フレンド申請を承認しました。'
-          : 'フレンド申請を拒否しました。'
-      );
-      return result;
+      try {
+        const result = await this.#cloudClient.respondFriendRequest(
+          requesterId,
+          action,
+          baseVersion
+        );
+        if (this.isCloudSyncActive()) {
+          this.syncLocalPlayersWithCloudState();
+        }
+        this.showToast(
+          action === 'APPROVE'
+            ? 'フレンド申請を承認しました。'
+            : 'フレンド申請を拒否しました。'
+        );
+        return result;
+      } catch (err) {
+        if (err && err.status === 409 && this.isCloudSyncActive()) {
+          this.syncLocalPlayersWithCloudState();
+        }
+        throw err;
+      }
     });
+  }
+
+  /**
+   * 成立済みフレンドの自分専用別名設定モーダルを開く（`プレイヤー` タブ・`アカウント` タブ共通、`RULE-CLD-005`）。
+   * 未ログイン時または成立済みフレンド不在時は暗黙補完せず明示エラーを送出する。
+   * @param {string} userId 対象フレンドのユーザー ID
+   */
+  openFriendAliasModal(userId) {
+    if (!this.isCloudSyncActive()) {
+      throw new Error('フレンドの別名を設定するにはログインが必要です。');
+    }
+    const targetId = typeof userId === 'string' ? userId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('対象フレンドのユーザー ID が未指定です。');
+    }
+    const friend =
+      this.#cloudClient
+        .friends()
+        .find(
+          (f) =>
+            f.friendStatus === 'ACCEPTED' &&
+            f.counterpartUser &&
+            f.counterpartUser.userId === targetId
+        ) ?? null;
+    if (friend === null) {
+      throw new Error('別名を設定できる成立済みフレンドが見つかりません。');
+    }
+    const currentAlias =
+      typeof friend.counterpartAliasName === 'string' &&
+      friend.counterpartAliasName.trim().length > 0
+        ? friend.counterpartAliasName.trim()
+        : null;
+    this.openModal({
+      type: 'friendAlias',
+      userId: friend.counterpartUser.userId,
+      accountDisplayName: friend.counterpartUser.displayName,
+      friendCode: friend.counterpartUser.friendCode,
+      currentAlias,
+      draftAlias: currentAlias ?? '',
+      lockVersion: friend.lockVersion,
+      errorMessage: null,
+    });
+  }
+
+  /**
+   * 成立済みフレンドの自分専用別名を設定または解除（`PATCH /api/v1/friends/:userId/alias`）し、ローカルストアへ即時反映する（`RULE-CLD-005`）。
+   * 設定時（解除除く）は端末内他プレイヤー名との重複を検証して拒否し、解除時・409 同期時は同名衝突へ一意サフィックス付与で並存維持する。
+   * @param {string} userId 対象フレンドのユーザー ID
+   * @param {string|null} rawAliasName 設定する別名文字列または解除時の `null`
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleUpdateFriendAlias(userId, rawAliasName) {
+    return this.runCloudAction(
+      async () => {
+        if (!this.isCloudSyncActive()) {
+          throw new Error('フレンドの別名を更新するにはログインが必要です。');
+        }
+        const targetId = typeof userId === 'string' ? userId.trim() : '';
+        const friend =
+          this.#cloudClient
+            .friends()
+            .find(
+              (f) =>
+                f.friendStatus === 'ACCEPTED' &&
+                f.counterpartUser &&
+                f.counterpartUser.userId === targetId
+            ) ?? null;
+        if (friend === null) {
+          throw new Error('別名を更新できる成立済みフレンドが見つかりません。');
+        }
+
+        let resolvedAlias = null;
+        if (rawAliasName !== null) {
+          const trimmed = String(rawAliasName).trim();
+          if (trimmed.length > 0) {
+            if (trimmed.length > 16) {
+              throw new Error('フレンドの別名は1文字以上16文字以下で入力してください。');
+            }
+            const duplicate = this.#store.players().findByName(trimmed);
+            if (duplicate !== null && duplicate.id() !== targetId) {
+              throw new Error(`プレイヤー名「${trimmed}」は既に登録されています。`);
+            }
+            resolvedAlias = trimmed;
+          }
+        }
+
+        try {
+          const result = await this.#cloudClient.updateFriendAlias(targetId, {
+            aliasName: resolvedAlias,
+            baseVersion: friend.lockVersion,
+          });
+          this.syncLocalPlayersWithCloudState();
+          this.closeModal({ deferPwaReload: true, force: true });
+          this.showToast(
+            resolvedAlias === null
+              ? 'フレンドの別名を解除しました。'
+              : `フレンドの別名を「${resolvedAlias}」に設定しました。`
+          );
+          return result;
+        } catch (err) {
+          if (err && err.status === 409) {
+            const latestFriend =
+              this.#cloudClient
+                .friends()
+                .find(
+                  (f) =>
+                    f.friendStatus === 'ACCEPTED' &&
+                    f.counterpartUser &&
+                    f.counterpartUser.userId === targetId
+                ) ?? null;
+            if (
+              this.#activeModal &&
+              this.#activeModal.type === 'friendAlias' &&
+              this.#activeModal.userId === targetId &&
+              latestFriend !== null
+            ) {
+              const latestAlias =
+                typeof latestFriend.counterpartAliasName === 'string' &&
+                latestFriend.counterpartAliasName.trim().length > 0
+                  ? latestFriend.counterpartAliasName.trim()
+                  : null;
+              this.#activeModal.lockVersion = latestFriend.lockVersion;
+              this.#activeModal.currentAlias = latestAlias;
+              this.#activeModal.draftAlias = latestAlias ?? '';
+              this.#activeModal.accountDisplayName = latestFriend.counterpartUser.displayName;
+            }
+            this.syncLocalPlayersWithCloudState();
+          }
+          throw err;
+        }
+      },
+      { modalErrorTarget: 'friendAlias' }
+    );
   }
 
   /**
@@ -12660,12 +13620,17 @@ export class JanboApp {
   }
 
   /**
-   * フレンド解除の確認モーダルを開き、承認後に `DELETE /api/v1/friends/:userId` を実行する。
+   * フレンド解除の確認モーダルを開き、承認後に `DELETE /api/v1/friends/:userId` を実行してローカル台帳を即時整合する。
    * @param {string} userId 対象ユーザー ID
    * @param {string} displayName 相手表示名
    * @param {number} baseVersion 楽観ロックバージョン
    */
   openConfirmRemoveFriendModal(userId, displayName, baseVersion) {
+    const existingFriend =
+      this.#cloudClient
+        .friends()
+        .find((f) => f.counterpartUser && f.counterpartUser.userId === userId) ?? null;
+    const originalAccountName = existingFriend?.counterpartUser?.displayName ?? null;
     this.openModal({
       type: 'confirm',
       title: 'フレンドを解除',
@@ -12678,6 +13643,11 @@ export class JanboApp {
             userId,
             Number.isSafeInteger(baseVersion) && baseVersion >= 1 ? baseVersion : null
           );
+          if (this.isCloudSyncActive()) {
+            const overrides =
+              originalAccountName !== null ? new Map([[userId, originalAccountName]]) : null;
+            this.syncLocalPlayersWithCloudState({ accountNameOverrides: overrides });
+          }
           this.showToast(`「${displayName || userId}」のフレンドを解除しました。`);
           return result;
         });
@@ -12686,7 +13656,7 @@ export class JanboApp {
   }
 
   /**
-   * ユーザーブロックの確認モーダルを開き、承認後に `POST /api/v1/friends/:userId/block` を実行する。
+   * ユーザーブロックの確認モーダルを開き、承認後に `POST /api/v1/friends/:userId/block` を実行してローカル台帳を即時整合する。
    * @param {string} userId ブロック対象ユーザー ID
    * @param {string} displayName 相手表示名
    * @param {number} baseVersion 楽観ロックバージョン
@@ -12701,6 +13671,9 @@ export class JanboApp {
       onConfirm: () => {
         void this.runCloudAction(async () => {
           const result = await this.#cloudClient.blockUser(userId, baseVersion);
+          if (this.isCloudSyncActive()) {
+            this.syncLocalPlayersWithCloudState();
+          }
           this.showToast(`「${displayName || userId}」をブロックしました。`);
           return result;
         });
@@ -12720,6 +13693,9 @@ export class JanboApp {
         userId,
         Number.isSafeInteger(baseVersion) && baseVersion >= 1 ? baseVersion : null
       );
+      if (this.isCloudSyncActive()) {
+        this.syncLocalPlayersWithCloudState();
+      }
       this.showToast('ブロックを解除しました。');
       return result;
     });
@@ -13856,6 +14832,8 @@ export class JanboApp {
         void this.handleAccountDeleteExecute();
       } else if (action === 'copy-friend-code' && this.#activeModal.type === 'friendCodeQr') {
         this.copyTextWithFallback(this.#activeModal.friendCode, 'フレンドコード');
+      } else if (action === 'clear-friend-alias' && this.#activeModal.type === 'friendAlias') {
+        void this.handleUpdateFriendAlias(this.#activeModal.userId, null);
       } else if (
         action === 'resolve-conflict-accept-server' &&
         this.#activeModal.type === 'syncConflict'
@@ -14006,6 +14984,9 @@ export class JanboApp {
    */
   openConfirmDeletePlayerModal(playerId) {
     const player = this.#store.players().getById(playerId);
+    if (this.isCloudSyncActive() && !this.isEditableCloudGuest(player.id())) {
+      throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ削除できます。');
+    }
     this.openModal({
       type: 'confirm',
       title: 'プレイヤーを削除',
@@ -14013,12 +14994,10 @@ export class JanboApp {
       confirmLabel: '削除する',
       danger: true,
       onConfirm: () => {
-        const currentUserId = this.#cloudClient.currentUser()?.userId ?? null;
-        if (
-          this.isCloudSyncActive() &&
-          player.id() !== currentUserId &&
-          this.#cloudClient.guestMeta(player.id()) !== null
-        ) {
+        if (this.isCloudSyncActive()) {
+          if (!this.isEditableCloudGuest(player.id())) {
+            throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ削除できます。');
+          }
           void this.handleCloudDeleteGuest(player.id());
           return;
         }
@@ -14106,6 +15085,11 @@ export class JanboApp {
     ) {
       this.#activeModal.agreed = Boolean(target.checked);
       this.renderModal();
+      return;
+    }
+    if (this.#activeModal?.type === 'friendAlias' && target?.name === 'aliasName') {
+      this.#activeModal.draftAlias = String(target.value ?? '');
+      this.#activeModal.errorMessage = null;
       return;
     }
     const numericMode = target?.dataset?.numericMode;
@@ -14297,17 +15281,30 @@ export class JanboApp {
       return;
     }
 
+    if (formType === 'friend-alias' && this.#activeModal.type === 'friendAlias') {
+      const fd = new FormData(form);
+      const rawAlias = String(fd.get('aliasName') ?? '');
+      this.#activeModal.draftAlias = rawAlias;
+      const trimmed = rawAlias.trim();
+      void this.handleUpdateFriendAlias(
+        this.#activeModal.userId,
+        trimmed.length === 0 ? null : trimmed
+      );
+      return;
+    }
+
     if (formType === 'edit-player' && this.isCloudSyncActive()) {
-      const currentUserId = this.#cloudClient.currentUser()?.userId ?? null;
       const targetPlayerId = this.#activeModal.playerId;
-      if (
-        targetPlayerId !== currentUserId &&
-        this.#cloudClient.guestMeta(targetPlayerId) !== null
-      ) {
-        const fd = new FormData(form);
-        void this.handleCloudRenameGuest(targetPlayerId, String(fd.get('name') ?? ''));
+      if (!this.isEditableCloudGuest(targetPlayerId)) {
+        const msg = 'ログイン中は自己所有の未引き継ぎゲストのみ編集できます。';
+        this.#inlineBannerError = msg;
+        this.showToast(msg, { isError: true });
+        this.render({ skipModal: true });
         return;
       }
+      const fd = new FormData(form);
+      void this.handleCloudRenameGuest(targetPlayerId, String(fd.get('name') ?? ''));
+      return;
     }
 
     if (

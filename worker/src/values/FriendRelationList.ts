@@ -8,6 +8,7 @@ export interface BootstrapFriendItem {
   readonly blockedByUserId: string | null;
   readonly requestedDatetime: string;
   readonly respondedDatetime: string | null;
+  readonly counterpartAliasName: string | null;
   readonly lockVersion: number;
   readonly counterpartUser: {
     readonly userId: string;

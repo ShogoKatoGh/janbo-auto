@@ -7,11 +7,12 @@ import type { FriendRespondAction, FriendService } from '../services/FriendServi
 const FRIENDS_COLLECTION_PATH = '/api/v1/friends';
 const FRIEND_REQUESTS_PATH = '/api/v1/friends/requests';
 const RESPOND_SUFFIX = '/respond';
+const ALIAS_SUFFIX = '/alias';
 const BLOCK_SUFFIX = '/block';
 const ALLOWED_RESPOND_ACTIONS: ReadonlySet<FriendRespondAction> = new Set(['APPROVE', 'REJECT']);
 
 /**
- * フレンド管理・ブロックエンドポイント（/api/v1/friends 配下全6種）の HTTP 入口プログラムクラス。
+ * フレンド管理・別名・ブロックエンドポイント（/api/v1/friends 配下全7種）の HTTP 入口プログラムクラス。
  */
 export class FriendRoute {
   private readonly friendService: FriendService;
@@ -180,7 +181,41 @@ export class FriendRoute {
       });
     }
 
-    // 5. POST / DELETE /api/v1/friends/:userId/block（ブロック実行・解除）
+    // 5. PATCH /api/v1/friends/:userId/alias（成立済みフレンドの自分専用別名設定・解除）
+    if (remainder.endsWith(ALIAS_SUFFIX)) {
+      const userPath = pathname.slice(0, -ALIAS_SUFFIX.length);
+      const counterpartUserId = new PathResourceId(userPath, FRIENDS_COLLECTION_PATH).toString();
+      if (request.method !== 'PATCH') {
+        baseHeaders.set('Allow', 'PATCH, OPTIONS');
+        throw new ApiError(
+          405,
+          'METHOD_NOT_ALLOWED',
+          'このエンドポイントでは指定された HTTP メソッドを使用できません。',
+        );
+      }
+      const authenticatedUser = await this.bearerAuthenticator.authenticateRequired(request);
+      let parsedJson: unknown;
+      try {
+        parsedJson = await request.json();
+      } catch {
+        throw new ApiError(400, 'INVALID_JSON', 'リクエストボディの JSON 構文が不正です。');
+      }
+      const body = new JsonRequestBody(parsedJson);
+      const aliasName = body.requireNullableString('aliasName');
+      const baseVersion = body.requireInteger('baseVersion', 1);
+      const result = await this.friendService.updateAlias(
+        authenticatedUser,
+        counterpartUserId,
+        aliasName,
+        baseVersion,
+      );
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers,
+      });
+    }
+
+    // 6. POST / DELETE /api/v1/friends/:userId/block（ブロック実行・解除）
     if (remainder.endsWith(BLOCK_SUFFIX)) {
       const userPath = pathname.slice(0, -BLOCK_SUFFIX.length);
       const counterpartUserId = new PathResourceId(userPath, FRIENDS_COLLECTION_PATH).toString();

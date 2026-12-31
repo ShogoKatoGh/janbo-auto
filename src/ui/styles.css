@@ -417,6 +417,83 @@ button:focus-visible,
   justify-content: center;
 }
 
+/* ログイン時プレイヤー台帳の種別バッジ（左端固定幅）・サブ名表示（無彩色基調・ライト/ダーク対応・360px幅収容） */
+.ledger-player-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.ledger-player-main .flat-row-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.ledger-player-subname {
+  font-size: 12px;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.ledger-player-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: calc(4em + 14px);
+  box-sizing: border-box;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.ledger-player-badge-self {
+  border-color: var(--border-strong);
+  background: var(--fg);
+  color: var(--surface);
+}
+
+/* フレンド自分専用別名設定モーダル */
+.friend-alias-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.friend-alias-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.friend-alias-meta-value {
+  font-weight: 600;
+  color: var(--fg);
+  min-width: 0;
+}
+
+.friend-alias-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .load-more-btn {
   width: 100%;
 }
@@ -2426,7 +2503,6 @@ button:focus-visible,
   justify-content: space-between;
   gap: 8px 12px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
 }
 
 .combo-card-head .card-title {
@@ -2475,7 +2551,6 @@ button:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
 }
 
 .trend-year-step-btn {
@@ -2644,9 +2719,109 @@ button:focus-visible,
   background: var(--fg);
 }
 
+.combo-chart-detail {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.combo-chart-detail.is-idle {
+  font-size: 12px;
+  text-align: center;
+}
+
+.combo-chart-detail.is-selected {
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+
+.combo-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.combo-detail-period-wrap {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.combo-detail-period {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.combo-detail-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.combo-detail-close {
+  min-width: 44px;
+  min-height: 44px;
+  margin: -8px -10px -8px 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.combo-detail-close:hover {
+  color: var(--fg);
+  background: var(--surface-subtle);
+}
+
+.combo-detail-close:active {
+  opacity: 0.78;
+}
+
+.combo-detail-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.combo-detail-metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.combo-detail-val {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .stats-svg-wrap {
-  width: 100%;
-  max-width: 100%;
+  width: calc(100% + 16px);
+  max-width: calc(100% + 16px);
+  margin-inline: -8px;
   overflow: hidden;
 }
 
@@ -2659,13 +2834,24 @@ button:focus-visible,
 
 .svg-axis-tick {
   fill: var(--muted);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
+}
+
+.svg-x-axis-tick.is-selected {
+  fill: var(--fg);
+  font-weight: 700;
+}
+
+.svg-grid-line {
+  stroke: var(--border);
+  stroke-width: 0.75;
+  opacity: 0.75;
 }
 
 .svg-zero-line {
   stroke: var(--border-strong);
-  stroke-width: 1;
+  stroke-width: 1.1;
   stroke-dasharray: 4 3;
 }
 
@@ -2674,10 +2860,27 @@ button:focus-visible,
   stroke-width: 1;
 }
 
+.svg-selected-band {
+  fill: var(--primary);
+  opacity: 0.08;
+}
+
+.svg-selected-guide {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
 .svg-combo-bar.is-positive {
   fill: var(--chart-bar-pos);
   stroke: var(--chart-bar-pos-stroke);
   stroke-width: 1;
+}
+
+.svg-combo-bar.is-positive.is-selected {
+  fill: var(--chart-bar-pos-stroke);
+  fill-opacity: 0.45;
+  stroke-width: 1.5;
 }
 
 .svg-combo-bar.is-negative {
@@ -2686,8 +2889,18 @@ button:focus-visible,
   stroke-width: 1;
 }
 
+.svg-combo-bar.is-negative.is-selected {
+  fill: var(--chart-bar-neg-stroke);
+  fill-opacity: 0.45;
+  stroke-width: 1.5;
+}
+
 .svg-combo-bar.is-zero {
   fill: var(--muted);
+}
+
+.svg-combo-bar.is-zero.is-selected {
+  fill: var(--fg);
 }
 
 .svg-trend-line {
@@ -2716,6 +2929,32 @@ button:focus-visible,
 
 .svg-trend-dot.is-negative {
   fill: var(--negative);
+}
+
+.svg-trend-dot-halo {
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 1.5;
+  opacity: 0.35;
+}
+
+.svg-trend-dot-halo.is-zero {
+  stroke: var(--muted);
+}
+
+.svg-trend-dot-halo.is-negative {
+  stroke: var(--negative);
+}
+
+.svg-combo-hit {
+  fill: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.svg-combo-hit:focus-visible {
+  stroke: var(--focus-ring);
+  stroke-width: 1.5;
 }
 
 .data-table-monthly {

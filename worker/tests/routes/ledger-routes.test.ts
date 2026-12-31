@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WorkerConfig } from '../../src/config/WorkerConfig.js';
 import type { WorkerEnv } from '../../src/config/WorkerEnv.js';
@@ -16,12 +13,6 @@ import { RecordingEmailSender } from '../fakes/RecordingEmailSender.js';
 import { StubAppleIdentityClient } from '../fakes/StubAppleIdentityClient.js';
 import { SqliteD1Database } from '../harness/SqliteD1Database.js';
 import { SqliteDurableObjectNamespace } from '../harness/SqliteDurableObjectNamespace.js';
-
-const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
-const MIGRATION_SQL = readFileSync(
-  resolve(CURRENT_DIR, '../../migrations/0001_initial.sql'),
-  'utf-8',
-);
 
 const TEST_ENCRYPTION_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
@@ -107,7 +98,7 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
 
   beforeEach(() => {
     db = new SqliteD1Database(':memory:');
-    db.applySql(MIGRATION_SQL);
+    db.applyMigrationsDirectory();
     gateway = new D1DatabaseGateway(db);
     clock = new FixedClock('2026-04-02T10:00:00.000Z');
     emailSender = new RecordingEmailSender();

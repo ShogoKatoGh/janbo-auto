@@ -113,6 +113,34 @@ export class JsonRequestBody {
   }
 
   /**
+   * 必須キーかつ null 許容の非空文字列項目を取得する。
+   * キー未定義・非文字列かつ非 null・空文字（前後空白のみ含む）は 400 で拒否する。
+   *
+   * @param fieldName 項目物理名
+   * @returns 前後空白除去済みの文字列または null
+   */
+  requireNullableString(fieldName: string): string | null {
+    const raw = this.fields[fieldName];
+    if (raw === undefined) {
+      throw new ApiError(400, 'INVALID_REQUEST_FIELD', `項目 ${fieldName} は必須です。`, {
+        field: fieldName,
+      });
+    }
+    if (raw === null) {
+      return null;
+    }
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      throw new ApiError(
+        400,
+        'INVALID_REQUEST_FIELD',
+        `項目 ${fieldName} は空でない文字列または null で指定してください。`,
+        { field: fieldName },
+      );
+    }
+    return raw.trim();
+  }
+
+  /**
    * 空文字を許容する任意文字列項目を取得する（未定義は空文字、非文字列は 400）。
    *
    * @param fieldName 項目物理名
