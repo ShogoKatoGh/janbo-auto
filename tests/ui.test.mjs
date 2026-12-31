@@ -8244,8 +8244,20 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     );
     await uploadEnv.app.lastCloudActionResult();
 
-    // ローカルデータ存在時は自動上書きせず初回統合選択モーダルが表示される (RULE-CLD-003)
+    // ローカルデータ存在時は自動上書きせず初回統合選択モーダルが表示され、端末内・クラウド双方の件数とクラウド0件警告を明示する (RULE-CLD-003)
     assert.equal(uploadEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '初回クラウド同期の選択');
+    assert.match(
+      uploadEnv.modalRoot.querySelector('[data-initial-sync-local-summary]').textContent,
+      /対局 1件・プレイヤー 5人・計算ルール 5件/
+    );
+    assert.match(
+      uploadEnv.modalRoot.querySelector('[data-initial-sync-cloud-summary]').textContent,
+      /対局 0件・ゲスト 4人・計算ルール 0件/
+    );
+    assert.match(
+      uploadEnv.modalRoot.querySelector('[data-initial-sync-cloud-empty-warning]').textContent,
+      /クラウド側の対局データは 0件 です。クラウド側のデータで上書きすると、端末内の対局 1件 が消去されます。/
+    );
     assert.ok(uploadEnv.modalRoot.querySelector('[data-action="cloud-initial-upload"]'));
     assert.ok(uploadEnv.modalRoot.querySelector('[data-action="cloud-initial-download-confirm"]'));
 
@@ -8346,6 +8358,19 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
 
     downloadEnv.modalRoot.querySelector('[data-action="cloud-initial-download-confirm"]').click();
     assert.equal(downloadEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'クラウドデータで上書き確認');
+    assert.match(
+      downloadEnv.modalRoot.querySelector('[data-initial-sync-local-summary]').textContent,
+      /対局 0件・プレイヤー 5人・計算ルール 5件/
+    );
+    assert.match(
+      downloadEnv.modalRoot.querySelector('[data-initial-sync-cloud-summary]').textContent,
+      /対局 0件・ゲスト 1人・計算ルール 0件/
+    );
+    assert.equal(
+      downloadEnv.modalRoot.querySelector('[data-initial-sync-cloud-empty-warning]'),
+      null,
+      '端末内の対局が0件のときは対局消去警告バナーを表示しない'
+    );
     downloadEnv.modalRoot.querySelector('[data-action="cloud-initial-download-execute"]').click();
     await downloadEnv.app.lastCloudActionResult();
     assert.equal(downloadEnv.modalRoot.querySelector('[role="dialog"]'), null);

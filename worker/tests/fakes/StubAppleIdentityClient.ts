@@ -14,6 +14,7 @@ export interface StubAppleAccount {
   readonly subjectId: string;
   readonly audience: string;
   readonly email: string | null;
+  readonly emailVerified?: boolean;
   readonly isPrivateEmail: boolean;
   readonly refreshToken: string;
 }
@@ -76,6 +77,7 @@ export class StubAppleIdentityClient implements AppleIdentityClient {
       subjectId: found.subjectId,
       audience: found.audience,
       email: found.email === null ? null : new EmailAddress(found.email),
+      emailVerified: found.email === null ? false : (found.emailVerified ?? true),
       isPrivateEmail: found.isPrivateEmail,
     };
   }
