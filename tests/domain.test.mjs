@@ -1686,7 +1686,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal(fixedRes.chipSum(), 0);
     assert.equal(fixedRes.gameBalanceSum(), 0);
     assert.equal(fixedRes.settlementSum(), 0);
-    assert.equal(fixedRes.formatShareText(store.players()).split('\n')[0], '【点箱 集計】2026-04-10');
+    assert.equal(fixedRes.formatShareText(store.players()).split('\n')[0], '【雀卓 集計】2026-04-10');
 
     // 廃止済みの3区分メソッド・旧メソッドが撤去され、単一精算メソッドが存在すること
     assert.equal('categorySettlement' in SettlementResult.prototype, false);
@@ -2144,7 +2144,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal(
       zeroSettle.formatShareText(store.players()),
       [
-        '【点箱 集計】2026-05-20',
+        '【雀卓 集計】2026-05-20',
         '■ ポイント移動リスト',
         '・移動なし',
         '■ メンバー集計',
@@ -2303,7 +2303,7 @@ describe('対局精算・場代配分・最小送金ルール (RULE-00200-002〜
     assert.equal(
       settledRes.formatShareText(store.players()),
       [
-        '【点箱 集計】2026-05-20',
+        '【雀卓 集計】2026-05-20',
         '■ ポイント移動リスト',
         '・恵一 → ふじ: 4,900P',
         '・亀井 → ふじ: 2,000P [済]',
@@ -3425,7 +3425,7 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
 
     // 集計コピー用テキストの先頭見出しが対局日に統一され、小数第2位固定・符号なし、および0戦の「—」が出力されること
     const shareText = settled.formatShareText(store.players());
-    assert.equal(shareText.split('\n')[0], '【点箱 集計】2026-04-15');
+    assert.equal(shareText.split('\n')[0], '【雀卓 集計】2026-04-15');
     assert.ok(shareText.includes('・祥吾: 平均着順 1.83 / '));
     assert.ok(shareText.includes('・ふじ: 平均着順 2.17 / '));
     assert.ok(shareText.includes('・亀井: 平均着順 2.33 / '));
@@ -6310,7 +6310,7 @@ describe('負の場代立替・場代総額マイナス抑止・対局JSON互換
     assert.equal(recoveredRes.isTransferSuppressed(), false);
     assert.equal(recoveredRes.settlementSum(), 0);
     assert.ok(recoveredRes.transferCount() > 0);
-    assert.ok(recoveredRes.formatShareText(store.players()).startsWith('【点箱 集計】2026-07-01'));
+    assert.ok(recoveredRes.formatShareText(store.players()).startsWith('【雀卓 集計】2026-07-01'));
 
     // 7. 負の各自の場代負担（手動指定）・負の換算・負のチップ換算は引き続き拒否されること
     assert.throws(() => store.updateSessionManualFeeShare('s-neg-fee', 'p1', -1), /0P以上の整数/);

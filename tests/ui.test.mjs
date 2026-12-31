@@ -837,7 +837,7 @@ describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人�
     assert.ok(modalRoot.querySelector('[data-initial-self-error]'));
     assert.match(modalRoot.querySelector('[data-initial-self-error]').textContent, /JSONインポート失敗/);
     assert.equal(root.querySelector('.banner-error'), null, '背面画面へエラーバナーが二重表示されないこと');
-    assert.equal(root.querySelector('h1').textContent, '点箱');
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
 
     // モーダルを閉じて設定画面を開くとプレイヤー0人・エラーバナー残留なし・サンプルデータ復元ボタンが存在しないことを確認する
     modalRoot.querySelector('[data-action="close-modal"]').click();
@@ -1028,7 +1028,7 @@ describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人�
     backupEnv.modalRoot.querySelector('[data-action="confirm-backup-overwrite"]').click();
     assert.equal(backupEnv.modalRoot.querySelector('[role="dialog"]'), null);
     assert.equal(backupEnv.root.querySelector('.banner-error'), null);
-    assert.equal(backupEnv.root.querySelector('h1').textContent, '点箱');
+    assert.equal(backupEnv.root.querySelector('h1').textContent, '雀卓');
     assert.equal(backupEnv.root.querySelectorAll('[data-session-card]').length, 1);
     const savedBackupState = JSON.parse(backupEnv.storage.getItem('janbo_auto_state_v1'));
     assert.equal(savedBackupState.players.length, 4);
@@ -1046,7 +1046,7 @@ describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人�
     assert.equal(sessionEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '対局JSONをインポート');
     sessionEnv.modalRoot.querySelector('[data-action="confirm-session-import"]').click();
     assert.equal(sessionEnv.modalRoot.querySelector('[role="dialog"]'), null);
-    assert.equal(sessionEnv.root.querySelector('h1').textContent, '点箱');
+    assert.equal(sessionEnv.root.querySelector('h1').textContent, '雀卓');
     assert.equal(sessionEnv.root.querySelectorAll('[data-session-card]').length, 1);
     const savedSessionState = JSON.parse(sessionEnv.storage.getItem('janbo_auto_state_v1'));
     assert.equal(savedSessionState.players.length, 4);
@@ -1620,7 +1620,7 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     assert.equal(
       copyText,
       [
-        '【点箱 集計】2026-05-22',
+        '【雀卓 集計】2026-05-22',
         '■ ポイント移動リスト',
         '・高橋 → 佐藤: 3,500P [済]',
         '・鈴木 → 山田: 2,000P',
@@ -3448,7 +3448,7 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
         'https://example.local/janbo-subpath/',
         'https://example.local/janbo-subpath/index.html',
         'https://example.local/janbo-subpath/manifest.webmanifest',
-        'https://example.local/janbo-subpath/icon.svg',
+        'https://example.local/janbo-subpath/icon.png',
       ]
     );
 
@@ -3458,8 +3458,8 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
     assert.equal(sw.cachesMap.has(expectedCacheName), true);
     assert.equal(sw.state.claimCount, 1);
 
-    const iconRes = await sw.dispatchFetch({ url: './icon.svg' });
-    assert.equal(iconRes.body, 'precached:./icon.svg');
+    const iconRes = await sw.dispatchFetch({ url: './icon.png' });
+    assert.equal(iconRes.body, 'precached:./icon.png');
 
     const manifestRes = await sw.dispatchFetch({ url: './manifest.webmanifest' });
     assert.equal(manifestRes.body, 'precached:./manifest.webmanifest');
@@ -3880,9 +3880,9 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
     assert.equal(submitReloadCount, 1);
   });
 
-  it('manifest.webmanifest・icon.svg・ビルド出力HTMLの相対パス構成と外部スクリプト非依存を検証する', () => {
+  it('manifest.webmanifest・icon.png・ビルド出力HTMLの相対パス構成と外部スクリプト非依存を検証する', () => {
     const manifestPath = resolve(rootDir, 'manifest.webmanifest');
-    const iconPath = resolve(rootDir, 'icon.svg');
+    const iconPath = resolve(rootDir, 'icon.png');
     const swPath = resolve(rootDir, 'sw.js');
     assert.equal(existsSync(manifestPath), true);
     assert.equal(existsSync(iconPath), true);
@@ -3898,16 +3898,17 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
       assert.equal(existsSync(resolve(rootDir, icon.src)), true);
     }
 
-    const iconSvg = readFileSync(iconPath, 'utf8');
-    assert.match(iconSvg, /^<svg[\s>]/);
-    assert.equal(/https?:\/\/(?!www\.w3\.org\/2000\/svg)/i.test(iconSvg), false);
+    const iconMeta = new IosAssetGenerator(rootDir).inspectPng(readFileSync(iconPath));
+    assert.equal(iconMeta.width, 1024);
+    assert.equal(iconMeta.height, 1024);
+    assert.equal(iconMeta.colorType, 2);
 
     const builder = new SingleFileHtmlBuilder(rootDir);
     const builtHtml = builder.buildHtmlString();
     assert.equal(/<script[^>]+src\s*=/i.test(builtHtml), false, '外部 script src を含まない');
     assert.match(builtHtml, /<link\s+rel="manifest"\s+href="\.\/manifest\.webmanifest"\s*\/>/);
-    assert.match(builtHtml, /<link\s+rel="icon"\s+href="\.\/icon\.svg"\s+type="image\/svg\+xml"\s*\/>/);
-    assert.match(builtHtml, /<link\s+rel="apple-touch-icon"\s+href="\.\/icon\.svg"\s*\/>/);
+    assert.match(builtHtml, /<link\s+rel="icon"\s+href="\.\/icon\.png"\s+type="image\/png"\s*\/>/);
+    assert.match(builtHtml, /<link\s+rel="apple-touch-icon"\s+href="\.\/icon\.png"\s*\/>/);
     assert.match(builtHtml, /<meta\s+name="theme-color"/);
     assert.match(builtHtml, /location:\s*window\.location/);
     assert.match(builtHtml, /navigator:\s*window\.navigator/);
@@ -4030,7 +4031,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
       new FakeEvent('pointerup', { clientX: 228, clientY: 76, pointerId: 11, timeStamp: 150 })
     );
     b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 151 }));
-    assert.equal(root.querySelector('h1').textContent, '点箱');
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
     assert.deepEqual(openCardIds(), []);
 
     b1.dispatchEvent(
@@ -4047,14 +4048,14 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     assert.equal(b1.hasPointerCapture(12), true);
     assert.equal(parseTranslateX(b1.style.transform), -18);
     b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 450 }));
-    assert.equal(root.querySelector('h1').textContent, '点箱');
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
 
     b1.dispatchEvent(
       new FakeEvent('pointerup', { clientX: 212, clientY: 42, pointerId: 12, timeStamp: 540 })
     );
     assert.equal(b1.hasPointerCapture(12), false);
     b1.dispatchEvent(new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 542 }));
-    assert.equal(root.querySelector('h1').textContent, '点箱');
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
     assert.deepEqual(openCardIds(), []);
     assert.equal(parseTranslateX(b1.style.transform), 0);
 
@@ -4090,7 +4091,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     };
 
     swipeLeftOpen('s-card-1', 1000);
-    assert.equal(root.querySelector('h1').textContent, '点箱');
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
     assert.deepEqual(openCardIds(), ['s-card-1']);
     assert.equal(parseTranslateX(bodyOf('s-card-1').style.transform), -80);
     assert.equal(deleteBtnOf('s-card-1').getAttribute('tabindex'), '0');
@@ -4140,7 +4141,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
       new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 2331 })
     );
     assert.deepEqual(openCardIds(), []);
-    assert.equal(root.querySelector('h1').textContent, '点箱');
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
 
     swipeLeftOpen('s-card-1', 2500);
     bodyOf('s-card-3').dispatchEvent(
@@ -4153,7 +4154,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
       new FakeEvent('click', { bubbles: true, detail: 1, timeStamp: 2831 })
     );
     assert.deepEqual(openCardIds(), []);
-    assert.equal(root.querySelector('h1').textContent, '点箱');
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
 
     swipeLeftOpen('s-card-1', 2850);
     bodyOf('s-card-1').click();
@@ -5216,7 +5217,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
     assert.equal(iconMeta.hasAlpha, false);
     assert.equal(iconMeta.chunkTypes.includes('tRNS'), false);
 
-    // アイコン内の実ピクセル（外周背景 #14171c、点箱マット底 #183a2d、点棒本体 #f5f6f8、千点棒の赤点 #b91c1c）が描画されていることを展開スキャンラインから検証する
+    // アイコン内の実ピクセル（四隅の深緑背景 #00391e、電卓本体のクリーム白、赤ボタン＝・中牌の赤）が描画されていることを展開スキャンラインから検証する
     const idatOffset = iconBuf.indexOf(Buffer.from('IDAT', 'ascii'));
     const idatLen = iconBuf.readUInt32BE(idatOffset - 4);
     const rawIconScanlines = inflateSync(iconBuf.subarray(idatOffset + 4, idatOffset + 4 + idatLen));
@@ -5225,10 +5226,16 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
       const base = y * iconStride + 1 + x * 3;
       return [rawIconScanlines[base], rawIconScanlines[base + 1], rawIconScanlines[base + 2]];
     };
-    assert.deepEqual(pixelAt(10, 10), [0x14, 0x17, 0x1c], '四隅が非透過 #14171c で塗られている');
-    assert.deepEqual(pixelAt(512, 204), [0x18, 0x3a, 0x2d], '点箱内側マット背景 #183a2d');
-    assert.deepEqual(pixelAt(300, 570), [0xf5, 0xf6, 0xf8], '点棒本体 #f5f6f8');
-    assert.deepEqual(pixelAt(512, 570), [0xb9, 0x1c, 0x1c], '千点棒中央の赤点 #b91c1c');
+    assert.deepEqual(pixelAt(10, 10), [0x00, 0x39, 0x1e], '左上が非透過深緑 #00391e で塗られている');
+    assert.deepEqual(pixelAt(1013, 10), [0x00, 0x39, 0x1e], '右上が非透過深緑 #00391e で塗られている');
+    assert.deepEqual(pixelAt(10, 1013), [0x00, 0x39, 0x1e], '左下が非透過深緑 #00391e で塗られている');
+    assert.deepEqual(pixelAt(1013, 1013), [0x00, 0x39, 0x1e], '右下が非透過深緑 #00391e で塗られている');
+    const calcBody = pixelAt(400, 180);
+    assert.ok(calcBody[0] > 240 && calcBody[1] > 235 && calcBody[2] > 220, '電卓本体のクリーム白');
+    const eqRed = pixelAt(760, 720);
+    assert.ok(eqRed[0] > 160 && eqRed[1] < 50 && eqRed[2] < 50, 'イコールボタンの赤');
+    const chunRed = pixelAt(280, 680);
+    assert.ok(chunRed[0] > 160 && chunRed[1] < 50 && chunRed[2] < 50, '中牌の赤文字');
 
     for (const spPath of splashFiles) {
       assert.equal(existsSync(spPath), true);
@@ -5260,7 +5267,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
       rootIndexHtml,
       /<meta\s+name="viewport"\s+content="width=device-width,\s*initial-scale=1\.0,\s*viewport-fit=cover"\s*\/>/
     );
-    for (const wwwAsset of ['index.html', 'manifest.webmanifest', 'icon.svg', 'privacy.html']) {
+    for (const wwwAsset of ['index.html', 'manifest.webmanifest', 'icon.png', 'privacy.html']) {
       assert.equal(
         existsSync(resolve(rootDir, 'www', wwwAsset)),
         true,
@@ -5315,11 +5322,11 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
 
     const capConfig = JSON.parse(readFileSync(resolve(rootDir, 'capacitor.config.json'), 'utf8'));
     assert.equal(capConfig.appId, 'io.github.shogokatogh.tenbako');
-    assert.equal(capConfig.appName, '点箱');
+    assert.equal(capConfig.appName, '雀卓');
     assert.equal(capConfig.webDir, 'www');
 
     const infoPlist = readFileSync(resolve(rootDir, 'ios/App/App/Info.plist'), 'utf8');
-    assert.match(infoPlist, /<key>CFBundleDisplayName<\/key>\s*<string>点箱<\/string>/);
+    assert.match(infoPlist, /<key>CFBundleDisplayName<\/key>\s*<string>雀卓<\/string>/);
     assert.match(infoPlist, /<key>CFBundleDevelopmentRegion<\/key>\s*<string>ja<\/string>/);
     assert.match(infoPlist, /<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/);
 
@@ -5406,7 +5413,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
 
     assert.equal(bundleSwCalls, 0);
     assert.equal(bundleCap.filesByDir.DATA.has('janbo_auto_state_v1.json'), true);
-    assert.equal(appEl.querySelector('h1').textContent, '点箱');
+    assert.equal(appEl.querySelector('h1').textContent, '雀卓');
     appEl.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(appEl.querySelector('[data-ledger-player-count]').textContent, '全5人');
     appEl.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
