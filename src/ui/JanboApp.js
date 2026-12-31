@@ -7034,7 +7034,8 @@ export class JanboApp {
   }
 
   /**
-   * ログイン時（`isCloudSyncActive()`）のプレイヤー台帳行を5種別（本人・フレンド・ゲスト・共有メンバー・退会済み）へ1対1に分類する（`RULE-00400-001`）。
+   * ログイン時（`isCloudSyncActive()`）のプレイヤー台帳行を権限区分（本人・フレンド・自己所有未引き継ぎゲスト・その他共有参加者・退会済み）へ分類し、
+   * 3種類の種別バッジ（`自分`・`フレンド`・`ゲスト`）を割り当てる（`RULE-00400-001`）。
    * @param {string} playerId ローカルプレイヤー ID
    * @returns {{
    *   kind: 'self'|'friend'|'guest'|'sharedMember'|'withdrawn',
@@ -7090,9 +7091,9 @@ export class JanboApp {
           )
         )
     ) {
-      return { kind: 'withdrawn', badgeLabel: '退会済み' };
+      return { kind: 'withdrawn', badgeLabel: 'ゲスト' };
     }
-    return { kind: 'sharedMember', badgeLabel: '共有メンバー' };
+    return { kind: 'sharedMember', badgeLabel: 'ゲスト' };
   }
 
   /**
@@ -7264,7 +7265,7 @@ export class JanboApp {
    * 設定・台帳管理画面（`00400`）のプレイヤー台帳一覧HTMLを現在の検索語と表示上限で絞り込んで生成する。
    * 1人1行のフラット構成とし、初期上限20件を超過する分は `さらに表示` ボタンで20件ずつ追加表示する。
    * 未ログイン時は `自分`・`編集` の2ボタン構成を維持し、ログイン時（`isCloudSyncActive()`）は `自分` 切替ボタンを非表示にして
-   * 5種別バッジ（`自分`・`フレンド`・`ゲスト`・`共有メンバー`・`退会済み`）と種別ごとの操作ボタンを表示する（`RULE-00400-001`）。
+   * 3種類の種別バッジ（`自分`・`フレンド`・`ゲスト`）と種別ごとの操作ボタンを表示する（`RULE-00400-001`）。
    * @returns {string} プレイヤー台帳一覧HTML
    */
   renderLedgerPlayerItems() {

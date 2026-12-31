@@ -442,9 +442,9 @@ button:focus-visible,
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 80px;
+  width: calc(4em + 14px);
   box-sizing: border-box;
-  padding: 2px 4px;
+  padding: 2px 6px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -460,10 +460,6 @@ button:focus-visible,
   border-color: var(--border-strong);
   background: var(--fg);
   color: var(--surface);
-}
-
-.ledger-player-badge-withdrawn {
-  color: var(--muted);
 }
 
 /* フレンド自分専用別名設定モーダル */
