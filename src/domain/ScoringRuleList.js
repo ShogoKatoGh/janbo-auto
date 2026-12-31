@@ -2,7 +2,7 @@ import { ScoringRule } from './ScoringRule.js';
 
 /**
  * 計算ルール台帳ストアのコレクションを封入する一覧クラスである。
- * プリセット5種の初期生成、カスタムルールの追加・更新・複製・削除、およびプリセット不変保護を担う。
+ * プリセット5種の初期生成、新規計算ルールの先頭追加、全ルールの更新・複製・削除、および台帳最後の1件の削除保護を担う。
  */
 export class ScoringRuleList {
   /** @type {ScoringRule[]} */
@@ -10,7 +10,7 @@ export class ScoringRuleList {
 
   /**
    * 計算ルール一覧オブジェクトを生成する。
-   * 初期ルール配列が渡された場合は全件を検証し、ID重複がないことを確認して登録する。
+   * 初期ルール配列が渡された場合は全件を検証し、ID重複がないことを確認して保存順を維持したまま登録する。
    * @param {Array<ScoringRule|object>} [initialRules] 初期計算ルール一覧
    */
   constructor(initialRules = []) {
@@ -20,7 +20,10 @@ export class ScoringRuleList {
     this.#rules = [];
     for (const item of initialRules) {
       const rule = item instanceof ScoringRule ? item : new ScoringRule(item);
-      this.add(rule);
+      if (this.has(rule.id())) {
+        throw new Error(`計算ルールIDが重複している: ${rule.id()}`);
+      }
+      this.#rules.push(rule);
     }
   }
 
@@ -102,7 +105,7 @@ export class ScoringRuleList {
   }
 
   /**
-   * 計算ルールを台帳へ追加する。
+   * 新規計算ルールを台帳の先頭（1件目）へ追加する。
    * IDが既存ルールと重複している場合は入力検証エラーを送出する。
    * @param {ScoringRule|object} candidate 追加する計算ルール
    * @returns {ScoringRule} 追加された計算ルール
@@ -112,13 +115,13 @@ export class ScoringRuleList {
     if (this.has(rule.id())) {
       throw new Error(`計算ルールIDが重複している: ${rule.id()}`);
     }
-    this.#rules.push(rule);
+    this.#rules.unshift(rule);
     return rule;
   }
 
   /**
-   * 指定IDのカスタム計算ルールを更新する。
-   * プリセットルールの編集は保護エラーで拒否する。半荘登録済みセッション参照時の持ち点変更チェックは上位ストアで実施する。
+   * 指定IDの計算ルールを更新する。
+   * 初期生成プリセットを含むすべての計算ルールを更新対象とし、半荘登録済みセッション参照時の持ち点変更チェックは上位ストアで実施する。
    * @param {string} ruleId 更新対象の計算ルールID
    * @param {object} params 更新パラメータ
    * @returns {ScoringRule} 更新後の計算ルール
@@ -130,8 +133,8 @@ export class ScoringRuleList {
   }
 
   /**
-   * 指定IDの計算ルールを複製し、新しいカスタム計算ルールとして台帳へ追加する。
-   * プリセットルールから編集用カスタムルールを派生させる操作に用いる。
+   * 指定IDの計算ルールを複製し、新しいカスタム計算ルールとして台帳の先頭（1件目）へ追加する。
+   * 既存ルールから新しいカスタムルールを派生させる操作に用いる。
    * @param {string} sourceRuleId 複製元の計算ルールID
    * @param {string} newId 新規計算ルールID
    * @param {string} [newName] 新規計算ルール名
@@ -144,8 +147,8 @@ export class ScoringRuleList {
   }
 
   /**
-   * 指定IDのカスタム計算ルールを台帳から削除する。
-   * 存在しないIDまたはプリセットルールの削除要求はエラーを送出して拒否する。
+   * 指定IDの計算ルールを台帳から削除する。
+   * 存在しないIDまたは台帳に最後の1件として残るルールの削除要求はエラーを送出して拒否する。
    * @param {string} ruleId 削除対象の計算ルールID
    */
   remove(ruleId) {
@@ -153,8 +156,8 @@ export class ScoringRuleList {
     if (index === -1) {
       throw new Error(`削除対象の計算ルールが存在しない: ${String(ruleId)}`);
     }
-    if (this.#rules[index].isPreset()) {
-      throw new Error(`プリセット計算ルールは削除できない: ${this.#rules[index].name()}`);
+    if (this.#rules.length <= 1) {
+      throw new Error(`計算ルール台帳の最後の1件は削除できない: ${this.#rules[index].name()}`);
     }
     this.#rules.splice(index, 1);
   }

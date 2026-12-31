@@ -3,7 +3,7 @@ import { RawScore } from './RawScore.js';
 
 /**
  * 計算ルール台帳の1件を表す物クラスである。
- * 持ち点・返し点・ウマ・端数設定・同点処理・トビ・箱下・焼き鳥の制約検証、プリセット不変保護、複製、およびルール連動判定を担う。
+ * 持ち点・返し点・ウマ・端数設定・同点処理・トビ・箱下・焼き鳥の制約検証、設定更新、複製、およびルール連動判定を担う。
  */
 export class ScoringRule {
   /** @type {string} */
@@ -184,9 +184,9 @@ export class ScoringRule {
   }
 
   /**
-   * プリセット計算ルールかを判定する。
-   * 編集・削除保護の判定に用いる。
-   * @returns {boolean} プリセットであれば `true`
+   * 初期生成のプリセット計算ルール由来かを返す。
+   * 既存保存データ・JSON入出力との互換維持に用いる。
+   * @returns {boolean} 初期プリセット由来であれば `true`
    */
   isPreset() {
     return this.#isPreset;
@@ -435,8 +435,8 @@ export class ScoringRule {
   }
 
   /**
-   * カスタム計算ルールの設定値を検証のうえ更新する。
-   * プリセットルールの編集要求は保護エラーで拒否し、検証済み新インスタンスの属性で自身を更新する。
+   * 計算ルールの設定値を検証のうえ更新する。
+   * 初期生成プリセットを含むすべての計算ルールを対象とし、検証済み新インスタンスの属性で自身を更新する（初期生成区分 `isPreset` は維持する）。
    * @param {{
    *   name: string,
    *   startPoints: number|RawScore,
@@ -454,13 +454,10 @@ export class ScoringRule {
    * }} params 更新パラメータ
    */
   update(params) {
-    if (this.#isPreset) {
-      throw new Error(`プリセット計算ルールは編集できない: ${this.#name}`);
-    }
     const validated = new ScoringRule({
       ...params,
       id: this.#id,
-      isPreset: false,
+      isPreset: this.#isPreset,
     });
     this.#name = validated.name();
     this.#startPoints = validated.startPoints();

@@ -232,7 +232,7 @@ export class JanboStore {
   }
 
   /**
-   * カスタム計算ルールを台帳へ新規追加し、即時保存する。
+   * カスタム計算ルールを台帳の先頭（1件目）へ新規追加し、即時保存する。
    * 計算ルールの全入力制約を検証する。
    * @param {object} params 計算ルール定義
    * @returns {ScoringRule} 追加された計算ルール
@@ -244,17 +244,14 @@ export class JanboStore {
   }
 
   /**
-   * カスタム計算ルールを更新し、参照セッションのポイント移動完了状態を同期して即時保存する。
-   * プリセットルールの編集および半荘登録済みセッション参照中の持ち点変更はエラーで拒否する。
+   * 指定IDの計算ルールを更新し、参照セッションのポイント移動完了状態を同期して即時保存する。
+   * 初期生成プリセットを含む全計算ルールを編集対象とし、半荘登録済みセッション参照中の持ち点変更はエラーで拒否する。
    * @param {string} ruleId 更新対象の計算ルールID
    * @param {object} params 更新パラメータ
    * @returns {ScoringRule} 更新後の計算ルール
    */
   updateRule(ruleId, params) {
     const existing = this.#rules.getById(ruleId);
-    if (existing.isPreset()) {
-      throw new Error(`プリセット計算ルールは編集できない: ${existing.name()}`);
-    }
     const candidate = new ScoringRule({ ...params, id: ruleId, isPreset: existing.isPreset() });
     if (this.#sessions.hasGamesUsingRule(ruleId) && !existing.hasSameStartPoints(candidate)) {
       throw new Error(
@@ -268,8 +265,8 @@ export class JanboStore {
   }
 
   /**
-   * 指定計算ルールを複製して新しいカスタム計算ルールを追加し、即時保存する。
-   * プリセットルールを含む既存ルールから編集用カスタムルールを生成する。
+   * 指定計算ルールを複製して新しいカスタム計算ルールを台帳の先頭（1件目）へ追加し、即時保存する。
+   * 既存ルールから編集用カスタムルールを生成する。
    * @param {string} sourceRuleId 複製元の計算ルールID
    * @param {string} newId 新規計算ルールID
    * @param {string} [newName] 新規計算ルール名
@@ -282,15 +279,23 @@ export class JanboStore {
   }
 
   /**
-   * 指定カスタム計算ルールを台帳から削除し、即時保存する。
-   * プリセットルールまたは対局セッションから参照中のカスタムルールの削除はエラーで拒否する。
+   * 指定IDの計算ルールが現在削除可能か（対局セッション未参照かつ台帳に2件以上残っているか）を判定する。
+   * 計算ルール編集モーダルにおける削除ボタンの表示判定に用い、存在しないID時は対象不在エラーを送出する。
+   * @param {string} ruleId 判定対象の計算ルールID
+   * @returns {boolean} 削除可能であれば `true`
+   */
+  canRemoveRule(ruleId) {
+    this.#rules.getById(ruleId);
+    return this.#rules.count() > 1 && !this.#sessions.isRuleReferenced(ruleId);
+  }
+
+  /**
+   * 指定IDの計算ルールを台帳から削除し、即時保存する。
+   * 初期生成プリセットを含む全計算ルールを削除対象とし、対局セッションから参照中または台帳最後の1件の削除はエラーで拒否する。
    * @param {string} ruleId 削除対象の計算ルールID
    */
   removeRule(ruleId) {
     const target = this.#rules.getById(ruleId);
-    if (target.isPreset()) {
-      throw new Error(`プリセット計算ルールは削除できない: ${target.name()}`);
-    }
     if (this.#sessions.isRuleReferenced(ruleId)) {
       throw new Error(`対局セッションから参照中の計算ルールは削除できない: ${target.name()}`);
     }

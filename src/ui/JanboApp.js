@@ -5084,13 +5084,8 @@ export class JanboApp {
             <div class="flat-row" data-ledger-rule-row="${this.escapeHtml(r.id())}">
               <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(r.name())}">${this.escapeHtml(r.name())}</span>
               <div class="flat-row-actions">
-                ${
-                  r.isPreset()
-                    ? `<button type="button" class="btn flat-row-btn" data-action="open-view-rule" data-rule-id="${this.escapeHtml(r.id())}">詳細</button>
-                       <button type="button" class="btn flat-row-btn" data-action="open-duplicate-rule" data-rule-id="${this.escapeHtml(r.id())}">複製</button>`
-                    : `<button type="button" class="btn flat-row-btn" data-action="open-edit-rule" data-rule-id="${this.escapeHtml(r.id())}">編集</button>
-                       <button type="button" class="btn flat-row-btn" data-action="open-duplicate-rule" data-rule-id="${this.escapeHtml(r.id())}">複製</button>`
-                }
+                <button type="button" class="btn flat-row-btn" data-action="open-edit-rule" data-rule-id="${this.escapeHtml(r.id())}">編集</button>
+                <button type="button" class="btn flat-row-btn" data-action="open-duplicate-rule" data-rule-id="${this.escapeHtml(r.id())}">複製</button>
               </div>
             </div>
           `;
@@ -5140,7 +5135,7 @@ export class JanboApp {
 
   /**
    * 登録プレイヤー0人時に表示する初回自分登録モーダルの内部HTMLを組み立てる。
-   * 自分のプレイヤー名入力による登録＋「自分」設定と、JSONバックアップ復元のために設定画面（`00400`）へ移動する導線を提供する。
+   * 自分のプレイヤー名入力による登録＋「自分」設定と、設定画面へ移動せずその場でJSONファイルを選択して自動判別インポートを実行する導線を提供する。
    * @param {{ name?: string, errorMessage?: string|null }} modal 初回自分登録モーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -5169,7 +5164,8 @@ export class JanboApp {
           />
         </div>
         <div class="initial-self-restore-row">
-          <button type="button" class="btn" data-action="open-settings-for-restore">バックアップJSONから復元（設定を開く）</button>
+          <label class="btn" for="initial-self-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONデータ取込</label>
+          <input id="initial-self-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${submitBusyAttr} />
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-action="close-modal">閉じる</button>
@@ -5304,7 +5300,7 @@ export class JanboApp {
 
   /**
    * アクティブな共通モーダルを描画する。
-   * 初回自分登録・ユーザ変更・確認ダイアログ・対局作成編集・計算ルール閲覧編集・プレイヤー改名・テキストコピーの各モーダルに対応する。
+   * 初回自分登録・ユーザ変更・確認ダイアログ・対局作成編集・計算ルール作成複製編集・プレイヤー改名・テキストコピーの各モーダルに対応する。
    */
   renderModal() {
     const modal = this.#activeModal;
@@ -6582,17 +6578,14 @@ export class JanboApp {
   }
 
   /**
-   * 計算ルール閲覧・作成・複製・編集モーダルの内部HTMLを組み立てる。
-   * プリセット閲覧時は入力欄を読み取り専用にし、全モードでサンプル素点によるリアルタイム検算プレビュー領域を設ける。
+   * 計算ルール作成・複製・編集モーダルの内部HTMLを組み立てる。
+   * 全モードでサンプル素点によるリアルタイム検算プレビュー領域を設け、編集モードで削除可能（未参照かつ最後の1件でない）なルールに限り削除ボタンを表示する。
    * @param {object} modal ルールモーダル状態
    * @returns {string} モーダル内部HTML
    */
   renderRuleModalContent(modal) {
-    const readOnly = modal.mode === 'view';
     const d = modal.data;
-    const disabledAttr = readOnly ? 'disabled' : '';
     const titleMap = {
-      view: '計算ルール詳細',
       create: 'カスタム計算ルール作成',
       duplicate: '計算ルール複製',
       edit: '計算ルール編集',
@@ -6606,31 +6599,31 @@ export class JanboApp {
         </div>
         <div class="field">
           <label for="rule-name-input" class="field-label">ルール名</label>
-          <input id="rule-name-input" name="name" type="text" value="${this.escapeHtml(d.name)}" ${disabledAttr} required />
+          <input id="rule-name-input" name="name" type="text" value="${this.escapeHtml(d.name)}" required />
         </div>
         <div class="form-grid form-grid-2">
           <div class="field">
             <label for="rule-start-input" class="field-label">持ち点</label>
-            <input id="rule-start-input" name="startPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.startPoints}" ${disabledAttr} required />
+            <input id="rule-start-input" name="startPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.startPoints}" required />
           </div>
           <div class="field">
             <label for="rule-return-input" class="field-label">返し点</label>
-            <input id="rule-return-input" name="returnPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.returnPoints}" ${disabledAttr} required />
+            <input id="rule-return-input" name="returnPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.returnPoints}" required />
           </div>
         </div>
         <div class="field">
           <span class="field-label">ウマ（1位〜4位）</span>
           <div class="form-grid form-grid-2">
-            <input name="uma0" type="number" step="0.1" class="num" value="${d.uma[0]}" aria-label="1位ウマ" ${disabledAttr} required />
-            <input name="uma1" type="number" step="0.1" class="num" value="${d.uma[1]}" aria-label="2位ウマ" ${disabledAttr} required />
-            <input name="uma2" type="number" step="0.1" class="num" value="${d.uma[2]}" aria-label="3位ウマ" ${disabledAttr} required />
-            <input name="uma3" type="number" step="0.1" class="num" value="${d.uma[3]}" aria-label="4位ウマ" ${disabledAttr} required />
+            <input name="uma0" type="number" step="0.1" class="num" value="${d.uma[0]}" aria-label="1位ウマ" required />
+            <input name="uma1" type="number" step="0.1" class="num" value="${d.uma[1]}" aria-label="2位ウマ" required />
+            <input name="uma2" type="number" step="0.1" class="num" value="${d.uma[2]}" aria-label="3位ウマ" required />
+            <input name="uma3" type="number" step="0.1" class="num" value="${d.uma[3]}" aria-label="4位ウマ" required />
           </div>
         </div>
         <div class="form-grid form-grid-2">
           <div class="field">
             <label for="rule-unit-select" class="field-label">端数対象位</label>
-            <select id="rule-unit-select" name="roundingUnit" ${disabledAttr}>
+            <select id="rule-unit-select" name="roundingUnit">
               ${[100, 500, 1000, 5000, 10000]
                 .map((u) => `<option value="${u}" ${Number(d.roundingUnit) === u ? 'selected' : ''}>${u.toLocaleString('en-US')}点単位</option>`)
                 .join('')}
@@ -6638,7 +6631,7 @@ export class JanboApp {
           </div>
           <div class="field">
             <label for="rule-method-select" class="field-label">端数丸め方式</label>
-            <select id="rule-method-select" name="roundingMethod" ${disabledAttr}>
+            <select id="rule-method-select" name="roundingMethod">
               <option value="none" ${d.roundingMethod === 'none' ? 'selected' : ''}>丸めなし</option>
               <option value="goshya" ${d.roundingMethod === 'goshya' ? 'selected' : ''}>五捨六入</option>
               <option value="round" ${d.roundingMethod === 'round' ? 'selected' : ''}>四捨五入</option>
@@ -6650,14 +6643,14 @@ export class JanboApp {
         <div class="form-grid form-grid-2">
           <div class="field">
             <label for="rule-tie-select" class="field-label">同点処理</label>
-            <select id="rule-tie-select" name="tieRule" ${disabledAttr}>
+            <select id="rule-tie-select" name="tieRule">
               <option value="split" ${d.tieRule === 'split' ? 'selected' : ''}>同点折半</option>
               <option value="seat" ${d.tieRule === 'seat' ? 'selected' : ''}>席順優先</option>
             </select>
           </div>
           <div class="field">
             <label for="rule-hako-select" class="field-label">箱下清算</label>
-            <select id="rule-hako-select" name="hakoshita" ${disabledAttr}>
+            <select id="rule-hako-select" name="hakoshita">
               <option value="true" ${d.hakoshita ? 'selected' : ''}>箱下あり</option>
               <option value="false" ${!d.hakoshita ? 'selected' : ''}>箱下なし（0点止め）</option>
             </select>
@@ -6666,32 +6659,32 @@ export class JanboApp {
         <div class="form-grid form-grid-2">
           <div class="field">
             <label for="rule-tobi-select" class="field-label">トビ設定</label>
-            <select id="rule-tobi-select" name="tobiEnabled" ${disabledAttr}>
+            <select id="rule-tobi-select" name="tobiEnabled">
               <option value="true" ${d.tobiEnabled ? 'selected' : ''}>ON</option>
               <option value="false" ${!d.tobiEnabled ? 'selected' : ''}>OFF</option>
             </select>
           </div>
           <div class="field">
             <label for="rule-tobi-bonus" class="field-label">トビ賞pt</label>
-            <input id="rule-tobi-bonus" name="tobiBonus" type="number" min="0" step="0.1" class="num" value="${d.tobiBonus}" ${disabledAttr} required />
+            <input id="rule-tobi-bonus" name="tobiBonus" type="number" min="0" step="0.1" class="num" value="${d.tobiBonus}" required />
           </div>
         </div>
         <div class="form-grid form-grid-2">
           <div class="field">
             <label for="rule-yaki-select" class="field-label">焼き鳥設定</label>
-            <select id="rule-yaki-select" name="yakitoriEnabled" ${disabledAttr}>
+            <select id="rule-yaki-select" name="yakitoriEnabled">
               <option value="true" ${d.yakitoriEnabled ? 'selected' : ''}>ON</option>
               <option value="false" ${!d.yakitoriEnabled ? 'selected' : ''}>OFF</option>
             </select>
           </div>
           <div class="field">
             <label for="rule-yaki-pen" class="field-label">焼き鳥ペナルティpt</label>
-            <input id="rule-yaki-pen" name="yakitoriPenalty" type="number" min="0" step="0.1" class="num" value="${d.yakitoriPenalty}" ${disabledAttr} required />
+            <input id="rule-yaki-pen" name="yakitoriPenalty" type="number" min="0" step="0.1" class="num" value="${d.yakitoriPenalty}" required />
           </div>
         </div>
         <div class="field">
           <label for="rule-yaki-mode" class="field-label">焼き鳥分配方式</label>
-          <select id="rule-yaki-mode" name="yakitoriMode" ${disabledAttr}>
+          <select id="rule-yaki-mode" name="yakitoriMode">
             <option value="top" ${d.yakitoriMode === 'top' ? 'selected' : ''}>トップ総取り</option>
             <option value="split" ${d.yakitoriMode === 'split' ? 'selected' : ''}>非焼き鳥山分け</option>
           </select>
@@ -6699,12 +6692,12 @@ export class JanboApp {
         <div class="rule-preview-box" data-rule-preview></div>
         <div class="modal-footer">
           ${
-            modal.mode === 'edit' && !this.#store.sessions().isRuleReferenced(modal.ruleId)
+            modal.mode === 'edit' && this.#store.canRemoveRule(modal.ruleId)
               ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-rule" data-rule-id="${this.escapeHtml(modal.ruleId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>削除</button>`
               : ''
           }
           <button type="button" class="btn" data-action="close-modal">閉じる</button>
-          ${readOnly ? '' : `<button type="submit" class="btn btn-primary" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>ルールを保存</button>`}
+          <button type="submit" class="btn btn-primary" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>ルールを保存</button>
         </div>
       </form>
     `;
@@ -7217,9 +7210,6 @@ export class JanboApp {
           mode: 'create',
           data: { ...baseRule.toRecord(), name: '' },
         });
-      } else if (action === 'open-view-rule') {
-        const rule = this.#store.rules().getById(target.dataset.ruleId);
-        this.openModal({ type: 'rule', mode: 'view', data: rule.toRecord() });
       } else if (action === 'open-duplicate-rule') {
         const rule = this.#store.rules().getById(target.dataset.ruleId);
         this.openModal({
@@ -7345,65 +7335,7 @@ export class JanboApp {
         this.#store.updateSessionManualFeeShare(session.id(), target.dataset.playerId, num);
         this.render();
       } else if (action === 'import-json-file') {
-        if (this.#isSubmitting) return;
-        const file = target.files && target.files[0];
-        const isBootRecovery = target.id === 'boot-json-import';
-        target.value = '';
-        if (!file) return;
-        this.#isSubmitting = true;
-        this.render();
-        file
-          .text()
-          .then((jsonText) => {
-            const jsonType = isBootRecovery ? 'backup' : this.#store.detectImportJsonType(jsonText);
-            if (jsonType === 'session') {
-              const plan = this.#store.planSessionImport(jsonText, {
-                idGenerator: (prefix) => this.generateId(prefix),
-              });
-              this.#isSubmitting = false;
-              this.openModal({
-                type: 'confirmSessionImport',
-                fileName: file.name,
-                jsonText,
-                plan,
-              });
-              this.render({ skipModal: true });
-              return;
-            }
-            this.#store.importJson(jsonText, { confirmed: false });
-            this.#isSubmitting = false;
-            this.openModal({
-              type: 'confirm',
-              title: 'JSONバックアップを上書き復元',
-              message: `ファイル「${file.name}」の検証に成功しました。現在のローカルデータを上書きして復元しますか？`,
-              confirmLabel: '上書き復元する',
-              danger: true,
-              onConfirm: () => {
-                const wasBootError = this.#bootError !== null;
-                this.#store.importJson(jsonText, { confirmed: true });
-                this.#bootError = null;
-                this.#playerLedgerQuery = '';
-                this.#playerLedgerLimit = 20;
-                this.resetAllStatsState();
-                this.resetInlineDraftForCurrentSession();
-                if (wasBootError) {
-                  this.setActiveScreen('00500');
-                }
-                this.prepareInitialSelfModalIfEmpty();
-                this.showToast('JSONバックアップを復元しました。');
-                this.render();
-              },
-            });
-            this.render({ skipModal: true });
-          })
-          .catch((err) => {
-            this.#isSubmitting = false;
-            const msg = err instanceof Error ? err.message : String(err);
-            this.#inlineBannerError = `JSONインポート失敗: ${msg}`;
-            this.showToast(`JSONインポート失敗: ${msg}`, { isError: true });
-            this.render();
-            this.applyPendingPwaReloadIfSafe();
-          });
+        this.handleImportJsonFile(target);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -7411,6 +7343,81 @@ export class JanboApp {
       this.showToast(msg, { isError: true });
       this.render();
     }
+  }
+
+  /**
+   * 選択されたJSONファイルを読み込み、種別自動判別（全バックアップJSON／対局JSON）と整合性検証のうえ確認モーダルを開く。
+   * 設定画面 `00400` の `データ・案内` タブ、起動エラー復旧画面、および初回自分登録モーダルの全取込導線で共用し、失敗時は既存データを変更せずエラーを表示する。
+   * @param {HTMLInputElement} target ファイル入力要素
+   */
+  handleImportJsonFile(target) {
+    if (this.#isSubmitting) return;
+    const file = target.files && target.files[0];
+    const isBootRecovery = target.id === 'boot-json-import';
+    target.value = '';
+    if (!file) return;
+    this.#inlineBannerError = null;
+    if (this.#activeModal?.type === 'initialSelf') {
+      this.#activeModal.errorMessage = null;
+    }
+    this.#isSubmitting = true;
+    this.render();
+    file
+      .text()
+      .then((jsonText) => {
+        const jsonType = isBootRecovery ? 'backup' : this.#store.detectImportJsonType(jsonText);
+        if (jsonType === 'session') {
+          const plan = this.#store.planSessionImport(jsonText, {
+            idGenerator: (prefix) => this.generateId(prefix),
+          });
+          this.#isSubmitting = false;
+          this.openModal({
+            type: 'confirmSessionImport',
+            fileName: file.name,
+            jsonText,
+            plan,
+          });
+          this.render({ skipModal: true });
+          return;
+        }
+        this.#store.importJson(jsonText, { confirmed: false });
+        this.#isSubmitting = false;
+        this.openModal({
+          type: 'confirm',
+          title: 'JSONバックアップを上書き復元',
+          message: `ファイル「${file.name}」の検証に成功しました。現在のローカルデータを上書きして復元しますか？`,
+          confirmLabel: '上書き復元する',
+          danger: true,
+          onConfirm: () => {
+            const wasBootError = this.#bootError !== null;
+            this.#store.importJson(jsonText, { confirmed: true });
+            this.#bootError = null;
+            this.#playerLedgerQuery = '';
+            this.#playerLedgerLimit = 20;
+            this.resetAllStatsState();
+            this.resetInlineDraftForCurrentSession();
+            if (wasBootError) {
+              this.setActiveScreen('00500');
+            }
+            this.prepareInitialSelfModalIfEmpty();
+            this.showToast('JSONバックアップを復元しました。');
+            this.render();
+          },
+        });
+        this.render({ skipModal: true });
+      })
+      .catch((err) => {
+        this.#isSubmitting = false;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (this.#activeModal?.type === 'initialSelf') {
+          this.#activeModal.errorMessage = `JSONインポート失敗: ${msg}`;
+        } else {
+          this.#inlineBannerError = `JSONインポート失敗: ${msg}`;
+        }
+        this.showToast(`JSONインポート失敗: ${msg}`, { isError: true });
+        this.render();
+        this.applyPendingPwaReloadIfSafe();
+      });
   }
 
   /**
@@ -7642,7 +7649,7 @@ export class JanboApp {
 
   /**
    * 共通モーダル内のクリックイベントを処理する。
-   * 確認実行、初回自分登録からの復元遷移、ユーザ変更選択、背景クリック・閉じるボタン、アプリ内数値キーパッド操作、対局モーダルのメンバー切替・即時追加、およびテキスト全選択コピーを担う。
+   * 確認実行、ユーザ変更選択、背景クリック・閉じるボタン、アプリ内数値キーパッド操作、対局モーダルのメンバー切替・即時追加、およびテキスト全選択コピーを担う。
    * @param {MouseEvent} event クリックイベント
    */
   handleModalClick(event) {
@@ -7657,11 +7664,6 @@ export class JanboApp {
     try {
       if (action === 'close-modal') {
         this.closeModal();
-      } else if (action === 'open-settings-for-restore' && this.#activeModal.type === 'initialSelf') {
-        this.closeModal({ deferPwaReload: true });
-        this.setActiveScreen('00400', { ledgerTab: 'data' });
-        this.render();
-        this.applyPendingPwaReloadIfSafe();
       } else if (action === 'clear-career-user-search' && this.#activeModal.type === 'careerUser') {
         this.#activeModal.query = '';
         this.#activeModal.limit = 20;
@@ -7901,7 +7903,7 @@ export class JanboApp {
   }
 
   /**
-   * カスタム計算ルール削除の共通確認モーダルを開く。
+   * 計算ルール削除の共通確認モーダルを開く。
    * 削除対象計算ルールの存在を検証し、承認後に台帳からの削除および絞り込み条件からの解除を実行する。
    * @param {string} ruleId 削除対象の計算ルールID
    */
@@ -7910,7 +7912,7 @@ export class JanboApp {
     this.openModal({
       type: 'confirm',
       title: '計算ルールを削除',
-      message: `カスタム計算ルール「${rule.name()}」を削除します。よろしいですか？`,
+      message: `計算ルール「${rule.name()}」を削除します。よろしいですか？`,
       confirmLabel: '削除する',
       danger: true,
       onConfirm: () => {
@@ -7946,6 +7948,10 @@ export class JanboApp {
    */
   handleModalInput(event) {
     const target = event.target;
+    if (event.type === 'change' && target?.dataset?.action === 'import-json-file') {
+      this.handleImportJsonFile(target);
+      return;
+    }
     const numericMode = target?.dataset?.numericMode;
     if (numericMode) {
       const sanitized = this.sanitizeIntegerInput(target.value, numericMode);
