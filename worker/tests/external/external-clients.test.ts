@@ -59,6 +59,67 @@ describe('外部連携クライアント（Resend / Apple JWKS RS256・ES256）�
         networkFailSender.sendOtpEmail(new EmailAddress('taro@example.com'), new OtpCode('111111'), 10),
       ).rejects.toMatchObject({ status: 503, code: 'EMAIL_DELIVERY_FAILED' });
     });
+
+    it('Cloudflare Workers 互換の this 束縛厳格 fetch を渡しても Illegal invocation を起こさず送信できる', async () => {
+      const strictReceiverFetch = async function (this: unknown): Promise<Response> {
+        if (this !== undefined && this !== globalThis) {
+          throw new TypeError('Illegal invocation');
+        }
+        return new Response(JSON.stringify({ id: 'email_strict' }), { status: 200 });
+      } as typeof fetch;
+
+      const sender = new ResendEmailSender(
+        're_test_api_key',
+        new EmailAddress('noreply@mail.jantaku.app'),
+        'https://api.resend.com/emails',
+        strictReceiverFetch,
+      );
+      await expect(
+        sender.sendOtpEmail(new EmailAddress('taro@example.com'), new OtpCode('654321'), 10),
+      ).resolves.toBeUndefined();
+
+      const ecPair = (await crypto.subtle.generateKey(
+        { name: 'ECDSA', namedCurve: 'P-256' },
+        true,
+        ['sign', 'verify'],
+      )) as CryptoKeyPair;
+      const pkcs8 = new Uint8Array(
+        (await crypto.subtle.exportKey('pkcs8', ecPair.privateKey)) as ArrayBuffer,
+      );
+      let binary = '';
+      for (let i = 0; i < pkcs8.length; i += 1) {
+        binary += String.fromCharCode(pkcs8[i]!);
+      }
+      const pem = `-----BEGIN PRIVATE KEY-----\n${btoa(binary)}\n-----END PRIVATE KEY-----`;
+
+      const strictAppleFetch = async function (this: unknown, input: RequestInfo | URL): Promise<Response> {
+        if (this !== undefined && this !== globalThis) {
+          throw new TypeError('Illegal invocation');
+        }
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/auth/token')) {
+          return new Response(JSON.stringify({ refresh_token: 'apple_rt_strict' }), { status: 200 });
+        }
+        return new Response('', { status: 200 });
+      } as typeof fetch;
+
+      const appleClient = new LiveAppleIdentityClient(
+        'TEAM123456',
+        'KEY1234567',
+        pem,
+        'https://appleid.apple.com/auth/keys',
+        'https://appleid.apple.com/auth/token',
+        strictAppleFetch,
+        'https://appleid.apple.com/auth/revoke',
+      );
+      const now = new UtcTimestamp('2026-04-01T12:00:00.000Z');
+      await expect(
+        appleClient.exchangeAuthorizationCode('auth_code_strict', 'io.github.shogokatogh.tenbako', now),
+      ).resolves.toBe('apple_rt_strict');
+      await expect(
+        appleClient.revokeRefreshToken('apple_rt_strict', 'io.github.shogokatogh.tenbako', now),
+      ).resolves.toBeUndefined();
+    });
   });
 
   describe('LiveAppleIdentityClient（実 RS256 鍵ペア署名検証 ＋ 実 ES256 client_secret 交換検証）', () => {
