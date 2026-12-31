@@ -3520,7 +3520,8 @@ button:focus-visible,
   white-space: nowrap;
 }
 
-.sync-status-text {
+.sync-status-text,
+.sync-presence-text {
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -3720,6 +3721,104 @@ button:focus-visible,
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+
+/* Phase 3: 閲覧共有モーダル UI */
+.public-share-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.public-share-status-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.public-share-status-label {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.public-share-state-on {
+  color: var(--success-fg);
+}
+
+.public-share-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.public-share-url-box {
+  width: 100%;
+  max-width: 100%;
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: left;
+  min-width: 0;
+}
+
+.public-share-meta {
+  width: 100%;
+  font-size: 12px;
+  text-align: left;
+}
+
+.public-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.public-share-actions .btn {
+  flex: 1 1 130px;
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.public-share-rotate-confirm {
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius-md);
+  background: var(--error-bg);
+  color: var(--error-fg);
+  min-width: 0;
+}
+
+.public-share-rotate-warning {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .scroll-top-btn {

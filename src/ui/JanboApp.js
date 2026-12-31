@@ -12,6 +12,7 @@ import { MahjongTile } from './MahjongTile.js';
 import { MahjongHandDiagram } from './MahjongHandDiagram.js';
 import { BackupFileExporter } from './BackupFileExporter.js';
 import { CloudSyncClient } from './CloudSyncClient.js';
+import { SessionRoomConnection } from './SessionRoomConnection.js';
 import { PendingMutationQueue } from './PendingMutationQueue.js';
 import { QrCodeSvg } from './QrCodeSvg.js';
 
@@ -543,6 +544,16 @@ export class JanboApp {
   #activeLedgerTab;
   /** @type {CloudSyncClient} */
   #cloudClient;
+  /** @type {SessionRoomConnection} */
+  #sessionRoomConnection;
+  /** @type {boolean} */
+  #hasCustomWebSocketFactory;
+  /** @type {string|null} */
+  #roomConnectBlockedSessionId;
+  /** @type {Promise<any>|null} */
+  #lastRoomConnectPromise;
+  /** @type {Map<string, string>} */
+  #publicShareUrls;
   /** @type {PendingMutationQueue} */
   #pendingMutationQueue;
   /** @type {{ email: string, challengeId: string|null, expiresAt: string|null }} */
@@ -610,6 +621,8 @@ export class JanboApp {
   #bootError;
   /** @type {string|null} */
   #inlineBannerError;
+  /** @type {string|null} */
+  #inlineBannerNotice;
   /** @type {boolean} */
   #isSubmitting;
   /** @type {number|null} */
@@ -675,6 +688,15 @@ export class JanboApp {
    *   cloudTokenStorage?: { getItem: Function, setItem: Function, removeItem?: Function }|null,
    *   cloudQueueStorage?: { getItem: Function, setItem: Function, removeItem?: Function }|null,
    *   fetch?: Function|null,
+   *   webSocketFactory?: ((url: string) => any)|null,
+   *   heartbeatIntervalMs?: number,
+   *   reconnectBaseDelayMs?: number,
+   *   reconnectMaxDelayMs?: number,
+   *   mutationTimeoutMs?: number,
+   *   setTimeoutFn?: Function,
+   *   clearTimeoutFn?: Function,
+   *   setIntervalFn?: Function,
+   *   clearIntervalFn?: Function,
    *   appleAuthProvider?: (() => Promise<{ idToken: string, authorizationCode: string, displayName?: string|null }>)|null,
    *   deviceName?: string,
    *   location?: { protocol?: string, pathname?: string, search?: string, origin?: string, reload?: Function }|null,
@@ -769,6 +791,49 @@ export class JanboApp {
         : new PendingMutationQueue({
             storage: this.#cloudClient.isFileProtocol() ? null : resolvedCloudQueueStorage,
           });
+    this.#hasCustomWebSocketFactory = typeof options.webSocketFactory === 'function';
+    const roomOptions = {
+      cloudClient: this.#cloudClient,
+      handlers: {
+        onSnapshot: (event) => this.handleRoomSnapshot(event),
+        onSessionUpdated: (event) => this.handleRoomSessionUpdated(event),
+        onPresence: (event) => this.handleRoomPresence(event),
+        onSessionDeleted: (event) => this.handleRoomSessionDeleted(event),
+        onError: (err) => this.handleRoomError(err),
+        onStateChange: (event) => this.handleRoomStateChange(event),
+      },
+    };
+    if (options.webSocketFactory !== undefined && options.webSocketFactory !== null) {
+      roomOptions.webSocketFactory = options.webSocketFactory;
+    }
+    if (options.heartbeatIntervalMs !== undefined) {
+      roomOptions.heartbeatIntervalMs = options.heartbeatIntervalMs;
+    }
+    if (options.reconnectBaseDelayMs !== undefined) {
+      roomOptions.reconnectBaseDelayMs = options.reconnectBaseDelayMs;
+    }
+    if (options.reconnectMaxDelayMs !== undefined) {
+      roomOptions.reconnectMaxDelayMs = options.reconnectMaxDelayMs;
+    }
+    if (options.mutationTimeoutMs !== undefined) {
+      roomOptions.mutationTimeoutMs = options.mutationTimeoutMs;
+    }
+    if (options.setTimeoutFn !== undefined) {
+      roomOptions.setTimeoutFn = options.setTimeoutFn;
+    }
+    if (options.clearTimeoutFn !== undefined) {
+      roomOptions.clearTimeoutFn = options.clearTimeoutFn;
+    }
+    if (options.setIntervalFn !== undefined) {
+      roomOptions.setIntervalFn = options.setIntervalFn;
+    }
+    if (options.clearIntervalFn !== undefined) {
+      roomOptions.clearIntervalFn = options.clearIntervalFn;
+    }
+    this.#sessionRoomConnection = new SessionRoomConnection(roomOptions);
+    this.#roomConnectBlockedSessionId = null;
+    this.#lastRoomConnectPromise = null;
+    this.#publicShareUrls = new Map();
     this.#accountOtpLoginState = { email: '', challengeId: null, expiresAt: null };
     this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
     this.#accountDisplayNameDraft = null;
@@ -796,6 +861,7 @@ export class JanboApp {
     this.#lockedScrollY = null;
     this.#bootError = null;
     this.#inlineBannerError = null;
+    this.#inlineBannerNotice = null;
     this.#isSubmitting = false;
     this.#toastTimer = null;
     this.#activeModal = null;
@@ -877,6 +943,15 @@ export class JanboApp {
   }
 
   /**
+   * 共有対局リアルタイム同期 WebSocket 接続管理インスタンスを返す。
+   * 接続状態・オンライン参加人数の参照およびテスト検証に用いる。
+   * @returns {SessionRoomConnection} リアルタイム同期接続クライアント
+   */
+  sessionRoomConnection() {
+    return this.#sessionRoomConnection;
+  }
+
+  /**
    * 直近の非同期クラウド操作（認証・連携・更新・同期・ログアウト・アカウント削除）の完了 Promise を返す。
    * @returns {Promise<any>|null} 直近のクラウド操作 Promise
    */
@@ -890,6 +965,14 @@ export class JanboApp {
    */
   lastSyncFlushResult() {
     return this.#lastSyncFlushPromise;
+  }
+
+  /**
+   * 直近の共有対局 WebSocket 接続開始（`SessionRoomConnection.connect`）の完了 Promise を返す。
+   * @returns {Promise<any>|null} 直近の接続開始 Promise
+   */
+  lastRoomConnectResult() {
+    return this.#lastRoomConnectPromise;
   }
 
   /**
@@ -1035,7 +1118,7 @@ export class JanboApp {
   }
 
   /**
-   * ネットワーク復帰イベント（`window` の `online`）へ未送信キュー自動送信ハンドラを1回のみ登録する（`RULE-CLD-008`）。
+   * ネットワーク復帰・切断イベント（`window` の `online` / `offline`）および画面可視状態変化イベント（`document` の `visibilitychange`）へ同期・WebSocket 接続制御ハンドラを1回のみ登録する（`RULE-CLD-007`・`008`・無料枠制御方針）。
    */
   bindOnlineSyncListener() {
     if (this.#onlineSyncBound) {
@@ -1044,6 +1127,8 @@ export class JanboApp {
     this.#onlineSyncBound = true;
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('online', () => {
+        this.#roomConnectBlockedSessionId = null;
+        this.syncSessionRoomConnection();
         if (
           this.isCloudSyncActive() &&
           this.#pendingMutationQueue.count() > 0 &&
@@ -1054,7 +1139,446 @@ export class JanboApp {
           void this.flushPendingMutations();
         }
       });
+      window.addEventListener('offline', () => {
+        this.syncSessionRoomConnection();
+        if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+          this.render({ skipModal: true });
+        }
+      });
     }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (this.isDocumentVisible()) {
+          this.#roomConnectBlockedSessionId = null;
+        }
+        this.syncSessionRoomConnection();
+        if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+          this.render({ skipModal: true });
+        }
+      });
+    }
+  }
+
+  /**
+   * 現在のドキュメントが可視状態（`document.visibilityState !== 'hidden'`）であるかを判定する。
+   * @returns {boolean} 可視状態であれば `true`
+   */
+  isDocumentVisible() {
+    return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+  }
+
+  /**
+   * 現在の実行環境で `SessionRoomConnection` の WebSocket 接続先およびソケット生成手段が利用可能かを判定する。
+   * @returns {boolean} WebSocket 接続を開始可能であれば `true`
+   */
+  canResolveSessionRoomWebSocket() {
+    if (this.#hasCustomWebSocketFactory) {
+      return true;
+    }
+    if (typeof globalThis === 'undefined' || typeof globalThis.WebSocket !== 'function') {
+      return false;
+    }
+    try {
+      this.#cloudClient.buildSessionWebSocketUrl('probe', 'probe');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 無料枠制御方針（正本第1.4節）に基づき、現在 WebSocket 接続を維持すべき共有対局セッション ID を解決する。
+   * ログイン済み・非 `file:`・オンライン・可視状態・画面 `00100` または `00200`・クラウド登録済み `SHARED` 対局の全条件を満たす場合のみ対象 ID を返し、それ以外は `null` を返す。
+   * @returns {string|null} 接続対象の共有対局セッション ID または `null`
+   */
+  resolveDesiredRoomSessionId() {
+    if (
+      this.#bootError !== null ||
+      !this.isCloudSyncActive() ||
+      !this.isNavigatorOnline() ||
+      !this.isDocumentVisible() ||
+      (this.#activeScreen !== '00100' && this.#activeScreen !== '00200') ||
+      !this.canResolveSessionRoomWebSocket()
+    ) {
+      return null;
+    }
+    const session = this.#store.currentSession();
+    if (!session) {
+      return null;
+    }
+    const meta = this.#cloudClient.sessionMeta(session.id());
+    if (!meta || meta.shareScopeType !== 'SHARED') {
+      return null;
+    }
+    return session.id();
+  }
+
+  /**
+   * 現在の画面・認証・オンライン・可視状態・選択対局に合わせて `SessionRoomConnection` の接続または即時切断を同期する。
+   * 条件を満たさない状態（画面離脱・`PRIVATE` 対局・`hidden`・`offline`・ログアウト・退会）では即 `disconnect()` し、条件復帰時に自動接続する。
+   */
+  syncSessionRoomConnection() {
+    const desiredSessionId = this.resolveDesiredRoomSessionId();
+    if (desiredSessionId === null) {
+      this.#roomConnectBlockedSessionId = null;
+      if (
+        this.#sessionRoomConnection.activeSessionId() !== null ||
+        this.#sessionRoomConnection.connectionState() !== 'disconnected'
+      ) {
+        this.#sessionRoomConnection.disconnect();
+      }
+      return;
+    }
+    if (this.#roomConnectBlockedSessionId === desiredSessionId) {
+      return;
+    }
+    if (
+      this.#sessionRoomConnection.activeSessionId() === desiredSessionId &&
+      this.#sessionRoomConnection.connectionState() !== 'disconnected'
+    ) {
+      return;
+    }
+    const connectPromise = this.#sessionRoomConnection.connect(desiredSessionId).catch(() => {});
+    this.#lastRoomConnectPromise = connectPromise;
+  }
+
+  /**
+   * 指定対局セッションに紐づく閲覧共有 URL キャッシュおよび招待 URL キャッシュを一括消去する。
+   * @param {string} sessionId 対象対局セッション ID
+   */
+  clearSessionShareCaches(sessionId) {
+    const prefix = `${sessionId}:`;
+    for (const key of [...this.#publicShareUrls.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.#publicShareUrls.delete(key);
+      }
+    }
+    for (const key of [...this.#issuedSessionInvites.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.#issuedSessionInvites.delete(key);
+      }
+    }
+  }
+
+  /**
+   * サーバーから応答された閲覧共有 URL を対象対局・トークン単位でキャッシュし、同対局の旧トークンキャッシュを除去する。
+   * @param {string} sessionId 対象対局セッション ID
+   * @param {string} publicToken 公開トークン
+   * @param {string} shareUrl 閲覧共有 URL
+   */
+  cachePublicShareUrl(sessionId, publicToken, shareUrl) {
+    this.pruneStalePublicShareUrls(sessionId, publicToken);
+    if (typeof shareUrl === 'string' && shareUrl.trim().length > 0) {
+      this.#publicShareUrls.set(`${sessionId}:${publicToken}`, shareUrl.trim());
+    }
+  }
+
+  /**
+   * 指定対局の閲覧共有 URL キャッシュから、現在の有効トークンと一致しない旧キャッシュエントリを除去する。
+   * @param {string} sessionId 対象対局セッション ID
+   * @param {string|null} activeToken 現在有効な公開トークン（非公開時は `null`）
+   */
+  pruneStalePublicShareUrls(sessionId, activeToken) {
+    const prefix = `${sessionId}:`;
+    const keepKey = activeToken ? `${sessionId}:${activeToken}` : null;
+    for (const key of [...this.#publicShareUrls.keys()]) {
+      if (key.startsWith(prefix) && key !== keepKey) {
+        this.#publicShareUrls.delete(key);
+      }
+    }
+  }
+
+  /**
+   * 閲覧共有設定（`publicShare`）の表示・コピー・QR コード生成に用いる完全 URL を解決する。
+   * サーバー応答のキャッシュ URL を優先し、未キャッシュ時は `CloudSyncClient` のベース URL または現在オリジンから `/s/<publicToken>` を組み立てる。
+   * @param {string} sessionId 対象対局セッション ID
+   * @param {{ publicToken: string }} publicShare 閲覧共有メタデータ
+   * @returns {string} 閲覧共有 URL
+   */
+  resolvePublicShareUrl(sessionId, publicShare) {
+    const token =
+      publicShare && typeof publicShare.publicToken === 'string'
+        ? publicShare.publicToken.trim()
+        : '';
+    if (token.length === 0) {
+      throw new Error('閲覧共有トークンが未設定です。');
+    }
+    const cached = this.#publicShareUrls.get(`${sessionId}:${token}`);
+    if (cached) {
+      return cached;
+    }
+    const pathname = `/s/${encodeURIComponent(token)}`;
+    const built = this.#cloudClient.buildUrl(pathname);
+    if (/^https?:\/\//i.test(built)) {
+      return built;
+    }
+    if (
+      typeof this.#location?.origin === 'string' &&
+      /^https?:\/\/[^/\s]+/i.test(this.#location.origin.trim())
+    ) {
+      return `${this.#location.origin.trim().replace(/\/+$/, '')}${built}`;
+    }
+    return built;
+  }
+
+  /**
+   * WebSocket `snapshot` または `session_updated` で受信した最新対局状態をローカルストアおよび開いている閲覧共有モーダルへ反映する。
+   * 対象対局に `PendingMutationQueue` の未送信コマンドが存在する場合はローカル変更を保護するため `JanboStore` 上書きを行わず、既存の再接続同期・409 競合解決へ委ねる。
+   * @param {object} sessionItem 受信した最新対局スナップショット
+   */
+  applyIncomingRoomSessionState(sessionItem) {
+    if (!sessionItem || typeof sessionItem !== 'object' || typeof sessionItem.gameSessionId !== 'string') {
+      return;
+    }
+    const sid = sessionItem.gameSessionId;
+    const latestToken =
+      sessionItem.publicShare && typeof sessionItem.publicShare.publicToken === 'string'
+        ? sessionItem.publicShare.publicToken
+        : null;
+    this.pruneStalePublicShareUrls(sid, latestToken);
+
+    const hasPendingLocalChanges = this.#pendingMutationQueue.countForSession(sid) > 0;
+    if (!hasPendingLocalChanges) {
+      try {
+        this.#cloudClient.applySessionSnapshotToStore(this.#store, sessionItem);
+        if (
+          this.#store.currentSession()?.id() === sid &&
+          this.#activeModal?.type !== 'halfGame'
+        ) {
+          this.resetInlineDraftForCurrentSession();
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.#inlineBannerError = `リアルタイム同期状態の反映に失敗しました: ${msg}`;
+        this.showToast(this.#inlineBannerError, { isError: true });
+      }
+    }
+
+    const isWatchingPublicShareModal =
+      this.#activeModal?.type === 'publicShare' && this.#activeModal.sessionId === sid;
+    const isWatchingInviteModal =
+      this.#activeModal?.type === 'sessionInvite' && this.#activeModal.sessionId === sid;
+
+    if (isWatchingPublicShareModal) {
+      const nextShare = sessionItem.publicShare ?? null;
+      const isDisabled = !nextShare || nextShare.publicEnabled !== true;
+      const tokenChanged =
+        this.#activeModal.confirmRotate === true &&
+        (nextShare?.publicToken ?? null) !== (this.#activeModal.confirmRotateToken ?? null);
+      const versionChanged =
+        this.#activeModal.confirmRotate === true &&
+        (Number.isSafeInteger(nextShare?.lockVersion) ? nextShare.lockVersion : null) !==
+          (this.#activeModal.confirmRotateLockVersion ?? null);
+      if (isDisabled || tokenChanged || versionChanged) {
+        this.#activeModal.confirmRotate = false;
+        this.#activeModal.confirmRotateToken = null;
+        this.#activeModal.confirmRotateLockVersion = null;
+      }
+      this.render();
+    } else if (isWatchingInviteModal) {
+      this.render();
+    } else {
+      this.render({ skipModal: true });
+    }
+  }
+
+  /**
+   * `SessionRoomConnection` の `onSnapshot` イベントを処理する。
+   * @param {{ session: object, lockVersion: number, onlineCount: number }} event スナップショット受信イベント
+   */
+  handleRoomSnapshot(event) {
+    this.applyIncomingRoomSessionState(event.session);
+  }
+
+  /**
+   * `SessionRoomConnection` の `onSessionUpdated` イベントを処理する。
+   * @param {{ session: object, lockVersion: number }} event 他端末確定更新イベント
+   */
+  handleRoomSessionUpdated(event) {
+    this.applyIncomingRoomSessionState(event.session);
+  }
+
+  /**
+   * `SessionRoomConnection` の `onPresence` イベントを処理し、画面 `00100`・`00200` のオンライン参加人数表示を更新する。
+   * @param {{ onlineCount: number }} _event オンライン人数更新イベント
+   */
+  handleRoomPresence(_event) {
+    if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+      this.render({ skipModal: true, skipRoomSync: true });
+    }
+  }
+
+  /**
+   * `SessionRoomConnection` の `onStateChange` イベントを処理し、共有状態バーの接続表示を更新する。
+   * サーバー側からの非リトライ切断（`401`/`403`/`404`/`4001` 等）で `disconnected` へ遷移した直後に再入接続が発火しないよう抑止する。
+   * @param {{ state: string, previousState: string, gameSessionId: string|null }} event 接続状態遷移イベント
+   */
+  handleRoomStateChange(event) {
+    if (
+      event &&
+      event.state === 'disconnected' &&
+      event.gameSessionId &&
+      this.resolveDesiredRoomSessionId() === event.gameSessionId
+    ) {
+      this.#roomConnectBlockedSessionId = event.gameSessionId;
+    }
+    if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+      this.render({ skipModal: true, skipRoomSync: true });
+    }
+  }
+
+  /**
+   * `SessionRoomConnection` の `onSessionDeleted` イベントを処理する。
+   * @param {{ gameSessionId: string }} event 共有対局削除通知イベント
+   */
+  handleRoomSessionDeleted(event) {
+    const sid = typeof event?.gameSessionId === 'string' ? event.gameSessionId : '';
+    if (!sid) {
+      return;
+    }
+    this.handleRemoteSessionDeleted(sid, {
+      message: '他の参加メンバーによってこの共有対局が削除されました。対局一覧へ戻ります。',
+    });
+  }
+
+  /**
+   * `SessionRoomConnection` の `onError` イベントを処理する。
+   * `410 Gone` は削除済み対局として退避遷移し、キュー送信中の `400`/`409` はキュー側のエラー処理へ委譲する。
+   * その他の非リトライ系エラー（`400`/`401`/`403`/`404`/`409`）は自動再接続を抑止して明示通知し、接続維持中の `5xx` も明示通知する。
+   * @param {Error & { status?: number, code?: string }} err 受信エラー
+   */
+  handleRoomError(err) {
+    const status = err && typeof err.status === 'number' ? err.status : 0;
+    const activeSid =
+      this.#sessionRoomConnection.activeSessionId() ?? this.#store.currentSession()?.id() ?? null;
+
+    if (status === 410 && activeSid) {
+      this.handleRemoteSessionDeleted(activeSid, {
+        message: 'この対局は既に削除されているため、対局一覧へ戻ります。',
+      });
+      return;
+    }
+
+    if (this.#pendingMutationQueue.isFlushing() && (status === 400 || status === 409)) {
+      return;
+    }
+
+    const isNonRetryable =
+      status === 400 ||
+      status === 401 ||
+      status === 403 ||
+      status === 404 ||
+      status === 409;
+    if (isNonRetryable && activeSid) {
+      this.#roomConnectBlockedSessionId = activeSid;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.#inlineBannerError = msg;
+      this.showToast(msg, { isError: true });
+      this.render({ skipModal: true });
+      return;
+    }
+
+    if (status >= 500 && this.#sessionRoomConnection.connectionState() === 'connected') {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.#inlineBannerError = msg;
+      this.showToast(msg, { isError: true });
+      this.render({ skipModal: true });
+      return;
+    }
+
+    if (!this.isNavigatorOnline()) {
+      this.syncSessionRoomConnection();
+    }
+    if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+      this.render({ skipModal: true });
+    }
+  }
+
+  /**
+   * 他メンバーによる削除通知（`session_deleted`）または `410 Gone` 検知時の後処理を一括実行する。
+   * WebSocket 切断・対象対局の未送信キュー除去・ローカルストアからの削除＆永続化・モーダル閉鎖・`00500` 遷移・確認通知表示を行う。
+   * @param {string} sessionId 削除された対局セッション ID
+   * @param {{ message?: string }} [options] 通知オプション
+   */
+  handleRemoteSessionDeleted(sessionId, options = {}) {
+    const targetId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (targetId.length === 0) {
+      return;
+    }
+    const message =
+      options.message ?? '他の参加メンバーによってこの共有対局が削除されました。対局一覧へ戻ります。';
+
+    if (this.#sessionRoomConnection.activeSessionId() === targetId) {
+      this.#sessionRoomConnection.disconnect();
+    }
+    this.#roomConnectBlockedSessionId = null;
+    this.#pendingMutationQueue.discardSession(targetId);
+    this.clearSessionShareCaches(targetId);
+    this.#cloudClient.removeSessionFromStore(this.#store, targetId);
+    this.resetInlineDraftForCurrentSession();
+
+    if (this.#unitPriceKeypad?.sessionId === targetId) {
+      this.#unitPriceKeypad = null;
+      this.#keypadOverwriteNext = false;
+    }
+    if (this.#feePaidKeypad?.sessionId === targetId) {
+      this.#feePaidKeypad = null;
+      this.#keypadOverwriteNext = false;
+    }
+    if (this.#activeModal !== null) {
+      this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
+    }
+    this.setActiveScreen('00500');
+    this.#inlineBannerNotice = message;
+    this.showToast(message);
+    this.render();
+  }
+
+  /**
+   * `PendingMutationQueue` の更新送信に用いるトランスポートアダプタを生成する。
+   * 対象対局で `SessionRoomConnection` が接続確立中（`isConnected() && activeSessionId() === sessionId`）かつ `DELETE_SESSION` 以外の更新コマンドであれば WebSocket `sendMutation` で送信し、
+   * `DELETE_SESSION`（画面遷移の即時切断と競合しないよう REST 経由で `GameSessionRoom` 配信）および未接続・トランスポート送信失敗時（通信断・タイムアウト・5xx）は同一 `mutationId` で既存 REST `mutateSession` へ送信・フォールバックする。
+   * `409 Conflict` や `400`/`401`/`403`/`404`/`410` 等のサーバー明示応答はフォールバックせずそのまま返し、既存 409 競合解決モーダル・エラー処理へ合流させる。
+   * @returns {{ mutateSession: Function, generateMutationId: Function }} 更新送信クライアントアダプタ
+   */
+  createMutationTransportClient() {
+    return {
+      generateMutationId: () => this.#cloudClient.generateMutationId(),
+      mutateSession: async (sessionId, command) => {
+        if (
+          command.commandType !== 'DELETE_SESSION' &&
+          this.#sessionRoomConnection.isConnected() &&
+          this.#sessionRoomConnection.activeSessionId() === sessionId
+        ) {
+          try {
+            const ack = await this.#sessionRoomConnection.sendMutation({
+              mutationId: command.mutationId,
+              baseVersion: command.baseVersion,
+              commandType: command.commandType,
+              payload: command.payload,
+            });
+            if (
+              ack &&
+              typeof ack === 'object' &&
+              ack.deleted !== true &&
+              ack.session &&
+              !Number.isSafeInteger(ack.lockVersion) &&
+              Number.isSafeInteger(ack.session.lockVersion)
+            ) {
+              return { ...ack, lockVersion: ack.session.lockVersion };
+            }
+            return ack;
+          } catch (wsErr) {
+            const status = wsErr && typeof wsErr.status === 'number' ? wsErr.status : 0;
+            if (status >= 400 && status < 500) {
+              throw wsErr;
+            }
+            // WebSocket 送信失敗・切断・タイムアウト・5xx は同一 mutationId で既存 REST mutateSession へフォールバックする
+          }
+        }
+        return this.#cloudClient.mutateSession(sessionId, command);
+      },
+    };
   }
 
   /**
@@ -2787,7 +3311,8 @@ export class JanboApp {
         this.#activeModal?.type === 'deleteAccount' ||
         this.#activeModal?.type === 'syncConflict' ||
         this.#activeModal?.type === 'sessionInvite' ||
-        this.#activeModal?.type === 'inviteReceive')
+        this.#activeModal?.type === 'inviteReceive' ||
+        this.#activeModal?.type === 'publicShare')
     );
   }
 
@@ -3115,6 +3640,7 @@ export class JanboApp {
       this.#playerLedgerLimit = 20;
     }
     this.#activeScreen = screenId;
+    this.syncSessionRoomConnection();
     if (screenId === '00500' && previousScreen !== '00500') {
       this.prepareInitialSelfModalIfEmpty();
     }
@@ -3129,6 +3655,7 @@ export class JanboApp {
   render(options = {}) {
     const skipModal = Boolean(options?.skipModal);
     if (this.#bootError !== null) {
+      this.syncSessionRoomConnection();
       this.#root.innerHTML = this.renderBootErrorScreen();
       if (!skipModal) {
         this.renderModal();
@@ -3188,6 +3715,9 @@ export class JanboApp {
     const errorBannerHtml = this.#inlineBannerError
       ? `<div class="banner banner-error" role="alert"><span>${this.escapeHtml(this.#inlineBannerError)}</span><button type="button" class="btn btn-ghost" data-action="clear-error">閉じる</button></div>`
       : '';
+    const noticeBannerHtml = this.#inlineBannerNotice
+      ? `<div class="banner banner-warning" role="status" data-cloud-notice><span>${this.escapeHtml(this.#inlineBannerNotice)}</span><button type="button" class="btn btn-ghost" data-action="clear-notice">閉じる</button></div>`
+      : '';
 
     const showUnitPriceKeypad =
       this.#activeScreen === '00100' &&
@@ -3212,6 +3742,7 @@ export class JanboApp {
       <div class="${appShellClass}">
         ${headerHtml}
         ${errorBannerHtml}
+        ${noticeBannerHtml}
         <main class="main-content" id="main-content">
           ${bodyHtml}
         </main>
@@ -3226,6 +3757,10 @@ export class JanboApp {
 
     if (!skipModal) {
       this.renderModal();
+    }
+
+    if (!options?.skipRoomSync) {
+      this.syncSessionRoomConnection();
     }
   }
 
@@ -4539,7 +5074,7 @@ export class JanboApp {
   }
 
   /**
-   * ログインかつクラウド対局表示時のみ描画する控えめな共有状態バー HTML を組み立てる（`RULE-CLD-008`・`009`・`011`）。
+   * ログインかつクラウド対局表示時のみ描画する控えめな共有状態バー HTML を組み立てる（`RULE-CLD-007`・`008`・`009`・`011`・`012`）。
    * 未ログイン時・初回統合待ち時・クラウド未同期対局時は空文字を返す。
    * @param {import('../domain/GameSession.js').GameSession} session 現在表示中の対局セッション
    * @returns {string} 共有状態バー HTML または空文字
@@ -4566,6 +5101,18 @@ export class JanboApp {
     const scopeLabel = meta.shareScopeType === 'SHARED' ? '共有対局' : 'クラウド保存';
     const hasGuestSlot = meta.participants.some((p) => p.participantType === 'GUEST');
 
+    let presenceHtml = '';
+    if (meta.shareScopeType === 'SHARED' && this.#sessionRoomConnection.activeSessionId() === session.id()) {
+      const connState = this.#sessionRoomConnection.connectionState();
+      if (this.#sessionRoomConnection.isConnected()) {
+        const onlineCount = this.#sessionRoomConnection.onlineCount();
+        presenceHtml = `<span class="sync-presence-text muted" data-room-online-count="${onlineCount}">オンライン <span class="num">${onlineCount}</span>人</span>`;
+      } else if (connState === 'connecting' || connState === 'reconnecting') {
+        const connLabel = connState === 'reconnecting' ? '再接続中…' : '接続中…';
+        presenceHtml = `<span class="sync-presence-text muted" data-room-connection-state="${connState}">${connLabel}</span>`;
+      }
+    }
+
     let statusHtml = '<span class="sync-status-text muted" data-sync-status="synced">✓ 同期済み</span>';
     let conflictActionHtml = '';
     if (hasSessionConflict) {
@@ -4582,6 +5129,7 @@ export class JanboApp {
       statusHtml = `<span class="sync-status-text sync-status-warning" data-sync-status="pending">● 未同期 <span class="num">${pendingCount}</span>件</span>`;
     }
 
+    const publicShareBtnHtml = `<button type="button" class="btn sync-bar-btn" data-action="open-public-share-modal" data-session-id="${this.escapeHtml(session.id())}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>閲覧共有</button>`;
     const inviteBtnHtml = hasGuestSlot
       ? `<button type="button" class="btn sync-bar-btn" data-action="open-session-invite-modal" data-session-id="${this.escapeHtml(session.id())}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>ゲスト枠招待</button>`
       : '';
@@ -4590,11 +5138,13 @@ export class JanboApp {
       <div class="cloud-sync-bar" data-cloud-sync-bar data-share-scope="${this.escapeHtml(meta.shareScopeType)}" role="status">
         <div class="cloud-sync-bar-info">
           <span class="cloud-sync-scope">${this.escapeHtml(scopeLabel)}</span>
+          ${presenceHtml}
           ${statusHtml}
         </div>
         <div class="cloud-sync-bar-actions">
           ${conflictActionHtml}
           <button type="button" class="btn sync-bar-btn" data-action="manual-resync-session" data-session-id="${this.escapeHtml(session.id())}" ${busyAttr}>再同期</button>
+          ${publicShareBtnHtml}
           ${inviteBtnHtml}
         </div>
       </div>
@@ -6755,6 +7305,117 @@ export class JanboApp {
   }
 
   /**
+   * 閲覧共有（URL・QR）管理モーダルの HTML を組み立てる（`RULE-CLD-012`・`AUTH-CLD-011`）。
+   * `PRIVATE`・`SHARED` 双方のクラウド対局を対象とし、公開 `ON`/`OFF` 切替・URL 表示・URL コピー・`QrCodeSvg` QR 表示・確認ステップ付き URL 再発行を提供する。
+   * @param {{ sessionId: string, confirmRotate?: boolean, errorMessage?: string|null, noticeMessage?: string|null }} modal 閲覧共有モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderPublicShareModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const meta = this.#cloudClient.sessionMeta(modal.sessionId);
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-public-share-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+    const noticeHtml = modal.noticeMessage
+      ? `<div class="banner banner-success" role="status" data-public-share-notice><span>${this.escapeHtml(modal.noticeMessage)}</span></div>`
+      : '';
+
+    if (!meta) {
+      return `
+        <div class="modal-header">
+          <h2 id="janbo-modal-title" class="modal-title">閲覧共有（URL・QR）</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+        </div>
+        <p class="modal-message">この対局のクラウド情報が見つかりません。</p>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-action="close-modal">閉じる</button>
+        </div>
+      `;
+    }
+
+    const publicShare = meta.publicShare;
+    const isEnabled = Boolean(publicShare && publicShare.publicEnabled === true);
+    const toggleBtnClass = isEnabled ? 'btn' : 'btn btn-primary';
+    const toggleBtnLabel = isEnabled ? '公開をOFFにする' : '公開をONにする';
+
+    let bodyHtml = '';
+    if (isEnabled && publicShare) {
+      const shareUrl = this.resolvePublicShareUrl(modal.sessionId, publicShare);
+      const qrSvg = new QrCodeSvg(shareUrl, {
+        size: 200,
+        ariaLabel: '対局閲覧共有URLのQRコード',
+      }).toSvgString();
+      const rotatedLabel =
+        typeof publicShare.tokenRotatedDatetime === 'string' &&
+        !Number.isNaN(Date.parse(publicShare.tokenRotatedDatetime))
+          ? this.formatDateTimeLabel(publicShare.tokenRotatedDatetime)
+          : null;
+      const rotatedMetaHtml = rotatedLabel
+        ? `<div class="public-share-meta muted">URL発行日時: <span class="num">${this.escapeHtml(rotatedLabel)}</span></div>`
+        : '';
+
+      const rotateConfirmHtml = modal.confirmRotate
+        ? `
+          <div class="public-share-rotate-confirm" role="alert" data-public-share-rotate-confirm>
+            <p class="public-share-rotate-warning">URLを再発行すると、これまで共有していた旧URLは即時に無効になります。よろしいですか？</p>
+            <div class="public-share-actions">
+              <button type="button" class="btn" data-action="cancel-rotate-public-share" ${busyAttr}>キャンセル</button>
+              <button type="button" class="btn btn-danger" data-action="execute-rotate-public-share" data-session-id="${this.escapeHtml(modal.sessionId)}" ${busyAttr}>旧URLを失効して再発行</button>
+            </div>
+          </div>
+        `
+        : '';
+
+      bodyHtml = `
+        <div class="public-share-body" data-public-share-active>
+          <div class="qr-code-frame" data-public-share-qr>${qrSvg}</div>
+          <div class="public-share-url-box" data-public-share-url>${this.escapeHtml(shareUrl)}</div>
+          ${rotatedMetaHtml}
+          <div class="public-share-actions">
+            <button type="button" class="btn btn-primary" data-action="copy-public-share-url" data-session-id="${this.escapeHtml(modal.sessionId)}" ${busyAttr}>URLをコピー</button>
+            <button type="button" class="btn" data-action="confirm-rotate-public-share" data-session-id="${this.escapeHtml(modal.sessionId)}" ${modal.confirmRotate || this.#isSubmitting ? 'disabled' : ''}${this.#isSubmitting ? ' aria-busy="true"' : ''}>URLを再発行</button>
+          </div>
+          ${rotateConfirmHtml}
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <p class="modal-message muted" data-public-share-inactive>
+          公開をONにすると、ログイン不要でスコア帳と集計を閲覧できる専用URLとQRコードを発行できます。
+        </p>
+      `;
+    }
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">閲覧共有（URL・QR）</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+      </div>
+      ${errorHtml}
+      ${noticeHtml}
+      <div class="public-share-status-row">
+        <div class="public-share-status-info">
+          <span class="public-share-status-label">公開状態</span>
+          <strong class="${isEnabled ? 'public-share-state-on' : 'muted'}" data-public-share-status="${isEnabled ? 'on' : 'off'}">${isEnabled ? '公開中（ON）' : '非公開（OFF）'}</strong>
+        </div>
+        <button
+          type="button"
+          class="${toggleBtnClass}"
+          data-action="toggle-public-share"
+          data-session-id="${this.escapeHtml(modal.sessionId)}"
+          data-next-enabled="${isEnabled ? 'false' : 'true'}"
+          aria-pressed="${isEnabled ? 'true' : 'false'}"
+          ${busyAttr}
+        >${toggleBtnLabel}</button>
+      </div>
+      ${bodyHtml}
+      <div class="modal-footer">
+        <button type="button" class="btn" data-action="close-modal" ${busyAttr}>閉じる</button>
+      </div>
+    `;
+  }
+
+  /**
    * 対局招待受取モーダル（経路2）の HTML を組み立てる（`RULE-CLD-011`）。
    * 未ログイン時ログイン案内・URL/トークン入力・招待プレビュー・受取確定および後続導線（ワンタップフレンド申請・過去一括引き継ぎ案内）を描画する。
    * @param {object} modal 招待受取モーダル状態
@@ -7176,6 +7837,8 @@ export class JanboApp {
       innerHtml = this.renderSyncConflictModalContent(modal);
     } else if (modal.type === 'sessionInvite') {
       innerHtml = this.renderSessionInviteModalContent(modal);
+    } else if (modal.type === 'publicShare') {
+      innerHtml = this.renderPublicShareModalContent(modal);
     } else if (modal.type === 'inviteReceive') {
       innerHtml = this.renderInviteReceiveModalContent(modal);
     }
@@ -8072,6 +8735,7 @@ export class JanboApp {
       danger: true,
       onConfirm: () => {
         this.resetSwipeState();
+        this.clearSessionShareCaches(sessionId);
         this.#store.removeSession(sessionId);
         if (cloudMeta !== null && this.isCloudSyncActive()) {
           this.enqueueCloudSessionMutation(sessionId, 'DELETE_SESSION', null);
@@ -9255,6 +9919,9 @@ export class JanboApp {
 
       if (action === 'clear-error') {
         this.render();
+      } else if (action === 'clear-notice') {
+        this.#inlineBannerNotice = null;
+        this.render();
       } else if (action === 'switch-screen') {
         this.setActiveScreen(target.dataset.screen);
         this.render();
@@ -9539,6 +10206,18 @@ export class JanboApp {
         this.handleDiscardSessionSyncError(target.dataset.sessionId ?? '');
       } else if (action === 'manual-resync-session') {
         void this.flushPendingMutations({ userInitiated: true });
+      } else if (action === 'open-public-share-modal') {
+        const sid = String(target.dataset.sessionId ?? '').trim();
+        if (!this.isCloudSyncActive() || !sid || this.#cloudClient.sessionMeta(sid) === null) {
+          throw new Error('閲覧共有を設定できるクラウド対局ではありません。');
+        }
+        this.openModal({
+          type: 'publicShare',
+          sessionId: sid,
+          confirmRotate: false,
+          errorMessage: null,
+          noticeMessage: null,
+        });
       } else if (action === 'open-session-invite-modal') {
         const sid = String(target.dataset.sessionId ?? '').trim();
         if (!this.isCloudSyncActive() || !sid || this.#cloudClient.sessionMeta(sid) === null) {
@@ -9984,7 +10663,7 @@ export class JanboApp {
    * 処理中は全送信ボタンを非活性・`aria-busy="true"` とし、二重送信要求時は進行中の `#lastCloudActionPromise` を上書きせず `null` を返す。
    * 失敗時はエラーを握り潰さずインラインバナーおよびトーストへ明示通知する。
    * @param {() => Promise<any>} taskFn 実行する非同期処理
-   * @param {{ modalErrorTarget?: 'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'inviteReceive'|null }} [options] モーダル内エラー表示オプション
+   * @param {{ modalErrorTarget?: 'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'publicShare'|'inviteReceive'|null }} [options] モーダル内エラー表示オプション
    * @returns {Promise<{ ok: boolean, value?: any, error?: Error }>|null} 実行結果 Promise（二重送信抑止時は `null`）
    */
   runCloudAction(taskFn, options = {}) {
@@ -10115,15 +10794,19 @@ export class JanboApp {
   }
 
   /**
-   * ログアウト・アカウント削除時に Phase 2 の画面一時状態および未送信キューをすべてクリアする。
+   * ログアウト・アカウント削除時に Phase 2・Phase 3 の画面一時状態、WebSocket 接続、および未送信キューをすべてクリアする。
    */
   resetPhase2CloudUiState() {
+    this.#sessionRoomConnection.disconnect();
+    this.#roomConnectBlockedSessionId = null;
     this.#pendingMutationQueue.clear();
     this.#friendSearchQuery = '';
     this.#friendSearchResult = null;
     this.#guestClaimConflictState = null;
     this.#issuedSessionInvites.clear();
+    this.#publicShareUrls.clear();
     this.#pendingInviteToken = null;
+    this.#inlineBannerNotice = null;
   }
 
   /**
@@ -10508,6 +11191,7 @@ export class JanboApp {
     }
     if (this.#pendingMutationQueue.count() === 0) {
       if (userInitiated) {
+        this.#roomConnectBlockedSessionId = null;
         const currentSession = this.#store.currentSession();
         if (currentSession && this.#cloudClient.sessionMeta(currentSession.id()) !== null) {
           const refreshPromise = this.runCloudAction(async () => {
@@ -10527,7 +11211,8 @@ export class JanboApp {
     }
 
     const flushPromise = (async () => {
-      const flushTask = this.#pendingMutationQueue.flush(this.#cloudClient, {
+      const transportClient = this.createMutationTransportClient();
+      const flushTask = this.#pendingMutationQueue.flush(transportClient, {
         onApplied: (outcome, mutation) => {
           if (outcome && outcome.deleted === true) {
             this.#cloudClient.removeSessionFromStore(this.#store, mutation.sessionId);
@@ -10618,8 +11303,9 @@ export class JanboApp {
   async handleResolveConflictOverwrite() {
     return this.runCloudAction(
       async () => {
+        const transportClient = this.createMutationTransportClient();
         const res = await this.#pendingMutationQueue.resolveConflictByOverwriting(
-          this.#cloudClient,
+          transportClient,
           {
             onApplied: (outcome, mutation) => {
               if (outcome && outcome.deleted === true) {
@@ -10679,6 +11365,9 @@ export class JanboApp {
       lastError.mutation.sessionId === sessionId &&
       lastError.status === 410;
     const discarded = this.#pendingMutationQueue.discardSession(sessionId);
+    if (this.#roomConnectBlockedSessionId === sessionId) {
+      this.#roomConnectBlockedSessionId = null;
+    }
     if (isGone) {
       this.#cloudClient.removeSessionFromStore(this.#store, sessionId);
       if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
@@ -11355,6 +12044,140 @@ export class JanboApp {
         return result;
       },
       { modalErrorTarget: 'sessionInvite' }
+    );
+  }
+
+  /**
+   * 閲覧共有の公開 `ON`/`OFF` 切替（`PUT /api/v1/sessions/:id/public-share`）を実行する（`RULE-CLD-012`）。
+   * 既存設定がある場合は `baseVersion` を送信し、`409` 競合時は最新 `publicShare` を反映して通知、`410` 削除済時は削除処理と `00500` 遷移を実行する。
+   * @param {string} sessionId 対象対局セッション ID
+   * @param {boolean} nextEnabled 切替先の公開状態
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleTogglePublicShare(sessionId, nextEnabled) {
+    return this.runCloudAction(
+      async () => {
+        const meta = this.#cloudClient.sessionMeta(sessionId);
+        if (!meta) {
+          throw new Error('閲覧共有を設定できるクラウド対局ではありません。');
+        }
+        const baseVersion =
+          meta.publicShare && Number.isSafeInteger(meta.publicShare.lockVersion)
+            ? meta.publicShare.lockVersion
+            : null;
+        try {
+          const result = await this.#cloudClient.updatePublicShare(sessionId, {
+            publicEnabled: Boolean(nextEnabled),
+            baseVersion,
+          });
+          this.cachePublicShareUrl(
+            sessionId,
+            result.publicShare.publicToken,
+            result.shareUrl
+          );
+          if (
+            this.#activeModal &&
+            this.#activeModal.type === 'publicShare' &&
+            this.#activeModal.sessionId === sessionId
+          ) {
+            this.#activeModal.confirmRotate = false;
+            this.#activeModal.noticeMessage = null;
+          }
+          this.showToast(
+            result.publicShare.publicEnabled
+              ? '閲覧共有を公開ONにしました。'
+              : '閲覧共有を非公開（OFF）にしました。'
+          );
+          return result;
+        } catch (err) {
+          if (err && err.status === 410) {
+            this.handleRemoteSessionDeleted(sessionId, {
+              message: 'この対局は既に削除されているため、対局一覧へ戻ります。',
+            });
+            return { deleted: true };
+          }
+          if (err && err.status === 409) {
+            const latestMeta = this.#cloudClient.sessionMeta(sessionId);
+            const latestToken = latestMeta?.publicShare?.publicToken ?? null;
+            this.pruneStalePublicShareUrls(sessionId, latestToken);
+            if (
+              this.#activeModal &&
+              this.#activeModal.type === 'publicShare' &&
+              this.#activeModal.sessionId === sessionId
+            ) {
+              this.#activeModal.confirmRotate = false;
+              this.#activeModal.noticeMessage = null;
+            }
+          }
+          throw err;
+        }
+      },
+      { modalErrorTarget: 'publicShare' }
+    );
+  }
+
+  /**
+   * 閲覧共有 URL の再発行（`POST /api/v1/sessions/:id/public-share/rotate`）を実行し、旧 URL を即時失効させて新 URL・QR を表示する（`RULE-CLD-012`）。
+   * `409` 競合時は最新 `publicShare` を反映して通知、`410` 削除済時は削除処理と `00500` 遷移を実行する。
+   * @param {string} sessionId 対象対局セッション ID
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleRotatePublicShare(sessionId) {
+    return this.runCloudAction(
+      async () => {
+        const meta = this.#cloudClient.sessionMeta(sessionId);
+        if (
+          !meta ||
+          !meta.publicShare ||
+          !Number.isSafeInteger(meta.publicShare.lockVersion)
+        ) {
+          throw new Error('再発行対象の閲覧共有設定が見つかりません。');
+        }
+        try {
+          const result = await this.#cloudClient.rotatePublicShare(
+            sessionId,
+            meta.publicShare.lockVersion
+          );
+          this.cachePublicShareUrl(
+            sessionId,
+            result.publicShare.publicToken,
+            result.shareUrl
+          );
+          if (
+            this.#activeModal &&
+            this.#activeModal.type === 'publicShare' &&
+            this.#activeModal.sessionId === sessionId
+          ) {
+            this.#activeModal.confirmRotate = false;
+            this.#activeModal.noticeMessage =
+              '閲覧共有URLを再発行しました。旧URLは即時に無効になりました。';
+          }
+          this.showToast('閲覧共有URLを再発行しました。旧URLは無効になりました。');
+          return result;
+        } catch (err) {
+          if (err && err.status === 410) {
+            this.handleRemoteSessionDeleted(sessionId, {
+              message: 'この対局は既に削除されているため、対局一覧へ戻ります。',
+            });
+            return { deleted: true };
+          }
+          if (err && err.status === 409) {
+            const latestMeta = this.#cloudClient.sessionMeta(sessionId);
+            const latestToken = latestMeta?.publicShare?.publicToken ?? null;
+            this.pruneStalePublicShareUrls(sessionId, latestToken);
+            if (
+              this.#activeModal &&
+              this.#activeModal.type === 'publicShare' &&
+              this.#activeModal.sessionId === sessionId
+            ) {
+              this.#activeModal.confirmRotate = false;
+              this.#activeModal.noticeMessage = null;
+            }
+          }
+          throw err;
+        }
+      },
+      { modalErrorTarget: 'publicShare' }
     );
   }
 
@@ -12134,6 +12957,54 @@ export class JanboApp {
           Number(target.dataset.slotNo),
           Number(target.dataset.lockVersion)
         );
+      } else if (
+        action === 'toggle-public-share' &&
+        this.#activeModal.type === 'publicShare'
+      ) {
+        const sid = target.dataset.sessionId ?? this.#activeModal.sessionId;
+        const nextEnabled = target.dataset.nextEnabled === 'true';
+        void this.handleTogglePublicShare(sid, nextEnabled);
+      } else if (
+        action === 'copy-public-share-url' &&
+        this.#activeModal.type === 'publicShare'
+      ) {
+        const sid = target.dataset.sessionId ?? this.#activeModal.sessionId;
+        const meta = this.#cloudClient.sessionMeta(sid);
+        if (!meta || !meta.publicShare || meta.publicShare.publicEnabled !== true) {
+          throw new Error('コピー対象の閲覧共有 URL が公開されていません。');
+        }
+        const shareUrl = this.resolvePublicShareUrl(sid, meta.publicShare);
+        this.copyTextWithFallback(shareUrl, '閲覧共有URL');
+      } else if (
+        action === 'confirm-rotate-public-share' &&
+        this.#activeModal.type === 'publicShare'
+      ) {
+        const sid = target.dataset.sessionId ?? this.#activeModal.sessionId;
+        const currentShare = this.#cloudClient.sessionMeta(sid)?.publicShare ?? null;
+        this.#activeModal.confirmRotate = true;
+        this.#activeModal.confirmRotateToken = currentShare?.publicToken ?? null;
+        this.#activeModal.confirmRotateLockVersion = Number.isSafeInteger(
+          currentShare?.lockVersion
+        )
+          ? currentShare.lockVersion
+          : null;
+        this.#activeModal.errorMessage = null;
+        this.#activeModal.noticeMessage = null;
+        this.renderModal();
+      } else if (
+        action === 'cancel-rotate-public-share' &&
+        this.#activeModal.type === 'publicShare'
+      ) {
+        this.#activeModal.confirmRotate = false;
+        this.#activeModal.confirmRotateToken = null;
+        this.#activeModal.confirmRotateLockVersion = null;
+        this.renderModal();
+      } else if (
+        action === 'execute-rotate-public-share' &&
+        this.#activeModal.type === 'publicShare'
+      ) {
+        const sid = target.dataset.sessionId ?? this.#activeModal.sessionId;
+        void this.handleRotatePublicShare(sid);
       } else if (
         action === 'dismiss-pending-invite' &&
         this.#activeModal.type === 'inviteReceive'
