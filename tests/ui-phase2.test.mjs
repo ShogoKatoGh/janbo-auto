@@ -812,7 +812,7 @@ function mountPhase2TestApp(seedFn, appOptions = {}) {
 }
 
 async function loginViaEmailOtp(env, email = 'self@example.com') {
-  env.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+  env.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
   env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
   env.root.querySelector('#account-otp-email').value = email;
   env.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
@@ -1013,7 +1013,7 @@ describe('UI検証 Phase 2: 00400アカウントタブ（フレンド・QR・ブ
     assert.equal(env.root.querySelector('[data-pending-approval-badge]').textContent, '2');
 
     // 00400 アカウントタブへ戻る
-    env.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    env.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
 
     // 3. フレンドコード検索 → 申請送信 → 送信中申請の取消
@@ -1047,7 +1047,7 @@ describe('UI検証 Phase 2: 00400アカウントタブ（フレンド・QR・ブ
     assert.equal(env.root.querySelector('[data-pending-approval-badge]'), null);
 
     // 6. フレンド一覧からブロック（確認モーダル承認）→ ブロック中一覧へ表示 → ブロック解除
-    env.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    env.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     env.root.querySelector('[data-friend-accepted-row="u-alice"] [data-action="block-friend-user"]').click();
     assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, 'ユーザーをブロック');
@@ -1960,7 +1960,7 @@ describe('UI検証 Phase 2: 00100・00200・00500 同期・オフラインキュ
 
     env.navigator.onLine = true;
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
-    env.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    env.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     env.root.querySelector('[data-action="account-logout"]').click();
     await env.app.lastCloudActionResult();
@@ -2454,12 +2454,13 @@ describe('UI検証 Phase 2 監査強化: 00600回帰・起動/再取得同期整
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
     await loginViaEmailOtp(env);
 
-    // ① ログイン済み状態で 00600 へ遷移して絞り込み条件を展開しても ReferenceError にならず描画されること（指摘1回帰）
+    // ① ログイン済み状態で 00600 へ遷移してフィルターモーダルを開いても ReferenceError にならず描画されること（指摘1回帰）
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     env.root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
-    env.root.querySelector('[data-action="toggle-stats-filter"]').click();
-    assert.ok(env.root.querySelector('#stats-member-search'));
-    assert.equal(env.root.querySelector('[data-session-friend-candidates]'), null);
+    env.root.querySelector('[data-action="open-stats-filter"]').click();
+    assert.ok(env.modalRoot.querySelector('#stats-member-search'));
+    assert.equal(env.modalRoot.querySelector('[data-session-friend-candidates]'), null);
+    env.modalRoot.querySelector('[data-action="close-modal"]').click();
 
     // ⑥ 00500 → 新規対局（point 入力モード）→ sessionMemberPicker「フレンドから追加」→ createSession
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
@@ -2668,7 +2669,7 @@ describe('UI検証 Phase 2 監査強化: 00600回帰・起動/再取得同期整
 
     // (c) handleAccountRefreshBootstrap: 未解決競合中は bootstrap を再取得せず競合モーダルで停止、解決後に最新取得するとローカルへ反映される
     conflictBootEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
-    conflictBootEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    conflictBootEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     conflictBootEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     const bootstrapBefore = refreshBootstrapCalls;
     conflictBootEnv.root.querySelector('[data-action="account-refresh-bootstrap"]').click();
@@ -2952,6 +2953,6 @@ describe('UI検証 Phase 2 監査強化: 00600回帰・起動/再取得同期整
     env.root.querySelector('[data-action="discard-session-sync-error"]').click();
     assert.equal(env.app.pendingMutationQueue().count(), 0);
     assert.equal(JSON.parse(env.storage.getItem('janbo_auto_state_v1')).sessions.length, 0);
-    assert.ok(env.root.querySelector('[data-session-list-filter]'), '410 破棄後に 00500 へ戻ること');
+    assert.ok(env.root.querySelector('[data-session-list-toolbar]'), '410 破棄後に 00500 へ戻ること');
   });
 });

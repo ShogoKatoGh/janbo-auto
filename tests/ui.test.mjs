@@ -844,8 +844,12 @@ describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人�
     modalRoot.querySelector('[data-action="close-modal"]').click();
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
     assert.equal(root.querySelector('.banner-error'), null, 'モーダル閉鎖後に背面エラーバナーが残留しないこと');
-    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
-    assert.equal(root.querySelector('h1').textContent, '設定・台帳管理');
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
+    assert.equal(
+      root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').getAttribute('aria-current'),
+      'page'
+    );
     assert.equal(
       root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').getAttribute('aria-selected'),
       'true'
@@ -1270,19 +1274,29 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     // 1. 00100 スコア帳画面の構成: 上部に対局スコア帳（ツールバー内にレート枠・チップ枠・＋半荘追加を横1列配置）、下部に符計算・役一覧
     root.querySelector('[data-action="open-session"][data-session-id="s-settle"]').click();
     const mainChildren00100 = root.querySelector('#main-content').children;
-    assert.equal(mainChildren00100.length, 2);
-    assert.equal(mainChildren00100[0].classList.contains('score-card'), true);
-    assert.equal(mainChildren00100[1].hasAttribute('data-score-guide-actions'), true);
-    assert.equal(mainChildren00100[0].querySelectorAll('.card').length, 0);
+    assert.equal(mainChildren00100.length, 3);
+    assert.equal(mainChildren00100[0].classList.contains('session-header-info'), true);
+    assert.equal(mainChildren00100[1].classList.contains('score-card'), true);
+    assert.equal(mainChildren00100[2].hasAttribute('data-score-guide-actions'), true);
+    assert.equal(mainChildren00100[1].querySelectorAll('.card').length, 0);
     assert.equal(root.querySelectorAll('.btn-primary').length, 1);
 
-    // ツールバー操作ボタンは「＋ 半荘追加」の1箇所に限定され、レート・チップ単価設定枠が同じツールバー行に集約されていること
+    // 1日の対局画面（00100・00200）も他画面と同一の1行固定ヘッダーと1行対局情報バー構成であること
+    assert.ok(root.querySelector('.app-shell.has-fixed-header.has-session-fab'));
+    assert.ok(root.querySelector('header.app-header.app-header-fixed .session-fixed-header-row'));
+    const backToSessionsBtn = root.querySelector('header .header-back-btn[data-action="switch-screen"][data-screen="00500"]');
+    assert.ok(backToSessionsBtn);
+    assert.equal(backToSessionsBtn.textContent.trim(), '←');
+    assert.equal(backToSessionsBtn.getAttribute('aria-label'), '対局一覧へ戻る');
+    const fabAddGameBtn = root.querySelector('.session-fab-btn[data-action="open-new-game-modal"]');
+    assert.ok(fabAddGameBtn);
+    assert.equal(fabAddGameBtn.textContent.trim(), '＋');
+    assert.equal(fabAddGameBtn.getAttribute('aria-label'), '半荘を追加');
+
+    // スコア帳カード上部ツールバーにはレート・チップ単価設定枠の2要素のみを集約し、操作ボタンは置かないこと
     const toolbar = root.querySelector('[data-score-toolbar]');
     assert.ok(toolbar);
-    const toolbarBtns = toolbar.querySelectorAll('button');
-    assert.equal(toolbarBtns.length, 1);
-    assert.equal(toolbarBtns[0].dataset.action, 'open-new-game-modal');
-    assert.equal(toolbarBtns[0].textContent.trim(), '＋ 半荘追加');
+    assert.equal(toolbar.querySelectorAll('button').length, 0);
     const allChipTriggers = root.querySelectorAll('[data-action="open-chip-modal"]');
     assert.ok(allChipTriggers.length > 0);
     for (const trigger of allChipTriggers) {
@@ -1323,14 +1337,23 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     assert.equal(chipPriceInput.value, '200');
     assert.equal(root.querySelector('[data-unit-price-keypad]'), null);
 
-    // 枠クリックでモーダルを開かず下部固定アプリ内数値キーパッドが起動し、±キーは無効であること
+    // 枠クリックでモーダルを開かず下部固定アプリ内数値キーパッドが起動し、カーソルが末尾へ移動し、±キーは無効であること
+    rateInput.selectionStart = 0;
     rateBox.click();
     assert.equal(modalRoot.innerHTML, '');
     const unitDock = root.querySelector('[data-unit-price-keypad]');
     assert.ok(unitDock);
     assert.equal(root.querySelector('[data-unit-price-box="rate"]').classList.contains('is-keypad-active'), true);
     assert.equal(root.ownerDocument.activeElement, root.querySelector('#rate-input'));
+    assert.equal(root.querySelector('#rate-input').selectionStart, 2);
     assert.equal(unitDock.querySelector('[data-keypad-key="sign"]').disabled, true);
+
+    // ▶移動でチップ枠へ移った際もカーソルが末尾へ来ること
+    root.querySelector('#chip-price-input').selectionStart = 0;
+    unitDock.querySelector('[data-keypad-key="next"]').click();
+    assert.equal(root.querySelector('#chip-price-input').selectionStart, 3);
+    unitDock.querySelector('[data-keypad-key="prev"]').click();
+    assert.equal(root.querySelector('#rate-input').selectionStart, 2);
 
     // 選択直後1打鍵上書き・2打鍵目以降追記・±無効・確定でレート100円へ反映されること
     const pressUnitKey = (key) => {
@@ -1862,6 +1885,15 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     pressKey('2');
     pressKey('3');
     assert.equal(inputOf('p1').value, '423');
+    assert.equal(inputOf('p1').selectionStart, 3);
+
+    // 選択中（1人目）の枠を再タップ・再フォーカスしても入力状態を壊さずキャレットが末尾へ復帰すること
+    inputOf('p1').selectionStart = 0;
+    wrapOf('p1').click();
+    assert.equal(inputOf('p1').selectionStart, 3);
+    inputOf('p1').selectionStart = 0;
+    inputOf('p1').focus();
+    assert.equal(inputOf('p1').selectionStart, 3);
 
     pressKey('next');
     assert.equal(wrapOf('p2').classList.contains('is-keypad-active'), true);
@@ -2012,8 +2044,19 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     pressKey('2');
     pressKey('sign');
     assert.equal(chipInputOf('p3').value, '-2');
+    assert.equal(chipInputOf('p3').selectionStart, 2);
+
+    // チップ入力モーダルで選択中枠を再タップ・再フォーカスした際もキャレットが末尾へ復帰すること
+    chipInputOf('p3').selectionStart = 0;
+    dialog.querySelector('[data-action="select-keypad-field"][data-player-id="p3"]').click();
+    assert.equal(chipInputOf('p3').selectionStart, 2);
+    chipInputOf('p3').selectionStart = 0;
+    chipInputOf('p3').focus();
+    assert.equal(chipInputOf('p3').selectionStart, 2);
+
     pressKey('next');
     assert.equal(chipInputOf('p4').value, '-3');
+    assert.equal(chipInputOf('p4').selectionStart, 2);
     assert.equal(sumLine.textContent, '');
 
     for (const inp of chipInputs) {
@@ -2200,9 +2243,10 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
 
-    // 00100 単価設定とツールバー1ボタン・役一覧SVG図解・00200 単一最終精算送金リスト・00600 4人戦成績が単一HTMLバンドルで動作する
+    // 00100 単価設定と右下丸型＋ボタン・役一覧SVG図解・00200 単一最終精算送金リスト・00600 4人戦成績が単一HTMLバンドルで動作する
     assert.ok(appEl.querySelector('[data-unit-price-card] #rate-input'));
-    assert.equal(appEl.querySelectorAll('[data-score-toolbar] button').length, 1);
+    assert.equal(appEl.querySelectorAll('[data-score-toolbar] button').length, 0);
+    assert.equal(appEl.querySelectorAll('.session-fab-btn[data-action="open-new-game-modal"]').length, 1);
     appEl.querySelector('[data-action="open-yaku-guide"]').click();
     assert.equal(modalEl.querySelectorAll('[data-mj-sprite]').length, 1);
     assert.equal(modalEl.querySelectorAll('[data-mj-diagram]').length, 28);
@@ -2235,7 +2279,7 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
 
     // 00500・00400・00600・00700 には [data-score-guide-actions] が配置されないこと
     assert.equal(root.querySelector('[data-score-guide-actions]'), null);
-    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(root.querySelector('[data-score-guide-actions]'), null);
     root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
     root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
@@ -2245,13 +2289,14 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     root.querySelector('header [data-action="switch-screen"][data-screen="00600"]').click();
     root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00500"]').click();
 
-    // 対局を開き、00100でスコア表(.score-card、ツールバー内に単価設定を収容)とその直下の符計算/役一覧ボタンが配置され、00200（精算）では非表示であること
+    // 対局を開き、00100で1行対局情報バー・スコア表(.score-card、ツールバー内に単価設定を収容)・その直下の符計算/役一覧ボタンが配置され、00200（精算）では非表示であること
     root.querySelector('[data-action="open-session"][data-session-id="sess-guide-1"]').click();
     const mainChildren = root.querySelector('#main-content').children;
-    assert.equal(mainChildren.length, 2);
-    assert.equal(mainChildren[0].classList.contains('score-card'), true);
-    assert.ok(mainChildren[0].querySelector('[data-score-toolbar] [data-unit-price-card]'));
-    assert.equal(mainChildren[1].hasAttribute('data-score-guide-actions'), true);
+    assert.equal(mainChildren.length, 3);
+    assert.equal(mainChildren[0].classList.contains('session-header-info'), true);
+    assert.equal(mainChildren[1].classList.contains('score-card'), true);
+    assert.ok(mainChildren[1].querySelector('[data-score-toolbar] [data-unit-price-card]'));
+    assert.equal(mainChildren[2].hasAttribute('data-score-guide-actions'), true);
     assert.equal(root.querySelectorAll('.btn-primary').length, 1);
 
     root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
@@ -2534,29 +2579,38 @@ function seedMultiSessionStatsData(store) {
   });
 }
 
-describe('UI検証: 第1階層共通ヘッダー切替・単一h1・設定画面(00400)戻り先連動・導線集約 (SCN-MJA-008)', () => {
-  it('00500と00600の共通ヘッダー切替、00400の直前第1階層画面への戻り連動、第2階層(00700)での設定・ユーザ変更非配置、および全画面単一h1を検証する', () => {
+describe('UI検証: 第1階層共通ヘッダー切替・単一h1・設定画面(00400)同一ヘッダー維持・導線集約 (SCN-MJA-008)', () => {
+  it('00500・00600・00400の共通1行ヘッダー切替、第2階層(00700)での設定・ユーザ変更非配置、および全画面単一h1を検証する', () => {
     const { root } = mountTestApp(seedMultiSessionStatsData, { referenceDate: '2026-05-15' });
 
-    // 1. 00500（対局一覧）初期表示: 単一h1、第1階層タブ、＋新規対局(.btn-primary 1個)、設定ボタン
+    // 1. 00500（対局一覧）初期表示: 単一h1、第1階層3ボタン（対局一覧・通算成績・設定）、＋新規対局(.btn-primary 1個)
     assert.equal(root.querySelectorAll('h1').length, 1);
     assert.equal(root.querySelectorAll('.btn-primary').length, 1);
     const tab00500 = root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00500"]');
     const tab00600 = root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]');
+    const tab00400 = root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00400"]');
     assert.equal(tab00500.getAttribute('aria-current'), 'page');
     assert.equal(tab00600.getAttribute('aria-current'), null);
+    assert.equal(tab00400.getAttribute('aria-current'), null);
 
-    // 2. 00500 から 00400（設定）を開くと戻りボタンが「← 対局一覧」(00500) になる
-    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    // 2. 00500 から 00400（設定）を開いても同じ1行ヘッダー（雀卓 + 3ボタン）を維持し「設定」が選択状態になる
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(root.querySelectorAll('h1').length, 1);
-    assert.equal(root.querySelector('h1').textContent, '設定・台帳管理');
-    const backTo00500 = root.querySelector('header [data-action="switch-screen"]');
-    assert.equal(backTo00500.dataset.screen, '00500');
-    assert.equal(backTo00500.textContent.trim(), '← 対局一覧');
-    backTo00500.click();
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
+    assert.ok(root.querySelector('header.app-header-first-tier'));
+    assert.equal(
+      root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').getAttribute('aria-current'),
+      'page'
+    );
+    assert.equal(
+      root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00500"]').getAttribute('aria-current'),
+      null
+    );
+    assert.ok(root.querySelector('.ledger-subtabs[role="tablist"]'));
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00500"]').click();
     assert.ok(root.querySelector('[data-action="open-new-session"]'));
 
-    // 3. 第1階層タブで 00600（通算成績）へ切替: 単一h1、＋新規対局なし、設定ボタンあり
+    // 3. 第1階層タブで 00600（通算成績）へ切替: 単一h1、＋新規対局なし、同一1行ヘッダー維持
     root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
     assert.equal(root.querySelectorAll('h1').length, 1);
     assert.equal(root.querySelectorAll('.btn-primary').length, 0);
@@ -2567,13 +2621,15 @@ describe('UI検証: 第1階層共通ヘッダー切替・単一h1・設定画面
     );
     assert.ok(root.querySelector('[data-four-player-stats-card]'));
 
-    // 4. 00600 から 00400（設定）を開くと戻りボタンが「← 通算成績」(00600) に連動し、クリックで 00600 に復帰する
-    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    // 4. 00600 から 00400（設定）を開いても同一1行ヘッダーを維持し、ヘッダーの「通算成績」で直接 00600 へ切り替えられる
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(root.querySelectorAll('h1').length, 1);
-    const backTo00600 = root.querySelector('header [data-action="switch-screen"]');
-    assert.equal(backTo00600.dataset.screen, '00600');
-    assert.equal(backTo00600.textContent.trim(), '← 通算成績');
-    backTo00600.click();
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
+    assert.equal(
+      root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').getAttribute('aria-current'),
+      'page'
+    );
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00600"]').click();
     assert.ok(root.querySelector('[data-four-player-stats-card]'));
 
     // 5. 00600 の「相手毎成績を表示」から 00700（対戦相手別成績）へ遷移: 単一h1、設定・ユーザ変更ボタン非配置、「← 通算成績」で 00600 へ戻る
@@ -2585,7 +2641,8 @@ describe('UI検証: 第1階層共通ヘッダー切替・単一h1・設定画面
     assert.equal(root.querySelector('[data-action="open-career-user-modal"]'), null);
     const backFromOpponents = root.querySelector('header [data-action="switch-screen"][data-screen="00600"]');
     assert.ok(backFromOpponents);
-    assert.equal(backFromOpponents.textContent.trim(), '← 通算成績');
+    assert.equal(backFromOpponents.textContent.trim(), '←');
+    assert.equal(backFromOpponents.getAttribute('aria-label'), '通算成績へ戻る');
     backFromOpponents.click();
     assert.ok(root.querySelector('[data-four-player-stats-card]'));
   });
@@ -2816,67 +2873,79 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.equal(p5AprilRow.querySelector('[data-monthly-avg]').textContent, '—');
     assert.equal(p5AprilRow.querySelector('[data-monthly-avg]').classList.contains('tone-zero'), true);
 
-    // 5. 開閉式の共通絞り込みカード（初期閉 → クリック展開 → 期間・ルール・100人超同卓メンバー検索・期間逆転エラー時の全集計カード描画抑止）
+    // 5. フィルターボタンとフィルターモーダル（期間・ルール・100人超同卓メンバー検索・期間逆転エラー時の適用抑止）
     root.querySelector('[data-action="open-career-user-modal"]').click();
     modalRoot.querySelector('[data-action="select-career-user"][data-player-id="p1"]').click();
 
-    const filterToggleBtn = root.querySelector('[data-action="toggle-stats-filter"]');
-    assert.equal(filterToggleBtn.getAttribute('aria-expanded'), 'false');
-    assert.equal(root.querySelector('[data-stats-filter-body]'), null);
-    assert.equal(root.querySelector('[data-stats-filter-summary]').textContent, '全期間 / 全ルール');
+    const filterOpenBtn = root.querySelector('[data-action="open-stats-filter"]');
+    assert.equal(filterOpenBtn.textContent.trim(), 'フィルター');
+    assert.equal(root.querySelector('[data-stats-filter-meta]'), null);
 
-    filterToggleBtn.click();
-    assert.equal(
-      root.querySelector('[data-action="toggle-stats-filter"]').getAttribute('aria-expanded'),
-      'true'
-    );
-    assert.ok(root.querySelector('[data-stats-filter-body]'));
+    filterOpenBtn.click();
+    assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, 'フィルター');
 
-    const changeSelect = (selector, val) => {
-      const el = root.querySelector(selector);
+    const changeModalSelect = (selector, val) => {
+      const el = modalRoot.querySelector(selector);
       el.value = val;
       el.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     };
 
     // 期間「今年」(2026): 2026-04(+2,350P) と 2026-05(+650P) の計 +3,000P・対局数 2回
-    changeSelect('#stats-filter-period', 'thisYear');
+    changeModalSelect('#stats-filter-period', 'thisYear');
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.equal(fieldText('gamesPlayed'), '2回');
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+3,000P');
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター(1)');
+    assert.equal(root.querySelector('[data-stats-filter-summary]').textContent, '今年 / 全ルール');
 
     // 100人超登録時の同卓メンバー検索（フォーカス維持・部分一致上限12件）とAND抽出
-    const memberSearch = root.querySelector('#stats-member-search');
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    const memberSearch = modalRoot.querySelector('#stats-member-search');
     memberSearch.focus();
     memberSearch.value = '追加会員10';
     memberSearch.dispatchEvent(new FakeEvent('input', { bubbles: true }));
     assert.equal(doc.activeElement, memberSearch);
-    const candidates = root.querySelectorAll('[data-stats-candidate-area] [data-action="toggle-stats-participant"]');
+    const candidates = modalRoot.querySelectorAll('[data-stats-candidate-area] [data-action="toggle-stats-participant"]');
     assert.ok(candidates.length > 0 && candidates.length <= 12);
-    root.querySelector('[data-action="clear-stats-member-search"]').click();
+    modalRoot.querySelector('[data-action="clear-stats-member-search"]').click();
 
     // 同卓メンバーに p4 を指定すると今年のうち s-2026-04 のみ（1回・+2,350P）となる
-    root.querySelector('[data-stats-candidate-area] [data-action="toggle-stats-participant"][data-player-id="p4"]').click();
+    modalRoot.querySelector('[data-stats-candidate-area] [data-action="toggle-stats-participant"][data-player-id="p4"]').click();
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.equal(fieldText('gamesPlayed'), '1回');
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+2,350P');
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター(2)');
 
-    // 条件をリセットで全期間に戻る
+    // フィルター解除で全期間に戻る
     root.querySelector('[data-action="reset-stats-filter"]').click();
     assert.equal(fieldText('gamesPlayed'), '3回');
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+6,250P');
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター');
 
-    // 期間指定で開始日 > 終了日の逆転時はエラーバナーを表示し、4人戦成績・複合グラフ・月別集計一覧すべての描画を抑止する
-    changeSelect('#stats-filter-period', 'custom');
-    root.querySelector('#stats-filter-start-date').value = '2026-05-20';
-    root.querySelector('#stats-filter-start-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    root.querySelector('#stats-filter-end-date').value = '2026-05-01';
-    root.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    // 期間指定で開始日 > 終了日の逆転時はモーダル内エラーバナーを表示して適用を拒否する
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    changeModalSelect('#stats-filter-period', 'custom');
+    modalRoot.querySelector('#stats-filter-start-date').value = '2026-05-20';
+    modalRoot.querySelector('#stats-filter-start-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('#stats-filter-end-date').value = '2026-05-01';
+    modalRoot.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
 
-    const errBanner = root.querySelector('[data-stats-filter-error]');
+    const errBanner = modalRoot.querySelector('[data-stats-filter-error]');
     assert.ok(errBanner);
     assert.match(errBanner.textContent, /開始日が終了日より後/);
-    assert.equal(root.querySelector('[data-four-player-stats-card]'), null);
-    assert.equal(root.querySelector('[data-balance-combo-card]'), null);
-    assert.equal(root.querySelector('[data-monthly-stats-card]'), null);
-    assert.equal(root.querySelector('[data-action="open-opponent-stats"]'), null);
+    assert.ok(modalRoot.querySelector('form[data-modal-form="stats-filter"]'));
+    // モーダル内のリセットボタンでドラフトとエラーが初期化される
+    modalRoot.querySelector('[data-action="reset-stats-filter-modal"]').click();
+    assert.equal(modalRoot.querySelector('[data-stats-filter-error]'), null);
+    assert.equal(modalRoot.querySelector('#stats-filter-period').value, 'all');
+    modalRoot.querySelector('[data-action="close-modal"]').click();
   });
 });
 
@@ -2939,31 +3008,40 @@ describe('UI検証: 対戦相手別成績画面(00700)の条件引き継ぎ・�
       { id: 'p2', name: '佐藤', balance: '-5,000P', score: '-100pt', chips: '0枚', games: '1回' },
     ]);
 
-    // 3. 00700 上で開閉式の共通絞り込みを展開し、期間「先月」(2026-04: p5は抜け番0回) に変更すると同卓相手0人の空状態案内になる
-    root.querySelector('[data-action="toggle-stats-filter"]').click();
-    const periodSelect = root.querySelector('#stats-filter-period');
+    // 3. 00700 上でフィルターモーダルを開き、期間「先月」(2026-04: p5は抜け番0回) に変更すると同卓相手0人の空状態案内になる
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    const periodSelect = modalRoot.querySelector('#stats-filter-period');
     periodSelect.value = 'lastMonth';
     periodSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.ok(root.querySelector('[data-opponent-empty]'));
     assert.equal(root.querySelectorAll('article.card.opponent-card').length, 0);
 
-    // 00700 上で期間逆転エラーにした場合もエラーバナーを表示して相手カード描画を抑止する
-    root.querySelector('#stats-filter-period').value = 'custom';
-    root.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    root.querySelector('#stats-filter-start-date').value = '2026-06-10';
-    root.querySelector('#stats-filter-start-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    root.querySelector('#stats-filter-end-date').value = '2026-06-01';
-    root.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    assert.ok(root.querySelector('[data-stats-filter-error]'));
-    assert.equal(root.querySelector('[data-opponent-empty]'), null);
+    // 00700 上で期間逆転エラーにした場合もモーダル内にエラーバナーを表示して適用を拒否する
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    modalRoot.querySelector('#stats-filter-period').value = 'custom';
+    modalRoot.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('#stats-filter-start-date').value = '2026-06-10';
+    modalRoot.querySelector('#stats-filter-start-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('#stats-filter-end-date').value = '2026-06-01';
+    modalRoot.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.ok(modalRoot.querySelector('[data-stats-filter-error]'));
 
     // 00700 上で期間を「今月」に変更して「← 通算成績」で 00600 へ戻ると、対象プレイヤー（田中）と期間（今月）が維持されている
-    root.querySelector('#stats-filter-period').value = 'thisMonth';
-    root.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('#stats-filter-period').value = 'thisMonth';
+    modalRoot.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.equal(root.querySelectorAll('article.card.opponent-card').length, 3);
     root.querySelector('header [data-action="switch-screen"][data-screen="00600"]').click();
     assert.equal(root.querySelector('[data-career-target-name]').textContent.trim(), '田中');
-    assert.equal(root.querySelector('#stats-filter-period').value, 'thisMonth');
+    assert.equal(root.querySelector('[data-stats-filter-summary]').textContent, '今月 / 全ルール');
   });
 
   it('00600・00700のレスポンシブ一覧・タップ領域44x44px・間隔8px以上・入力16px以上・16文字長名の（自分）分離保持を検証する', () => {
@@ -3402,8 +3480,9 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
     root.querySelector('[data-action="open-opponent-stats"]').click();
     assert.equal(root.querySelectorAll('article.card.opponent-card').length, 3);
     root.querySelector('header [data-action="switch-screen"][data-screen="00600"]').click();
-    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
-    assert.equal(root.querySelector('h1').textContent, '設定・台帳管理');
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
+    assert.ok(root.querySelector('[data-ledger-panel="players"]'));
 
     const savedPayload = JSON.parse(storage.getItem('janbo_auto_state_v1'));
     assert.equal(
@@ -3884,7 +3963,7 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
       }
     );
     await submitEnv.app.pwaRegistrationResult();
-    submitEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    submitEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     submitEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     submitEnv.root.querySelector('[data-action="export-json"]').click();
     submitCtrlListeners[0]();
@@ -4600,10 +4679,15 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
       /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.session-card-actions\s*\{\s*transition:\s*opacity/
     );
 
+    const scoreCardBlock = cssSource.match(/\.score-card\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(scoreCardBlock, /padding:\s*12px\s+10px;/);
+    assert.match(scoreCardBlock, /gap:\s*12px;/);
+
     const scoreToolbarBlock = cssSource.match(/\.score-card-toolbar\s*\{([^}]*)\}/)?.[1] ?? '';
     assert.match(scoreToolbarBlock, /display:\s*grid;/);
-    assert.match(scoreToolbarBlock, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/);
+    assert.match(scoreToolbarBlock, /grid-template-columns:\s*minmax\(0,\s*1fr\);/);
     assert.equal(Number(scoreToolbarBlock.match(/gap:\s*(\d+)px;/)?.[1]), 8);
+    assert.match(scoreToolbarBlock, /margin-bottom:\s*0;/);
 
     const unitPriceGroupBlock = cssSource.match(/\.unit-price-group\s*\{([^}]*)\}/)?.[1] ?? '';
     assert.match(unitPriceGroupBlock, /display:\s*grid;/);
@@ -4611,11 +4695,15 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     assert.equal(Number(unitPriceGroupBlock.match(/gap:\s*(\d+)px;/)?.[1]), 8);
 
     const unitPriceBoxBlock = cssSource.match(/\.unit-price-box\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(unitPriceBoxBlock, /position:\s*relative;/);
     assert.match(unitPriceBoxBlock, /display:\s*flex;/);
-    assert.match(unitPriceBoxBlock, /flex-direction:\s*column;/);
+    assert.match(unitPriceBoxBlock, /flex-direction:\s*row;/);
+    assert.match(unitPriceBoxBlock, /align-items:\s*center;/);
     assert.ok(Number(unitPriceBoxBlock.match(/min-width:\s*(\d+)px;/)?.[1]) >= 44);
-    assert.ok(Number(unitPriceBoxBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
+    assert.equal(Number(unitPriceBoxBlock.match(/min-height:\s*(\d+)px;/)?.[1]), 34);
+    assert.match(unitPriceBoxBlock, /padding:\s*6px\s+8px;/);
     assert.match(unitPriceBoxBlock, /border-radius:\s*var\(--radius-md\);/);
+    assert.match(cssSource, /\.unit-price-box::after\s*\{[^}]*inset:\s*-6px\s+0;/s);
 
     const unitPriceFocusBlock =
       cssSource.match(/\.unit-price-box\.is-keypad-active,\s*\.unit-price-box:focus-within\s*\{([^}]*)\}/)?.[1] ?? '';
@@ -4628,7 +4716,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
 
     const unitPriceInputBlock = cssSource.match(/\.unit-price-input\s*\{([^}]*)\}/)?.[1] ?? '';
     assert.match(unitPriceInputBlock, /border:\s*none;/);
-    assert.match(unitPriceInputBlock, /font-weight:\s*800;/);
+    assert.match(unitPriceInputBlock, /font-weight:\s*700;/);
     const inputFontSize = Number(unitPriceInputBlock.match(/font-size:\s*(\d+)px;/)?.[1]);
     assert.ok(inputFontSize >= 16);
 
@@ -4636,9 +4724,24 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     assert.match(unitPriceUnitBlock, /font-size:\s*10px;/);
     assert.match(unitPriceUnitBlock, /white-space:\s*nowrap;/);
 
-    const scoreAddBtnBlock = cssSource.match(/\.score-add-game-btn\s*\{([^}]*)\}/)?.[1] ?? '';
-    assert.ok(Number(scoreAddBtnBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
-    assert.match(scoreAddBtnBlock, /white-space:\s*nowrap;/);
+    const sessionHeaderNavBlock =
+      cssSource.match(/\.nav-tabs\.session-header-nav\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(sessionHeaderNavBlock, /display:\s*grid;/);
+    assert.match(sessionHeaderNavBlock, /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/);
+
+    const sessionHeaderNavBtnBlock =
+      cssSource.match(/\.session-fixed-header-row\s+\.session-header-nav-btn\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.ok(Number(sessionHeaderNavBtnBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
+    assert.ok(Number(sessionHeaderNavBtnBlock.match(/min-width:\s*(\d+)px;/)?.[1]) >= 44);
+    assert.match(sessionHeaderNavBtnBlock, /font-size:\s*14px;/);
+    assert.match(sessionHeaderNavBtnBlock, /white-space:\s*nowrap;/);
+    const headerBackBtnBlock =
+      cssSource.match(/\.app-header-fixed\s+\.header-top\s*>\s*\.header-back-btn\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.equal(Number(headerBackBtnBlock.match(/(?:^|\s)width:\s*(\d+)px;/)?.[1]), 46);
+    assert.ok(Number(headerBackBtnBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
+    assert.match(cssSource, /\.nav-tabs\.session-header-nav\s+\.session-header-nav-btn\s*\{[^}]*width:\s*100%;/s);
+    assert.match(cssSource, /\.app-shell\.has-unit-price-keypad\s+\.session-fab-btn/);
+    assert.match(cssSource, /\.app-shell\.has-fee-paid-keypad\s+\.session-fab-btn/);
 
     const hasUnitKeypadBlock =
       cssSource.match(/\.app-shell\.has-unit-price-keypad\s*\{([^}]*)\}/)?.[1] ?? '';
@@ -4998,7 +5101,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
 
     // 設定画面でプレイヤーを追加した瞬間にディスク容量不足が発生するケース
     runtimeBridge.state.writeError = new Error('ENOSPC: No space left on device');
-    runtimeUi.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    runtimeUi.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     const addForm = runtimeUi.root.querySelector('form[data-form="add-player"]');
     addForm.querySelector('#new-player-name').value = '伊藤';
     addForm.dispatchEvent(new FakeEvent('submit', { bubbles: true, cancelable: true }));
@@ -5050,7 +5153,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
         backupExporter: webExporter,
       }
     );
-    webEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    webEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     webEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     webEnv.root.querySelector('[data-action="export-json"]').click();
     const webExportRes = await webEnv.app.lastExportResult();
@@ -5080,7 +5183,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
         backupExporter: brokenWebExporter,
       }
     );
-    brokenWebEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    brokenWebEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     brokenWebEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     brokenWebEnv.root.querySelector('[data-action="export-json"]').click();
     const brokenWebRes = await brokenWebEnv.app.lastExportResult();
@@ -5115,7 +5218,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
     assert.deepEqual(nativePwaRes, { status: 'skipped-native' });
     assert.equal(swRegisterCount, 0, 'ネイティブ実行時は https: スキーム上でも Service Worker を登録しない');
 
-    nativeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    nativeEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     nativeEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
 
     // (a) ネイティブ共有完了（writeFile が uri 省略時は getUri で補完して Share.share 起動）
@@ -5194,7 +5297,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
       (store) => seedFivePlayersWithSelf(store),
       { privacySupportGuide: null }
     );
-    missingGuideEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    missingGuideEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     missingGuideEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     missingGuideEnv.root.querySelector('[data-action="open-privacy-support"]').click();
     assert.equal(missingGuideEnv.modalRoot.querySelector('[role="dialog"]'), null);
@@ -5323,6 +5426,10 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
       cssSource.match(/\.scroll-top-btn\s*\{([^}]*)\}/)?.[1] ?? '',
       '.scroll-top-btn'
     );
+    checkAllFourSafeAreas(
+      cssSource.match(/\.session-fab-btn\s*\{([^}]*)\}/)?.[1] ?? '',
+      '.session-fab-btn'
+    );
     const keypadBackdropAndDock =
       (cssSource.match(/\.modal-backdrop-keypad\s*\{([^}]*)\}/)?.[1] ?? '') +
       (cssSource.match(/\.numeric-keypad-dock\s*\{([^}]*)\}/)?.[1] ?? '');
@@ -5428,7 +5535,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
     assert.equal(bundleSwCalls, 0);
     assert.equal(bundleCap.filesByDir.DATA.has('janbo_auto_state_v1.json'), true);
     assert.equal(appEl.querySelector('h1').textContent, '雀卓');
-    appEl.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    appEl.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(appEl.querySelector('[data-ledger-player-count]').textContent, '全5人');
     appEl.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     appEl.querySelector('[data-action="open-privacy-support"]').click();
@@ -5487,7 +5594,7 @@ describe('UI検証: 設定・台帳管理画面 (00400) の3タブ構成・一�
     });
 
     // 1. 通常遷移で 00400 を開くと 4タブが描画され「プレイヤー」タブが初期選択、他タブのセクションは非表示
-    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     const tabListEl = root.querySelector('[role="tablist"]');
     assert.ok(tabListEl);
     assert.equal(tabListEl.tagName, 'DIV');
@@ -5675,7 +5782,7 @@ describe('UI検証: 設定・台帳管理画面 (00400) の3タブ構成・一�
       store.removeRule('rule-mleague');
       store.removeRule('rule-yakitori-set');
     });
-    lastRuleEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    lastRuleEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     lastRuleEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="rules"]').click();
     assert.equal(lastRuleEnv.root.querySelectorAll('[data-ledger-rule-row]').length, 1);
     lastRuleEnv.root.querySelector('[data-action="open-edit-rule"][data-rule-id="rule-one-three"]').click();
@@ -5916,11 +6023,14 @@ describe('UI検証: 対局設定の入力方式切替（素点入力 / ポイン
     modalRoot.querySelector('[data-action="close-modal"]').click();
 
     root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
-    root.querySelector('[data-action="toggle-stats-filter"]').click();
-    const ruleSelect = root.querySelector('[data-action="change-stats-rule"]');
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    const ruleSelect = modalRoot.querySelector('#stats-filter-rule');
     assert.ok(ruleSelect.querySelector('option[value="__point__"]'));
     ruleSelect.value = '__point__';
     ruleSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.equal(root.querySelector('[data-stats-filter-summary]').textContent, '全期間 / ポイント入力');
     assert.equal(root.querySelector('[data-summary-field="totalPoints"]').textContent, '+20.5pt');
     assert.equal(root.querySelector('[data-summary-field="tobiRate"]').textContent, '0.0%');
@@ -6086,7 +6196,7 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
     assert.equal(destEnv.root.querySelector('#sessions-json-import'), null);
 
     // 00400「データ・案内」タブへ移動し、2列均等配置とボタン名を確認する
-    destEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    destEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     destEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     assert.ok(destEnv.root.querySelector('.data-action-grid'));
     assert.ok(destEnv.root.querySelector('.data-danger-row [data-action="open-confirm-init"]'));
@@ -6128,7 +6238,7 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
     assert.equal(destEnv.root.querySelectorAll('[data-session-card]').length, 0);
 
     // 再度 00400「データ・案内」タブから選択して承認すると対局が1件追加される
-    destEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    destEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     destEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     await dispatchImportFile(
       destEnv,
@@ -6136,6 +6246,10 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
       'janbo-auto-session-2026-07-01-s-ui-share.json',
       exportedSessionJson
     );
+    assert.ok(destEnv.modalRoot.querySelector('.modal-panel.modal-panel-sticky'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-header'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-scroll-body [data-session-import-summary]'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-footer [data-action="confirm-session-import"][data-conflict-mode="add"]'));
     destEnv.modalRoot.querySelector('[data-action="confirm-session-import"][data-conflict-mode="add"]').click();
     assert.equal(destEnv.modalRoot.querySelector('[role="dialog"]'), null);
     assert.match(destEnv.toastRoot.textContent, /2026-07-01 の対局をインポートしました/);
@@ -6165,8 +6279,11 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
     const fullBackupJson = srcEnv.storage.getItem('janbo_auto_state_v1');
     await dispatchImportFile(destEnv, '#ledger-json-import', 'janbo-auto-backup-2026-07-01.json', fullBackupJson);
     assert.equal(destEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'JSONバックアップをインポート');
-    assert.ok(destEnv.modalRoot.querySelector('[data-action="confirm-backup-overwrite"]'));
-    assert.ok(destEnv.modalRoot.querySelector('[data-action="confirm-batch-merge"]'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-panel.modal-panel-sticky'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-header'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-scroll-body [data-batch-import-summary]'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-footer [data-action="confirm-backup-overwrite"]'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-footer [data-action="confirm-batch-merge"]'));
     destEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
 
     // 不正な exportType のJSONはエラー通知してモーダルを開かない
@@ -6228,14 +6345,21 @@ describe('UI検証: 00200 場代立替アプリ内数値キーパッド・場代
     root.querySelector('[data-action="toggle-transfer-settled"]').click();
     assert.equal(JSON.parse(storage.getItem('janbo_auto_state_v1')).settledTransfers.length, 1);
 
-    // 1. 場代立替枠クリックでモーダルを開かず下部固定キーパッドが起動し、±キーが有効であること
+    // 1. 場代立替枠クリックでモーダルを開かず下部固定キーパッドが起動し、カーソルが末尾へ移動し、±キーが有効であること
+    root.querySelector('#fee-paid-p2').selectionStart = 0;
     root.querySelector('[data-fee-paid-row="p2"]').click();
     assert.equal(modalRoot.innerHTML, '');
     const feeDock = root.querySelector('[data-fee-paid-keypad]');
     assert.ok(feeDock);
     assert.equal(root.querySelector('.app-shell').classList.contains('has-fee-paid-keypad'), true);
     assert.equal(root.querySelector('[data-fee-paid-row="p2"]').classList.contains('is-keypad-active'), true);
+    assert.equal(root.querySelector('#fee-paid-p2').selectionStart, 1);
     assert.equal(feeDock.querySelector('[data-keypad-key="sign"]').disabled, false);
+
+    // 既にアクティブな場代立替欄を再フォーカスした際もキャレットが末尾へ来ること
+    root.querySelector('#fee-paid-p2').selectionStart = 0;
+    root.querySelector('#fee-paid-p2').focus();
+    assert.equal(root.querySelector('#fee-paid-p2').selectionStart, 1);
 
     const pressFeeKey = (key) => {
       const btn = root.querySelector(`[data-fee-paid-keypad] [data-keypad-key="${key}"]`);
@@ -6332,15 +6456,18 @@ describe('UI検証: 00200 場代立替アプリ内数値キーパッド・場代
     assert.equal(root.querySelector('[data-fee-paid-keypad]'), null);
     assert.equal(root.querySelector('#fee-paid-p1').value, '10000');
 
-    // 00100 換算キーパッド表示中に Tab 相当で対象外要素（＋ 半荘追加ボタン）へフォーカス移動すると未確定値が破棄されて閉じること
+    // 00100 換算キーパッド表示中に Tab 相当で対象外要素（右下の半荘追加ボタン）へフォーカス移動すると未確定値が破棄されて閉じること
     root.querySelector('[data-action="switch-screen"][data-screen="00100"]').click();
     root.querySelector('[data-unit-price-box="rate"]').click();
     root.querySelector('[data-unit-price-keypad] [data-keypad-key="9"]').click();
     assert.equal(root.querySelector('#rate-input').value, '9');
-    root.querySelector('.score-add-game-btn').focus();
+    root.querySelector('[data-action="open-new-game-modal"]').focus();
     assert.equal(root.querySelector('[data-unit-price-keypad]'), null);
     assert.equal(root.querySelector('#rate-input').value, '50');
     root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    assert.ok(root.querySelector('.app-shell.has-fixed-header'));
+    assert.equal(root.querySelector('.session-fab-btn'), null);
+    assert.ok(root.querySelector('#main-content .session-header-info'));
 
     // 00200 場代立替キーパッド表示中に Tab 相当で #fee-split-select へフォーカス移動すると未確定値が破棄されて閉じること
     root.querySelector('[data-fee-paid-row="p1"]').click();
@@ -6827,9 +6954,9 @@ describe('UI検証: バックアップJSONマージ選択・複数ファイル�
   });
 });
 
-describe('UI検証: 対局一覧のタブ・新規対局位置入替・常時絞り込みバー・高密度カード、および下部固定新規対局モーダル＋ルール調整・メンバー選択サブモーダル (RULE-00100-001 / RULE-00500-002 / RULE-00500-004)', () => {
-  it('第1階層タブ直下への新規対局ボタン移動、常時絞り込みバー（メンバー名・日付・ルール・異常系・独立性）、および高密度カード描画を検証する', () => {
-    const { root } = mountTestApp(
+describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・設定）・横並びツールバー（新規対局・フィルターモーダル・自分のみ）・高密度カード、および下部固定新規対局モーダル＋ルール調整引き継ぎ・別モーダル (RULE-00100-001 / RULE-00100-002 / RULE-00500-002 / RULE-00500-004)', () => {
+  it('1行ヘッダー横並び、横並びツールバー（新規対局・フィルターモーダル・自分のみ）、異常系拒否、および通算成績フィルタとの双方向独立性を検証する', () => {
+    const { root, modalRoot, toastRoot } = mountTestApp(
       (store) => {
         store.initializeEmpty({ confirmed: true });
         for (const [id, name] of [
@@ -6871,81 +6998,119 @@ describe('UI検証: 対局一覧のタブ・新規対局位置入替・常時絞
       { referenceDate: '2026-12-31' }
     );
 
-    // 1. ヘッダーに「＋ 新規対局」は存在せず、タブ直下のメイン領域に配置されている
-    const header = root.querySelector('header.app-header');
-    assert.equal(header.querySelector('h1').textContent, '雀卓');
+    // 1. 最上段1行ヘッダーに「雀卓」と「対局一覧」「通算成績」「設定」が横並び配置されている
+    const header = root.querySelector('header.app-header.app-header-first-tier');
+    assert.ok(header);
+    const firstRow = header.querySelector('.header-first-tier-row');
+    assert.equal(firstRow.querySelector('h1').textContent, '雀卓');
+    assert.ok(firstRow.querySelector('.nav-tabs.first-tier-nav [data-screen="00500"]'));
+    assert.ok(firstRow.querySelector('.nav-tabs.first-tier-nav [data-screen="00600"]'));
+    assert.ok(firstRow.querySelector('.nav-tabs.first-tier-nav [data-screen="00400"]'));
     assert.equal(header.querySelector('[data-action="open-new-session"]'), null);
-    assert.ok(header.querySelector('.nav-tabs'));
-    const mainNewBtn = root.querySelector('main [data-action="open-new-session"]');
-    assert.ok(mainNewBtn);
-    assert.equal(mainNewBtn.textContent.trim(), '＋ 新規対局');
 
-    // 2. 高密度カードの上部行に対局日と半荘数が並び、3件すべて表示される
+    // 2. ヘッダー直下の横並びツールバーに「全3対局」「フィルター」「自分のみ」が並び、右下に丸い「＋」FAB・左下に「↑」ボタンが配置される
+    const toolbar = root.querySelector('[data-session-list-toolbar]');
+    assert.ok(toolbar);
+    assert.equal(toolbar.querySelector('[data-session-list-count]').textContent.trim(), '全3対局');
+    assert.equal(toolbar.querySelector('[data-action="open-new-session"]'), null);
+    assert.equal(toolbar.querySelector('[data-action="open-session-list-filter"]').textContent.trim(), 'フィルター');
+    const fabBtn = root.querySelector('.session-fab-btn[data-action="open-new-session"]');
+    assert.ok(fabBtn);
+    assert.equal(fabBtn.textContent.trim(), '＋');
+    assert.equal(fabBtn.getAttribute('aria-label'), '新規対局を作成');
+    const scrollTopBtn = root.querySelector('.scroll-top-btn[data-action="scroll-to-top"]');
+    assert.ok(scrollTopBtn);
+    assert.equal(scrollTopBtn.textContent.trim(), '↑');
+    assert.equal(scrollTopBtn.getAttribute('aria-label'), 'ページのトップへ戻る');
+    assert.ok(root.querySelector('.app-shell.has-session-fab'));
+    const selfOnlyCheckbox = toolbar.querySelector('#session-list-self-only');
+    assert.ok(selfOnlyCheckbox);
+    assert.equal(selfOnlyCheckbox.disabled, false);
+    assert.equal(selfOnlyCheckbox.checked, false);
+
+    // 3. 高密度カードの上部行に対局日と半荘数が並び、3件すべて表示される
     assert.equal(root.querySelectorAll('[data-session-card]').length, 3);
     const firstCard = root.querySelector('[data-session-card="s-dec"]');
     assert.ok(firstCard.querySelector('.session-card-head .session-card-date'));
     assert.ok(firstCard.querySelector('.session-card-head .session-card-games'));
 
-    // 3. メンバー名検索でフォーカスを維持したまま一覧を絞り込みできる
-    const memberSearch = root.querySelector('#session-list-member-search');
-    memberSearch.value = '黒瀬';
-    memberSearch.dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    // 4. 「自分のみ」チェックボックスONで自分が参加した2対局のみに絞り込まれる
+    selfOnlyCheckbox.checked = true;
+    selfOnlyCheckbox.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     assert.deepEqual(
       root.querySelectorAll('[data-session-card]').map((el) => el.dataset.sessionCard),
-      ['s-pt', 's-nov']
+      ['s-dec', 's-nov']
     );
     assert.match(root.querySelector('[data-session-list-filter-meta]').textContent, /2 \/ 3件/);
 
-    // 4. 日付（今月）と併用して1件へ絞り込み、一致0件時は空状態と解除ボタンが出る
-    const periodSelect = root.querySelector('#session-list-period');
-    periodSelect.value = 'thisMonth';
-    periodSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    // 5. 「フィルター」ボタンでモーダルが開き、メンバー名＋日付＋ルールで絞り込みできる
+    root.querySelector('[data-action="open-session-list-filter"]').click();
+    const filterForm = modalRoot.querySelector('form[data-modal-form="session-list-filter"]');
+    assert.ok(filterForm);
+    filterForm.querySelector('#session-filter-member-input').value = '黒瀬';
+    filterForm.querySelector('#session-filter-rule-input').value = 'rule-mleague';
+    filterForm.dispatchEvent(new FakeEvent('submit', { bubbles: true, cancelable: true }));
+    assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
     assert.deepEqual(
       root.querySelectorAll('[data-session-card]').map((el) => el.dataset.sessionCard),
-      ['s-pt']
+      ['s-nov']
+    );
+    assert.equal(
+      root.querySelector('[data-action="open-session-list-filter"]').textContent.trim(),
+      'フィルター(2)'
     );
 
-    const ruleSelect = root.querySelector('#session-list-rule');
-    ruleSelect.value = 'rule-one-three';
-    ruleSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    assert.equal(root.querySelectorAll('[data-session-card]').length, 0);
-    assert.ok(root.querySelector('[data-session-list-empty-filtered]'));
+    // 6. フィルターモーダルで期間指定の開始日>終了日逆転時はエラー通知してモーダルを維持する
+    root.querySelector('[data-action="open-session-list-filter"]').click();
+    const filterForm2 = modalRoot.querySelector('form[data-modal-form="session-list-filter"]');
+    const periodSel = filterForm2.querySelector('#session-filter-period-input');
+    periodSel.value = 'custom';
+    periodSel.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    const filterForm2Reloaded = modalRoot.querySelector('form[data-modal-form="session-list-filter"]');
+    filterForm2Reloaded.querySelector('#session-filter-start-date').value = '2026-12-31';
+    filterForm2Reloaded.querySelector('#session-filter-end-date').value = '2026-12-01';
+    filterForm2Reloaded.dispatchEvent(new FakeEvent('submit', { bubbles: true, cancelable: true }));
+    assert.ok(modalRoot.querySelector('form[data-modal-form="session-list-filter"]'));
+    assert.match(toastRoot.textContent, /開始日/);
+    modalRoot.querySelector('[data-action="close-modal"]').click();
 
-    // 5. 期間指定の開始日>終了日逆転時はエラーバナーを表示してカード描画を抑止する
-    root.querySelector('[data-action="reset-session-list-filter"]').click();
-    assert.equal(root.querySelectorAll('[data-session-card]').length, 3);
-    const periodSelect2 = root.querySelector('#session-list-period');
-    periodSelect2.value = 'custom';
-    periodSelect2.dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    const startInput = root.querySelector('#session-list-start-date');
-    const endInput = root.querySelector('#session-list-end-date');
-    startInput.value = '2026-12-31';
-    startInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    endInput.value = '2026-12-01';
-    endInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    assert.ok(root.querySelector('[data-session-list-filter-error]'));
-    assert.equal(root.querySelectorAll('[data-session-card]').length, 0);
-
-    // 6. 対局一覧のフィルタ状態と通算成績画面（00600）のフィルタ状態の双方向独立性（00600で条件リセットしても00500の絞り込みが保持される）
-    root.querySelector('[data-action="reset-session-list-filter"]').click();
-    const listSearchAgain = root.querySelector('#session-list-member-search');
-    listSearchAgain.value = '黒瀬';
-    listSearchAgain.dispatchEvent(new FakeEvent('input', { bubbles: true }));
-    assert.equal(root.querySelectorAll('[data-session-card]').length, 2);
-
+    // 7. 対局一覧のフィルター状態と通算成績画面（00600）のフィルター状態の双方向独立性
     root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
     assert.equal(root.querySelector('[data-stats-filter-error]'), null);
-    assert.match(root.querySelector('[data-stats-filter-summary]').textContent, /全期間/);
-    root.querySelector('[data-action="toggle-stats-filter"]').click();
-    const statsPeriod = root.querySelector('#stats-filter-period');
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター');
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    const statsPeriod = modalRoot.querySelector('#stats-filter-period');
     statsPeriod.value = 'thisMonth';
     statsPeriod.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター(1)');
     root.querySelector('[data-action="reset-stats-filter"]').click();
-    assert.match(root.querySelector('[data-stats-filter-summary]').textContent, /全期間/);
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター');
 
     root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
-    assert.equal(root.querySelector('#session-list-member-search').value, '黒瀬');
-    assert.equal(root.querySelectorAll('[data-session-card]').length, 2);
+    assert.equal(root.querySelector('#session-list-self-only').checked, true);
+    assert.equal(root.querySelectorAll('[data-session-card]').length, 1);
+
+    // 8. 絞り込み解除で全3件に戻る
+    root.querySelector('[data-action="reset-session-list-filter"]').click();
+    assert.equal(root.querySelector('#session-list-self-only').checked, false);
+    assert.equal(root.querySelector('[data-action="open-session-list-filter"]').textContent.trim(), 'フィルター');
+    assert.equal(root.querySelectorAll('[data-session-card]').length, 3);
+
+    // 9. 自分未設定時は「自分のみ」チェックボックスが非活性になり、0件空状態に旧ボタン表記が残らない
+    const { root: unsetRoot } = mountTestApp(
+      (store) => {
+        store.initializeEmpty({ confirmed: true });
+        store.addPlayer({ id: 'p1', name: '祥吾' });
+      },
+      { referenceDate: '2026-12-31' }
+    );
+    assert.equal(unsetRoot.querySelector('#session-list-self-only').disabled, true);
+    assert.equal(unsetRoot.querySelector('#session-list-self-only').checked, false);
+    assert.equal(unsetRoot.textContent.includes('＋ 新規対局'), false);
+    assert.match(unsetRoot.textContent, /右下の「＋」ボタンから対局を作成してください/);
   });
 
   it('新規対局モーダルの下部固定フッター、ルール調整別モーダル（4項目調整・適用・初期値復帰・ベース変更リセット）、およびメンバー選択別モーダルを検証する', () => {
@@ -7055,7 +7220,48 @@ describe('UI検証: 対局一覧のタブ・新規対局位置入替・常時絞
       yakitoriMode: 'top',
     });
 
-    // 5. 対局設定モーダルからルール調整を開き「初期値に戻す」で調整解除できる
+    // 5. 対局一覧へ戻って次の「＋ 新規対局」を開くと直近のルール調整が初期引き継ぎされる
+    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    root.querySelector('[data-action="open-new-session"]').click();
+    assert.ok(modalRoot.querySelector('[data-session-rule-adjusted]'));
+    assert.match(modalRoot.querySelector('[data-session-rule-summary]').textContent, /焼鳥:20pt/);
+    assert.match(modalRoot.querySelector('[data-session-rule-summary]').textContent, /100点まで/);
+
+    // 5b. 直近対局としてポイント入力セッションを作成した後、
+    //     (a) 0半荘ポイント入力対局の対局設定モーダルで「素点入力」へ切り替えたとき、
+    //     (b) 対局一覧から次の新規対局を開き「素点入力」へ切り替えたとき、
+    //     いずれも過去最新素点入力対局の ruleAdjustment が初期引き継ぎされること
+    modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="point"]').click();
+    modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(root.querySelector('.session-header-sub').textContent, '0半荘 / ポイント入力');
+
+    // (a) 0半荘ポイント入力対局の対局設定モーダル: point -> raw 切替で ruleAdjustment が引き継がれる
+    root.querySelector('[data-action="open-edit-session"]').click();
+    modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="raw"]').click();
+    assert.ok(modalRoot.querySelector('[data-session-rule-adjusted]'));
+    assert.match(modalRoot.querySelector('[data-session-rule-summary]').textContent, /焼鳥:20pt/);
+    assert.match(modalRoot.querySelector('[data-session-rule-summary]').textContent, /100点まで/);
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // (b) 対局一覧から次の新規対局を開く（直近がポイント入力）: point -> raw 切替で ruleAdjustment が引き継がれる
+    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    root.querySelector('[data-action="open-new-session"]').click();
+    assert.equal(
+      modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="point"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="raw"]').click();
+    assert.ok(modalRoot.querySelector('[data-session-rule-adjusted]'));
+    assert.match(modalRoot.querySelector('[data-session-rule-summary]').textContent, /焼鳥:20pt/);
+    assert.match(modalRoot.querySelector('[data-session-rule-summary]').textContent, /100点まで/);
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 先ほど作成した調整あり素点入力対局（2番目のカード）を開き直す
+    root.querySelectorAll('[data-session-card] [data-action="open-session"]')[1].click();
+
+    // 6. 対局設定モーダルからルール調整を開き「初期値に戻す」で調整解除できる
     root.querySelector('[data-action="open-edit-session"]').click();
     assert.ok(modalRoot.querySelector('[data-session-rule-adjusted]'));
     modalRoot.querySelector('[data-action="open-session-rule-adjust"]').click();
@@ -7069,14 +7275,82 @@ describe('UI検証: 対局一覧のタブ・新規対局位置入替・常時絞
     );
     assert.equal(root.querySelector('.session-header-sub').textContent, '0半荘 / 定番ワンスリー (10-30)');
 
-    // 6. CSS定量基準: 固定フッターモーダル・高密度カード・フィルタバー・調整ボタンの44px以上タップ領域と8px間隔を確認
+    // 7. 縦長モーダル（計算ルール編集・ユーザ変更）の固定ヘッダー＆固定フッター構成を検証
+    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    root.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
+    root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="rules"]').click();
+    root.querySelector('[data-action="open-new-rule"]').click();
+    assert.ok(modalRoot.querySelector('.modal-panel.modal-panel-sticky'));
+    assert.ok(modalRoot.querySelector('form[data-modal-form="rule"].modal-sticky-form'));
+    assert.ok(modalRoot.querySelector('.modal-sticky-header'));
+    assert.ok(modalRoot.querySelector('.modal-scroll-body'));
+    assert.ok(modalRoot.querySelector('.modal-sticky-footer button[type="submit"]'));
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
+    root.querySelector('[data-action="open-career-user-modal"]').click();
+    assert.ok(modalRoot.querySelector('.modal-panel.modal-panel-sticky'));
+    assert.ok(modalRoot.querySelector('.modal-sticky-header'));
+    assert.ok(modalRoot.querySelector('.modal-scroll-body [data-career-user-list]'));
+    assert.ok(modalRoot.querySelector('.modal-sticky-footer [data-action="close-modal"]'));
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 8. CSS定量基準: 1行ヘッダー・横並びツールバー・固定フッターモーダル・高密度カード・調整ボタンの44px以上タップ領域と8px間隔を確認
     const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+    assert.match(cssSource, /html,\s*body\s*\{[^}]*overflow-x:\s*clip;/s);
+    assert.match(cssSource, /\.app-shell\s*\{[^}]*padding-bottom:\s*calc\(80px\s*\+/s);
+    assert.match(cssSource, /\.app-shell\.has-fixed-header\s*\{[^}]*padding-top:\s*calc\(71px\s*\+/s);
+    assert.match(cssSource, /\.app-header-fixed\s*\{[^}]*position:\s*fixed;[^}]*top:\s*0;[^}]*left:\s*0;[^}]*right:\s*0;/s);
+    assert.match(cssSource, /\.app-header-fixed\s+\.header-top\s*\{[^}]*flex-wrap:\s*nowrap;/s);
+    const definedCssVars = new Set([...cssSource.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+    const usedCssVars = [...cssSource.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]);
+    const missingCssVars = [...new Set(usedCssVars.filter((v) => !definedCssVars.has(v)))];
+    assert.deepEqual(missingCssVars, [], 'styles.css 内で参照する全CSSカスタムプロパティが定義済みであること');
+    assert.match(cssSource, /\.header-first-tier-row\s*\{[^}]*flex-wrap:\s*nowrap;/s);
+    assert.match(
+      cssSource,
+      /\.nav-tabs\.first-tier-nav\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*8px;[^}]*flex:\s*0\s+1\s+auto;/s
+    );
+    assert.match(
+      cssSource,
+      /\.first-tier-nav\s+\.first-tier-nav-btn\s*\{[^}]*width:\s*100%;[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*font-size:\s*14px;/s
+    );
+    assert.match(cssSource, /\[data-ledger-panel\]\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*10px;/s);
+    assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*gap:\s*8px;/s);
+    assert.match(
+      cssSource,
+      /\.session-list-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*background:\s*var\(--surface\);[^}]*font-size:\s*13px;/s
+    );
+    assert.match(cssSource, /\.session-fab-btn\s*\{[^}]*position:\s*fixed;[^}]*width:\s*52px;[^}]*height:\s*52px;[^}]*border-radius:\s*50%;/s);
+    assert.match(cssSource, /\.app-shell\.has-session-fab\s+\.scroll-top-btn\s*\{[^}]*left:\s*calc\(16px/s);
+    assert.match(cssSource, /\.stats-toolbar\s*\{[^}]*gap:\s*8px;/s);
+    assert.match(cssSource, /\.stats-toolbar\s+\.stats-user-btn\s*\{[^}]*min-height:\s*44px;/s);
+    assert.match(cssSource, /\.stats-user-name\s*\{[^}]*font-weight:\s*600;/s);
+    assert.match(cssSource, /\.stats-toolbar-summary\s*\{[^}]*font-weight:\s*500;/s);
+    assert.match(
+      cssSource,
+      /\.stats-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*background:\s*var\(--surface\);/s
+    );
+    assert.match(cssSource, /\.session-self-only-toggle\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
+    assert.match(cssSource, /\.card\.session-card\s*\{[^}]*padding:\s*0;[^}]*gap:\s*0;/s);
     assert.match(cssSource, /\.modal-panel-sticky\s*\{[^}]*overflow:\s*hidden;/s);
     assert.match(cssSource, /\.modal-scroll-body\s*\{[^}]*overflow-y:\s*auto;/s);
-    assert.match(cssSource, /\.modal-sticky-footer\s*\{[^}]*flex-shrink:\s*0;/s);
+    const stickyFooterMatch = cssSource.match(/\.modal-sticky-footer\s*\{([^}]*)\}/s);
+    assert.ok(stickyFooterMatch);
+    assert.match(stickyFooterMatch[1], /flex-shrink:\s*0;/);
+    assert.doesNotMatch(stickyFooterMatch[1], /safe-area-inset-bottom/);
     assert.match(cssSource, /\.adjust-choice-btn\s*\{[^}]*min-height:\s*44px;[^}]*padding:\s*8px\s+4px;/s);
     assert.match(cssSource, /\.adjust-choice-row\s+\.adjust-choice-btn\s*\{[^}]*width:\s*100%;[^}]*overflow:\s*hidden;/s);
     assert.match(cssSource, /\.session-card-list\s*\{[^}]*gap:\s*8px;/s);
+    assert.match(cssSource, /\.session-card-body\s*\{[^}]*padding:\s*8px\s+12px;[^}]*gap:\s*6px;/s);
+    assert.match(cssSource, /\.session-self-metrics\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+12px;[^}]*row-gap:\s*4px;[^}]*margin-top:\s*6px;/s);
+    assert.match(cssSource, /\.session-self-unit\s*\{[^}]*font-size:\s*11px;[^}]*font-weight:\s*400;/s);
+    assert.match(cssSource, /\.session-self-ranks\s*\{[^}]*column-gap:\s*5px;[^}]*row-gap:\s*3px;/s);
+    assert.match(cssSource, /\.session-card-date\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
+    assert.match(cssSource, /\.session-card-members\s*\{[^}]*font-size:\s*14px;[^}]*font-weight:\s*500;/s);
+    assert.match(cssSource, /\.session-self-value\s*\{[^}]*font-size:\s*17px;[^}]*font-weight:\s*600;/s);
+    assert.match(cssSource, /\.session-self-value-balance\s*\{[^}]*font-size:\s*19px;[^}]*font-weight:\s*700;/s);
+    assert.match(cssSource, /\.session-rank-count\s*\{[^}]*font-size:\s*14px;[^}]*font-weight:\s*400;/s);
   });
 });
 
@@ -7443,7 +7717,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
         throw new Error('file: 環境で外部通信が呼ばれてはならない');
       },
     });
-    fileEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    fileEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     fileEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     assert.ok(fileEnv.root.querySelector('[data-account-file-offline]'));
     assert.equal(fileEnv.root.querySelector('form[data-form="account-otp-request"]'), null);
@@ -7564,7 +7838,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
       },
       { location: { protocol: 'https:' }, fetch: authFetch }
     );
-    uploadEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    uploadEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     uploadEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
 
     uploadEnv.root.querySelector('#account-otp-email').value = 'yamada@example.com';
@@ -7667,7 +7941,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
         },
       }
     );
-    downloadEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    downloadEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     downloadEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     downloadEnv.root.querySelector('#account-otp-email').value = 'dl@example.com';
     downloadEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
@@ -7740,7 +8014,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     });
     // 初回自分登録モーダルを閉じて 00400 アカウントタブへ移動
     emptyLoginEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
-    emptyLoginEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    emptyLoginEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     emptyLoginEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     emptyLoginEnv.root.querySelector('#account-otp-email').value = 'empty@example.com';
     emptyLoginEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
@@ -7764,7 +8038,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
       location: { protocol: 'https:' },
       fetch: async () => createJsonResponse(200, {}),
     });
-    noAppleEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    noAppleEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     noAppleEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     noAppleEnv.root.querySelector('[data-action="account-apple-login"]').click();
     await noAppleEnv.app.lastCloudActionResult();
@@ -7935,7 +8209,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     });
 
     fullEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
-    fullEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    fullEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     fullEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
 
     // Apple ログイン成功（ローカル空なので自動 bootstrap 完了）
@@ -8078,7 +8352,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(badgeEnv.root.querySelector('[data-pending-approval-badge]'), null);
 
     // 2. ログインして pendingApprovalCount = 3 になると 00500・00600 双方の「設定」ボタンにバッジ表示
-    badgeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    badgeEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     badgeEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     badgeEnv.root.querySelector('#account-otp-email').value = 'badge@example.com';
     badgeEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
@@ -8100,7 +8374,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
 
     // 3. サーバー側 pendingApprovalCount が 0 に更新されたらバッジ非表示
     pendingCountFromServer = 0;
-    badgeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    badgeEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     badgeEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     badgeEnv.root.querySelector('[data-action="account-refresh-bootstrap"]').click();
     await badgeEnv.app.lastCloudActionResult();
@@ -8109,7 +8383,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
 
     // 4. pendingApprovalCount = 2 へ戻してログアウトするとバッジが非表示になり未ログイン状態へ戻る
     pendingCountFromServer = 2;
-    badgeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    badgeEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     badgeEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     badgeEnv.root.querySelector('[data-action="account-refresh-bootstrap"]').click();
     await badgeEnv.app.lastCloudActionResult();
@@ -8122,7 +8396,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(badgeEnv.root.querySelector('[data-pending-approval-badge]'), null);
 
     // 5. 「データ・案内」プライバシー案内更新 (RULE-00400-008): 未ログイン端末内保存方針とログイン時収集データ（メールアドレス・ユーザーID・対局データ）・アカウント削除案内を含む
-    badgeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    badgeEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     badgeEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     badgeEnv.root.querySelector('[data-action="open-privacy-support"]').click();
     const policyText = badgeEnv.modalRoot.querySelector('[data-privacy-policy-body]').textContent;
@@ -8549,7 +8823,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
       }
     );
 
-    busyEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    busyEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     busyEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
 
     // (a-1) OTP 送信中の disabled / aria-busy="true" と二重送信抑止

@@ -231,17 +231,37 @@ export class GameSessionList {
   }
 
   /**
+   * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局セッションを返す。
+   * 素点入力セッションが0件のときは `null` を返す。
+   * @returns {GameSession|null} 最新素点入力対局セッションまたは `null`
+   */
+  latestRawSessionOrNull() {
+    for (const session of this.sortByDateDesc()) {
+      if (!session.isPointInput()) {
+        return session;
+      }
+    }
+    return null;
+  }
+
+  /**
    * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局の適用計算ルールIDを返す。
    * 新規対局作成時および0半荘対局設定切替時の計算ルール初期候補引き継ぎに用い、素点入力セッションが0件のときは `null` を返す。
    * @returns {string|null} 最新素点入力対局の計算ルールIDまたは `null`
    */
   latestRuleIdOrNull() {
-    for (const session of this.sortByDateDesc()) {
-      if (!session.isPointInput()) {
-        return session.ruleId();
-      }
-    }
-    return null;
+    const latestRaw = this.latestRawSessionOrNull();
+    return latestRaw !== null ? latestRaw.ruleId() : null;
+  }
+
+  /**
+   * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局の対局別ルール調整を返す。
+   * 新規対局作成時の対局別ルール調整引き継ぎに用い、素点入力セッションが0件または未調整のときは `null` を返す。
+   * @returns {import('./RuleAdjustment.js').RuleAdjustment|null} 最新素点入力対局の対局別ルール調整または `null`
+   */
+  latestRuleAdjustmentOrNull() {
+    const latestRaw = this.latestRawSessionOrNull();
+    return latestRaw !== null ? latestRaw.ruleAdjustment() : null;
   }
 
   /**

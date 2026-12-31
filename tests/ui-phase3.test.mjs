@@ -952,7 +952,7 @@ function createBootstrapPayload({ guests = [], rules = [createSampleRule()], ses
 }
 
 async function loginViaEmailOtp(env, email = 'self@example.com', code = '123456') {
-  env.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+  env.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
   env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
   env.root.querySelector('#account-otp-email').value = email;
   env.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
@@ -1189,7 +1189,7 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
 
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     assert.equal(env.app.sessionRoomConnection().connectionState(), 'disconnected');
-    env.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    env.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
     // 00400 画面で万一接続が残存していてもログアウト（resetPhase2CloudUiState）が防御的に切断する
     await env.app.sessionRoomConnection().connect('sess-shared-1');
