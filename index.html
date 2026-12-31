@@ -16044,9 +16044,919 @@ class BackupFileExporter {
   }
 }
 
+// --- src/ui/QrCodeSvg.js ---
+/**
+ * ISO/IEC 18004 誤り訂正レベル M（Version 1〜10）の仕様テーブルである。
+ * 各要素は version・総データコード語数・ブロック当たりの誤り訂正コード語数・Group1/Group2 ブロック構成・
+ * アライメントパターン中心座標・余りビット数・Byte モード最大バイト数を保持する。
+ * @type {ReadonlyArray<{
+ *   version: number,
+ *   moduleCount: number,
+ *   totalDataCodewords: number,
+ *   ecCodewordsPerBlock: number,
+ *   group1Blocks: number,
+ *   group1DataCodewords: number,
+ *   group2Blocks: number,
+ *   group2DataCodewords: number,
+ *   countBits: number,
+ *   maxByteLength: number,
+ *   remainderBits: number,
+ *   alignmentCoords: readonly number[]
+ * }>}
+ */
+const QR_CODE_SVG_VERSION_SPECS = Object.freeze([
+  Object.freeze({
+    version: 1,
+    moduleCount: 21,
+    totalDataCodewords: 16,
+    ecCodewordsPerBlock: 10,
+    group1Blocks: 1,
+    group1DataCodewords: 16,
+    group2Blocks: 0,
+    group2DataCodewords: 0,
+    countBits: 8,
+    maxByteLength: 14,
+    remainderBits: 0,
+    alignmentCoords: Object.freeze([]),
+  }),
+  Object.freeze({
+    version: 2,
+    moduleCount: 25,
+    totalDataCodewords: 28,
+    ecCodewordsPerBlock: 16,
+    group1Blocks: 1,
+    group1DataCodewords: 28,
+    group2Blocks: 0,
+    group2DataCodewords: 0,
+    countBits: 8,
+    maxByteLength: 26,
+    remainderBits: 7,
+    alignmentCoords: Object.freeze([6, 18]),
+  }),
+  Object.freeze({
+    version: 3,
+    moduleCount: 29,
+    totalDataCodewords: 44,
+    ecCodewordsPerBlock: 26,
+    group1Blocks: 1,
+    group1DataCodewords: 44,
+    group2Blocks: 0,
+    group2DataCodewords: 0,
+    countBits: 8,
+    maxByteLength: 42,
+    remainderBits: 7,
+    alignmentCoords: Object.freeze([6, 22]),
+  }),
+  Object.freeze({
+    version: 4,
+    moduleCount: 33,
+    totalDataCodewords: 64,
+    ecCodewordsPerBlock: 18,
+    group1Blocks: 2,
+    group1DataCodewords: 32,
+    group2Blocks: 0,
+    group2DataCodewords: 0,
+    countBits: 8,
+    maxByteLength: 62,
+    remainderBits: 7,
+    alignmentCoords: Object.freeze([6, 26]),
+  }),
+  Object.freeze({
+    version: 5,
+    moduleCount: 37,
+    totalDataCodewords: 86,
+    ecCodewordsPerBlock: 24,
+    group1Blocks: 2,
+    group1DataCodewords: 43,
+    group2Blocks: 0,
+    group2DataCodewords: 0,
+    countBits: 8,
+    maxByteLength: 84,
+    remainderBits: 7,
+    alignmentCoords: Object.freeze([6, 30]),
+  }),
+  Object.freeze({
+    version: 6,
+    moduleCount: 41,
+    totalDataCodewords: 108,
+    ecCodewordsPerBlock: 16,
+    group1Blocks: 4,
+    group1DataCodewords: 27,
+    group2Blocks: 0,
+    group2DataCodewords: 0,
+    countBits: 8,
+    maxByteLength: 106,
+    remainderBits: 7,
+    alignmentCoords: Object.freeze([6, 34]),
+  }),
+  Object.freeze({
+    version: 7,
+    moduleCount: 45,
+    totalDataCodewords: 124,
+    ecCodewordsPerBlock: 18,
+    group1Blocks: 4,
+    group1DataCodewords: 31,
+    group2Blocks: 0,
+    group2DataCodewords: 0,
+    countBits: 8,
+    maxByteLength: 122,
+    remainderBits: 0,
+    alignmentCoords: Object.freeze([6, 22, 38]),
+  }),
+  Object.freeze({
+    version: 8,
+    moduleCount: 49,
+    totalDataCodewords: 154,
+    ecCodewordsPerBlock: 22,
+    group1Blocks: 2,
+    group1DataCodewords: 38,
+    group2Blocks: 2,
+    group2DataCodewords: 39,
+    countBits: 8,
+    maxByteLength: 152,
+    remainderBits: 0,
+    alignmentCoords: Object.freeze([6, 24, 42]),
+  }),
+  Object.freeze({
+    version: 9,
+    moduleCount: 53,
+    totalDataCodewords: 182,
+    ecCodewordsPerBlock: 22,
+    group1Blocks: 3,
+    group1DataCodewords: 36,
+    group2Blocks: 2,
+    group2DataCodewords: 37,
+    countBits: 8,
+    maxByteLength: 180,
+    remainderBits: 0,
+    alignmentCoords: Object.freeze([6, 26, 46]),
+  }),
+  Object.freeze({
+    version: 10,
+    moduleCount: 57,
+    totalDataCodewords: 216,
+    ecCodewordsPerBlock: 26,
+    group1Blocks: 4,
+    group1DataCodewords: 43,
+    group2Blocks: 1,
+    group2DataCodewords: 44,
+    countBits: 16,
+    maxByteLength: 213,
+    remainderBits: 0,
+    alignmentCoords: Object.freeze([6, 28, 50]),
+  }),
+]);
+
+/**
+ * ISO/IEC 18004 準拠の Byte モード QR コード（誤り訂正レベル M、Version 1〜10 対応）を生成し、
+ * 外部依存ゼロのインライン `<svg>` 文字列およびモジュール行列を保持する結果クラスである。
+ * 8文字フレンドコードから 120文字超の対局招待・閲覧共有 URL（最大 213 UTF-8 バイト）まで収容し、
+ * 空文字・非文字列・容量超過・不正オプションは暗黙補完せず明示エラーを送出する。
+ */
+class QrCodeSvg {
+  /** @type {string} */
+  #text;
+  /** @type {Uint8Array} */
+  #utf8Bytes;
+  /** @type {(typeof QR_CODE_SVG_VERSION_SPECS)[number]} */
+  #spec;
+  /** @type {number} */
+  #quietZone;
+  /** @type {string} */
+  #darkColor;
+  /** @type {string} */
+  #lightColor;
+  /** @type {string} */
+  #ariaLabel;
+  /** @type {number|null} */
+  #pixelSize;
+  /** @type {Uint8Array} */
+  #gfExp;
+  /** @type {Uint8Array} */
+  #gfLog;
+  /** @type {Uint8Array} */
+  #matrix;
+  /** @type {Uint8Array} */
+  #isFunction;
+  /** @type {number} */
+  #maskPattern;
+
+  /**
+   * 符号化対象文字列と描画オプションを受け取り、ISO/IEC 18004 準拠の QR コードマトリクスを構築する。
+   * 非文字列・空文字・Version 10 EC M 容量（213 UTF-8 バイト）超過・不正オプション時は即座に例外を送出する。
+   * @param {string} text 符号化対象の非空文字列
+   * @param {{
+   *   quietZone?: number,
+   *   darkColor?: string,
+   *   lightColor?: string,
+   *   ariaLabel?: string,
+   *   size?: number|null
+   * }} [options] SVG 描画オプション
+   */
+  constructor(text, options = {}) {
+    if (typeof text !== 'string' || text.length === 0) {
+      throw new Error('QRコードの符号化対象は1文字以上の文字列である必要があります。');
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('QrCodeSvg のオプションはオブジェクトである必要があります。');
+    }
+
+    const {
+      quietZone = 4,
+      darkColor = '#111111',
+      lightColor = '#ffffff',
+      ariaLabel = 'QRコード',
+      size = null,
+    } = options;
+
+    if (!Number.isSafeInteger(quietZone) || quietZone < 0 || quietZone > 16) {
+      throw new Error(`quietZone は 0 以上 16 以下の整数である必要があります: ${String(quietZone)}`);
+    }
+    if (typeof darkColor !== 'string' || darkColor.trim().length === 0) {
+      throw new Error('darkColor は非空文字列である必要があります。');
+    }
+    if (typeof lightColor !== 'string' || lightColor.trim().length === 0) {
+      throw new Error('lightColor は非空文字列である必要があります。');
+    }
+    if (typeof ariaLabel !== 'string' || ariaLabel.trim().length === 0) {
+      throw new Error('ariaLabel は非空文字列である必要があります。');
+    }
+    if (size !== null && (!Number.isSafeInteger(size) || size < 32 || size > 4096)) {
+      throw new Error(`size は null または 32 以上 4096 以下の整数である必要があります: ${String(size)}`);
+    }
+
+    const utf8Bytes = new TextEncoder().encode(text);
+    let selectedSpec = null;
+    for (let i = 0; i < QR_CODE_SVG_VERSION_SPECS.length; i += 1) {
+      if (utf8Bytes.length <= QR_CODE_SVG_VERSION_SPECS[i].maxByteLength) {
+        selectedSpec = QR_CODE_SVG_VERSION_SPECS[i];
+        break;
+      }
+    }
+    if (selectedSpec === null) {
+      const maxBytes = QR_CODE_SVG_VERSION_SPECS[QR_CODE_SVG_VERSION_SPECS.length - 1].maxByteLength;
+      throw new Error(
+        `QRコードのデータ容量上限（Version 10 / EC M: ${maxBytes} バイト）を超過しています: ${utf8Bytes.length} バイト`
+      );
+    }
+
+    this.#text = text;
+    this.#utf8Bytes = utf8Bytes;
+    this.#spec = selectedSpec;
+    this.#quietZone = quietZone;
+    this.#darkColor = darkColor.trim();
+    this.#lightColor = lightColor.trim();
+    this.#ariaLabel = ariaLabel.trim();
+    this.#pixelSize = size;
+
+    // GF(256) 指数・対数テーブル（原始多項式 x^8 + x^4 + x^3 + x^2 + 1 = 0x11D）を構築する
+    const gfExp = new Uint8Array(512);
+    const gfLog = new Uint8Array(256);
+    let val = 1;
+    for (let i = 0; i < 255; i += 1) {
+      gfExp[i] = val;
+      gfLog[val] = i;
+      val <<= 1;
+      if (val & 0x100) {
+        val ^= 0x11d;
+      }
+    }
+    for (let i = 255; i < 512; i += 1) {
+      gfExp[i] = gfExp[i - 255];
+    }
+    this.#gfExp = gfExp;
+    this.#gfLog = gfLog;
+
+    const totalCells = selectedSpec.moduleCount * selectedSpec.moduleCount;
+    this.#matrix = new Uint8Array(totalCells);
+    this.#isFunction = new Uint8Array(totalCells);
+    this.#maskPattern = 0;
+
+    this.buildSymbolMatrix();
+  }
+
+  /**
+   * 符号化した元文字列を返す。
+   * @returns {string} 符号化対象文字列
+   */
+  text() {
+    return this.#text;
+  }
+
+  /**
+   * 選択された QR コード Version（1〜10）を返す。
+   * @returns {number} Version 番号
+   */
+  version() {
+    return this.#spec.version;
+  }
+
+  /**
+   * 誤り訂正レベル記号（固定で `'M'`）を返す。
+   * @returns {'M'} 誤り訂正レベル
+   */
+  errorCorrectionLevel() {
+    return 'M';
+  }
+
+  /**
+   * 1辺のモジュール数（`21 + (version - 1) * 4`）を返す。
+   * @returns {number} モジュール幅
+   */
+  moduleCount() {
+    return this.#spec.moduleCount;
+  }
+
+  /**
+   * 最小ペナルティにより採用されたマスクパターン番号（0〜7）を返す。
+   * @returns {number} マスクパターン番号
+   */
+  maskPattern() {
+    return this.#maskPattern;
+  }
+
+  /**
+   * 指定座標 `(row, col)` のモジュールが暗（黒）であるかを返す。
+   * 範囲外の座標が指定された場合は暗黙に `false` を返さず明示エラーを送出する。
+   * @param {number} row 行インデックス（0 始まり）
+   * @param {number} col 列インデックス（0 始まり）
+   * @returns {boolean} 暗モジュールであれば `true`
+   */
+  isDark(row, col) {
+    const n = this.#spec.moduleCount;
+    if (!Number.isSafeInteger(row) || !Number.isSafeInteger(col) || row < 0 || row >= n || col < 0 || col >= n) {
+      throw new Error(`QRモジュール座標が範囲外です: (${String(row)}, ${String(col)}) / size=${n}`);
+    }
+    return this.#matrix[row * n + col] === 1;
+  }
+
+  /**
+   * 指定座標 `(row, col)` が機能パターン領域（データ配置対象外）であるかを返す。
+   * @param {number} row 行インデックス（0 始まり）
+   * @param {number} col 列インデックス（0 始まり）
+   * @returns {boolean} 機能パターンであれば `true`
+   */
+  isFunctionModule(row, col) {
+    const n = this.#spec.moduleCount;
+    if (!Number.isSafeInteger(row) || !Number.isSafeInteger(col) || row < 0 || row >= n || col < 0 || col >= n) {
+      throw new Error(`QRモジュール座標が範囲外です: (${String(row)}, ${String(col)}) / size=${n}`);
+    }
+    return this.#isFunction[row * n + col] === 1;
+  }
+
+  /**
+   * GF(256) 上の乗算 `a * b` を本インスタンスの対数・指数テーブルから算出する。
+   * @param {number} a 0〜255 の被乗数
+   * @param {number} b 0〜255 の乗数
+   * @returns {number} GF(256) 積（0〜255）
+   */
+  gfMultiply(a, b) {
+    if (a === 0 || b === 0) {
+      return 0;
+    }
+    return this.#gfExp[this.#gfLog[a] + this.#gfLog[b]];
+  }
+
+  /**
+   * 指定データブロックに対する Reed-Solomon 誤り訂正コード語列（`ecCount` バイト）を算出する。
+   * @param {Uint8Array} dataBlock ブロックのデータコード語列
+   * @param {number} ecCount 誤り訂正コード語数
+   * @returns {Uint8Array} 誤り訂正コード語列
+   */
+  computeReedSolomonEc(dataBlock, ecCount) {
+    // 生成多項式 g(x) = Π_{i=0}^{ecCount-1} (x - α^i) の係数（最高次係数 1 を先頭）
+    let generator = new Uint8Array([1]);
+    for (let i = 0; i < ecCount; i += 1) {
+      const next = new Uint8Array(generator.length + 1);
+      const root = this.#gfExp[i];
+      for (let j = 0; j < generator.length; j += 1) {
+        next[j] ^= generator[j];
+        next[j + 1] ^= this.gfMultiply(generator[j], root);
+      }
+      generator = next;
+    }
+
+    const remainder = new Uint8Array(ecCount);
+    for (let i = 0; i < dataBlock.length; i += 1) {
+      const factor = dataBlock[i] ^ remainder[0];
+      for (let j = 0; j < ecCount - 1; j += 1) {
+        remainder[j] = remainder[j + 1];
+      }
+      remainder[ecCount - 1] = 0;
+      if (factor !== 0) {
+        for (let j = 0; j < ecCount; j += 1) {
+          remainder[j] ^= this.gfMultiply(generator[j + 1], factor);
+        }
+      }
+    }
+    return remainder;
+  }
+
+  /**
+   * 自身の UTF-8 バイト列を Byte モード（0100）の総データコード語列へ符号化する。
+   * 終端パターン・バイト境界パディング・パディングコード語（0xEC / 0x11）を ISO/IEC 18004 に従い付加する。
+   * @returns {Uint8Array} 総データコード語列
+   */
+  encodeDataCodewords() {
+    const spec = this.#spec;
+    const totalBits = spec.totalDataCodewords * 8;
+    const bits = [];
+
+    // モード指示子: Byte mode = 0100
+    bits.push(0, 1, 0, 0);
+
+    // 文字数指示子（Version 1〜9 は 8bit、Version 10 は 16bit）
+    const byteLen = this.#utf8Bytes.length;
+    for (let shift = spec.countBits - 1; shift >= 0; shift -= 1) {
+      bits.push((byteLen >>> shift) & 1);
+    }
+
+    // UTF-8 データバイト列
+    for (let i = 0; i < byteLen; i += 1) {
+      const b = this.#utf8Bytes[i];
+      for (let shift = 7; shift >= 0; shift -= 1) {
+        bits.push((b >>> shift) & 1);
+      }
+    }
+
+    // 終端ビット（最大 4 bit）
+    const terminatorLen = Math.min(4, totalBits - bits.length);
+    for (let i = 0; i < terminatorLen; i += 1) {
+      bits.push(0);
+    }
+
+    // バイト境界パディング
+    while (bits.length % 8 !== 0) {
+      bits.push(0);
+    }
+
+    const codewords = new Uint8Array(spec.totalDataCodewords);
+    const filledBytes = bits.length / 8;
+    for (let i = 0; i < filledBytes; i += 1) {
+      let byteVal = 0;
+      for (let bit = 0; bit < 8; bit += 1) {
+        byteVal = (byteVal << 1) | bits[i * 8 + bit];
+      }
+      codewords[i] = byteVal;
+    }
+
+    const padBytes = [0xec, 0x11];
+    for (let i = filledBytes; i < spec.totalDataCodewords; i += 1) {
+      codewords[i] = padBytes[(i - filledBytes) % 2];
+    }
+
+    return codewords;
+  }
+
+  /**
+   * 総データコード語列をブロック分割・Reed-Solomon 計算・インターリーブし、最終ビットストリームを生成する。
+   * @returns {Uint8Array} 各要素 0 または 1 の最終配置ビット列
+   */
+  buildInterleavedBitStream() {
+    const spec = this.#spec;
+    const dataCodewords = this.encodeDataCodewords();
+
+    /** @type {Array<Uint8Array>} */
+    const dataBlocks = [];
+    /** @type {Array<Uint8Array>} */
+    const ecBlocks = [];
+    let offset = 0;
+
+    for (let b = 0; b < spec.group1Blocks; b += 1) {
+      const block = dataCodewords.slice(offset, offset + spec.group1DataCodewords);
+      offset += spec.group1DataCodewords;
+      dataBlocks.push(block);
+      ecBlocks.push(this.computeReedSolomonEc(block, spec.ecCodewordsPerBlock));
+    }
+    for (let b = 0; b < spec.group2Blocks; b += 1) {
+      const block = dataCodewords.slice(offset, offset + spec.group2DataCodewords);
+      offset += spec.group2DataCodewords;
+      dataBlocks.push(block);
+      ecBlocks.push(this.computeReedSolomonEc(block, spec.ecCodewordsPerBlock));
+    }
+
+    const maxDataLen = Math.max(spec.group1DataCodewords, spec.group2DataCodewords);
+    const interleaved = [];
+    for (let col = 0; col < maxDataLen; col += 1) {
+      for (let b = 0; b < dataBlocks.length; b += 1) {
+        if (col < dataBlocks[b].length) {
+          interleaved.push(dataBlocks[b][col]);
+        }
+      }
+    }
+    for (let col = 0; col < spec.ecCodewordsPerBlock; col += 1) {
+      for (let b = 0; b < ecBlocks.length; b += 1) {
+        interleaved.push(ecBlocks[b][col]);
+      }
+    }
+
+    const bitStream = new Uint8Array(interleaved.length * 8 + spec.remainderBits);
+    let bitPos = 0;
+    for (let i = 0; i < interleaved.length; i += 1) {
+      const cw = interleaved[i];
+      for (let shift = 7; shift >= 0; shift -= 1) {
+        bitStream[bitPos] = (cw >>> shift) & 1;
+        bitPos += 1;
+      }
+    }
+    return bitStream;
+  }
+
+  /**
+   * 機能パターン（ファインダ・セパレータ・タイミング・アライメント・暗モジュール・形式/バージョン情報領域）をマトリクスへ配置する。
+   */
+  placeFunctionPatterns() {
+    const n = this.#spec.moduleCount;
+    const setFunc = (row, col, dark) => {
+      if (row < 0 || row >= n || col < 0 || col >= n) {
+        return;
+      }
+      const idx = row * n + col;
+      this.#matrix[idx] = dark ? 1 : 0;
+      this.#isFunction[idx] = 1;
+    };
+
+    // ファインダパターン（7x7）＋ 周囲セパレータ（1モジュール）を3隅へ配置
+    const finderOrigins = [
+      [0, 0],
+      [0, n - 7],
+      [n - 7, 0],
+    ];
+    for (let f = 0; f < finderOrigins.length; f += 1) {
+      const [baseR, baseC] = finderOrigins[f];
+      for (let dr = -1; dr <= 7; dr += 1) {
+        for (let dc = -1; dc <= 7; dc += 1) {
+          const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+          const isBorder = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+          const isCenter = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+          setFunc(baseR + dr, baseC + dc, inOuter && (isBorder || isCenter));
+        }
+      }
+    }
+
+    // タイミングパターン（row 6 および col 6）
+    for (let i = 8; i < n - 8; i += 1) {
+      const dark = i % 2 === 0;
+      setFunc(6, i, dark);
+      setFunc(i, 6, dark);
+    }
+
+    // アライメントパターン（5x5）
+    const coords = this.#spec.alignmentCoords;
+    for (let i = 0; i < coords.length; i += 1) {
+      for (let j = 0; j < coords.length; j += 1) {
+        const cr = coords[i];
+        const cc = coords[j];
+        // 3隅のファインダ領域と重なる位置はスキップする
+        if ((i === 0 && j === 0) || (i === 0 && j === coords.length - 1) || (i === coords.length - 1 && j === 0)) {
+          continue;
+        }
+        for (let dr = -2; dr <= 2; dr += 1) {
+          for (let dc = -2; dc <= 2; dc += 1) {
+            const dist = Math.max(Math.abs(dr), Math.abs(dc));
+            setFunc(cr + dr, cc + dc, dist === 0 || dist === 2);
+          }
+        }
+      }
+    }
+
+    // 固定暗モジュール（4 * version + 9, 8）
+    setFunc(4 * this.#spec.version + 9, 8, true);
+
+    // 形式情報領域（15ビット × 2箇所）を予約する（ビット値はマスク適用後に書き込む）
+    for (let i = 0; i <= 8; i += 1) {
+      if (i !== 6) {
+        setFunc(8, i, false);
+        setFunc(i, 8, false);
+      }
+    }
+    for (let i = 0; i < 7; i += 1) {
+      setFunc(n - 1 - i, 8, false);
+    }
+    for (let i = 0; i < 8; i += 1) {
+      setFunc(8, n - 8 + i, false);
+    }
+
+    // Version 7〜10 は Golay(18, 6) バージョン情報（18ビット × 2箇所）を書き込む
+    if (this.#spec.version >= 7) {
+      let rem = this.#spec.version << 12;
+      for (let bit = 17; bit >= 12; bit -= 1) {
+        if ((rem >>> bit) & 1) {
+          rem ^= 0x1f25 << (bit - 12);
+        }
+      }
+      const versionBits = (this.#spec.version << 12) | rem;
+      for (let i = 0; i < 18; i += 1) {
+        const dark = ((versionBits >>> i) & 1) === 1;
+        const a = Math.floor(i / 3);
+        const b = n - 11 + (i % 3);
+        setFunc(a, b, dark);
+        setFunc(b, a, dark);
+      }
+    }
+  }
+
+  /**
+   * 形式情報ビット列（EC Level M = `00`、指定マスク番号 `0..7`、BCH(15,5) + 0x5412 XOR）を対象マトリクスへ書き込む。
+   * @param {Uint8Array} targetMatrix 書き込み先マトリクス
+   * @param {number} maskPattern マスクパターン番号（0〜7）
+   */
+  writeFormatInformation(targetMatrix, maskPattern) {
+    const n = this.#spec.moduleCount;
+    // EC Level M = 00（2bit）+ maskPattern（3bit）
+    const data5 = maskPattern & 0x07;
+    let rem = data5 << 10;
+    for (let bit = 14; bit >= 10; bit -= 1) {
+      if ((rem >>> bit) & 1) {
+        rem ^= 0x537 << (bit - 10);
+      }
+    }
+    const formatBits = ((data5 << 10) | rem) ^ 0x5412;
+
+    const bitAt = (index) => ((formatBits >>> index) & 1);
+
+    // 1箇所目（左上ファインダ周囲: bit 14 -> 0）
+    const copy1Coords = [
+      [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5],
+      [8, 7], [8, 8], [7, 8],
+      [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
+    ];
+    for (let i = 0; i < 15; i += 1) {
+      const [r, c] = copy1Coords[i];
+      targetMatrix[r * n + c] = bitAt(14 - i);
+    }
+
+    // 2箇所目（左下・右上ファインダ周囲: bit 14 -> 0）
+    for (let i = 0; i < 7; i += 1) {
+      targetMatrix[(n - 1 - i) * n + 8] = bitAt(14 - i);
+    }
+    for (let i = 0; i < 8; i += 1) {
+      targetMatrix[8 * n + (n - 8 + i)] = bitAt(7 - i);
+    }
+  }
+
+  /**
+   * マスクパターン番号 `maskPattern`（0〜7）に対して座標 `(row, col)` が反転対象であるかを判定する。
+   * 座標が本 QR シンボルのモジュール範囲外の場合は明示エラーを送出する。
+   * @param {number} maskPattern マスクパターン番号（0〜7）
+   * @param {number} row 行インデックス
+   * @param {number} col 列インデックス
+   * @returns {boolean} 反転対象であれば `true`
+   */
+  shouldMaskModule(maskPattern, row, col) {
+    const n = this.#spec.moduleCount;
+    if (!Number.isSafeInteger(row) || !Number.isSafeInteger(col) || row < 0 || row >= n || col < 0 || col >= n) {
+      throw new Error(`QRモジュール座標が範囲外です: (${String(row)}, ${String(col)}) / size=${n}`);
+    }
+    switch (maskPattern) {
+      case 0:
+        return (row + col) % 2 === 0;
+      case 1:
+        return row % 2 === 0;
+      case 2:
+        return col % 3 === 0;
+      case 3:
+        return (row + col) % 3 === 0;
+      case 4:
+        return (Math.floor(row / 2) + Math.floor(col / 3)) % 2 === 0;
+      case 5:
+        return ((row * col) % 2) + ((row * col) % 3) === 0;
+      case 6:
+        return (((row * col) % 2) + ((row * col) % 3)) % 2 === 0;
+      case 7:
+        return (((row + col) % 2) + ((row * col) % 3)) % 2 === 0;
+      default:
+        throw new Error(`未定義の QR マスクパターンです: ${String(maskPattern)}`);
+    }
+  }
+
+  /**
+   * ISO/IEC 18004 の 4 条件（N1: 同色連続、N2: 2x2 同色ブロック、N3: ファインダ類似列、N4: 暗モジュール比率）による
+   * マスク評価ペナルティ合計スコアを算出する。
+   * @param {Uint8Array} candidateMatrix 評価対象マトリクス
+   * @returns {number} ペナルティスコア合計（小さいほど良好）
+   */
+  evaluateMaskPenalty(candidateMatrix) {
+    const n = this.#spec.moduleCount;
+    let penalty = 0;
+
+    // N1: 行・列ごとの同色 5 連続以上（3 + (len - 5)）
+    for (let r = 0; r < n; r += 1) {
+      let runColor = candidateMatrix[r * n];
+      let runLen = 1;
+      for (let c = 1; c < n; c += 1) {
+        const cur = candidateMatrix[r * n + c];
+        if (cur === runColor) {
+          runLen += 1;
+        } else {
+          if (runLen >= 5) {
+            penalty += 3 + (runLen - 5);
+          }
+          runColor = cur;
+          runLen = 1;
+        }
+      }
+      if (runLen >= 5) {
+        penalty += 3 + (runLen - 5);
+      }
+    }
+    for (let c = 0; c < n; c += 1) {
+      let runColor = candidateMatrix[c];
+      let runLen = 1;
+      for (let r = 1; r < n; r += 1) {
+        const cur = candidateMatrix[r * n + c];
+        if (cur === runColor) {
+          runLen += 1;
+        } else {
+          if (runLen >= 5) {
+            penalty += 3 + (runLen - 5);
+          }
+          runColor = cur;
+          runLen = 1;
+        }
+      }
+      if (runLen >= 5) {
+        penalty += 3 + (runLen - 5);
+      }
+    }
+
+    // N2: 2x2 同色ブロック（各 +3）
+    for (let r = 0; r < n - 1; r += 1) {
+      for (let c = 0; c < n - 1; c += 1) {
+        const v = candidateMatrix[r * n + c];
+        if (
+          v === candidateMatrix[r * n + c + 1] &&
+          v === candidateMatrix[(r + 1) * n + c] &&
+          v === candidateMatrix[(r + 1) * n + c + 1]
+        ) {
+          penalty += 3;
+        }
+      }
+    }
+
+    // N3: 1:1:3:1:1 + 4白 パターン（10111010000 または 00001011101、各 +40）
+    const p1 = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+    const p2 = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];
+    for (let r = 0; r < n; r += 1) {
+      for (let c = 0; c <= n - 11; c += 1) {
+        let match1 = true;
+        let match2 = true;
+        for (let k = 0; k < 11; k += 1) {
+          const val = candidateMatrix[r * n + c + k];
+          if (val !== p1[k]) match1 = false;
+          if (val !== p2[k]) match2 = false;
+        }
+        if (match1) penalty += 40;
+        if (match2) penalty += 40;
+      }
+    }
+    for (let c = 0; c < n; c += 1) {
+      for (let r = 0; r <= n - 11; r += 1) {
+        let match1 = true;
+        let match2 = true;
+        for (let k = 0; k < 11; k += 1) {
+          const val = candidateMatrix[(r + k) * n + c];
+          if (val !== p1[k]) match1 = false;
+          if (val !== p2[k]) match2 = false;
+        }
+        if (match1) penalty += 40;
+        if (match2) penalty += 40;
+      }
+    }
+
+    // N4: 暗モジュール比率と 50% の乖離（5% 刻み × 10）
+    let darkCount = 0;
+    const total = n * n;
+    for (let i = 0; i < total; i += 1) {
+      darkCount += candidateMatrix[i];
+    }
+    const percentDiff = Math.abs(darkCount * 100 - total * 50);
+    penalty += Math.floor(percentDiff / (total * 5)) * 10;
+
+    return penalty;
+  }
+
+  /**
+   * 機能パターン配置・データビットジグザグ配置・8種マスク評価を実行し、最終 QR コードマトリクスを確定する。
+   */
+  buildSymbolMatrix() {
+    this.placeFunctionPatterns();
+    const bitStream = this.buildInterleavedBitStream();
+    const n = this.#spec.moduleCount;
+
+    // 右下から 2 列ずつジグザグ配置する（col === 6 はタイミング列のためスキップ）
+    let bitIndex = 0;
+    let upward = true;
+    for (let rightCol = n - 1; rightCol >= 1; rightCol -= 2) {
+      if (rightCol === 6) {
+        rightCol = 5;
+      }
+      for (let step = 0; step < n; step += 1) {
+        const row = upward ? n - 1 - step : step;
+        for (let dc = 0; dc < 2; dc += 1) {
+          const col = rightCol - dc;
+          const idx = row * n + col;
+          if (this.#isFunction[idx] === 1) {
+            continue;
+          }
+          this.#matrix[idx] = bitIndex < bitStream.length ? bitStream[bitIndex] : 0;
+          bitIndex += 1;
+        }
+      }
+      upward = !upward;
+    }
+
+    if (bitIndex !== bitStream.length) {
+      throw new Error(
+        `QRコードのデータビット配置数が仕様と一致しません: placed=${bitIndex}, expected=${bitStream.length}`
+      );
+    }
+
+    // マスクパターン 0〜7 の中から最小ペナルティの候補を選択する
+    let bestMask = 0;
+    let bestPenalty = Number.POSITIVE_INFINITY;
+    let bestMatrix = null;
+
+    for (let mask = 0; mask < 8; mask += 1) {
+      const candidate = new Uint8Array(this.#matrix);
+      for (let r = 0; r < n; r += 1) {
+        for (let c = 0; c < n; c += 1) {
+          const idx = r * n + c;
+          if (this.#isFunction[idx] === 0 && this.shouldMaskModule(mask, r, c)) {
+            candidate[idx] ^= 1;
+          }
+        }
+      }
+      this.writeFormatInformation(candidate, mask);
+      const penalty = this.evaluateMaskPenalty(candidate);
+      if (penalty < bestPenalty) {
+        bestPenalty = penalty;
+        bestMask = mask;
+        bestMatrix = candidate;
+      }
+    }
+
+    this.#matrix = bestMatrix;
+    this.#maskPattern = bestMask;
+  }
+
+  /**
+   * クワイエットゾーン付きの鮮明な `<svg>` 文字列を生成して返す。
+   * 全暗モジュールを単一 `<path>`（横連続ラン結合）へ集約し、軽量かつ高精細に描画する。
+   * @returns {string} `<svg ...>...</svg>` 文字列
+   */
+  toSvgString() {
+    const n = this.#spec.moduleCount;
+    const q = this.#quietZone;
+    const totalDim = n + q * 2;
+    const segments = [];
+
+    for (let r = 0; r < n; r += 1) {
+      let c = 0;
+      while (c < n) {
+        if (this.#matrix[r * n + c] === 1) {
+          const start = c;
+          while (c < n && this.#matrix[r * n + c] === 1) {
+            c += 1;
+          }
+          const runLen = c - start;
+          segments.push(`M${start + q},${r + q}h${runLen}v1h-${runLen}z`);
+        } else {
+          c += 1;
+        }
+      }
+    }
+
+    const escapeAttr = (rawText) =>
+      String(rawText)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const sizeAttrs =
+      this.#pixelSize !== null
+        ? ` width="${this.#pixelSize}" height="${this.#pixelSize}"`
+        : '';
+    const escapedLabel = escapeAttr(this.#ariaLabel);
+    const escapedLight = escapeAttr(this.#lightColor);
+    const escapedDark = escapeAttr(this.#darkColor);
+
+    return (
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalDim} ${totalDim}"${sizeAttrs}` +
+      ` role="img" aria-label="${escapedLabel}" shape-rendering="crispEdges"` +
+      ` data-qr-version="${this.#spec.version}" data-qr-modules="${n}">` +
+      `<rect width="${totalDim}" height="${totalDim}" fill="${escapedLight}"/>` +
+      `<path d="${segments.join('')}" fill="${escapedDark}"/>` +
+      `</svg>`
+    );
+  }
+}
+
 // --- src/ui/CloudSyncClient.js ---
 /**
- * 雀卓のクラウド認証・アカウント管理・初期同期（initial-upload / bootstrap）を担う通信クライアントクラスである。
+ * 雀卓のクラウド認証・アカウント管理・台帳/対局/フレンド/引き継ぎ/招待 API 通信およびメタデータ同期を担うクライアントクラスである。
  * Access Token はメモリ上のみで保持し、Refresh Token のみを指定ストレージへ保管する。
  * `file:` プロトコル実行時は外部通信をすべて遮断し、API エラーおよび 401 リフレッシュ失敗時は暗黙補完せず明示エラーを送出する。
  */
@@ -16079,6 +16989,16 @@ class CloudSyncClient {
   #accountDetails;
   /** @type {number} */
   #pendingApprovalCount;
+  /** @type {Map<string, object>} */
+  #guestsMeta;
+  /** @type {Map<string, object>} */
+  #rulesMeta;
+  /** @type {Map<string, object>} */
+  #sessionsMeta;
+  /** @type {Array<object>} */
+  #friends;
+  /** @type {Array<object>} */
+  #guestClaims;
   /** @type {Promise<object>|null} */
   #refreshPromise;
   /** @type {number} */
@@ -16158,6 +17078,11 @@ class CloudSyncClient {
     this.#refreshTokenExpiresAt = null;
     this.#accountDetails = null;
     this.#pendingApprovalCount = 0;
+    this.#guestsMeta = new Map();
+    this.#rulesMeta = new Map();
+    this.#sessionsMeta = new Map();
+    this.#friends = [];
+    this.#guestClaims = [];
     this.#refreshPromise = null;
     this.#mutationSeq = 1;
 
@@ -16368,7 +17293,7 @@ class CloudSyncClient {
   }
 
   /**
-   * メモリ上の認証トークン・アカウント情報・承認待ち件数およびストレージ上の Refresh Token を即時破棄する。
+   * メモリ上の認証トークン・アカウント情報・承認待ち件数・全クラウドメタデータおよびストレージ上の Refresh Token を即時破棄する。
    */
   clearSession() {
     this.#accessToken = null;
@@ -16376,6 +17301,11 @@ class CloudSyncClient {
     this.#refreshTokenExpiresAt = null;
     this.#accountDetails = null;
     this.#pendingApprovalCount = 0;
+    this.#guestsMeta.clear();
+    this.#rulesMeta.clear();
+    this.#sessionsMeta.clear();
+    this.#friends = [];
+    this.#guestClaims = [];
     this.persistRefreshToken(null);
   }
 
@@ -16968,7 +17898,7 @@ class CloudSyncClient {
       user: { ...result.account.user },
       authProviders: result.account.authProviders.map((provider) => ({ ...provider })),
     };
-    this.#pendingApprovalCount = result.pendingApprovalCount;
+    this.applyBootstrapMetadata(result);
     return result;
   }
 
@@ -17275,235 +18205,18 @@ class CloudSyncClient {
     const settledTransfers = [];
 
     for (const s of bootstrap.sessions) {
-      if (s.inputModeType !== 'raw' && s.inputModeType !== 'point') {
-        throw new Error(`未定義の入力方式である: ${String(s.inputModeType)}`);
-      }
-      let resolvedRuleId = null;
-      let resolvedRuleAdjustment = null;
-
-      if (s.inputModeType === 'raw') {
-        if (!s.appliedRule || typeof s.appliedRule !== 'object') {
-          throw new Error(`素点入力対局に凍結ルールスナップショットが欠落している: ${s.gameSessionId}`);
-        }
-        const applied = s.appliedRule;
-        const appliedUma = [
-          requireTenthPointNumber(applied.uma1stTenth, '凍結ルール ウマ1位'),
-          requireTenthPointNumber(applied.uma2ndTenth, '凍結ルール ウマ2位'),
-          requireTenthPointNumber(applied.uma3rdTenth, '凍結ルール ウマ3位'),
-          requireTenthPointNumber(applied.uma4thTenth, '凍結ルール ウマ4位'),
-        ];
-        const appliedTobiBonus = requireTenthPointNumber(applied.tobiBonusTenth, '凍結ルール トビ賞');
-        const appliedYakitoriPenalty = requireTenthPointNumber(
-          applied.yakitoriPenaltyTenth,
-          '凍結ルール 焼き鳥ペナルティ'
-        );
-        const baseRule = s.scoringRuleId ? ruleById.get(s.scoringRuleId) ?? null : null;
-        const canAttachToBase =
-          baseRule !== null &&
-          baseRule.startPoints === applied.startScoreAmount &&
-          baseRule.returnPoints === applied.returnScoreAmount &&
-          baseRule.uma[0] === appliedUma[0] &&
-          baseRule.uma[1] === appliedUma[1] &&
-          baseRule.uma[2] === appliedUma[2] &&
-          baseRule.uma[3] === appliedUma[3];
-
-        if (canAttachToBase) {
-          resolvedRuleId = baseRule.id;
-          const adj = {};
-          if (
-            baseRule.roundingUnit !== applied.roundingUnitAmount ||
-            baseRule.roundingMethod !== applied.roundingMethodType
-          ) {
-            adj.roundingUnit = applied.roundingUnitAmount;
-            adj.roundingMethod =
-              applied.roundingUnitAmount === 100 ? 'none' : applied.roundingMethodType;
-          }
-          if (baseRule.tieRule !== applied.tieRuleType) {
-            adj.tieRule = applied.tieRuleType;
-          }
-          if (
-            baseRule.tobiEnabled !== Boolean(applied.tobiEnabled) ||
-            baseRule.tobiBonus !== appliedTobiBonus ||
-            baseRule.hakoshita !== Boolean(applied.hakoshita)
-          ) {
-            adj.tobiEnabled = Boolean(applied.tobiEnabled);
-            adj.tobiBonus = appliedTobiBonus;
-            adj.hakoshita = Boolean(applied.hakoshita);
-          }
-          if (
-            baseRule.yakitoriEnabled !== Boolean(applied.yakitoriEnabled) ||
-            baseRule.yakitoriPenalty !== appliedYakitoriPenalty ||
-            baseRule.yakitoriMode !== applied.yakitoriModeType
-          ) {
-            adj.yakitoriEnabled = Boolean(applied.yakitoriEnabled);
-            adj.yakitoriPenalty = appliedYakitoriPenalty;
-            adj.yakitoriMode = applied.yakitoriModeType;
-          }
-          resolvedRuleAdjustment = Object.keys(adj).length > 0 ? adj : null;
-        } else {
-          const frozenRuleId = `frozen_${s.gameSessionId}`;
-          if (!ruleById.has(frozenRuleId)) {
-            const frozenRule = {
-              id: frozenRuleId,
-              name: applied.ruleName,
-              isPreset: false,
-              startPoints: applied.startScoreAmount,
-              returnPoints: applied.returnScoreAmount,
-              uma: appliedUma,
-              roundingUnit: applied.roundingUnitAmount,
-              roundingMethod:
-                applied.roundingUnitAmount === 100 ? 'none' : applied.roundingMethodType,
-              tieRule: applied.tieRuleType,
-              tobiEnabled: Boolean(applied.tobiEnabled),
-              tobiBonus: appliedTobiBonus,
-              hakoshita: Boolean(applied.hakoshita),
-              yakitoriEnabled: Boolean(applied.yakitoriEnabled),
-              yakitoriPenalty: appliedYakitoriPenalty,
-              yakitoriMode: applied.yakitoriModeType,
-            };
-            ruleRecords.push(frozenRule);
-            ruleById.set(frozenRuleId, frozenRule);
-          }
-          resolvedRuleId = frozenRuleId;
-          resolvedRuleAdjustment = null;
-        }
-      }
-
-      sessionRecords.push({
-        id: s.gameSessionId,
-        date: s.gameDate,
-        memo: typeof s.memoText === 'string' ? s.memoText : '',
-        inputMode: s.inputModeType,
-        ruleId: resolvedRuleId,
-        ruleAdjustment: resolvedRuleAdjustment,
-        rate: s.pointRateAmount,
-        chipPrice: s.chipRateAmount,
-        feeSplitMode: s.tableFeeSplitType,
+      const converted = this.convertCloudSessionToLocalRecords(s, {
+        currentUserId: accountUser.userId,
+        playerById,
+        usedNames,
+        ruleRecords,
+        ruleById,
       });
-
-      const slotToPlayerId = new Map();
-      const sortedParticipants = [...s.participants].sort((a, b) => a.slotNo - b.slotNo);
-      for (let idx = 0; idx < sortedParticipants.length; idx += 1) {
-        const part = sortedParticipants[idx];
-        let localPlayerId;
-        if (part.participantType === 'USER' && typeof part.userId === 'string' && part.userId.length > 0) {
-          localPlayerId = part.userId;
-          if (!playerById.has(localPlayerId)) {
-            playerById.set(localPlayerId, {
-              id: localPlayerId,
-              name: allocateUniqueName(part.displayName),
-            });
-          }
-        } else if (
-          part.participantType === 'GUEST' &&
-          part.ownerUserId === accountUser.userId &&
-          typeof part.guestPlayerId === 'string' &&
-          part.guestPlayerId.length > 0 &&
-          playerById.has(part.guestPlayerId)
-        ) {
-          localPlayerId = part.guestPlayerId;
-        } else if (part.participantType === 'GUEST') {
-          if (
-            typeof part.ownerUserId !== 'string' ||
-            part.ownerUserId.trim().length === 0 ||
-            typeof part.guestPlayerId !== 'string' ||
-            part.guestPlayerId.trim().length === 0
-          ) {
-            throw new Error(
-              `ゲスト参加者の所有者IDまたはゲストIDが欠落している: session=${s.gameSessionId}, slot=${String(part.slotNo)}`
-            );
-          }
-          localPlayerId = `guest_${part.ownerUserId}_${part.guestPlayerId}`;
-          if (!playerById.has(localPlayerId)) {
-            playerById.set(localPlayerId, {
-              id: localPlayerId,
-              name: allocateUniqueName(part.displayName),
-            });
-          }
-        } else if (part.participantType === 'WITHDRAWN') {
-          localPlayerId = `withdrawn_${s.gameSessionId}_s${part.slotNo}`;
-          if (!playerById.has(localPlayerId)) {
-            playerById.set(localPlayerId, {
-              id: localPlayerId,
-              name: allocateUniqueName(part.displayName),
-            });
-          }
-        } else {
-          throw new Error(`未定義の参加者区分である: ${String(part.participantType)}`);
-        }
-
-        slotToPlayerId.set(part.slotNo, localPlayerId);
-        sessionParticipants.push({
-          sessionId: s.gameSessionId,
-          playerId: localPlayerId,
-          orderIndex: idx,
-          chips: part.chipDeltaCount,
-          feePaid: part.tableFeePaidAmount,
-          manualFeeShare: part.manualTableFeeAmount,
-        });
-      }
-
-      const sortedHalfGames = [...s.halfGames].sort((a, b) => a.halfGameNo - b.halfGameNo);
-      for (const hg of sortedHalfGames) {
-        halfGames.push({
-          id: hg.halfGameId,
-          sessionId: s.gameSessionId,
-          gameNumber: hg.halfGameNo,
-        });
-        for (const entry of hg.entries) {
-          const entryPlayerId = slotToPlayerId.get(entry.slotNo);
-          if (!entryPlayerId) {
-            throw new Error(`半荘明細のスロット番号が参加者に存在しない: slot=${String(entry.slotNo)}`);
-          }
-          if (s.inputModeType === 'raw') {
-            const bustedBy =
-              entry.tobiTargetSlotNo !== null && entry.tobiTargetSlotNo !== undefined
-                ? slotToPlayerId.get(entry.tobiTargetSlotNo) ?? null
-                : null;
-            if (
-              entry.tobiTargetSlotNo !== null &&
-              entry.tobiTargetSlotNo !== undefined &&
-              bustedBy === null
-            ) {
-              throw new Error(`飛ばし相手のスロット番号が参加者に存在しない: slot=${String(entry.tobiTargetSlotNo)}`);
-            }
-            halfGameEntries.push({
-              halfGameId: hg.halfGameId,
-              playerId: entryPlayerId,
-              seatOrder: entry.tiePriorityOrder,
-              rawScore: entry.rawScoreAmount,
-              bustedBy,
-              yakitori: Boolean(entry.yakitori),
-            });
-          } else {
-            halfGameEntries.push({
-              halfGameId: hg.halfGameId,
-              playerId: entryPlayerId,
-              seatOrder: entry.tiePriorityOrder,
-              rawScore: null,
-              directPoint: requireTenthPointNumber(entry.directPointTenth, '直接入力ポイント'),
-              bustedBy: null,
-              yakitori: false,
-            });
-          }
-        }
-      }
-
-      for (const tr of s.settledTransfers ?? []) {
-        const fromPlayerId = slotToPlayerId.get(tr.fromSlotNo);
-        const toPlayerId = slotToPlayerId.get(tr.toSlotNo);
-        if (!fromPlayerId || !toPlayerId) {
-          throw new Error(
-            `ポイント移動完了のスロット番号が参加者に存在しない: ${String(tr.fromSlotNo)}->${String(tr.toSlotNo)}`
-          );
-        }
-        settledTransfers.push({
-          sessionId: s.gameSessionId,
-          fromPlayerId,
-          toPlayerId,
-          amount: tr.transferAmount,
-        });
-      }
+      sessionRecords.push(converted.sessionRecord);
+      sessionParticipants.push(...converted.participantRecords);
+      halfGames.push(...converted.halfGameRecords);
+      halfGameEntries.push(...converted.halfGameEntryRecords);
+      settledTransfers.push(...converted.settledTransferRecords);
     }
 
     return JSON.stringify(
@@ -17522,6 +18235,2669 @@ class CloudSyncClient {
       null,
       2
     );
+  }
+
+  // =========================================================================
+  // クラウドメタデータ保持・スロット解決・ローカル反映支援（Phase 2）
+  // =========================================================================
+
+  /**
+   * クラウド側のゲスト台帳メタデータ一覧のディープコピーを返す。
+   * @returns {Array<object>} ゲストメタデータ配列
+   */
+  guestsMeta() {
+    return JSON.parse(JSON.stringify([...this.#guestsMeta.values()]));
+  }
+
+  /**
+   * 指定ゲスト ID のクラウドメタデータを返す。未保持時は `null` を返す。
+   * @param {string} guestPlayerId ゲストプレイヤー ID
+   * @returns {object|null} ゲストメタデータまたは `null`
+   */
+  guestMeta(guestPlayerId) {
+    if (typeof guestPlayerId !== 'string' || guestPlayerId.trim().length === 0) {
+      throw new Error('guestPlayerId は非空文字列である必要があります。');
+    }
+    const found = this.#guestsMeta.get(guestPlayerId.trim()) ?? null;
+    return found === null ? null : JSON.parse(JSON.stringify(found));
+  }
+
+  /**
+   * クラウド側の計算ルール台帳メタデータ一覧を `displayOrder` 昇順のディープコピーで返す。
+   * @returns {Array<object>} 計算ルールメタデータ配列
+   */
+  rulesMeta() {
+    const items = [...this.#rulesMeta.values()].sort(
+      (a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)
+    );
+    return JSON.parse(JSON.stringify(items));
+  }
+
+  /**
+   * 指定計算ルール ID のクラウドメタデータを返す。未保持時は `null` を返す。
+   * @param {string} scoringRuleId 計算ルール ID
+   * @returns {object|null} 計算ルールメタデータまたは `null`
+   */
+  ruleMeta(scoringRuleId) {
+    if (typeof scoringRuleId !== 'string' || scoringRuleId.trim().length === 0) {
+      throw new Error('scoringRuleId は非空文字列である必要があります。');
+    }
+    const found = this.#rulesMeta.get(scoringRuleId.trim()) ?? null;
+    return found === null ? null : JSON.parse(JSON.stringify(found));
+  }
+
+  /**
+   * クラウド側の参加対局メタデータ一覧（`lockVersion`・`shareScopeType`・`participants` スロット対応等）を返す。
+   * @returns {Array<object>} 対局メタデータ配列
+   */
+  sessionsMeta() {
+    return JSON.parse(JSON.stringify([...this.#sessionsMeta.values()]));
+  }
+
+  /**
+   * 指定対局 ID のクラウドメタデータを返す。未保持時は `null` を返す。
+   * @param {string} gameSessionId 対局セッション ID
+   * @returns {object|null} 対局メタデータまたは `null`
+   */
+  sessionMeta(gameSessionId) {
+    if (typeof gameSessionId !== 'string' || gameSessionId.trim().length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    const found = this.#sessionsMeta.get(gameSessionId.trim()) ?? null;
+    return found === null ? null : JSON.parse(JSON.stringify(found));
+  }
+
+  /**
+   * 保持中のフレンド関係一覧のディープコピーを返す。
+   * @returns {Array<object>} フレンド一覧
+   */
+  friends() {
+    return JSON.parse(JSON.stringify(this.#friends));
+  }
+
+  /**
+   * 保持中の過去ゲスト一括引き継ぎ申請一覧のディープコピーを返す。
+   * @returns {Array<object>} 引き継ぎ申請一覧
+   */
+  guestClaims() {
+    return JSON.parse(JSON.stringify(this.#guestClaims));
+  }
+
+  /**
+   * 保持中の `#friends` および `#guestClaims` から自己宛て承認待ち件数を再算出し、`#pendingApprovalCount` を更新して返す。
+   * @returns {number} 再算出された承認待ち件数
+   */
+  recalculatePendingApprovalCount() {
+    const currentUserId = this.#accountDetails?.user?.userId ?? null;
+    if (currentUserId === null) {
+      this.#pendingApprovalCount = 0;
+      return 0;
+    }
+    let count = 0;
+    for (let i = 0; i < this.#friends.length; i += 1) {
+      const f = this.#friends[i];
+      if (f.friendStatus === 'PENDING' && f.addresseeUserId === currentUserId) {
+        count += 1;
+      }
+    }
+    for (let i = 0; i < this.#guestClaims.length; i += 1) {
+      const c = this.#guestClaims[i];
+      if (c.claimStatus === 'PENDING' && c.targetUserId === currentUserId) {
+        count += 1;
+      }
+    }
+    this.#pendingApprovalCount = count;
+    return count;
+  }
+
+  /**
+   * ゲスト台帳レコード1件を検証し `#guestsMeta` へ反映する。
+   * @param {object} guest ゲスト応答項目
+   */
+  recordGuestMeta(guest) {
+    if (
+      !guest ||
+      typeof guest !== 'object' ||
+      typeof guest.guestPlayerId !== 'string' ||
+      guest.guestPlayerId.trim().length === 0 ||
+      typeof guest.playerName !== 'string' ||
+      !Number.isSafeInteger(guest.lockVersion) ||
+      guest.lockVersion < 1
+    ) {
+      throw new Error('ゲストメタデータの必須項目が欠落または不正です。');
+    }
+    this.#guestsMeta.set(guest.guestPlayerId, JSON.parse(JSON.stringify(guest)));
+  }
+
+  /**
+   * 計算ルール台帳レコード1件を検証し `#rulesMeta` へ反映する。
+   * @param {object} rule 計算ルール応答項目
+   */
+  recordRuleMeta(rule) {
+    if (
+      !rule ||
+      typeof rule !== 'object' ||
+      typeof rule.scoringRuleId !== 'string' ||
+      rule.scoringRuleId.trim().length === 0 ||
+      typeof rule.ruleName !== 'string' ||
+      !Number.isSafeInteger(rule.lockVersion) ||
+      rule.lockVersion < 1
+    ) {
+      throw new Error('計算ルールメタデータの必須項目が欠落または不正です。');
+    }
+    this.#rulesMeta.set(rule.scoringRuleId, JSON.parse(JSON.stringify(rule)));
+  }
+
+  /**
+   * クラウド対局参加者1件に対応するローカル `JanboStore` プレイヤー ID を単一規則で解決する。
+   * キャッシュ有無に依存せず、本人所有ゲスト（`ownerUserId === currentUserId && guestPlayerId !== currentUserId`）は常に `guestPlayerId`、
+   * 他者所有ゲストまたは本人ID衝突時は `guest_<ownerUserId>_<guestPlayerId>` を返す。
+   * 必須識別子が欠落している場合や未定義の参加者区分は暗黙補完せず明示エラーを送出する。
+   * @param {string} gameSessionId 対象対局セッション ID
+   * @param {object} participant クラウド対局参加者項目
+   * @param {{ currentUserId?: string|null }} [options] 解決コンテキスト
+   * @returns {string} ローカルプレイヤー ID
+   */
+  resolveLocalPlayerIdForParticipant(gameSessionId, participant, options = {}) {
+    if (typeof gameSessionId !== 'string' || gameSessionId.trim().length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    if (!participant || typeof participant !== 'object') {
+      throw new Error('参加者オブジェクトが不正です。');
+    }
+    const currentUserId =
+      options.currentUserId !== undefined
+        ? options.currentUserId
+        : (this.#accountDetails?.user?.userId ?? null);
+
+    if (participant.participantType === 'USER') {
+      if (typeof participant.userId !== 'string' || participant.userId.trim().length === 0) {
+        throw new Error(
+          `USER 参加者の userId が欠落している: session=${gameSessionId}, slot=${String(participant.slotNo)}`
+        );
+      }
+      return participant.userId;
+    }
+
+    if (participant.participantType === 'GUEST') {
+      if (
+        typeof participant.ownerUserId !== 'string' ||
+        participant.ownerUserId.trim().length === 0 ||
+        typeof participant.guestPlayerId !== 'string' ||
+        participant.guestPlayerId.trim().length === 0
+      ) {
+        throw new Error(
+          `ゲスト参加者の所有者IDまたはゲストIDが欠落している: session=${gameSessionId}, slot=${String(participant.slotNo)}`
+        );
+      }
+      if (
+        currentUserId !== null &&
+        participant.ownerUserId === currentUserId &&
+        participant.guestPlayerId !== currentUserId
+      ) {
+        return participant.guestPlayerId;
+      }
+      return `guest_${participant.ownerUserId}_${participant.guestPlayerId}`;
+    }
+
+    if (participant.participantType === 'WITHDRAWN') {
+      if (!Number.isSafeInteger(participant.slotNo) || participant.slotNo < 1 || participant.slotNo > 6) {
+        throw new Error(
+          `WITHDRAWN 参加者のスロット番号が不正である: session=${gameSessionId}, slot=${String(participant.slotNo)}`
+        );
+      }
+      return `withdrawn_${gameSessionId}_s${participant.slotNo}`;
+    }
+
+    throw new Error(`未定義の参加者区分である: ${String(participant.participantType)}`);
+  }
+
+  /**
+   * クラウド対局スナップショット（`BootstrapSessionItem`）の全必須項目・区分値を暗黙補完なしで厳格検証し、
+   * メタデータオブジェクトを構築して返す。`sessionStatus !== 'ACTIVE'` や必須項目欠落時は即座に例外を送出する。
+   * @param {object} cloudSession クラウド対局スナップショット
+   * @param {string|null} [currentUserIdOverride] 解決基準とするログインユーザー ID（省略時は保持中アカウント）
+   * @returns {object} 検証済み対局メタデータ
+   */
+  buildSessionMetaRecord(cloudSession, currentUserIdOverride = undefined) {
+    if (!cloudSession || typeof cloudSession !== 'object' || Array.isArray(cloudSession)) {
+      throw new Error('対局メタデータの対象オブジェクトが不正です。');
+    }
+    if (
+      typeof cloudSession.gameSessionId !== 'string' ||
+      cloudSession.gameSessionId.trim().length === 0
+    ) {
+      throw new Error('対局メタデータの gameSessionId が欠落または不正です。');
+    }
+    if (typeof cloudSession.gameDate !== 'string' || cloudSession.gameDate.trim().length === 0) {
+      throw new Error(`対局メタデータの gameDate が欠落または不正です: ${cloudSession.gameSessionId}`);
+    }
+    if (cloudSession.gameFormatType !== 'FOUR_PLAYER') {
+      throw new Error(
+        `対局メタデータの gameFormatType が未定義または不正です: ${String(cloudSession.gameFormatType)}`
+      );
+    }
+    if (cloudSession.inputModeType !== 'raw' && cloudSession.inputModeType !== 'point') {
+      throw new Error(`未定義の入力方式である: ${String(cloudSession.inputModeType)}`);
+    }
+    if (cloudSession.sessionStatus !== 'ACTIVE') {
+      throw new Error(
+        `有効（ACTIVE）以外の対局スナップショットは反映できません: status=${String(cloudSession.sessionStatus)}`
+      );
+    }
+    if (
+      typeof cloudSession.createdUserId !== 'string' ||
+      cloudSession.createdUserId.trim().length === 0
+    ) {
+      throw new Error(`対局メタデータの createdUserId が欠落または不正です: ${cloudSession.gameSessionId}`);
+    }
+    if (cloudSession.shareScopeType !== 'PRIVATE' && cloudSession.shareScopeType !== 'SHARED') {
+      throw new Error(
+        `対局メタデータの shareScopeType が未定義または不正です: ${String(cloudSession.shareScopeType)}`
+      );
+    }
+    if (!Number.isSafeInteger(cloudSession.lockVersion) || cloudSession.lockVersion < 1) {
+      throw new Error(
+        `対局メタデータの lockVersion が不正です: ${String(cloudSession.lockVersion)}`
+      );
+    }
+    if (!Array.isArray(cloudSession.participants)) {
+      throw new Error(`対局メタデータの participants が配列ではありません: ${cloudSession.gameSessionId}`);
+    }
+
+    const resolveOptions =
+      currentUserIdOverride !== undefined ? { currentUserId: currentUserIdOverride } : {};
+    const sortedParticipants = [...cloudSession.participants]
+      .sort((a, b) => a.slotNo - b.slotNo)
+      .map((part) => ({
+        slotNo: part.slotNo,
+        participantType: part.participantType,
+        userId: part.userId ?? null,
+        ownerUserId: part.ownerUserId ?? null,
+        guestPlayerId: part.guestPlayerId ?? null,
+        displayName: part.displayName,
+        localPlayerId: this.resolveLocalPlayerIdForParticipant(
+          cloudSession.gameSessionId,
+          part,
+          resolveOptions
+        ),
+      }));
+
+    return {
+      gameSessionId: cloudSession.gameSessionId,
+      gameDate: cloudSession.gameDate,
+      gameFormatType: cloudSession.gameFormatType,
+      inputModeType: cloudSession.inputModeType,
+      scoringRuleId: cloudSession.scoringRuleId ?? null,
+      shareScopeType: cloudSession.shareScopeType,
+      sessionStatus: cloudSession.sessionStatus,
+      createdUserId: cloudSession.createdUserId,
+      lockVersion: cloudSession.lockVersion,
+      participants: sortedParticipants,
+      openInvites: Array.isArray(cloudSession.openInvites)
+        ? JSON.parse(JSON.stringify(cloudSession.openInvites))
+        : [],
+      publicShare:
+        cloudSession.publicShare && typeof cloudSession.publicShare === 'object'
+          ? JSON.parse(JSON.stringify(cloudSession.publicShare))
+          : null,
+    };
+  }
+
+  /**
+   * クラウド対局スナップショット（`BootstrapSessionItem`）からメタデータを厳格検証して抽出し `#sessionsMeta` へ反映する。
+   * 各参加者には `localPlayerId` を対応付けてスロット昇順で保持する。
+   * @param {object} cloudSession クラウド対局スナップショット
+   * @returns {object} 記録した対局メタデータのコピー
+   */
+  recordSessionMeta(cloudSession) {
+    const meta = this.buildSessionMetaRecord(cloudSession);
+    this.#sessionsMeta.set(meta.gameSessionId, meta);
+    return JSON.parse(JSON.stringify(meta));
+  }
+
+  /**
+   * フレンド関係1件を `#friends` へ登録または更新し、承認待ち件数を再算出する。
+   * @param {object} friend フレンド関係応答項目
+   */
+  upsertFriendMeta(friend) {
+    if (
+      !friend ||
+      typeof friend !== 'object' ||
+      typeof friend.requesterUserId !== 'string' ||
+      typeof friend.addresseeUserId !== 'string' ||
+      typeof friend.friendStatus !== 'string'
+    ) {
+      throw new Error('フレンドメタデータの必須項目が欠落または不正です。');
+    }
+    const copy = JSON.parse(JSON.stringify(friend));
+    const idx = this.#friends.findIndex(
+      (item) =>
+        (item.requesterUserId === copy.requesterUserId &&
+          item.addresseeUserId === copy.addresseeUserId) ||
+        (item.requesterUserId === copy.addresseeUserId &&
+          item.addresseeUserId === copy.requesterUserId)
+    );
+    if (idx >= 0) {
+      this.#friends[idx] = copy;
+    } else {
+      this.#friends.push(copy);
+    }
+    this.recalculatePendingApprovalCount();
+  }
+
+  /**
+   * 過去ゲスト一括引き継ぎ申請1件を `#guestClaims` へ登録または更新し、承認待ち件数を再算出する。
+   * @param {object} claim 引き継ぎ申請応答項目
+   */
+  upsertGuestClaimMeta(claim) {
+    if (
+      !claim ||
+      typeof claim !== 'object' ||
+      typeof claim.claimRequestId !== 'string' ||
+      claim.claimRequestId.trim().length === 0 ||
+      typeof claim.claimStatus !== 'string'
+    ) {
+      throw new Error('過去ゲスト引き継ぎ申請メタデータの必須項目が欠落または不正です。');
+    }
+    const copy = JSON.parse(JSON.stringify(claim));
+    const idx = this.#guestClaims.findIndex((item) => item.claimRequestId === copy.claimRequestId);
+    if (idx >= 0) {
+      this.#guestClaims[idx] = copy;
+    } else {
+      this.#guestClaims.push(copy);
+    }
+    this.recalculatePendingApprovalCount();
+  }
+
+  /**
+   * `GET /api/v1/sync/bootstrap` の応答一式から全クラウドメタデータを一括同期する。
+   * @param {object} bootstrap `getBootstrap()` 応答オブジェクト
+   */
+  applyBootstrapMetadata(bootstrap) {
+    this.#guestsMeta.clear();
+    for (let i = 0; i < bootstrap.guests.length; i += 1) {
+      this.recordGuestMeta(bootstrap.guests[i]);
+    }
+    this.#rulesMeta.clear();
+    for (let i = 0; i < bootstrap.rules.length; i += 1) {
+      this.recordRuleMeta(bootstrap.rules[i]);
+    }
+    this.#sessionsMeta.clear();
+    for (let i = 0; i < bootstrap.sessions.length; i += 1) {
+      this.recordSessionMeta(bootstrap.sessions[i]);
+    }
+    this.#friends = JSON.parse(JSON.stringify(bootstrap.friends));
+    this.#guestClaims = JSON.parse(JSON.stringify(bootstrap.guestClaims));
+    this.#pendingApprovalCount = bootstrap.pendingApprovalCount;
+  }
+
+  /**
+   * 指定対局におけるローカルプレイヤー ID に対応するクラウドスロット番号（1〜6）を返す。
+   * 対象対局または参加者がメタデータに存在しない場合は暗黙補完せず明示エラーを送出する。
+   * @param {string} gameSessionId 対局セッション ID
+   * @param {string} localPlayerId ローカル `JanboStore` プレイヤー ID
+   * @returns {number} クラウド参加枠番号（1〜6）
+   */
+  resolveSlotNoForLocalPlayer(gameSessionId, localPlayerId) {
+    if (typeof gameSessionId !== 'string' || gameSessionId.trim().length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    if (typeof localPlayerId !== 'string' || localPlayerId.trim().length === 0) {
+      throw new Error('localPlayerId は非空文字列である必要があります。');
+    }
+    const meta = this.#sessionsMeta.get(gameSessionId.trim());
+    if (!meta) {
+      throw new Error(`対局のクラウドメタデータが存在しません: ${gameSessionId}`);
+    }
+    const targetPlayerId = localPlayerId.trim();
+    const matched = meta.participants.find((p) => p.localPlayerId === targetPlayerId);
+    if (!matched) {
+      throw new Error(
+        `対局 ${gameSessionId} にローカルプレイヤー ${targetPlayerId} に対応するクラウドスロットが存在しません。`
+      );
+    }
+    return matched.slotNo;
+  }
+
+  /**
+   * 指定対局におけるクラウドスロット番号（1〜6）に対応するローカル `JanboStore` プレイヤー ID を返す。
+   * 対象対局またはスロットがメタデータに存在しない場合は暗黙補完せず明示エラーを送出する。
+   * @param {string} gameSessionId 対局セッション ID
+   * @param {number} slotNo クラウド参加枠番号（1〜6）
+   * @returns {string} ローカルプレイヤー ID
+   */
+  resolveLocalPlayerIdForSlot(gameSessionId, slotNo) {
+    if (typeof gameSessionId !== 'string' || gameSessionId.trim().length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(slotNo) || slotNo < 1 || slotNo > 6) {
+      throw new Error(`slotNo は 1〜6 の整数である必要があります: ${String(slotNo)}`);
+    }
+    const meta = this.#sessionsMeta.get(gameSessionId.trim());
+    if (!meta) {
+      throw new Error(`対局のクラウドメタデータが存在しません: ${gameSessionId}`);
+    }
+    const matched = meta.participants.find((p) => p.slotNo === slotNo);
+    if (!matched) {
+      throw new Error(`対局 ${gameSessionId} にスロット番号 ${slotNo} が存在しません。`);
+    }
+    return matched.localPlayerId;
+  }
+
+  /**
+   * 単一のクラウド対局スナップショット（`BootstrapSessionItem`）を、ローカル `JanboStore` 互換の5ストアレコード群へ変換する。
+   * `buildLocalStoreJsonFromBootstrap` および `applySessionSnapshotToStore` の双方から共用する単一変換入口である。
+   * `appliedRule` のベースルール差分展開・`frozen_${gameSessionId}` の追加または既存上書き・スロット番号からローカルプレイヤー ID 解決を一貫して行う。
+   * @param {object} cloudSession クラウド単一対局スナップショット
+   * @param {{
+   *   currentUserId?: string|null,
+   *   playerById: Map<string, { id: string, name: string }>,
+   *   usedNames: Set<string>,
+   *   ruleRecords: Array<object>,
+   *   ruleById: Map<string, object>
+   * }} context 変換先の台帳・重複名追跡コンテキスト
+   * @returns {{
+   *   sessionRecord: object,
+   *   participantRecords: Array<object>,
+   *   halfGameRecords: Array<object>,
+   *   halfGameEntryRecords: Array<object>,
+   *   settledTransferRecords: Array<object>
+   * }} 変換済みローカルレコード群
+   */
+  convertCloudSessionToLocalRecords(cloudSession, context) {
+    if (!context || typeof context !== 'object') {
+      throw new Error('クラウド対局変換コンテキストが不正です。');
+    }
+    const {
+      currentUserId = this.#accountDetails?.user?.userId ?? null,
+      playerById,
+      usedNames,
+      ruleRecords,
+      ruleById,
+    } = context;
+
+    this.buildSessionMetaRecord(cloudSession, currentUserId);
+    if (!Array.isArray(cloudSession.halfGames)) {
+      throw new Error(
+        `対局スナップショットの halfGames が配列ではありません: ${cloudSession.gameSessionId}`
+      );
+    }
+
+    const requireTenthPointNumber = (value, label) => {
+      if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+        throw new Error(`${label} が未定義または不正な整数値である: ${String(value)}`);
+      }
+      return value / 10;
+    };
+
+    const allocateUniqueName = (rawName) => {
+      if (typeof rawName !== 'string' || rawName.trim().length === 0) {
+        throw new Error(`プレイヤー表示名が未設定または不正である: ${String(rawName)}`);
+      }
+      const base = rawName.trim().slice(0, 16);
+      if (!usedNames.has(base)) {
+        usedNames.add(base);
+        return base;
+      }
+      let suffixNum = 2;
+      while (suffixNum < 1000) {
+        const suffix = `(${suffixNum})`;
+        const candidate = `${base.slice(0, 16 - suffix.length)}${suffix}`;
+        if (!usedNames.has(candidate)) {
+          usedNames.add(candidate);
+          return candidate;
+        }
+        suffixNum += 1;
+      }
+      throw new Error(`プレイヤー名の一意割り当てに失敗した: ${base}`);
+    };
+
+    const sessionId = cloudSession.gameSessionId;
+    let resolvedRuleId = null;
+    let resolvedRuleAdjustment = null;
+
+    if (cloudSession.inputModeType === 'raw') {
+      if (!cloudSession.appliedRule || typeof cloudSession.appliedRule !== 'object') {
+        throw new Error(`素点入力対局に凍結ルールスナップショットが欠落している: ${sessionId}`);
+      }
+      const applied = cloudSession.appliedRule;
+      const appliedUma = [
+        requireTenthPointNumber(applied.uma1stTenth, '凍結ルール ウマ1位'),
+        requireTenthPointNumber(applied.uma2ndTenth, '凍結ルール ウマ2位'),
+        requireTenthPointNumber(applied.uma3rdTenth, '凍結ルール ウマ3位'),
+        requireTenthPointNumber(applied.uma4thTenth, '凍結ルール ウマ4位'),
+      ];
+      const appliedTobiBonus = requireTenthPointNumber(applied.tobiBonusTenth, '凍結ルール トビ賞');
+      const appliedYakitoriPenalty = requireTenthPointNumber(
+        applied.yakitoriPenaltyTenth,
+        '凍結ルール 焼き鳥ペナルティ'
+      );
+      const baseRule = cloudSession.scoringRuleId
+        ? (ruleById.get(cloudSession.scoringRuleId) ?? null)
+        : null;
+      const canAttachToBase =
+        baseRule !== null &&
+        baseRule.startPoints === applied.startScoreAmount &&
+        baseRule.returnPoints === applied.returnScoreAmount &&
+        baseRule.uma[0] === appliedUma[0] &&
+        baseRule.uma[1] === appliedUma[1] &&
+        baseRule.uma[2] === appliedUma[2] &&
+        baseRule.uma[3] === appliedUma[3];
+
+      if (canAttachToBase) {
+        resolvedRuleId = baseRule.id;
+        const adj = {};
+        if (
+          baseRule.roundingUnit !== applied.roundingUnitAmount ||
+          baseRule.roundingMethod !== applied.roundingMethodType
+        ) {
+          adj.roundingUnit = applied.roundingUnitAmount;
+          adj.roundingMethod =
+            applied.roundingUnitAmount === 100 ? 'none' : applied.roundingMethodType;
+        }
+        if (baseRule.tieRule !== applied.tieRuleType) {
+          adj.tieRule = applied.tieRuleType;
+        }
+        if (
+          baseRule.tobiEnabled !== Boolean(applied.tobiEnabled) ||
+          baseRule.tobiBonus !== appliedTobiBonus ||
+          baseRule.hakoshita !== Boolean(applied.hakoshita)
+        ) {
+          adj.tobiEnabled = Boolean(applied.tobiEnabled);
+          adj.tobiBonus = appliedTobiBonus;
+          adj.hakoshita = Boolean(applied.hakoshita);
+        }
+        if (
+          baseRule.yakitoriEnabled !== Boolean(applied.yakitoriEnabled) ||
+          baseRule.yakitoriPenalty !== appliedYakitoriPenalty ||
+          baseRule.yakitoriMode !== applied.yakitoriModeType
+        ) {
+          adj.yakitoriEnabled = Boolean(applied.yakitoriEnabled);
+          adj.yakitoriPenalty = appliedYakitoriPenalty;
+          adj.yakitoriMode = applied.yakitoriModeType;
+        }
+        resolvedRuleAdjustment = Object.keys(adj).length > 0 ? adj : null;
+      } else {
+        const frozenRuleId = `frozen_${sessionId}`;
+        const frozenRule = {
+          id: frozenRuleId,
+          name: applied.ruleName,
+          isPreset: false,
+          startPoints: applied.startScoreAmount,
+          returnPoints: applied.returnScoreAmount,
+          uma: appliedUma,
+          roundingUnit: applied.roundingUnitAmount,
+          roundingMethod: applied.roundingUnitAmount === 100 ? 'none' : applied.roundingMethodType,
+          tieRule: applied.tieRuleType,
+          tobiEnabled: Boolean(applied.tobiEnabled),
+          tobiBonus: appliedTobiBonus,
+          hakoshita: Boolean(applied.hakoshita),
+          yakitoriEnabled: Boolean(applied.yakitoriEnabled),
+          yakitoriPenalty: appliedYakitoriPenalty,
+          yakitoriMode: applied.yakitoriModeType,
+        };
+        const existingFrozenIdx = ruleRecords.findIndex((r) => r.id === frozenRuleId);
+        if (existingFrozenIdx >= 0) {
+          ruleRecords[existingFrozenIdx] = frozenRule;
+        } else {
+          ruleRecords.push(frozenRule);
+        }
+        ruleById.set(frozenRuleId, frozenRule);
+        resolvedRuleId = frozenRuleId;
+        resolvedRuleAdjustment = null;
+      }
+    }
+
+    const sessionRecord = {
+      id: sessionId,
+      date: cloudSession.gameDate,
+      memo: typeof cloudSession.memoText === 'string' ? cloudSession.memoText : '',
+      inputMode: cloudSession.inputModeType,
+      ruleId: resolvedRuleId,
+      ruleAdjustment: resolvedRuleAdjustment,
+      rate: cloudSession.pointRateAmount,
+      chipPrice: cloudSession.chipRateAmount,
+      feeSplitMode: cloudSession.tableFeeSplitType,
+    };
+
+    const slotToPlayerId = new Map();
+    const participantRecords = [];
+    const sortedParticipants = [...cloudSession.participants].sort((a, b) => a.slotNo - b.slotNo);
+    for (let idx = 0; idx < sortedParticipants.length; idx += 1) {
+      const part = sortedParticipants[idx];
+      const localPlayerId = this.resolveLocalPlayerIdForParticipant(sessionId, part, {
+        currentUserId,
+      });
+      if (!playerById.has(localPlayerId)) {
+        playerById.set(localPlayerId, {
+          id: localPlayerId,
+          name: allocateUniqueName(part.displayName),
+        });
+      }
+      slotToPlayerId.set(part.slotNo, localPlayerId);
+      participantRecords.push({
+        sessionId,
+        playerId: localPlayerId,
+        orderIndex: idx,
+        chips: part.chipDeltaCount,
+        feePaid: part.tableFeePaidAmount,
+        manualFeeShare: part.manualTableFeeAmount,
+      });
+    }
+
+    const halfGameRecords = [];
+    const halfGameEntryRecords = [];
+    const sortedHalfGames = [...cloudSession.halfGames].sort((a, b) => a.halfGameNo - b.halfGameNo);
+    for (let i = 0; i < sortedHalfGames.length; i += 1) {
+      const hg = sortedHalfGames[i];
+      halfGameRecords.push({
+        id: hg.halfGameId,
+        sessionId,
+        gameNumber: hg.halfGameNo,
+      });
+      for (let j = 0; j < hg.entries.length; j += 1) {
+        const entry = hg.entries[j];
+        const entryPlayerId = slotToPlayerId.get(entry.slotNo);
+        if (!entryPlayerId) {
+          throw new Error(`半荘明細のスロット番号が参加者に存在しない: slot=${String(entry.slotNo)}`);
+        }
+        if (cloudSession.inputModeType === 'raw') {
+          const bustedBy =
+            entry.tobiTargetSlotNo !== null && entry.tobiTargetSlotNo !== undefined
+              ? (slotToPlayerId.get(entry.tobiTargetSlotNo) ?? null)
+              : null;
+          if (
+            entry.tobiTargetSlotNo !== null &&
+            entry.tobiTargetSlotNo !== undefined &&
+            bustedBy === null
+          ) {
+            throw new Error(
+              `飛ばし相手のスロット番号が参加者に存在しない: slot=${String(entry.tobiTargetSlotNo)}`
+            );
+          }
+          halfGameEntryRecords.push({
+            halfGameId: hg.halfGameId,
+            playerId: entryPlayerId,
+            seatOrder: entry.tiePriorityOrder,
+            rawScore: entry.rawScoreAmount,
+            bustedBy,
+            yakitori: Boolean(entry.yakitori),
+          });
+        } else {
+          halfGameEntryRecords.push({
+            halfGameId: hg.halfGameId,
+            playerId: entryPlayerId,
+            seatOrder: entry.tiePriorityOrder,
+            rawScore: null,
+            directPoint: requireTenthPointNumber(entry.directPointTenth, '直接入力ポイント'),
+            bustedBy: null,
+            yakitori: false,
+          });
+        }
+      }
+    }
+
+    const settledTransferRecords = [];
+    for (const tr of cloudSession.settledTransfers ?? []) {
+      const fromPlayerId = slotToPlayerId.get(tr.fromSlotNo);
+      const toPlayerId = slotToPlayerId.get(tr.toSlotNo);
+      if (!fromPlayerId || !toPlayerId) {
+        throw new Error(
+          `ポイント移動完了のスロット番号が参加者に存在しない: ${String(tr.fromSlotNo)}->${String(tr.toSlotNo)}`
+        );
+      }
+      settledTransferRecords.push({
+        sessionId,
+        fromPlayerId,
+        toPlayerId,
+        amount: tr.transferAmount,
+      });
+    }
+
+    return {
+      sessionRecord,
+      participantRecords,
+      halfGameRecords,
+      halfGameEntryRecords,
+      settledTransferRecords,
+    };
+  }
+
+  /**
+   * サーバーから取得した単一対局スナップショット（`BootstrapSessionItem`）を、
+   * ローカル `JanboStore` へ2段階整合性検証付きで反映し、`#sessionsMeta` を最新化する。
+   * @param {import('../domain/JanboStore.js').JanboStore} store 反映先ローカルストア
+   * @param {object} cloudSession クラウド単一対局スナップショット
+   * @returns {{ sessionId: string, lockVersion: number, shareScopeType: string }} 反映結果
+   */
+  applySessionSnapshotToStore(store, cloudSession) {
+    if (
+      !store ||
+      typeof store.exportJson !== 'function' ||
+      typeof store.importJson !== 'function'
+    ) {
+      throw new Error('反映先の JanboStore が不正です。');
+    }
+
+    const currentData = JSON.parse(store.exportJson());
+    const playerById = new Map();
+    const usedNames = new Set();
+    for (let i = 0; i < currentData.players.length; i += 1) {
+      const p = currentData.players[i];
+      playerById.set(p.id, { ...p });
+      usedNames.add(p.name);
+    }
+
+    const ruleRecords = currentData.rules.map((r) => JSON.parse(JSON.stringify(r)));
+    const ruleById = new Map();
+    for (let i = 0; i < ruleRecords.length; i += 1) {
+      ruleById.set(ruleRecords[i].id, ruleRecords[i]);
+    }
+
+    const converted = this.convertCloudSessionToLocalRecords(cloudSession, {
+      playerById,
+      usedNames,
+      ruleRecords,
+      ruleById,
+    });
+
+    const sessionId = cloudSession.gameSessionId;
+    const removedHalfGameIds = new Set(
+      currentData.halfGames.filter((hg) => hg.sessionId === sessionId).map((hg) => hg.id)
+    );
+    const nextSessions = [];
+    let replaced = false;
+    for (let i = 0; i < currentData.sessions.length; i += 1) {
+      if (currentData.sessions[i].id === sessionId) {
+        nextSessions.push(converted.sessionRecord);
+        replaced = true;
+      } else {
+        nextSessions.push(currentData.sessions[i]);
+      }
+    }
+    if (!replaced) {
+      nextSessions.unshift(converted.sessionRecord);
+    }
+
+    const nextPayload = {
+      version: 1,
+      currentSessionId: currentData.currentSessionId ?? sessionId,
+      selfPlayerId: currentData.selfPlayerId ?? null,
+      players: [...playerById.values()],
+      rules: ruleRecords,
+      sessions: nextSessions,
+      sessionParticipants: [
+        ...currentData.sessionParticipants.filter((p) => p.sessionId !== sessionId),
+        ...converted.participantRecords,
+      ],
+      halfGames: [
+        ...currentData.halfGames.filter((hg) => hg.sessionId !== sessionId),
+        ...converted.halfGameRecords,
+      ],
+      halfGameEntries: [
+        ...currentData.halfGameEntries.filter((e) => !removedHalfGameIds.has(e.halfGameId)),
+        ...converted.halfGameEntryRecords,
+      ],
+      settledTransfers: [
+        ...currentData.settledTransfers.filter((tr) => tr.sessionId !== sessionId),
+        ...converted.settledTransferRecords,
+      ],
+    };
+
+    store.importJson(JSON.stringify(nextPayload), { confirmed: true });
+    this.recordSessionMeta(cloudSession);
+
+    return {
+      sessionId,
+      lockVersion: cloudSession.lockVersion,
+      shareScopeType: cloudSession.shareScopeType,
+    };
+  }
+
+  /**
+   * 論理削除確定や `410 Gone` 時に、対象対局をローカル `JanboStore` および `#sessionsMeta` から除去する。
+   * @param {import('../domain/JanboStore.js').JanboStore} store 対象ローカルストア
+   * @param {string} gameSessionId 除去対象の対局セッション ID
+   * @returns {boolean} ローカルストアから削除された場合 `true`
+   */
+  removeSessionFromStore(store, gameSessionId) {
+    if (!store || typeof store.sessions !== 'function' || typeof store.removeSession !== 'function') {
+      throw new Error('操作対象の JanboStore が不正です。');
+    }
+    if (typeof gameSessionId !== 'string' || gameSessionId.trim().length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    const targetId = gameSessionId.trim();
+    this.#sessionsMeta.delete(targetId);
+    if (store.sessions().has(targetId)) {
+      store.removeSession(targetId);
+      return true;
+    }
+    return false;
+  }
+
+  // =========================================================================
+  // Phase 2 API: 台帳（ゲスト・計算ルール）CRUD
+  // =========================================================================
+
+  /**
+   * 本人所有のゲスト台帳一覧（`GET /api/v1/guests`）を取得し `#guestsMeta` を同期する。
+   * @returns {Promise<{ guests: Array<object> }>} ゲスト台帳一覧
+   */
+  async listGuests() {
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: '/api/v1/guests',
+      requiresAuth: true,
+    });
+    if (!Array.isArray(result.guests)) {
+      throw new Error('ゲスト台帳一覧応答の形式が不正です。');
+    }
+    this.#guestsMeta.clear();
+    for (let i = 0; i < result.guests.length; i += 1) {
+      this.recordGuestMeta(result.guests[i]);
+    }
+    return { guests: this.guestsMeta() };
+  }
+
+  /**
+   * 本人のゲスト台帳へ新規ゲストを1件登録（`POST /api/v1/guests`）し `#guestsMeta` へ反映する。
+   * @param {{ guestPlayerId?: string|null, playerName: string }} params 登録パラメータ
+   * @returns {Promise<{ guest: object }>} 作成されたゲスト
+   */
+  async createGuest(params) {
+    this.assertCloudAvailable();
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('ゲスト登録パラメータはオブジェクトである必要があります。');
+    }
+    const playerName = typeof params.playerName === 'string' ? params.playerName.trim() : '';
+    if (playerName.length === 0 || playerName.length > 16) {
+      throw new Error('ゲスト名は1文字以上16文字以下で入力してください。');
+    }
+    const body = { playerName };
+    if (params.guestPlayerId !== undefined && params.guestPlayerId !== null) {
+      if (typeof params.guestPlayerId !== 'string' || params.guestPlayerId.trim().length === 0) {
+        throw new Error('guestPlayerId は非空文字列である必要があります。');
+      }
+      body.guestPlayerId = params.guestPlayerId.trim();
+    }
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: '/api/v1/guests',
+      body,
+      requiresAuth: true,
+    });
+    if (!result.guest || typeof result.guest !== 'object') {
+      throw new Error('ゲスト登録応答の形式が不正です。');
+    }
+    this.recordGuestMeta(result.guest);
+    return { guest: JSON.parse(JSON.stringify(result.guest)) };
+  }
+
+  /**
+   * 楽観ロック付きでゲスト名を更新（`PATCH /api/v1/guests/:guestPlayerId`）し `#guestsMeta` へ反映する。
+   * @param {string} guestPlayerId 更新対象ゲスト ID
+   * @param {{ playerName: string, baseVersion: number }} params 更新パラメータ
+   * @returns {Promise<{ guest: object }>} 更新後ゲスト
+   */
+  async updateGuest(guestPlayerId, params) {
+    this.assertCloudAvailable();
+    const targetId = typeof guestPlayerId === 'string' ? guestPlayerId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('guestPlayerId は非空文字列である必要があります。');
+    }
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('ゲスト更新パラメータはオブジェクトである必要があります。');
+    }
+    const playerName = typeof params.playerName === 'string' ? params.playerName.trim() : '';
+    if (playerName.length === 0 || playerName.length > 16) {
+      throw new Error('ゲスト名は1文字以上16文字以下で入力してください。');
+    }
+    if (!Number.isSafeInteger(params.baseVersion) || params.baseVersion < 1) {
+      throw new Error('ゲスト更新の楽観ロックバージョンが不正です。');
+    }
+    try {
+      const result = await this.requestJson({
+        method: 'PATCH',
+        pathname: `/api/v1/guests/${encodeURIComponent(targetId)}`,
+        body: {
+          playerName,
+          baseVersion: params.baseVersion,
+        },
+        requiresAuth: true,
+      });
+      if (!result.guest || typeof result.guest !== 'object') {
+        throw new Error('ゲスト更新応答の形式が不正です。');
+      }
+      this.recordGuestMeta(result.guest);
+      return { guest: JSON.parse(JSON.stringify(result.guest)) };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.guest) {
+        this.recordGuestMeta(err.details.guest);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * ゲストを台帳から物理削除（`DELETE /api/v1/guests/:guestPlayerId`）し `#guestsMeta` から除去する。
+   * @param {string} guestPlayerId 削除対象ゲスト ID
+   * @param {number|null} [baseVersion] 任意の楽観ロックバージョン
+   * @returns {Promise<{ deleted: true, guestPlayerId: string }>} 削除確定結果
+   */
+  async deleteGuest(guestPlayerId, baseVersion = null) {
+    this.assertCloudAvailable();
+    const targetId = typeof guestPlayerId === 'string' ? guestPlayerId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('guestPlayerId は非空文字列である必要があります。');
+    }
+    if (baseVersion !== null && (!Number.isSafeInteger(baseVersion) || baseVersion < 1)) {
+      throw new Error('ゲスト削除の楽観ロックバージョンが不正です。');
+    }
+    const body = baseVersion !== null ? { baseVersion } : undefined;
+    try {
+      const result = await this.requestJson({
+        method: 'DELETE',
+        pathname: `/api/v1/guests/${encodeURIComponent(targetId)}`,
+        body,
+        requiresAuth: true,
+      });
+      if (result.deleted !== true || result.guestPlayerId !== targetId) {
+        throw new Error('ゲスト削除応答の形式が不正です。');
+      }
+      this.#guestsMeta.delete(targetId);
+      return {
+        deleted: true,
+        guestPlayerId: targetId,
+      };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.guest) {
+        this.recordGuestMeta(err.details.guest);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * 本人所有の計算ルール台帳一覧（`GET /api/v1/rules`）を取得し `#rulesMeta` を同期する。
+   * @returns {Promise<{ rules: Array<object> }>} 計算ルール一覧
+   */
+  async listRules() {
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: '/api/v1/rules',
+      requiresAuth: true,
+    });
+    if (!Array.isArray(result.rules)) {
+      throw new Error('計算ルール一覧応答の形式が不正です。');
+    }
+    this.#rulesMeta.clear();
+    for (let i = 0; i < result.rules.length; i += 1) {
+      this.recordRuleMeta(result.rules[i]);
+    }
+    return { rules: this.rulesMeta() };
+  }
+
+  /**
+   * 本人の計算ルール台帳の先頭へ新規計算ルールを登録（`POST /api/v1/rules`）し `#rulesMeta` を同期する。
+   * @param {object} rulePayload 計算ルール仕様オブジェクト
+   * @returns {Promise<{ rule: object }>} 作成された計算ルール
+   */
+  async createRule(rulePayload) {
+    this.assertCloudAvailable();
+    if (!rulePayload || typeof rulePayload !== 'object' || Array.isArray(rulePayload)) {
+      throw new Error('計算ルール登録パラメータはオブジェクトである必要があります。');
+    }
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: '/api/v1/rules',
+      body: rulePayload,
+      requiresAuth: true,
+    });
+    if (!result.rule || typeof result.rule !== 'object') {
+      throw new Error('計算ルール登録応答の形式が不正です。');
+    }
+    for (const [id, existing] of this.#rulesMeta.entries()) {
+      if (id !== result.rule.scoringRuleId && Number.isSafeInteger(existing.displayOrder)) {
+        existing.displayOrder += 1;
+      }
+    }
+    this.recordRuleMeta(result.rule);
+    return { rule: JSON.parse(JSON.stringify(result.rule)) };
+  }
+
+  /**
+   * 楽観ロック付きで計算ルールを更新（`PATCH /api/v1/rules/:scoringRuleId`）し `#rulesMeta` を同期する。
+   * @param {string} scoringRuleId 更新対象計算ルール ID
+   * @param {object} rulePayload 更新仕様オブジェクト（`baseVersion` 必須）
+   * @returns {Promise<{ rule: object }>} 更新後計算ルール
+   */
+  async updateRule(scoringRuleId, rulePayload) {
+    this.assertCloudAvailable();
+    const targetId = typeof scoringRuleId === 'string' ? scoringRuleId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('scoringRuleId は非空文字列である必要があります。');
+    }
+    if (!rulePayload || typeof rulePayload !== 'object' || Array.isArray(rulePayload)) {
+      throw new Error('計算ルール更新パラメータはオブジェクトである必要があります。');
+    }
+    if (!Number.isSafeInteger(rulePayload.baseVersion) || rulePayload.baseVersion < 1) {
+      throw new Error('計算ルール更新の楽観ロックバージョンが不正です。');
+    }
+    try {
+      const result = await this.requestJson({
+        method: 'PATCH',
+        pathname: `/api/v1/rules/${encodeURIComponent(targetId)}`,
+        body: rulePayload,
+        requiresAuth: true,
+      });
+      if (!result.rule || typeof result.rule !== 'object') {
+        throw new Error('計算ルール更新応答の形式が不正です。');
+      }
+      this.recordRuleMeta(result.rule);
+      return { rule: JSON.parse(JSON.stringify(result.rule)) };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.rule) {
+        this.recordRuleMeta(err.details.rule);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * 計算ルールを台帳から物理削除（`DELETE /api/v1/rules/:scoringRuleId`）し `#rulesMeta` から除去する。
+   * @param {string} scoringRuleId 削除対象計算ルール ID
+   * @param {number|null} [baseVersion] 任意の楽観ロックバージョン
+   * @returns {Promise<{ deleted: true, scoringRuleId: string }>} 削除確定結果
+   */
+  async deleteRule(scoringRuleId, baseVersion = null) {
+    this.assertCloudAvailable();
+    const targetId = typeof scoringRuleId === 'string' ? scoringRuleId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('scoringRuleId は非空文字列である必要があります。');
+    }
+    if (baseVersion !== null && (!Number.isSafeInteger(baseVersion) || baseVersion < 1)) {
+      throw new Error('計算ルール削除の楽観ロックバージョンが不正です。');
+    }
+    const body = baseVersion !== null ? { baseVersion } : undefined;
+    try {
+      const result = await this.requestJson({
+        method: 'DELETE',
+        pathname: `/api/v1/rules/${encodeURIComponent(targetId)}`,
+        body,
+        requiresAuth: true,
+      });
+      if (result.deleted !== true || result.scoringRuleId !== targetId) {
+        throw new Error('計算ルール削除応答の形式が不正です。');
+      }
+      this.#rulesMeta.delete(targetId);
+      return {
+        deleted: true,
+        scoringRuleId: targetId,
+      };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.rule) {
+        this.recordRuleMeta(err.details.rule);
+      }
+      throw err;
+    }
+  }
+
+  // =========================================================================
+  // Phase 2 API: クラウド対局 CRUD・更新コマンド
+  // =========================================================================
+
+  /**
+   * ログイン本人が参照可能な全 ACTIVE 対局一覧（`GET /api/v1/sessions`）を取得し `#sessionsMeta` を同期する。
+   * @returns {Promise<{ sessions: Array<object> }>} 対局一覧
+   */
+  async listSessions() {
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: '/api/v1/sessions',
+      requiresAuth: true,
+    });
+    if (!Array.isArray(result.sessions)) {
+      throw new Error('対局一覧応答の形式が不正です。');
+    }
+    this.#sessionsMeta.clear();
+    for (let i = 0; i < result.sessions.length; i += 1) {
+      this.recordSessionMeta(result.sessions[i]);
+    }
+    return { sessions: JSON.parse(JSON.stringify(result.sessions)) };
+  }
+
+  /**
+   * 新規クラウド対局を `mutationId` 冪等で作成（`POST /api/v1/sessions`）し `#sessionsMeta` へ反映する。
+   * @param {object} command 対局作成コマンドオブジェクト
+   * @returns {Promise<{ mutationId: string, session: object }>} 作成確定結果
+   */
+  async createSession(command) {
+    this.assertCloudAvailable();
+    if (!command || typeof command !== 'object' || Array.isArray(command)) {
+      throw new Error('対局作成パラメータはオブジェクトである必要があります。');
+    }
+    const mutationId =
+      typeof command.mutationId === 'string' && command.mutationId.trim().length > 0
+        ? command.mutationId.trim()
+        : this.generateMutationId();
+    const payload = {
+      ...command,
+      mutationId,
+    };
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: '/api/v1/sessions',
+      body: payload,
+      requiresAuth: true,
+    });
+    if (typeof result.mutationId !== 'string' || !result.session || typeof result.session !== 'object') {
+      throw new Error('対局作成応答の形式が不正です。');
+    }
+    this.recordSessionMeta(result.session);
+    return JSON.parse(JSON.stringify(result));
+  }
+
+  /**
+   * 単一対局の詳細スナップショット（`GET /api/v1/sessions/:id`）を取得し `#sessionsMeta` を最新化する。
+   * @param {string} gameSessionId 対象対局セッション ID
+   * @returns {Promise<{ session: object }>} 対局詳細
+   */
+  async getSession(gameSessionId) {
+    this.assertCloudAvailable();
+    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: `/api/v1/sessions/${encodeURIComponent(targetId)}`,
+      requiresAuth: true,
+    });
+    if (!result.session || typeof result.session !== 'object') {
+      throw new Error('対局詳細応答の形式が不正です。');
+    }
+    this.recordSessionMeta(result.session);
+    return { session: JSON.parse(JSON.stringify(result.session)) };
+  }
+
+  /**
+   * 対局更新コマンド（`POST /api/v1/sessions/:id/mutations`）を `baseVersion`・`mutationId` 付きで送信する。
+   * `409 Conflict` 受信時は `RULE-CLD-009` に従い `#sessionsMeta` を自動上書きせず、詳細付きエラーをそのまま送出する。
+   * @param {string} gameSessionId 対象対局セッション ID
+   * @param {{
+   *   mutationId?: string,
+   *   baseVersion: number,
+   *   commandType: string,
+   *   payload?: object|null
+   * }} command 更新コマンド
+   * @returns {Promise<object>} 更新確定結果または論理削除確定結果
+   */
+  async mutateSession(gameSessionId, command) {
+    this.assertCloudAvailable();
+    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    if (!command || typeof command !== 'object' || Array.isArray(command)) {
+      throw new Error('対局更新コマンドはオブジェクトである必要があります。');
+    }
+    const commandType =
+      typeof command.commandType === 'string' ? command.commandType.trim() : '';
+    if (commandType.length === 0) {
+      throw new Error('commandType は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(command.baseVersion) || command.baseVersion < 1) {
+      throw new Error('対局更新の baseVersion は 1 以上の整数である必要があります。');
+    }
+    const mutationId =
+      typeof command.mutationId === 'string' && command.mutationId.trim().length > 0
+        ? command.mutationId.trim()
+        : this.generateMutationId();
+
+    const body = {
+      mutationId,
+      baseVersion: command.baseVersion,
+      commandType,
+    };
+    if (command.payload !== undefined && command.payload !== null) {
+      if (typeof command.payload !== 'object' || Array.isArray(command.payload)) {
+        throw new Error('payload はオブジェクトまたは null である必要があります。');
+      }
+      body.payload = command.payload;
+    }
+
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: `/api/v1/sessions/${encodeURIComponent(targetId)}/mutations`,
+      body,
+      requiresAuth: true,
+    });
+
+    if (result.commandType === 'DELETE_SESSION' && result.deleted === true) {
+      this.#sessionsMeta.delete(targetId);
+      return JSON.parse(JSON.stringify(result));
+    }
+    if (!result.session || typeof result.session !== 'object' || !Number.isSafeInteger(result.lockVersion)) {
+      throw new Error('対局更新応答の形式が不正です。');
+    }
+    this.recordSessionMeta(result.session);
+    return JSON.parse(JSON.stringify(result));
+  }
+
+  // =========================================================================
+  // Phase 2 API: フレンド管理・ブロック
+  // =========================================================================
+
+  /**
+   * フレンド関係一覧（`GET /api/v1/friends`）を取得し `#friends` および `#pendingApprovalCount` を同期する。
+   * @returns {Promise<{ friends: Array<object>, pendingIncomingCount: number }>} フレンド一覧応答
+   */
+  async listFriends() {
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: '/api/v1/friends',
+      requiresAuth: true,
+    });
+    if (
+      !Array.isArray(result.friends) ||
+      !Number.isSafeInteger(result.pendingIncomingCount) ||
+      result.pendingIncomingCount < 0
+    ) {
+      throw new Error('フレンド一覧応答の形式が不正です。');
+    }
+    this.#friends = JSON.parse(JSON.stringify(result.friends));
+    this.recalculatePendingApprovalCount();
+    return {
+      friends: this.friends(),
+      pendingIncomingCount: result.pendingIncomingCount,
+    };
+  }
+
+  /**
+   * フレンドコード完全一致検索（`GET /api/v1/friends?friendCode=...`）を実行する。
+   * @param {string} friendCode 8文字英数字のフレンドコード
+   * @returns {Promise<{ user: object, isSelf: boolean, relationStatus: string|null, relation: object|null }>} 検索結果
+   */
+  async searchUserByFriendCode(friendCode) {
+    this.assertCloudAvailable();
+    const code = typeof friendCode === 'string' ? friendCode.trim() : '';
+    if (code.length === 0) {
+      throw new Error('フレンドコードを入力してください。');
+    }
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: `/api/v1/friends?friendCode=${encodeURIComponent(code)}`,
+      requiresAuth: true,
+    });
+    if (!result.user || typeof result.user !== 'object' || typeof result.isSelf !== 'boolean') {
+      throw new Error('フレンド検索応答の形式が不正です。');
+    }
+    return JSON.parse(JSON.stringify(result));
+  }
+
+  /**
+   * フレンドコード指定でフレンド申請または再申請（`POST /api/v1/friends/requests`）を実行し `#friends` へ反映する。
+   * @param {string} friendCode 相手のフレンドコード
+   * @returns {Promise<{ friend: object }>} 登録されたフレンド関係
+   */
+  async sendFriendRequest(friendCode) {
+    this.assertCloudAvailable();
+    const code = typeof friendCode === 'string' ? friendCode.trim() : '';
+    if (code.length === 0) {
+      throw new Error('フレンドコードを入力してください。');
+    }
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: '/api/v1/friends/requests',
+      body: { friendCode: code },
+      requiresAuth: true,
+    });
+    if (!result.friend || typeof result.friend !== 'object') {
+      throw new Error('フレンド申請応答の形式が不正です。');
+    }
+    this.upsertFriendMeta(result.friend);
+    return { friend: JSON.parse(JSON.stringify(result.friend)) };
+  }
+
+  /**
+   * 自己宛てフレンド申請の承認または拒否（`POST /api/v1/friends/requests/:requesterId/respond`）を実行する。
+   * @param {string} requesterId 申請元ユーザー ID
+   * @param {'APPROVE'|'REJECT'} action 応答区分
+   * @param {number} baseVersion 楽観ロックバージョン
+   * @returns {Promise<{ friend: object }>} 更新後フレンド関係
+   */
+  async respondFriendRequest(requesterId, action, baseVersion) {
+    this.assertCloudAvailable();
+    const targetId = typeof requesterId === 'string' ? requesterId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('requesterId は非空文字列である必要があります。');
+    }
+    if (action !== 'APPROVE' && action !== 'REJECT') {
+      throw new Error(`フレンド申請応答区分は APPROVE または REJECT である必要があります: ${String(action)}`);
+    }
+    if (!Number.isSafeInteger(baseVersion) || baseVersion < 1) {
+      throw new Error('フレンド申請応答の楽観ロックバージョンが不正です。');
+    }
+    try {
+      const result = await this.requestJson({
+        method: 'POST',
+        pathname: `/api/v1/friends/requests/${encodeURIComponent(targetId)}/respond`,
+        body: { action, baseVersion },
+        requiresAuth: true,
+      });
+      if (!result.friend || typeof result.friend !== 'object') {
+        throw new Error('フレンド申請応答の結果形式が不正です。');
+      }
+      this.upsertFriendMeta(result.friend);
+      return { friend: JSON.parse(JSON.stringify(result.friend)) };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.friend) {
+        this.upsertFriendMeta(err.details.friend);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * フレンド申請取り下げまたはフレンド解除（`DELETE /api/v1/friends/:userId`）を実行し `#friends` から除去する。
+   * @param {string} userId 相手ユーザー ID
+   * @param {number|null} [baseVersion] 任意の楽観ロックバージョン
+   * @returns {Promise<{ deleted: true, counterpartUserId: string }>} 削除確定結果
+   */
+  async removeFriend(userId, baseVersion = null) {
+    this.assertCloudAvailable();
+    const targetId = typeof userId === 'string' ? userId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('userId は非空文字列である必要があります。');
+    }
+    if (baseVersion !== null && (!Number.isSafeInteger(baseVersion) || baseVersion < 1)) {
+      throw new Error('フレンド解除の楽観ロックバージョンが不正です。');
+    }
+    const body = baseVersion !== null ? { baseVersion } : undefined;
+    try {
+      const result = await this.requestJson({
+        method: 'DELETE',
+        pathname: `/api/v1/friends/${encodeURIComponent(targetId)}`,
+        body,
+        requiresAuth: true,
+      });
+      if (result.deleted !== true || result.counterpartUserId !== targetId) {
+        throw new Error('フレンド解除応答の形式が不正です。');
+      }
+      this.#friends = this.#friends.filter(
+        (item) =>
+          item.requesterUserId !== targetId &&
+          item.addresseeUserId !== targetId &&
+          item.counterpartUser?.userId !== targetId
+      );
+      this.recalculatePendingApprovalCount();
+      return {
+        deleted: true,
+        counterpartUserId: targetId,
+      };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.friend) {
+        this.upsertFriendMeta(err.details.friend);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * 相手ユーザーをブロック（`POST /api/v1/friends/:userId/block`）し、`#friends`・連動取消された `#guestClaims`・承認待ち件数を更新する。
+   * @param {string} userId ブロック対象ユーザー ID
+   * @param {number} baseVersion 楽観ロックバージョン
+   * @returns {Promise<{ friend: object, cancelledGuestClaimCount: number }>} ブロック結果
+   */
+  async blockUser(userId, baseVersion) {
+    this.assertCloudAvailable();
+    const targetId = typeof userId === 'string' ? userId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('userId は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(baseVersion) || baseVersion < 1) {
+      throw new Error('ブロック実行の楽観ロックバージョンが不正です。');
+    }
+    try {
+      const result = await this.requestJson({
+        method: 'POST',
+        pathname: `/api/v1/friends/${encodeURIComponent(targetId)}/block`,
+        body: { baseVersion },
+        requiresAuth: true,
+      });
+      if (
+        !result.friend ||
+        typeof result.friend !== 'object' ||
+        !Number.isSafeInteger(result.cancelledGuestClaimCount)
+      ) {
+        throw new Error('ユーザーブロック応答の形式が不正です。');
+      }
+      if (result.cancelledGuestClaimCount > 0) {
+        for (let i = 0; i < this.#guestClaims.length; i += 1) {
+          const claim = this.#guestClaims[i];
+          if (
+            claim.claimStatus === 'PENDING' &&
+            (claim.ownerUserId === targetId || claim.targetUserId === targetId)
+          ) {
+            claim.claimStatus = 'CANCELLED';
+          }
+        }
+      }
+      this.upsertFriendMeta(result.friend);
+      return JSON.parse(JSON.stringify(result));
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.friend) {
+        this.upsertFriendMeta(err.details.friend);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * ブロック実行者本人によるブロック解除（`DELETE /api/v1/friends/:userId/block`）を実行する。
+   * @param {string} userId ブロック解除対象ユーザー ID
+   * @param {number|null} [baseVersion] 任意の楽観ロックバージョン
+   * @returns {Promise<{ friend: object }>} 更新後フレンド関係
+   */
+  async unblockUser(userId, baseVersion = null) {
+    this.assertCloudAvailable();
+    const targetId = typeof userId === 'string' ? userId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('userId は非空文字列である必要があります。');
+    }
+    if (baseVersion !== null && (!Number.isSafeInteger(baseVersion) || baseVersion < 1)) {
+      throw new Error('ブロック解除の楽観ロックバージョンが不正です。');
+    }
+    const body = baseVersion !== null ? { baseVersion } : undefined;
+    try {
+      const result = await this.requestJson({
+        method: 'DELETE',
+        pathname: `/api/v1/friends/${encodeURIComponent(targetId)}/block`,
+        body,
+        requiresAuth: true,
+      });
+      if (!result.friend || typeof result.friend !== 'object') {
+        throw new Error('ブロック解除応答の形式が不正です。');
+      }
+      this.upsertFriendMeta(result.friend);
+      return { friend: JSON.parse(JSON.stringify(result.friend)) };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.friend) {
+        this.upsertFriendMeta(err.details.friend);
+      }
+      throw err;
+    }
+  }
+
+  // =========================================================================
+  // Phase 2 API: 過去ゲスト一括引き継ぎ（経路1）
+  // =========================================================================
+
+  /**
+   * 過去ゲスト一括引き継ぎ申請一覧（`GET /api/v1/guest-claims`）を取得し `#guestClaims` と承認待ち件数を同期する。
+   * @returns {Promise<{ guestClaims: Array<object>, pendingIncomingCount: number }>} 申請一覧応答
+   */
+  async listGuestClaims() {
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: '/api/v1/guest-claims',
+      requiresAuth: true,
+    });
+    if (
+      !Array.isArray(result.guestClaims) ||
+      !Number.isSafeInteger(result.pendingIncomingCount) ||
+      result.pendingIncomingCount < 0
+    ) {
+      throw new Error('過去ゲスト引き継ぎ申請一覧応答の形式が不正です。');
+    }
+    this.#guestClaims = JSON.parse(JSON.stringify(result.guestClaims));
+    this.recalculatePendingApprovalCount();
+    return {
+      guestClaims: this.guestClaims(),
+      pendingIncomingCount: result.pendingIncomingCount,
+    };
+  }
+
+  /**
+   * 過去ゲスト一括引き継ぎ申請を `mutationId` 冪等で作成（`POST /api/v1/guest-claims`）する。
+   * @param {{ guestPlayerId: string, targetUserId: string, mutationId?: string }} params 申請パラメータ
+   * @returns {Promise<{ mutationId: string, claim: object }>} 作成結果
+   */
+  async createGuestClaim(params) {
+    this.assertCloudAvailable();
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('過去ゲスト引き継ぎ申請パラメータはオブジェクトである必要があります。');
+    }
+    const guestPlayerId =
+      typeof params.guestPlayerId === 'string' ? params.guestPlayerId.trim() : '';
+    const targetUserId =
+      typeof params.targetUserId === 'string' ? params.targetUserId.trim() : '';
+    if (guestPlayerId.length === 0 || targetUserId.length === 0) {
+      throw new Error('guestPlayerId および targetUserId は非空文字列である必要があります。');
+    }
+    const mutationId =
+      typeof params.mutationId === 'string' && params.mutationId.trim().length > 0
+        ? params.mutationId.trim()
+        : this.generateMutationId();
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: '/api/v1/guest-claims',
+      body: {
+        guestPlayerId,
+        targetUserId,
+        mutationId,
+      },
+      requiresAuth: true,
+    });
+    if (typeof result.mutationId !== 'string' || !result.claim || typeof result.claim !== 'object') {
+      throw new Error('過去ゲスト引き継ぎ申請作成応答の形式が不正です。');
+    }
+    this.upsertGuestClaimMeta(result.claim);
+    return JSON.parse(JSON.stringify(result));
+  }
+
+  /**
+   * 過去ゲスト一括引き継ぎ申請を承認（`POST /api/v1/guest-claims/:claimId/approve`）する。
+   * 重複参加ガード検知（409）やバージョン競合（409）時は最新詳細付きエラーをそのまま送出する。
+   * @param {string} claimId 引き継ぎ申請 ID
+   * @param {{ baseVersion: number, mutationId?: string }} params 承認パラメータ
+   * @returns {Promise<object>} 承認確定結果
+   */
+  async approveGuestClaim(claimId, params) {
+    this.assertCloudAvailable();
+    const targetId = typeof claimId === 'string' ? claimId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('claimId は非空文字列である必要があります。');
+    }
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('引き継ぎ承認パラメータはオブジェクトである必要があります。');
+    }
+    if (!Number.isSafeInteger(params.baseVersion) || params.baseVersion < 1) {
+      throw new Error('引き継ぎ承認の楽観ロックバージョンが不正です。');
+    }
+    const mutationId =
+      typeof params.mutationId === 'string' && params.mutationId.trim().length > 0
+        ? params.mutationId.trim()
+        : this.generateMutationId();
+    try {
+      const result = await this.requestJson({
+        method: 'POST',
+        pathname: `/api/v1/guest-claims/${encodeURIComponent(targetId)}/approve`,
+        body: {
+          baseVersion: params.baseVersion,
+          mutationId,
+        },
+        requiresAuth: true,
+      });
+      if (
+        typeof result.mutationId !== 'string' ||
+        !result.claim ||
+        typeof result.claim !== 'object' ||
+        !Number.isSafeInteger(result.transferredSlotCount)
+      ) {
+        throw new Error('過去ゲスト引き継ぎ承認応答の形式が不正です。');
+      }
+      this.upsertGuestClaimMeta(result.claim);
+      return JSON.parse(JSON.stringify(result));
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.claim) {
+        this.upsertGuestClaimMeta(err.details.claim);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * 過去ゲスト一括引き継ぎ申請を拒否（`POST /api/v1/guest-claims/:claimId/reject`）する。
+   * @param {string} claimId 引き継ぎ申請 ID
+   * @param {number} baseVersion 楽観ロックバージョン
+   * @returns {Promise<{ claim: object }>} 更新後申請
+   */
+  async rejectGuestClaim(claimId, baseVersion) {
+    this.assertCloudAvailable();
+    const targetId = typeof claimId === 'string' ? claimId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('claimId は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(baseVersion) || baseVersion < 1) {
+      throw new Error('引き継ぎ拒否の楽観ロックバージョンが不正です。');
+    }
+    try {
+      const result = await this.requestJson({
+        method: 'POST',
+        pathname: `/api/v1/guest-claims/${encodeURIComponent(targetId)}/reject`,
+        body: { baseVersion },
+        requiresAuth: true,
+      });
+      if (!result.claim || typeof result.claim !== 'object') {
+        throw new Error('過去ゲスト引き継ぎ拒否応答の形式が不正です。');
+      }
+      this.upsertGuestClaimMeta(result.claim);
+      return { claim: JSON.parse(JSON.stringify(result.claim)) };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.claim) {
+        this.upsertGuestClaimMeta(err.details.claim);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * 過去ゲスト一括引き継ぎ申請を取り消す（`POST /api/v1/guest-claims/:claimId/cancel`）。
+   * @param {string} claimId 引き継ぎ申請 ID
+   * @param {number} baseVersion 楽観ロックバージョン
+   * @returns {Promise<{ claim: object }>} 更新後申請
+   */
+  async cancelGuestClaim(claimId, baseVersion) {
+    this.assertCloudAvailable();
+    const targetId = typeof claimId === 'string' ? claimId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('claimId は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(baseVersion) || baseVersion < 1) {
+      throw new Error('引き継ぎ取消の楽観ロックバージョンが不正です。');
+    }
+    try {
+      const result = await this.requestJson({
+        method: 'POST',
+        pathname: `/api/v1/guest-claims/${encodeURIComponent(targetId)}/cancel`,
+        body: { baseVersion },
+        requiresAuth: true,
+      });
+      if (!result.claim || typeof result.claim !== 'object') {
+        throw new Error('過去ゲスト引き継ぎ取消応答の形式が不正です。');
+      }
+      this.upsertGuestClaimMeta(result.claim);
+      return { claim: JSON.parse(JSON.stringify(result.claim)) };
+    } catch (err) {
+      if (err && err.status === 409 && err.details && typeof err.details === 'object' && err.details.claim) {
+        this.upsertGuestClaimMeta(err.details.claim);
+      }
+      throw err;
+    }
+  }
+
+  // =========================================================================
+  // Phase 2 API: 対局招待 URL／QR（経路2）
+  // =========================================================================
+
+  /**
+   * ゲスト参加枠に対する対局招待リンクを発行（`POST /api/v1/sessions/:id/invites`）し `#sessionsMeta` の `openInvites` へ反映する。
+   * @param {string} gameSessionId 対象対局セッション ID
+   * @param {number} slotNo 対象ゲスト枠番号（1〜6）
+   * @returns {Promise<{ invite: object }>} 発行された招待情報（平文 `inviteToken`・`inviteUrl` を含む）
+   */
+  async issueSessionInvite(gameSessionId, slotNo) {
+    this.assertCloudAvailable();
+    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(slotNo) || slotNo < 1 || slotNo > 6) {
+      throw new Error(`slotNo は 1〜6 の整数である必要があります: ${String(slotNo)}`);
+    }
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: `/api/v1/sessions/${encodeURIComponent(targetId)}/invites`,
+      body: { slotNo },
+      requiresAuth: true,
+    });
+    if (
+      !result.invite ||
+      typeof result.invite !== 'object' ||
+      typeof result.invite.inviteToken !== 'string' ||
+      typeof result.invite.inviteUrl !== 'string'
+    ) {
+      throw new Error('対局招待発行応答の形式が不正です。');
+    }
+    const meta = this.#sessionsMeta.get(targetId);
+    if (meta) {
+      const openSummary = {
+        slotNo: result.invite.slotNo,
+        issuedUserId: result.invite.issuedUserId,
+        inviteStatus: result.invite.inviteStatus,
+        expiresDatetime: result.invite.expiresDatetime,
+        lockVersion: result.invite.lockVersion,
+      };
+      meta.openInvites = [
+        ...meta.openInvites.filter((inv) => inv.slotNo !== openSummary.slotNo),
+        openSummary,
+      ];
+    }
+    return { invite: JSON.parse(JSON.stringify(result.invite)) };
+  }
+
+  /**
+   * 指定ゲスト枠の有効招待を取り消す（`DELETE /api/v1/sessions/:id/invites/:slotNo`）し `#sessionsMeta` の `openInvites` から除去する。
+   * @param {string} gameSessionId 対象対局セッション ID
+   * @param {number} slotNo 対象枠番号（1〜6）
+   * @param {number|null} [baseVersion] 任意の楽観ロックバージョン
+   * @returns {Promise<{ revoked: true, gameSessionId: string, slotNo: number, inviteStatus: 'REVOKED', lockVersion: number }>} 取消確定結果
+   */
+  async revokeSessionInvite(gameSessionId, slotNo, baseVersion = null) {
+    this.assertCloudAvailable();
+    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(slotNo) || slotNo < 1 || slotNo > 6) {
+      throw new Error(`slotNo は 1〜6 の整数である必要があります: ${String(slotNo)}`);
+    }
+    if (baseVersion !== null && (!Number.isSafeInteger(baseVersion) || baseVersion < 1)) {
+      throw new Error('対局招待取消の楽観ロックバージョンが不正です。');
+    }
+    const body = baseVersion !== null ? { baseVersion } : undefined;
+    const result = await this.requestJson({
+      method: 'DELETE',
+      pathname: `/api/v1/sessions/${encodeURIComponent(targetId)}/invites/${encodeURIComponent(String(slotNo))}`,
+      body,
+      requiresAuth: true,
+    });
+    if (result.revoked !== true || result.inviteStatus !== 'REVOKED') {
+      throw new Error('対局招待取消応答の形式が不正です。');
+    }
+    const meta = this.#sessionsMeta.get(targetId);
+    if (meta) {
+      meta.openInvites = meta.openInvites.filter((inv) => inv.slotNo !== slotNo);
+    }
+    return JSON.parse(JSON.stringify(result));
+  }
+
+  /**
+   * 招待トークンの内容・有効性・フレンド状態・未引継過去対局件数を確認（`GET /api/v1/invites/:inviteToken/claim`）する。
+   * @param {string} inviteToken 平文招待トークン
+   * @returns {Promise<{ invite: object }>} 招待確認情報
+   */
+  async previewSessionInvite(inviteToken) {
+    this.assertCloudAvailable();
+    const token = typeof inviteToken === 'string' ? inviteToken.trim() : '';
+    if (token.length === 0) {
+      throw new Error('招待トークンが未指定です。');
+    }
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: `/api/v1/invites/${encodeURIComponent(token)}/claim`,
+      requiresAuth: true,
+    });
+    if (!result.invite || typeof result.invite !== 'object') {
+      throw new Error('対局招待確認応答の形式が不正です。');
+    }
+    return { invite: JSON.parse(JSON.stringify(result.invite)) };
+  }
+
+  /**
+   * 対局招待リンクのゲスト枠を受取確定（`POST /api/v1/invites/:inviteToken/claim`）し、`#sessionsMeta` へ最新対局状態を反映する。
+   * @param {string} inviteToken 平文招待トークン
+   * @param {string|null} [mutationId] 任意の冪等更新識別子（省略時は自動採番）
+   * @returns {Promise<object>} 受取確定結果（最新 `session`・`friendStatus`・`unclaimedPastSessionCount` を含む）
+   */
+  async claimSessionInvite(inviteToken, mutationId = null) {
+    this.assertCloudAvailable();
+    const token = typeof inviteToken === 'string' ? inviteToken.trim() : '';
+    if (token.length === 0) {
+      throw new Error('招待トークンが未指定です。');
+    }
+    const resolvedMutationId =
+      typeof mutationId === 'string' && mutationId.trim().length > 0
+        ? mutationId.trim()
+        : this.generateMutationId();
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: `/api/v1/invites/${encodeURIComponent(token)}/claim`,
+      body: { mutationId: resolvedMutationId },
+      requiresAuth: true,
+    });
+    if (
+      typeof result.mutationId !== 'string' ||
+      result.inviteStatus !== 'CLAIMED' ||
+      !result.session ||
+      typeof result.session !== 'object'
+    ) {
+      throw new Error('対局招待受取応答の形式が不正です。');
+    }
+    this.recordSessionMeta(result.session);
+    return JSON.parse(JSON.stringify(result));
+  }
+}
+
+// --- src/ui/PendingMutationQueue.js ---
+/**
+ * `POST /api/v1/sessions/:id/mutations` へキューイング可能な対局更新コマンド種別一覧である。
+ * @type {ReadonlySet<string>}
+ */
+const PENDING_MUTATION_ALLOWED_COMMAND_TYPES = Object.freeze(
+  new Set([
+    'UPDATE_SETTINGS',
+    'UPDATE_RATES',
+    'ADD_HALF_GAME',
+    'UPDATE_HALF_GAME',
+    'DELETE_HALF_GAME',
+    'UPDATE_CHIPS',
+    'UPDATE_TABLE_FEES',
+    'TOGGLE_SETTLED_TRANSFER',
+    'DELETE_SESSION',
+  ])
+);
+
+/**
+ * 共有対局のオフライン未送信変更コマンド（`pendingMutations`）を端末内永続ストアへ FIFO 順序保持し、
+ * 再接続時の順次送信・一時障害時の未同期保持・`409 Conflict` 自動送信停止および2択競合解決を担うキュー一覧クラスである。
+ * `RULE-CLD-008`・`RULE-CLD-009`・`RULE-CMN-005` に従い、読込破損・書込失敗・永久エラーを暗黙補完や握り潰しせず明示エラーとして扱う。
+ */
+class PendingMutationQueue {
+  /** @type {{ getItem: Function, setItem: Function, removeItem?: Function }|null} */
+  #storage;
+  /** @type {string} */
+  #storageKey;
+  /** @type {() => string} */
+  #clock;
+  /** @type {Array<{ mutationId: string, sessionId: string, baseVersion: number, commandType: string, payload: object|null, enqueuedAt: string }>} */
+  #items;
+  /** @type {{ mutation: object, serverVersion: number, latestSession: object, message: string, code: string }|null} */
+  #conflict;
+  /** @type {{ mutation: object, status: number, code: string, message: string, details: unknown, permanent: boolean }|null} */
+  #lastError;
+  /** @type {boolean} */
+  #flushing;
+
+  /**
+   * 永続ストレージ・保存キー・時刻関数を受け取り未送信キューを生成し、既存保存データを厳格検証付きで読み込む。
+   * 保存データが破損している場合は空配列で暗黙初期化せず即座に例外を送出する。
+   * @param {{
+   *   storage?: { getItem: Function, setItem: Function, removeItem?: Function }|null,
+   *   storageKey?: string,
+   *   clock?: (() => string)|null
+   * }} [options] キュー初期化オプション
+   */
+  constructor(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('PendingMutationQueue の設定オプションはオブジェクトである必要がある');
+    }
+    const {
+      storage = null,
+      storageKey = 'janbo_auto_cloud_pending_mutations_v1',
+      clock = null,
+    } = options;
+
+    if (
+      storage !== null &&
+      (typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function')
+    ) {
+      throw new Error('storage は getItem および setItem メソッドを持つ必要がある');
+    }
+    if (typeof storageKey !== 'string' || storageKey.trim().length === 0) {
+      throw new Error('storageKey は非空文字列である必要がある');
+    }
+    if (clock !== null && typeof clock !== 'function') {
+      throw new Error('clock は関数または null である必要がある');
+    }
+
+    this.#storage = storage;
+    this.#storageKey = storageKey.trim();
+    this.#clock = clock ?? (() => new Date().toISOString());
+    this.#items = [];
+    this.#conflict = null;
+    this.#lastError = null;
+    this.#flushing = false;
+
+    this.load();
+  }
+
+  /**
+   * 端末内永続ストアから未送信変更コマンド一覧を読み込み、構文・必須項目・区分値・重複 `mutationId` を厳格検証する。
+   * 初回未保存（`null` / `undefined`）時のみ空配列とし、破損データや読込失敗時は暗黙初期化せず例外を送出する。
+   * @returns {number} 読み込んだ未送信コマンド件数
+   */
+  load() {
+    if (this.#storage === null) {
+      return this.#items.length;
+    }
+    const raw = this.#storage.getItem(this.#storageKey);
+    if (raw === null || raw === undefined) {
+      this.#items = [];
+      return 0;
+    }
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      throw new Error('未送信キュー保存データが破損しています（空文字列または非文字列）。');
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error('未送信キュー保存データの JSON 構文が破損しています。');
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error('未送信キュー保存データのルート構造が配列ではありません。');
+    }
+
+    const validatedItems = [];
+    const seenIds = new Set();
+    for (let i = 0; i < parsed.length; i += 1) {
+      const normalized = this.normalizeCommand(parsed[i], { requireEnqueuedAt: true });
+      if (seenIds.has(normalized.mutationId)) {
+        throw new Error(`未送信キュー保存データに重複した mutationId が含まれています: ${normalized.mutationId}`);
+      }
+      seenIds.add(normalized.mutationId);
+      validatedItems.push(normalized);
+    }
+
+    this.#items = validatedItems;
+    return this.#items.length;
+  }
+
+  /**
+   * 現在の未送信コマンド一覧を端末内永続ストアへ即時保存する。
+   * 書込失敗時は例外を握り潰さずそのまま送出する（`RULE-CMN-005` / `RULE-CLD-008`）。
+   */
+  save() {
+    if (this.#storage === null) {
+      return;
+    }
+    const serialized = JSON.stringify(this.#items);
+    this.#storage.setItem(this.#storageKey, serialized);
+  }
+
+  /**
+   * 変更コマンド1件の必須項目・型・区分値を検証し、外部参照から隔離されたディープコピーを返す。
+   * 不正値や欠落がある場合は暗黙補完せず明示エラーを送出する。
+   * @param {unknown} rawCommand 検証対象コマンド
+   * @param {{ requireEnqueuedAt?: boolean }} [options] 検証オプション
+   * @returns {{ mutationId: string, sessionId: string, baseVersion: number, commandType: string, payload: object|null, enqueuedAt: string }} 正規化済みコマンド
+   */
+  normalizeCommand(rawCommand, options = {}) {
+    const { requireEnqueuedAt = false } = options;
+    if (rawCommand === null || typeof rawCommand !== 'object' || Array.isArray(rawCommand)) {
+      throw new Error('未送信コマンドはオブジェクトである必要があります。');
+    }
+    const mutationId = typeof rawCommand.mutationId === 'string' ? rawCommand.mutationId.trim() : '';
+    if (mutationId.length === 0) {
+      throw new Error('未送信コマンドの mutationId は非空文字列である必要があります。');
+    }
+    const sessionId = typeof rawCommand.sessionId === 'string' ? rawCommand.sessionId.trim() : '';
+    if (sessionId.length === 0) {
+      throw new Error('未送信コマンドの sessionId は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(rawCommand.baseVersion) || rawCommand.baseVersion < 1) {
+      throw new Error(`未送信コマンドの baseVersion が不正です: ${String(rawCommand.baseVersion)}`);
+    }
+    const commandType =
+      typeof rawCommand.commandType === 'string' ? rawCommand.commandType.trim() : '';
+    if (!PENDING_MUTATION_ALLOWED_COMMAND_TYPES.has(commandType)) {
+      throw new Error(`未送信コマンドの commandType が未定義です: ${String(rawCommand.commandType)}`);
+    }
+
+    let payload = null;
+    if (commandType === 'DELETE_SESSION') {
+      if (rawCommand.payload !== undefined && rawCommand.payload !== null) {
+        if (typeof rawCommand.payload !== 'object' || Array.isArray(rawCommand.payload)) {
+          throw new Error('DELETE_SESSION の payload はオブジェクトまたは null である必要があります。');
+        }
+        payload = JSON.parse(JSON.stringify(rawCommand.payload));
+      }
+    } else {
+      if (
+        rawCommand.payload === null ||
+        rawCommand.payload === undefined ||
+        typeof rawCommand.payload !== 'object' ||
+        Array.isArray(rawCommand.payload)
+      ) {
+        throw new Error(`コマンド ${commandType} の payload はオブジェクトである必要があります。`);
+      }
+      payload = JSON.parse(JSON.stringify(rawCommand.payload));
+    }
+
+    let enqueuedAt;
+    if (rawCommand.enqueuedAt === undefined || rawCommand.enqueuedAt === null) {
+      if (requireEnqueuedAt) {
+        throw new Error('保存済み未送信コマンドの enqueuedAt が欠落しています。');
+      }
+      const generatedAt = this.#clock();
+      if (typeof generatedAt !== 'string' || generatedAt.trim().length === 0 || Number.isNaN(Date.parse(generatedAt))) {
+        throw new Error(`clock が不正な日時文字列を返しました: ${String(generatedAt)}`);
+      }
+      enqueuedAt = generatedAt.trim();
+    } else {
+      if (
+        typeof rawCommand.enqueuedAt !== 'string' ||
+        rawCommand.enqueuedAt.trim().length === 0 ||
+        Number.isNaN(Date.parse(rawCommand.enqueuedAt))
+      ) {
+        throw new Error(`未送信コマンドの enqueuedAt が不正です: ${String(rawCommand.enqueuedAt)}`);
+      }
+      enqueuedAt = rawCommand.enqueuedAt.trim();
+    }
+
+    return {
+      mutationId,
+      sessionId,
+      baseVersion: rawCommand.baseVersion,
+      commandType,
+      payload,
+      enqueuedAt,
+    };
+  }
+
+  /**
+   * 変更コマンドを検証して FIFO キュー末尾へ追加し、端末内永続ストアへ即時保存する。
+   * 保存に失敗した場合はメモリ上のキューを元状態へ戻し、例外をそのまま送出する。
+   * @param {{
+   *   mutationId: string,
+   *   sessionId: string,
+   *   baseVersion: number,
+   *   commandType: string,
+   *   payload?: object|null,
+   *   enqueuedAt?: string
+   * }} command 追加する変更コマンド
+   * @returns {{ mutationId: string, sessionId: string, baseVersion: number, commandType: string, payload: object|null, enqueuedAt: string }} 追加されたコマンドのコピー
+   */
+  enqueue(command) {
+    const normalized = this.normalizeCommand(command, { requireEnqueuedAt: false });
+    for (let i = 0; i < this.#items.length; i += 1) {
+      if (this.#items[i].mutationId === normalized.mutationId) {
+        throw new Error(`同一 mutationId のコマンドが既に未送信キューに存在します: ${normalized.mutationId}`);
+      }
+    }
+    this.#items.push(normalized);
+    try {
+      this.save();
+    } catch (err) {
+      this.#items.pop();
+      throw err;
+    }
+    return JSON.parse(JSON.stringify(normalized));
+  }
+
+  /**
+   * 現在の未送信コマンド総件数を返す。
+   * @returns {number} 未送信コマンド件数
+   */
+  count() {
+    return this.#items.length;
+  }
+
+  /**
+   * 指定対局セッションに属する未送信コマンド件数を返す。
+   * @param {string} sessionId 対局セッション ID
+   * @returns {number} 該当セッションの未送信コマンド件数
+   */
+  countForSession(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      throw new Error('sessionId は非空文字列である必要があります。');
+    }
+    const targetId = sessionId.trim();
+    let total = 0;
+    for (let i = 0; i < this.#items.length; i += 1) {
+      if (this.#items[i].sessionId === targetId) {
+        total += 1;
+      }
+    }
+    return total;
+  }
+
+  /**
+   * FIFO キュー先頭の未送信コマンドのコピーを返す。空の場合は `null` を返す。
+   * @returns {object|null} 先頭コマンドのコピーまたは `null`
+   */
+  peek() {
+    if (this.#items.length === 0) {
+      return null;
+    }
+    return JSON.parse(JSON.stringify(this.#items[0]));
+  }
+
+  /**
+   * FIFO 順の未送信コマンド一覧のディープコピー配列を返す。
+   * @returns {Array<object>} 未送信コマンド配列
+   */
+  list() {
+    return JSON.parse(JSON.stringify(this.#items));
+  }
+
+  /**
+   * 指定対局セッションに属する未送信コマンド一覧のディープコピー配列を FIFO 順で返す。
+   * @param {string} sessionId 対局セッション ID
+   * @returns {Array<object>} 該当セッションの未送信コマンド配列
+   */
+  listForSession(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      throw new Error('sessionId は非空文字列である必要があります。');
+    }
+    const targetId = sessionId.trim();
+    const matched = [];
+    for (let i = 0; i < this.#items.length; i += 1) {
+      if (this.#items[i].sessionId === targetId) {
+        matched.push(this.#items[i]);
+      }
+    }
+    return JSON.parse(JSON.stringify(matched));
+  }
+
+  /**
+   * 公開反復プロトコルを提供する（要素はディープコピーで返却する）。
+   * @returns {Iterator<object>} 未送信コマンド反復子
+   */
+  [Symbol.iterator]() {
+    const snapshot = this.list();
+    return snapshot[Symbol.iterator]();
+  }
+
+  /**
+   * 未解決の `409 Conflict` 競合状態を保持しているかを返す。
+   * @returns {boolean} 競合状態であれば `true`
+   */
+  hasConflict() {
+    return this.#conflict !== null;
+  }
+
+  /**
+   * 現在の `409 Conflict` 競合状態のコピーを返す。競合なしの場合は `null` を返す。
+   * @returns {{ mutation: object, serverVersion: number, latestSession: object, message: string, code: string }|null} 競合状態
+   */
+  conflict() {
+    return this.#conflict === null ? null : JSON.parse(JSON.stringify(this.#conflict));
+  }
+
+  /**
+   * 直近の送信エラー状態（一時障害または永久エラー）のコピーを返す。エラーなし時は `null` を返す。
+   * @returns {{ mutation: object, status: number, code: string, message: string, details: unknown, permanent: boolean }|null} エラー状態
+   */
+  lastError() {
+    return this.#lastError === null ? null : JSON.parse(JSON.stringify(this.#lastError));
+  }
+
+  /**
+   * 未解決の永久エラー（`410 Gone` / `403 Forbidden` 等）を保持しているかを返す。
+   * @returns {boolean} 永久エラー保持中であれば `true`
+   */
+  hasPermanentError() {
+    return this.#lastError !== null && this.#lastError.permanent === true;
+  }
+
+  /**
+   * 保持中の送信エラー状態（`#lastError`）を明示解除する。
+   */
+  clearLastError() {
+    this.#lastError = null;
+  }
+
+  /**
+   * 現在キュー送信処理（`flush` または競合上書き再送信）が実行中であるかを返す。
+   * @returns {boolean} 送信中であれば `true`
+   */
+  isFlushing() {
+    return this.#flushing;
+  }
+
+  /**
+   * 送信失敗エラーを分類し、バージョン競合・一時障害・永久エラーのいずれかとして内部状態へ記録する。
+   * @param {any} err 発生した API / ネットワークエラー
+   * @param {object} item 送信対象だったコマンド
+   * @returns {{ kind: 'conflict'|'temporary'|'permanent', conflict?: object, error?: object }} 分類結果
+   */
+  classifyAndRecordError(err, item) {
+    const status = err && typeof err.status === 'number' ? err.status : 0;
+    const code =
+      err && typeof err.code === 'string' && err.code.trim().length > 0
+        ? err.code.trim()
+        : status === 0
+          ? 'NETWORK_ERROR'
+          : `HTTP_${status}`;
+    const message =
+      err instanceof Error && err.message.trim().length > 0
+        ? err.message.trim()
+        : 'クラウド同期の送信に失敗しました。';
+    const details = err && typeof err === 'object' && 'details' in err ? err.details : null;
+
+    if (status === 409 && details !== null && typeof details === 'object' && !Array.isArray(details)) {
+      const serverVersion = Number.isSafeInteger(details.currentVersion)
+        ? details.currentVersion
+        : Number.isSafeInteger(details.serverVersion)
+          ? details.serverVersion
+          : null;
+      const latestSession =
+        details.session && typeof details.session === 'object' && !Array.isArray(details.session)
+          ? details.session
+          : details.latestSession &&
+              typeof details.latestSession === 'object' &&
+              !Array.isArray(details.latestSession)
+            ? details.latestSession
+            : null;
+      if (serverVersion !== null && serverVersion >= 1 && latestSession !== null) {
+        this.#conflict = {
+          mutation: JSON.parse(JSON.stringify(item)),
+          serverVersion,
+          latestSession: JSON.parse(JSON.stringify(latestSession)),
+          message,
+          code,
+        };
+        this.#lastError = null;
+        return { kind: 'conflict', conflict: this.conflict() };
+      }
+    }
+
+    const isTemporary = status === 0 || code === 'NETWORK_ERROR' || status >= 500;
+    this.#lastError = {
+      mutation: JSON.parse(JSON.stringify(item)),
+      status,
+      code,
+      message,
+      details: details === null || details === undefined ? null : JSON.parse(JSON.stringify(details)),
+      permanent: !isTemporary,
+    };
+    return {
+      kind: isTemporary ? 'temporary' : 'permanent',
+      error: this.lastError(),
+    };
+  }
+
+  /**
+   * 確定した先頭コマンドと同一セッションに属する後続コマンド群の `baseVersion` を確定後の最新バージョンへ繰り上げる。
+   * 通常送信時は旧 `baseVersion` 一致分のみを、競合上書き解決時は確定前バージョン以下の後続分を繰り上げる。
+   * @param {string} sessionId 対象対局セッション ID
+   * @param {number} previousBaseVersion 確定コマンドの基準バージョン
+   * @param {number} nextLockVersion サーバー確定後の最新 `lockVersion`
+   * @param {{ includeOlder?: boolean }} [options] 繰り上げ範囲オプション
+   */
+  advanceSubsequentBaseVersions(sessionId, previousBaseVersion, nextLockVersion, options = {}) {
+    const { includeOlder = false } = options;
+    if (!Number.isSafeInteger(nextLockVersion) || nextLockVersion <= previousBaseVersion) {
+      return;
+    }
+    for (let i = 0; i < this.#items.length; i += 1) {
+      if (this.#items[i].sessionId !== sessionId) {
+        continue;
+      }
+      const shouldAdvance = includeOlder
+        ? this.#items[i].baseVersion <= previousBaseVersion
+        : this.#items[i].baseVersion === previousBaseVersion;
+      if (shouldAdvance) {
+        this.#items[i].baseVersion = nextLockVersion;
+      }
+    }
+  }
+
+  /**
+   * 未送信キューを先頭から FIFO 順でクラウドへ順次送信する（`RULE-CLD-008` / `RULE-CLD-009`）。
+   * - 既に競合状態または未解決の永久エラー状態にある場合は送信を行わず即停止する。
+   * - 送信成功したコマンドのみキュー先頭から除去して永続化する。
+   * - 通信断・5xx 時はコマンドを破棄せず保持し、`deferred` として一時停止する。
+   * - `409 Conflict` 受信時は自動送信を即停止し、競合状態を保持して `conflict` を返す（自動上書き禁止）。
+   * - `410 Gone` / `403 Forbidden` 等の永久エラー時は握り潰さず永久エラー状態を保持して `error` を返す。
+   * @param {{ mutateSession: Function }} cloudClient `CloudSyncClient` インスタンス
+   * @param {{
+   *   onApplied?: (outcome: object, mutation: object) => void,
+   *   onConflict?: (conflict: object) => void,
+   *   onTemporaryError?: (error: object, mutation: object) => void,
+   *   onPermanentError?: (error: object, mutation: object) => void
+   * }} [callbacks] 各イベント通知コールバック
+   * @returns {Promise<{
+   *   status: 'idle'|'completed'|'conflict'|'deferred'|'error',
+   *   flushedCount: number,
+   *   conflict?: object,
+   *   error?: object
+   * }>} 送信実行結果
+   */
+  async flush(cloudClient, callbacks = {}) {
+    if (!cloudClient || typeof cloudClient.mutateSession !== 'function') {
+      throw new Error('flush には mutateSession メソッドを持つ cloudClient が必要です。');
+    }
+    if (callbacks === null || typeof callbacks !== 'object' || Array.isArray(callbacks)) {
+      throw new Error('flush の callbacks はオブジェクトである必要があります。');
+    }
+    if (this.#flushing) {
+      throw new Error('未送信キューの送信処理が既に実行中です。');
+    }
+    if (this.#conflict !== null) {
+      return {
+        status: 'conflict',
+        flushedCount: 0,
+        conflict: this.conflict(),
+      };
+    }
+    if (this.hasPermanentError()) {
+      return {
+        status: 'error',
+        flushedCount: 0,
+        error: this.lastError(),
+      };
+    }
+    if (this.#items.length === 0) {
+      return {
+        status: 'idle',
+        flushedCount: 0,
+      };
+    }
+
+    this.#flushing = true;
+    let flushedCount = 0;
+    try {
+      while (this.#items.length > 0) {
+        const head = this.#items[0];
+        const headCopy = JSON.parse(JSON.stringify(head));
+        let outcome;
+        try {
+          outcome = await cloudClient.mutateSession(head.sessionId, {
+            mutationId: head.mutationId,
+            baseVersion: head.baseVersion,
+            commandType: head.commandType,
+            payload: head.payload,
+          });
+        } catch (err) {
+          const classified = this.classifyAndRecordError(err, headCopy);
+          if (classified.kind === 'conflict') {
+            if (typeof callbacks.onConflict === 'function') {
+              callbacks.onConflict(classified.conflict);
+            }
+            return {
+              status: 'conflict',
+              flushedCount,
+              conflict: classified.conflict,
+            };
+          }
+          if (classified.kind === 'temporary') {
+            if (typeof callbacks.onTemporaryError === 'function') {
+              callbacks.onTemporaryError(classified.error, headCopy);
+            }
+            return {
+              status: 'deferred',
+              flushedCount,
+              error: classified.error,
+            };
+          }
+          if (typeof callbacks.onPermanentError === 'function') {
+            callbacks.onPermanentError(classified.error, headCopy);
+          }
+          return {
+            status: 'error',
+            flushedCount,
+            error: classified.error,
+          };
+        }
+
+        const backupItems = JSON.parse(JSON.stringify(this.#items));
+        this.#items.shift();
+        if (
+          outcome &&
+          typeof outcome === 'object' &&
+          outcome.deleted !== true &&
+          Number.isSafeInteger(outcome.lockVersion)
+        ) {
+          this.advanceSubsequentBaseVersions(head.sessionId, head.baseVersion, outcome.lockVersion);
+        }
+        try {
+          this.save();
+        } catch (saveErr) {
+          this.#items = backupItems;
+          throw saveErr;
+        }
+        this.#lastError = null;
+        flushedCount += 1;
+        if (typeof callbacks.onApplied === 'function') {
+          callbacks.onApplied(outcome, headCopy);
+        }
+      }
+
+      return {
+        status: 'completed',
+        flushedCount,
+      };
+    } finally {
+      this.#flushing = false;
+    }
+  }
+
+  /**
+   * 競合解決操作①「最新を取り込む」を実行する（`RULE-CLD-009`）。
+   * 競合対象セッションに属する未送信キュー全件および競合状態を破棄して永続化し、サーバー最新スナップショットを返す。
+   * 競合状態が存在しない場合は明示エラーを送出する。
+   * @returns {{ sessionId: string, discardedCount: number, serverVersion: number, latestSession: object }} 取り込み用解決結果
+   */
+  resolveConflictByAcceptingServer() {
+    if (this.#conflict === null) {
+      throw new Error('解決対象の競合状態が存在しません。');
+    }
+    const targetSessionId = this.#conflict.mutation.sessionId;
+    const serverVersion = this.#conflict.serverVersion;
+    const latestSession = JSON.parse(JSON.stringify(this.#conflict.latestSession));
+
+    const backupItems = JSON.parse(JSON.stringify(this.#items));
+    const remaining = [];
+    let discardedCount = 0;
+    for (let i = 0; i < this.#items.length; i += 1) {
+      if (this.#items[i].sessionId === targetSessionId) {
+        discardedCount += 1;
+      } else {
+        remaining.push(this.#items[i]);
+      }
+    }
+
+    this.#items = remaining;
+    try {
+      this.save();
+    } catch (saveErr) {
+      this.#items = backupItems;
+      throw saveErr;
+    }
+
+    this.#conflict = null;
+    if (this.#lastError !== null && this.#lastError.mutation.sessionId === targetSessionId) {
+      this.#lastError = null;
+    }
+
+    return {
+      sessionId: targetSessionId,
+      discardedCount,
+      serverVersion,
+      latestSession,
+    };
+  }
+
+  /**
+   * 競合解決操作②「自分の変更で上書き」を実行する（`RULE-CLD-009`）。
+   * 競合コマンドの `baseVersion` を最新 `serverVersion` へ、`mutationId` を新規採番値へ差し替えて永続化したうえで再送信する。
+   * 再度の `409 Conflict` 受信時は最新の競合状態へ更新し、通信断・永久エラー時も状態を握り潰さず保持する。
+   * @param {{ mutateSession: Function, generateMutationId: Function }} cloudClient `CloudSyncClient` インスタンス
+   * @param {{
+   *   onApplied?: (outcome: object, mutation: object) => void,
+   *   onConflict?: (conflict: object) => void,
+   *   onTemporaryError?: (error: object, mutation: object) => void,
+   *   onPermanentError?: (error: object, mutation: object) => void
+   * }} [callbacks] 各イベント通知コールバック
+   * @returns {Promise<{
+   *   status: 'applied'|'conflict'|'deferred'|'error',
+   *   outcome?: object,
+   *   updatedMutation?: object,
+   *   conflict?: object,
+   *   error?: object
+   * }>} 上書き再送信結果
+   */
+  async resolveConflictByOverwriting(cloudClient, callbacks = {}) {
+    if (this.#conflict === null) {
+      throw new Error('解決対象の競合状態が存在しません。');
+    }
+    if (
+      !cloudClient ||
+      typeof cloudClient.mutateSession !== 'function' ||
+      typeof cloudClient.generateMutationId !== 'function'
+    ) {
+      throw new Error(
+        'resolveConflictByOverwriting には mutateSession および generateMutationId を持つ cloudClient が必要です。'
+      );
+    }
+    if (callbacks === null || typeof callbacks !== 'object' || Array.isArray(callbacks)) {
+      throw new Error('callbacks はオブジェクトである必要があります。');
+    }
+    if (this.#flushing) {
+      throw new Error('未送信キューの送信処理が既に実行中です。');
+    }
+
+    const conflictSnapshot = this.#conflict;
+    const targetIndex = this.#items.findIndex(
+      (item) => item.mutationId === conflictSnapshot.mutation.mutationId
+    );
+    if (targetIndex < 0) {
+      throw new Error(
+        `競合対象コマンドが未送信キューに存在しません: ${conflictSnapshot.mutation.mutationId}`
+      );
+    }
+
+    const newMutationId = String(cloudClient.generateMutationId()).trim();
+    if (newMutationId.length === 0 || newMutationId === conflictSnapshot.mutation.mutationId) {
+      throw new Error('上書き再送信用の新規 mutationId の採番に失敗しました。');
+    }
+    for (let i = 0; i < this.#items.length; i += 1) {
+      if (this.#items[i].mutationId === newMutationId) {
+        throw new Error(`採番された新規 mutationId が既存キューと重複しています: ${newMutationId}`);
+      }
+    }
+
+    const previousBaseVersion = this.#items[targetIndex].baseVersion;
+    const backupItems = JSON.parse(JSON.stringify(this.#items));
+    const updatedItem = {
+      ...this.#items[targetIndex],
+      mutationId: newMutationId,
+      baseVersion: conflictSnapshot.serverVersion,
+    };
+    this.#items[targetIndex] = updatedItem;
+    try {
+      this.save();
+    } catch (saveErr) {
+      this.#items = backupItems;
+      throw saveErr;
+    }
+
+    this.#conflict = null;
+    this.#lastError = null;
+    this.#flushing = true;
+    const updatedCopy = JSON.parse(JSON.stringify(updatedItem));
+
+    try {
+      let outcome;
+      try {
+        outcome = await cloudClient.mutateSession(updatedItem.sessionId, {
+          mutationId: updatedItem.mutationId,
+          baseVersion: updatedItem.baseVersion,
+          commandType: updatedItem.commandType,
+          payload: updatedItem.payload,
+        });
+      } catch (err) {
+        const classified = this.classifyAndRecordError(err, updatedCopy);
+        if (classified.kind === 'conflict') {
+          if (typeof callbacks.onConflict === 'function') {
+            callbacks.onConflict(classified.conflict);
+          }
+          return {
+            status: 'conflict',
+            conflict: classified.conflict,
+          };
+        }
+        if (classified.kind === 'temporary') {
+          if (typeof callbacks.onTemporaryError === 'function') {
+            callbacks.onTemporaryError(classified.error, updatedCopy);
+          }
+          return {
+            status: 'deferred',
+            error: classified.error,
+          };
+        }
+        if (typeof callbacks.onPermanentError === 'function') {
+          callbacks.onPermanentError(classified.error, updatedCopy);
+        }
+        return {
+          status: 'error',
+          error: classified.error,
+        };
+      }
+
+      const afterSendBackup = JSON.parse(JSON.stringify(this.#items));
+      this.#items.splice(targetIndex, 1);
+      if (
+        outcome &&
+        typeof outcome === 'object' &&
+        outcome.deleted !== true &&
+        Number.isSafeInteger(outcome.lockVersion)
+      ) {
+        this.advanceSubsequentBaseVersions(
+          updatedItem.sessionId,
+          Math.max(previousBaseVersion, updatedItem.baseVersion),
+          outcome.lockVersion,
+          { includeOlder: true }
+        );
+      }
+      try {
+        this.save();
+      } catch (saveErr) {
+        this.#items = afterSendBackup;
+        throw saveErr;
+      }
+
+      if (typeof callbacks.onApplied === 'function') {
+        callbacks.onApplied(outcome, updatedCopy);
+      }
+      return {
+        status: 'applied',
+        outcome,
+        updatedMutation: updatedCopy,
+      };
+    } finally {
+      this.#flushing = false;
+    }
+  }
+
+  /**
+   * 指定対局セッションに属する未送信コマンドおよび該当セッションの競合・エラー状態をすべて破棄して永続化する。
+   * @param {string} sessionId 破棄対象の対局セッション ID
+   * @returns {number} 破棄したコマンド件数
+   */
+  discardSession(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      throw new Error('sessionId は非空文字列である必要があります。');
+    }
+    const targetId = sessionId.trim();
+    const backupItems = JSON.parse(JSON.stringify(this.#items));
+    const remaining = [];
+    let removedCount = 0;
+    for (let i = 0; i < this.#items.length; i += 1) {
+      if (this.#items[i].sessionId === targetId) {
+        removedCount += 1;
+      } else {
+        remaining.push(this.#items[i]);
+      }
+    }
+    this.#items = remaining;
+    try {
+      this.save();
+    } catch (saveErr) {
+      this.#items = backupItems;
+      throw saveErr;
+    }
+    if (this.#conflict !== null && this.#conflict.mutation.sessionId === targetId) {
+      this.#conflict = null;
+    }
+    if (this.#lastError !== null && this.#lastError.mutation.sessionId === targetId) {
+      this.#lastError = null;
+    }
+    return removedCount;
+  }
+
+  /**
+   * すべての未送信コマンド・競合状態・エラー状態をクリアし、永続ストアへ反映する。
+   * ログアウト・アカウント削除・クラウド全上書き復元時の完全クリアに用いる。
+   */
+  clear() {
+    const backupItems = JSON.parse(JSON.stringify(this.#items));
+    this.#items = [];
+    try {
+      this.save();
+    } catch (saveErr) {
+      this.#items = backupItems;
+      throw saveErr;
+    }
+    this.#conflict = null;
+    this.#lastError = null;
   }
 }
 

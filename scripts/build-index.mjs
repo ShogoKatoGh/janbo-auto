@@ -51,7 +51,9 @@ export class SingleFileHtmlBuilder {
       'src/ui/MahjongHandDiagram.js',
       'src/ui/NativeFileStorage.js',
       'src/ui/BackupFileExporter.js',
+      'src/ui/QrCodeSvg.js',
       'src/ui/CloudSyncClient.js',
+      'src/ui/PendingMutationQueue.js',
       'src/ui/JanboApp.js',
     ];
   }
