@@ -7181,8 +7181,8 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
     assert.match(cssSource, /html,\s*body\s*\{[^}]*overflow-x:\s*clip;/s);
     assert.match(cssSource, /\.app-shell\s*\{[^}]*padding-bottom:\s*calc\(80px\s*\+/s);
-    assert.match(cssSource, /\.app-header\s*\{[^}]*position:\s*sticky;/s);
-    assert.match(cssSource, /\.app-header::before\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*1px\);/s);
+    assert.match(cssSource, /\.app-shell\.has-fixed-header\s*\{[^}]*padding-top:\s*calc\(71px\s*\+/s);
+    assert.match(cssSource, /\.app-header-fixed\s*\{[^}]*position:\s*fixed;[^}]*top:\s*0;[^}]*left:\s*0;[^}]*right:\s*0;/s);
     const definedCssVars = new Set([...cssSource.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
     const usedCssVars = [...cssSource.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]);
     const missingCssVars = [...new Set(usedCssVars.filter((v) => !definedCssVars.has(v)))];
