@@ -18,7 +18,10 @@ export class UploadRuleList implements Iterable<ScoringRuleSpec> {
   constructor(body: JsonRequestBody) {
     const ruleById = new Map<string, ScoringRuleSpec>();
     const rules = body.requireMappedArray('rules', (item, index) => {
-      const spec = new ScoringRuleSpec(new JsonRequestBody(item), index);
+      const spec = new ScoringRuleSpec(new JsonRequestBody(item), {
+        displayOrder: index,
+        formatSource: 'uploadCompatible',
+      });
       if (ruleById.has(spec.scoringRuleId)) {
         throw new ApiError(
           400,

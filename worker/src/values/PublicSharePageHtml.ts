@@ -405,6 +405,11 @@ export class PublicSharePageHtml {
     }
 
     const gameDate = new HtmlEscapedText(this.snapshot.gameDate).toString();
+    const formatBadgeLabel = this.snapshot.gameFormat.badgeLabel();
+    const formatBadgeHtml =
+      formatBadgeLabel === null
+        ? ''
+        : ` <span class="badge">${new HtmlEscapedText(formatBadgeLabel).toString()}</span>`;
     const ruleLabel = new HtmlEscapedText(
       this.snapshot.inputModeType === 'raw' && this.snapshot.appliedRule !== null
         ? this.snapshot.appliedRule.ruleName
@@ -429,7 +434,7 @@ export class PublicSharePageHtml {
 <body>
 <main class="container">
 <header class="card">
-<h1>雀卓 対局結果 <span class="badge">閲覧専用</span></h1>
+<h1>雀卓 対局結果 <span class="badge">閲覧専用</span>${formatBadgeHtml}</h1>
 <div class="header-meta">
 <span>対局日: ${gameDate}</span>
 <span>ルール: ${ruleLabel}</span>

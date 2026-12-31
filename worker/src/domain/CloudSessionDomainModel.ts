@@ -1,3 +1,4 @@
+import { GameFormat, type GameFormatCode } from '../../../src/domain/GameFormat.js';
 import {
   type DomainHalfGameInput,
   GameSession as DomainGameSession,
@@ -35,6 +36,7 @@ export interface ToggleTransferDecision {
 export interface CloudSessionDomainState {
   readonly gameSessionId: string;
   readonly gameDate: string;
+  readonly gameFormatType: GameFormatCode;
   readonly memoText: string;
   readonly inputModeType: 'raw' | 'point';
   readonly scoringRuleId: string | null;
@@ -76,9 +78,11 @@ export class CloudSessionDomainModel {
       throw new ApiError(400, 'INVALID_RULES', '素点入力対局の適用計算ルールが設定されていません。');
     }
     try {
+      const gameFormat = GameFormat.of(this.state.gameFormatType);
       return new DomainScoringRule({
         id: this.state.scoringRuleId ?? '__applied__',
         name: rule.ruleName,
+        gameFormat,
         isPreset: false,
         startPoints: rule.startScoreAmount,
         returnPoints: rule.returnScoreAmount,
@@ -86,7 +90,7 @@ export class CloudSessionDomainModel {
           rule.uma1stTenth / 10,
           rule.uma2ndTenth / 10,
           rule.uma3rdTenth / 10,
-          (rule.uma4thTenth ?? 0) / 10,
+          rule.uma4thTenth === null ? null : rule.uma4thTenth / 10,
         ],
         roundingUnit: rule.roundingUnitAmount,
         roundingMethod: rule.roundingMethodType as 'none' | 'goshya' | 'round' | 'floor' | 'ceil',
@@ -162,9 +166,11 @@ export class CloudSessionDomainModel {
     }
 
     try {
+      const gameFormat = GameFormat.of(this.state.gameFormatType);
       return new DomainGameSession({
         id: this.state.gameSessionId,
         date: this.state.gameDate,
+        gameFormat,
         memo: this.state.memoText,
         inputMode: this.state.inputModeType,
         ruleId:

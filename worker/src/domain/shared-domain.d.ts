@@ -1,3 +1,42 @@
+declare module '*src/domain/GameFormat.js' {
+  export type GameFormatCode = 'FOUR_PLAYER' | 'THREE_PLAYER';
+
+  export class GameFormat {
+    static readonly FOUR_PLAYER: GameFormat;
+    static readonly THREE_PLAYER: GameFormat;
+    static [Symbol.iterator](): Iterator<GameFormat>;
+    static of(value: GameFormat | string): GameFormat;
+    static resolveCompatibleFrom(record: object): GameFormat;
+    code(): GameFormatCode;
+    isFourPlayer(): boolean;
+    isThreePlayer(): boolean;
+    tableSize(): number;
+    minParticipants(): number;
+    maxParticipants(): number;
+    maxSeatOrder(): number;
+    maxRank(): number;
+    ranksIterable(): Iterator<number>;
+    expectedEffectiveRankSum(): number;
+    expectedEffectiveRankHalves(): number;
+    maxAverageRankHundredths(): number;
+    defaultFeeSplitMode(participantCount: number): 'equal' | 'games';
+    validateParticipantCount(count: number): void;
+    validateTableEntryCount(count: number): void;
+    validateSeatOrder(seatOrder: number): void;
+    validateRank(rank: number): void;
+    validateRankRange(startRank: number, endRank: number): void;
+    validateUmaIndex(rankIndex: number): void;
+    validateUmaRange(startIndex: number, endIndex: number): void;
+    isValidYakitoriActiveCount(yakitoriCount: number): boolean;
+    label(): string;
+    ruleTabLabel(): string;
+    careerCardTitle(): string;
+    badgeLabel(): string | null;
+    equals(other: unknown): boolean;
+    toString(): GameFormatCode;
+  }
+}
+
 declare module '*src/domain/PointValue.js' {
   export class PointValue {
     constructor(value: number | string, options?: { readonly unit?: 'point' | 'tenths' | 'input' });
@@ -31,8 +70,17 @@ declare module '*src/domain/PointAmount.js' {
 }
 
 declare module '*src/domain/AverageRank.js' {
+  import type { GameFormat, GameFormatCode } from '*src/domain/GameFormat.js';
+
   export class AverageRank {
-    constructor(value: number, options?: { readonly unit?: 'rank' | 'hundredths' });
+    constructor(
+      value: number,
+      options?: {
+        readonly unit?: 'rank' | 'hundredths';
+        readonly gameFormat?: GameFormat | GameFormatCode;
+      },
+    );
+    gameFormat(): GameFormat;
     value(): number;
     hundredths(): number;
     format(): string;
@@ -41,13 +89,16 @@ declare module '*src/domain/AverageRank.js' {
 }
 
 declare module '*src/domain/ScoringRule.js' {
+  import type { GameFormat, GameFormatCode } from '*src/domain/GameFormat.js';
+
   export interface DomainScoringRuleParams {
     readonly id: string;
     readonly name: string;
+    readonly gameFormat?: GameFormat | GameFormatCode;
     readonly isPreset?: boolean;
     readonly startPoints: number;
     readonly returnPoints: number;
-    readonly uma: readonly number[];
+    readonly uma: readonly (number | null)[];
     readonly roundingUnit: number;
     readonly roundingMethod: 'none' | 'goshya' | 'round' | 'floor' | 'ceil';
     readonly tieRule: 'split' | 'seat';
@@ -63,6 +114,8 @@ declare module '*src/domain/ScoringRule.js' {
     constructor(params: DomainScoringRuleParams);
     id(): string;
     name(): string;
+    gameFormat(): GameFormat;
+    gameFormatCode(): GameFormatCode;
     tobiEnabled(): boolean;
   }
 }
@@ -148,6 +201,7 @@ declare module '*src/domain/SettlementResult.js' {
 }
 
 declare module '*src/domain/GameSession.js' {
+  import type { GameFormat, GameFormatCode } from '*src/domain/GameFormat.js';
   import type { ScoringRule } from '*src/domain/ScoringRule.js';
   import type { SettlementResult } from '*src/domain/SettlementResult.js';
   import type { TransferItem } from '*src/domain/TransferItem.js';
@@ -164,12 +218,14 @@ declare module '*src/domain/GameSession.js' {
   export interface DomainHalfGameInput {
     readonly id: string;
     readonly gameNumber: number;
+    readonly gameFormat?: GameFormat | GameFormatCode;
     readonly entries: readonly DomainHalfGameEntryInput[];
   }
 
   export interface DomainGameSessionParams {
     readonly id: string;
     readonly date: string;
+    readonly gameFormat?: GameFormat | GameFormatCode;
     readonly memo?: string;
     readonly inputMode: 'raw' | 'point';
     readonly ruleId?: string | null;
@@ -194,6 +250,7 @@ declare module '*src/domain/GameSession.js' {
 
   export class GameSession {
     constructor(params: DomainGameSessionParams);
+    gameFormat(): GameFormat;
     settle(rule?: ScoringRule | null): SettlementResult;
   }
 }

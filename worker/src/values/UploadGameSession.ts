@@ -1,3 +1,4 @@
+import { GameFormat } from '../../../src/domain/GameFormat.js';
 import type { SqlStatementInput } from '../db/D1DatabaseGateway.js';
 import { ApiError } from '../errors/ApiError.js';
 import { JsonRequestBody } from '../http/JsonRequestBody.js';
@@ -27,11 +28,12 @@ interface ValidatedTransfer {
 }
 
 /**
- * アップロード対象の1対局セッション（参加者4〜6人・凍結実効ルール・半荘群・移動完了）を検証・保持し、SQL 生成を担うヘッダ結果クラス。
+ * アップロード対象の1対局セッション（4人セット: 4〜6人 / 3人セット: 3〜5人・凍結実効ルール・半荘群・移動完了）を検証・保持し、SQL 生成を担うヘッダ結果クラス。
  */
 export class UploadGameSession {
   readonly gameSessionId: string;
   private readonly gameDate: string;
+  private readonly gameFormat: GameFormat;
   private readonly inputModeType: 'raw' | 'point';
   private readonly scoringRuleId: string | null;
   private readonly appliedRule: ScoringRuleSpec | null;
@@ -59,6 +61,15 @@ export class UploadGameSession {
   ) {
     this.gameSessionId = body.requireString('id');
     this.gameDate = new GameDate(body.requireString('date')).toString();
+    if (body.hasOwn('gameFormatType')) {
+      throw new ApiError(
+        400,
+        'UNSUPPORTED_GAME_FORMAT',
+        '初回アップロードの対局セッションでは gameFormatType ではなく gameFormat を指定してください。',
+        { field: 'gameFormatType' },
+      );
+    }
+    this.gameFormat = body.resolveCompatibleGameFormat('gameFormat');
     this.memoText = body.optionalTextAllowEmpty('memo');
 
     const inputMode = body.requireString('inputMode');
@@ -70,6 +81,13 @@ export class UploadGameSession {
     if (inputMode === 'raw') {
       const ruleId = body.requireString('ruleId');
       const baseRule = rules.requireById(ruleId);
+      if (!baseRule.gameFormat.equals(this.gameFormat)) {
+        throw new ApiError(
+          400,
+          'RULE_GAME_FORMAT_MISMATCH',
+          `対局の計算ルール（${ruleId}）の対局形式が対局セッションと一致しません。`,
+        );
+      }
       const adjBody = body.optionalObject('ruleAdjustment');
       this.scoringRuleId = ruleId;
       this.appliedRule =
@@ -106,8 +124,15 @@ export class UploadGameSession {
       slotNoByPlayerId.set(pid, idx + 1);
       return pid;
     });
-    if (playerIds.length < 4 || playerIds.length > 6) {
-      throw new ApiError(400, 'INVALID_PARTICIPANTS', '対局参加者は4人以上6人以下で指定してください。');
+    if (
+      playerIds.length < this.gameFormat.minParticipants() ||
+      playerIds.length > this.gameFormat.maxParticipants()
+    ) {
+      throw new ApiError(
+        400,
+        'INVALID_PARTICIPANTS',
+        `${this.gameFormat.label()}の対局参加者は${this.gameFormat.minParticipants()}人以上${this.gameFormat.maxParticipants()}人以下で指定してください。`,
+      );
     }
 
     this.pointRateAmount = body.requireInteger('rate', 0);
@@ -161,6 +186,7 @@ export class UploadGameSession {
       const halfGame = new UploadHalfGame(
         new JsonRequestBody(rawGame),
         gIdx + 1,
+        this.gameFormat,
         this.inputModeType,
         this.appliedRule === null ? null : this.appliedRule.startScoreAmount,
         slotNoByPlayerId,
@@ -251,10 +277,11 @@ export class UploadGameSession {
               SHARE_SCOPE_TYPE, SESSION_STATUS, CREATED_USER_ID,
               DELETED_USER_ID, DELETED_DATETIME, LOCK_VERSION,
               SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
-            ) VALUES (?, ?, 'FOUR_PLAYER', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PRIVATE', 'ACTIVE', ?, NULL, NULL, 1, ?, ?)`,
+            ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PRIVATE', 'ACTIVE', ?, NULL, NULL, 1, ?, ?)`,
       bindings: [
         this.gameSessionId,
         this.gameDate,
+        this.gameFormat.code(),
         this.inputModeType,
         this.scoringRuleId,
         applied === null ? null : applied.ruleName,

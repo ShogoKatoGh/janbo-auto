@@ -1,13 +1,14 @@
 import { ApiError } from '../errors/ApiError.js';
 
 const SLOT_NO_PATTERN = /^[1-6]$/;
-const MIN_SLOT_NO = 1;
-const MAX_SLOT_NO = 6;
 
 /**
  * 対局参加枠番号（1〜6 の整数）の解析・範囲検証を担う不変小粒クラス。
  */
 export class ParticipantSlotNo {
+  static readonly MIN_SLOT_NO = 1;
+  static readonly MAX_SLOT_NO = 6;
+
   private readonly value: number;
 
   /**
@@ -17,7 +18,11 @@ export class ParticipantSlotNo {
    */
   constructor(raw: number | string) {
     if (typeof raw === 'number') {
-      if (!Number.isSafeInteger(raw) || raw < MIN_SLOT_NO || raw > MAX_SLOT_NO) {
+      if (
+        !Number.isSafeInteger(raw) ||
+        raw < ParticipantSlotNo.MIN_SLOT_NO ||
+        raw > ParticipantSlotNo.MAX_SLOT_NO
+      ) {
         throw new ApiError(
           400,
           'INVALID_SLOT_NO',

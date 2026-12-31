@@ -1,11 +1,12 @@
+import type { GameFormat, GameFormatCode } from '../../../src/domain/GameFormat.js';
 import type { SqlStatementInput } from '../db/D1DatabaseGateway.js';
 import { ApiError } from '../errors/ApiError.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
+import { GameFormatType } from './GameFormatType.js';
 import type { AppliedRuleItem } from './GameSessionSnapshot.js';
 import type { RuleAdjustmentSpec } from './RuleAdjustmentSpec.js';
 import { TenthPoint } from './TenthPoint.js';
 
-const ALLOWED_GAME_FORMATS = new Set<'FOUR_PLAYER'>(['FOUR_PLAYER']);
 const ALLOWED_ROUNDING_UNITS = new Set([100, 500, 1000, 5000, 10000]);
 const ALLOWED_ROUNDING_METHODS = new Set(['none', 'goshya', 'round', 'floor', 'ceil']);
 const ALLOWED_TIE_RULES = new Set(['split', 'seat']);
@@ -44,7 +45,7 @@ export interface RawScoringRuleRow {
 export interface ScoringRuleItem {
   readonly scoringRuleId: string;
   readonly ruleName: string;
-  readonly gameFormatType: string;
+  readonly gameFormatType: GameFormatCode;
   readonly isPreset: boolean;
   readonly startScoreAmount: number;
   readonly returnScoreAmount: number;
@@ -66,21 +67,59 @@ export interface ScoringRuleItem {
 }
 
 /**
+ * JsonRequestBody から ScoringRuleSpec を構築する際の対局形式解決契約。
+ * - `apiRequired`: クラウド REST API 新規作成・baseRule 用（`gameFormatType` 必須）
+ * - `apiKeepExisting`: クラウド REST API 更新用（`gameFormatType` 省略時は既存形式維持）
+ * - `uploadCompatible`: 初回ローカルアップロード用（ローカル項目 `gameFormat`、キー不在時のみ `FOUR_PLAYER` 互換）
+ */
+export type ScoringRuleFormatSource = 'apiRequired' | 'apiKeepExisting' | 'uploadCompatible';
+
+/**
  * JsonRequestBody から ScoringRuleSpec を構築する際の追加指定オプション。
  */
 export interface ScoringRuleParseOptions {
   readonly displayOrder?: number;
   readonly overrideRuleId?: string;
   readonly defaultIsPreset?: boolean;
+  readonly formatSource: ScoringRuleFormatSource;
+  readonly existingGameFormat?: GameFormat;
 }
 
 /**
- * 計算ルール仕様（4人麻雀）の検証・対局別調整適用・応答変換・D1 永続化 SQL 生成を担う物クラス。
+ * ScoringRuleSpec を検証済み属性セットから構築する際の入力構造。
+ */
+export interface ScoringRuleAttributes {
+  readonly scoringRuleId: string;
+  readonly ruleName: string;
+  readonly gameFormatType: GameFormatCode;
+  readonly isPreset: boolean;
+  readonly startScoreAmount: number;
+  readonly returnScoreAmount: number;
+  readonly uma1stTenth: number;
+  readonly uma2ndTenth: number;
+  readonly uma3rdTenth: number;
+  readonly uma4thTenth: number | null;
+  readonly roundingUnitAmount: number;
+  readonly roundingMethodType: 'none' | 'goshya' | 'round' | 'floor' | 'ceil';
+  readonly tieRuleType: 'split' | 'seat';
+  readonly tobiEnabled: boolean;
+  readonly tobiBonusTenth: number;
+  readonly hakoshita: boolean;
+  readonly yakitoriEnabled: boolean;
+  readonly yakitoriPenaltyTenth: number;
+  readonly yakitoriModeType: 'top' | 'split';
+  readonly displayOrder: number;
+  readonly lockVersion?: number;
+}
+
+/**
+ * 計算ルール仕様（4人麻雀セット・3人麻雀セット）の検証・対局別調整適用・応答変換・D1 永続化 SQL 生成を担う物クラス。
  */
 export class ScoringRuleSpec {
   readonly scoringRuleId: string;
   readonly ruleName: string;
-  readonly gameFormatType: string;
+  readonly gameFormat: GameFormat;
+  readonly gameFormatType: GameFormatCode;
   readonly isPreset: boolean;
   readonly startScoreAmount: number;
   readonly returnScoreAmount: number;
@@ -101,56 +140,57 @@ export class ScoringRuleSpec {
   readonly lockVersion: number;
 
   /**
-   * JsonRequestBody・D1 クエリ結果行・検証済み属性セットのいずれかから計算ルール仕様を生成する。
+   * JsonRequestBody から計算ルール仕様を生成する（対局形式解決契約 options をコンパイル時必須とする）。
    *
-   * @param source 入力 JsonRequestBody、D1 クエリ結果行、または検証済み属性セット
-   * @param optionsOrDisplayOrder 表示順またはパースオプション（JsonRequestBody 指定時に使用）
+   * @param source 入力 JsonRequestBody
+   * @param options 対局形式解決契約およびパースオプション
    */
+  constructor(source: JsonRequestBody, options: ScoringRuleParseOptions);
+  /**
+   * D1 クエリ結果行から計算ルール仕様を生成する。
+   *
+   * @param source D1 クエリ結果行
+   */
+  constructor(source: RawScoringRuleRow);
+  /**
+   * 検証済み属性セットから計算ルール仕様を生成する。
+   *
+   * @param source 検証済み属性セット
+   */
+  constructor(source: ScoringRuleAttributes);
   constructor(
-    source:
-      | JsonRequestBody
-      | RawScoringRuleRow
-      | {
-          readonly scoringRuleId: string;
-          readonly ruleName: string;
-          readonly gameFormatType?: string;
-          readonly isPreset: boolean;
-          readonly startScoreAmount: number;
-          readonly returnScoreAmount: number;
-          readonly uma1stTenth: number;
-          readonly uma2ndTenth: number;
-          readonly uma3rdTenth: number;
-          readonly uma4thTenth: number | null;
-          readonly roundingUnitAmount: number;
-          readonly roundingMethodType: 'none' | 'goshya' | 'round' | 'floor' | 'ceil';
-          readonly tieRuleType: 'split' | 'seat';
-          readonly tobiEnabled: boolean;
-          readonly tobiBonusTenth: number;
-          readonly hakoshita: boolean;
-          readonly yakitoriEnabled: boolean;
-          readonly yakitoriPenaltyTenth: number;
-          readonly yakitoriModeType: 'top' | 'split';
-          readonly displayOrder: number;
-          readonly lockVersion?: number;
-        },
-    optionsOrDisplayOrder: number | ScoringRuleParseOptions = 0,
+    source: JsonRequestBody | RawScoringRuleRow | ScoringRuleAttributes,
+    options?: ScoringRuleParseOptions,
   ) {
     if ('requireString' in source) {
-      const options: ScoringRuleParseOptions =
-        typeof optionsOrDisplayOrder === 'number'
-          ? { displayOrder: optionsOrDisplayOrder }
-          : optionsOrDisplayOrder;
+      if (options === undefined) {
+        throw new ApiError(500, 'INTERNAL_SERVER_ERROR', 'ScoringRuleParseOptions が指定されていません。');
+      }
       const ruleId =
         options.overrideRuleId !== undefined ? options.overrideRuleId : source.requireString('id');
       const ruleName = source.requireString('name');
-      const gameFormatType = source.hasDefined('gameFormatType')
-        ? source.requireAllowedString(
-            'gameFormatType',
-            ALLOWED_GAME_FORMATS,
+      let gameFormat: GameFormat;
+      if (options.formatSource === 'apiRequired') {
+        gameFormat = source.requireGameFormat('gameFormatType');
+      } else if (options.formatSource === 'apiKeepExisting') {
+        if (source.hasOwn('gameFormatType')) {
+          gameFormat = source.requireGameFormat('gameFormatType');
+        } else if (options.existingGameFormat !== undefined) {
+          gameFormat = options.existingGameFormat;
+        } else {
+          throw new ApiError(500, 'INTERNAL_SERVER_ERROR', '既存計算ルールの対局形式が未指定です。');
+        }
+      } else {
+        if (source.hasOwn('gameFormatType')) {
+          throw new ApiError(
+            400,
             'UNSUPPORTED_GAME_FORMAT',
-            '対局形式種別は FOUR_PLAYER のみ指定可能です。',
-          )
-        : 'FOUR_PLAYER';
+            '初回アップロードの計算ルールでは gameFormatType ではなく gameFormat を指定してください。',
+            { field: 'gameFormatType' },
+          );
+        }
+        gameFormat = source.resolveCompatibleGameFormat('gameFormat');
+      }
       const isPreset =
         options.defaultIsPreset !== undefined
           ? source.optionalBoolean('isPreset', options.defaultIsPreset)
@@ -167,18 +207,36 @@ export class ScoringRuleSpec {
           '返し点は持ち点以上の 1000 点単位の整数で指定してください。',
         );
       }
-      const umaTuple = source.requireNumberTuple('uma', 4);
-      const u1 = new TenthPoint(umaTuple[0]!, 'ウマ1位').toTenthInteger();
-      const u2 = new TenthPoint(umaTuple[1]!, 'ウマ2位').toTenthInteger();
-      const u3 = new TenthPoint(umaTuple[2]!, 'ウマ3位').toTenthInteger();
-      const u4 = new TenthPoint(umaTuple[3]!, 'ウマ4位').toTenthInteger();
-      if (!(u1 >= u2 && u2 >= u3 && u3 >= u4) || u1 + u2 + u3 + u4 !== 0) {
-        throw new ApiError(
-          400,
-          'INVALID_RULES',
-          'ウマは1位>=2位>=3位>=4位かつ4順位合計が0である必要があります。',
-        );
+      const rawUma = source.requireRawArray('uma', 4);
+      const rankCount = gameFormat.tableSize();
+      const umaTenths: number[] = [];
+      for (let idx = 0; idx < rankCount; idx += 1) {
+        const rawVal = rawUma[idx];
+        if (typeof rawVal !== 'number' || !Number.isFinite(rawVal)) {
+          throw new ApiError(
+            400,
+            'INVALID_RULES',
+            `ウマ${idx + 1}位は有限数値で指定してください。`,
+          );
+        }
+        umaTenths.push(new TenthPoint(rawVal, `ウマ${idx + 1}位`).toTenthInteger());
       }
+      let u4: number | null;
+      if (gameFormat.isThreePlayer()) {
+        if (rawUma[3] !== null) {
+          throw new ApiError(
+            400,
+            'INVALID_RULES',
+            '3人用計算ルールの4位ウマは null である必要があります。',
+          );
+        }
+        u4 = null;
+      } else {
+        u4 = umaTenths[3]!;
+      }
+      const u1 = umaTenths[0]!;
+      const u2 = umaTenths[1]!;
+      const u3 = umaTenths[2]!;
       const roundingUnit = source.requireInteger('roundingUnit');
       const roundingMethod = source.requireString('roundingMethod');
       if (!ALLOWED_ROUNDING_UNITS.has(roundingUnit)) {
@@ -222,7 +280,8 @@ export class ScoringRuleSpec {
 
       this.scoringRuleId = ruleId;
       this.ruleName = ruleName;
-      this.gameFormatType = gameFormatType;
+      this.gameFormat = gameFormat;
+      this.gameFormatType = gameFormat.code();
       this.isPreset = isPreset;
       this.startScoreAmount = startPoints;
       this.returnScoreAmount = returnPoints;
@@ -241,13 +300,16 @@ export class ScoringRuleSpec {
       this.yakitoriModeType = yakitoriMode as ScoringRuleSpec['yakitoriModeType'];
       this.displayOrder = options.displayOrder ?? 0;
       this.lockVersion = 1;
+      this.assertUmaInvariant();
       return;
     }
 
     if ('SCORING_RULE_ID' in source) {
+      const gameFormat = new GameFormatType(source.GAME_FORMAT_TYPE).toDomainFormat();
       this.scoringRuleId = source.SCORING_RULE_ID;
       this.ruleName = source.RULE_NAME;
-      this.gameFormatType = source.GAME_FORMAT_TYPE;
+      this.gameFormat = gameFormat;
+      this.gameFormatType = gameFormat.code();
       this.isPreset = source.PRESET_FLG === 1;
       this.startScoreAmount = source.START_SCORE_AMOUNT;
       this.returnScoreAmount = source.RETURN_SCORE_AMOUNT;
@@ -266,12 +328,15 @@ export class ScoringRuleSpec {
       this.yakitoriModeType = source.YAKITORI_MODE_TYPE as ScoringRuleSpec['yakitoriModeType'];
       this.displayOrder = source.DISPLAY_ORDER;
       this.lockVersion = source.LOCK_VERSION;
+      this.assertUmaInvariant();
       return;
     }
 
+    const gameFormat = new GameFormatType(source.gameFormatType).toDomainFormat();
     this.scoringRuleId = source.scoringRuleId;
     this.ruleName = source.ruleName;
-    this.gameFormatType = source.gameFormatType ?? 'FOUR_PLAYER';
+    this.gameFormat = gameFormat;
+    this.gameFormatType = gameFormat.code();
     this.isPreset = source.isPreset;
     this.startScoreAmount = source.startScoreAmount;
     this.returnScoreAmount = source.returnScoreAmount;
@@ -290,6 +355,55 @@ export class ScoringRuleSpec {
     this.yakitoriModeType = source.yakitoriModeType;
     this.displayOrder = source.displayOrder;
     this.lockVersion = source.lockVersion ?? 1;
+    this.assertUmaInvariant();
+  }
+
+  /**
+   * 保持する対局形式区分とウマ4列（4人用は4順位降順合計0・4位必須、3人用は3順位降順合計0・4位 null）の整合を検証する。
+   */
+  assertUmaInvariant(): void {
+    if (this.gameFormat.isThreePlayer()) {
+      if (this.uma4thTenth !== null) {
+        throw new ApiError(
+          400,
+          'INVALID_RULES',
+          '3人用計算ルールの4位ウマは null である必要があります。',
+        );
+      }
+      if (
+        !(this.uma1stTenth >= this.uma2ndTenth && this.uma2ndTenth >= this.uma3rdTenth) ||
+        this.uma1stTenth + this.uma2ndTenth + this.uma3rdTenth !== 0
+      ) {
+        throw new ApiError(
+          400,
+          'INVALID_RULES',
+          'ウマは1位>=2位>=3位かつ3順位合計が0である必要があります。',
+        );
+      }
+      return;
+    }
+
+    if (this.uma4thTenth === null) {
+      throw new ApiError(
+        400,
+        'INVALID_RULES',
+        '4人用計算ルールの4位ウマは必須です。',
+      );
+    }
+    if (
+      !(
+        this.uma1stTenth >= this.uma2ndTenth &&
+        this.uma2ndTenth >= this.uma3rdTenth &&
+        this.uma3rdTenth >= this.uma4thTenth
+      ) ||
+      this.uma1stTenth + this.uma2ndTenth + this.uma3rdTenth + this.uma4thTenth !== 0
+    ) {
+      throw new ApiError(
+        400,
+        'INVALID_RULES',
+        'ウマは1位>=2位>=3位>=4位かつ4順位合計が0である必要があります。',
+      );
+    }
   }
 
   /**
@@ -463,6 +577,7 @@ export class ScoringRuleSpec {
                    SYS_UPDATED_DATETIME = ?
              WHERE OWNER_USER_ID = ?
                AND SCORING_RULE_ID = ?
+               AND GAME_FORMAT_TYPE = ?
                AND LOCK_VERSION = ?
                AND (
                  START_SCORE_AMOUNT = ?
@@ -508,6 +623,7 @@ export class ScoringRuleSpec {
         nowIso,
         ownerUserId,
         this.scoringRuleId,
+        this.gameFormatType,
         baseVersion,
         this.startScoreAmount,
       ],

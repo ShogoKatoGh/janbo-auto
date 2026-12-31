@@ -1,8 +1,10 @@
+import type { GameFormat, GameFormatCode } from '../../../src/domain/GameFormat.js';
 import {
   CloudSessionDomainModel,
   type CloudSessionDomainState,
 } from '../domain/CloudSessionDomainModel.js';
 import { ApiError } from '../errors/ApiError.js';
+import { GameFormatType } from './GameFormatType.js';
 import { ScoringRuleSpec } from './ScoringRuleSpec.js';
 
 /**
@@ -215,7 +217,7 @@ export interface SessionOpenInviteItem {
 export interface BootstrapSessionItem {
   readonly gameSessionId: string;
   readonly gameDate: string;
-  readonly gameFormatType: string;
+  readonly gameFormatType: GameFormatCode;
   readonly venueName: string | null;
   readonly inputModeType: 'raw' | 'point';
   readonly scoringRuleId: string | null;
@@ -241,7 +243,8 @@ export interface BootstrapSessionItem {
 export class GameSessionSnapshot {
   readonly gameSessionId: string;
   readonly gameDate: string;
-  readonly gameFormatType: string;
+  readonly gameFormat: GameFormat;
+  readonly gameFormatType: GameFormatCode;
   readonly venueName: string | null;
   readonly inputModeType: 'raw' | 'point';
   readonly scoringRuleId: string | null;
@@ -282,9 +285,11 @@ export class GameSessionSnapshot {
     publicShareRow: RawSessionPublicShareRow | null,
     openInviteRows: readonly RawSessionInviteRow[],
   ) {
+    const gameFormat = new GameFormatType(sessionRow.GAME_FORMAT_TYPE).toDomainFormat();
     this.gameSessionId = sessionRow.GAME_SESSION_ID;
     this.gameDate = sessionRow.GAME_DATE;
-    this.gameFormatType = sessionRow.GAME_FORMAT_TYPE;
+    this.gameFormat = gameFormat;
+    this.gameFormatType = gameFormat.code();
     this.venueName = sessionRow.VENUE_NAME;
     this.inputModeType = sessionRow.INPUT_MODE_TYPE;
     this.scoringRuleId = sessionRow.SCORING_RULE_ID;
@@ -627,6 +632,7 @@ export class GameSessionSnapshot {
     return new CloudSessionDomainModel({
       gameSessionId: overrides.gameSessionId ?? this.gameSessionId,
       gameDate: overrides.gameDate ?? this.gameDate,
+      gameFormatType: overrides.gameFormatType ?? this.gameFormatType,
       memoText: overrides.memoText ?? this.memoText,
       inputModeType: overrides.inputModeType ?? this.inputModeType,
       scoringRuleId:

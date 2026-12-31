@@ -1,4 +1,6 @@
+import { GameFormat } from '../../../src/domain/GameFormat.js';
 import { ApiError } from '../errors/ApiError.js';
+import { GameFormatType } from '../values/GameFormatType.js';
 
 /**
  * HTTP リクエストの JSON オブジェクトボディを保持し、型安全な項目抽出と検証を担うクラス。
@@ -38,6 +40,16 @@ export class JsonRequestBody {
    */
   toPlainObject(): Record<string, unknown> {
     return { ...this.fields };
+  }
+
+  /**
+   * 指定キーがオブジェクト自身のプロパティとして存在するかを返す（値が undefined でも true）。
+   *
+   * @param fieldName 項目物理名
+   * @returns キーが存在すれば true
+   */
+  hasOwn(fieldName: string): boolean {
+    return Object.prototype.hasOwnProperty.call(this.fields, fieldName);
   }
 
   /**
@@ -307,35 +319,47 @@ export class JsonRequestBody {
   }
 
   /**
-   * 必須の数値配列項目を取得する。
+   * 必須の対局形式種別項目（FOUR_PLAYER または THREE_PLAYER）を検証し、共有ドメインの GameFormat 区分へ解決して返す。
+   * 未指定・未定義区分・null・予約区分（FREE_SOLO 等）は補完せず 400 UNSUPPORTED_GAME_FORMAT で拒否する。
+   *
+   * @param fieldName 項目物理名
+   * @returns 解決された対局形式区分
+   */
+  requireGameFormat(fieldName: string): GameFormat {
+    return new GameFormatType(this.fields[fieldName], fieldName).toDomainFormat();
+  }
+
+  /**
+   * 旧ローカルデータ互換基準（RULE-CMN-001）に従い対局形式項目を解決して返す。
+   * キー自体が存在しない場合のみ FOUR_PLAYER を返し、明示的に指定された undefined・null・予約区分（FREE_SOLO 等）・未定義値は 400 UNSUPPORTED_GAME_FORMAT で拒否する。
+   *
+   * @param fieldName 項目物理名
+   * @returns 解決された対局形式区分
+   */
+  resolveCompatibleGameFormat(fieldName: string): GameFormat {
+    if (!this.hasOwn(fieldName)) {
+      return GameFormat.FOUR_PLAYER;
+    }
+    return new GameFormatType(this.fields[fieldName], fieldName).toDomainFormat();
+  }
+
+  /**
+   * 必須の固定長配列項目を取得する（要素ごとの型検証は呼び出し側のドメイン制約に委ねる）。
    *
    * @param fieldName 項目物理名
    * @param expectedLength 必須要素数
-   * @returns 検証済み有限数値配列
+   * @returns 生要素の読み取り専用配列コピー
    */
-  requireNumberTuple(fieldName: string, expectedLength: number): readonly number[] {
+  requireRawArray(fieldName: string, expectedLength: number): readonly unknown[] {
     const raw = this.fields[fieldName];
     if (!Array.isArray(raw) || raw.length !== expectedLength) {
       throw new ApiError(
         400,
         'INVALID_REQUEST_FIELD',
-        `項目 ${fieldName} は ${expectedLength} 件の数値配列で指定してください。`,
+        `項目 ${fieldName} は ${expectedLength} 件の配列で指定してください。`,
         { field: fieldName },
       );
     }
-    const values: number[] = [];
-    for (let i = 0; i < raw.length; i += 1) {
-      const value = raw[i];
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
-        throw new ApiError(
-          400,
-          'INVALID_REQUEST_FIELD',
-          `項目 ${fieldName}[${i}] は数値で指定してください。`,
-          { field: fieldName },
-        );
-      }
-      values.push(value);
-    }
-    return values;
+    return [...raw];
   }
 }

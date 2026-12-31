@@ -15,8 +15,6 @@ import type {
   SettledTransferItem,
 } from '../values/GameSessionSnapshot.js';
 import type { GuestPlayerItem } from '../values/GuestPlayerRecord.js';
-import { RuleAdjustmentSpec } from '../values/RuleAdjustmentSpec.js';
-import { ScoringRuleSpec } from '../values/ScoringRuleSpec.js';
 import { SessionCreateCommand } from '../values/SessionCreateCommand.js';
 import {
   SessionMutationCommand,
@@ -27,6 +25,7 @@ import {
   SessionParticipantInputList,
   type UpdateParticipantResolution,
 } from '../values/SessionParticipantInputList.js';
+import { SessionRuleSelection } from '../values/SessionRuleSelection.js';
 
 const ALLOWED_INPUT_MODES = new Set<'raw' | 'point'>(['raw', 'point']);
 
@@ -366,7 +365,7 @@ export class GameSessionService {
   }
 
   /**
-   * UPDATE_SETTINGS（入力方式・持ち点変更禁止、実績保持メンバー除外禁止、SHARED 再判定、RULE-00100-015 同期）の更新計画を構築する。
+   * UPDATE_SETTINGS（対局形式・入力方式・持ち点変更禁止、ルール形式一致検証、実績保持メンバー除外禁止、SHARED 再判定、RULE-00100-015 同期）の更新計画を構築する。
    *
    * @param authenticatedUser 操作実行ユーザー
    * @param current 更新前の対局スナップショット
@@ -383,6 +382,9 @@ export class GameSessionService {
     const memoText = payload.hasDefined('memoText')
       ? payload.optionalTextAllowEmpty('memoText')
       : current.memoText;
+    const nextGameFormat = payload.hasOwn('gameFormatType')
+      ? payload.requireGameFormat('gameFormatType')
+      : current.gameFormat;
     const nextInputModeType = payload.hasDefined('inputModeType')
       ? payload.requireAllowedString(
           'inputModeType',
@@ -392,6 +394,14 @@ export class GameSessionService {
         )
       : current.inputModeType;
 
+    if (current.hasHalfGames() && !nextGameFormat.equals(current.gameFormat)) {
+      throw new ApiError(
+        400,
+        'GAME_FORMAT_CHANGE_FORBIDDEN',
+        '半荘が登録されているため対局形式は変更できません。',
+      );
+    }
+
     if (current.hasHalfGames() && nextInputModeType !== current.inputModeType) {
       throw new ApiError(
         400,
@@ -400,99 +410,39 @@ export class GameSessionService {
       );
     }
 
-    let nextScoringRuleId: string | null = null;
-    let nextAppliedRuleSpec: ScoringRuleSpec | null = null;
-    let nextAppliedRuleItem: AppliedRuleItem | null = null;
+    const ruleSelection = new SessionRuleSelection(payload, nextInputModeType, true);
+    const ownedRuleSpec =
+      ruleSelection.needsOwnedRuleLookup() && ruleSelection.scoringRuleId !== null
+        ? await this.scoringRuleRepository.findSpecById(
+            authenticatedUser.userId,
+            ruleSelection.scoringRuleId,
+          )
+        : null;
+    const { scoringRuleId: nextScoringRuleId, appliedRuleSpec: nextAppliedRuleSpec } =
+      ruleSelection.resolveAppliedRule(nextGameFormat, ownedRuleSpec, {
+        inputModeType: current.inputModeType,
+        scoringRuleId: current.scoringRuleId,
+        appliedRuleSpec: current.appliedRuleAsSpec(),
+      });
 
-    if (nextInputModeType === 'point') {
-      if (payload.hasNonNull('scoringRuleId') || payload.hasNonNull('baseRule')) {
-        throw new ApiError(
-          400,
-          'INVALID_RULES',
-          'ポイント入力対局に計算ルール ID または baseRule は指定できません。',
-        );
-      }
-      if (payload.hasNonNull('ruleAdjustment')) {
-        throw new ApiError(
-          400,
-          'INVALID_RULE_ADJUSTMENT',
-          'ポイント入力対局に対局別ルール調整は指定できません。',
-        );
-      }
-    } else {
-      const baseRuleBody = payload.optionalObject('baseRule');
-      const adjBody = payload.optionalObject('ruleAdjustment');
-      const adjustment = adjBody === null ? null : new RuleAdjustmentSpec(adjBody);
-      const hasScoringRuleIdField = payload.hasDefined('scoringRuleId');
-      const requestedScoringRuleId = payload.optionalString('scoringRuleId');
-
-      let baseSpec: ScoringRuleSpec;
-      if (baseRuleBody !== null) {
-        nextScoringRuleId = requestedScoringRuleId;
-        baseSpec = new ScoringRuleSpec(baseRuleBody, {
-          overrideRuleId: nextScoringRuleId ?? '__inline__',
-          defaultIsPreset: false,
-          displayOrder: 0,
-        });
-      } else if (requestedScoringRuleId !== null) {
-        nextScoringRuleId = requestedScoringRuleId;
-        const ownedSpec = await this.scoringRuleRepository.findSpecById(
-          authenticatedUser.userId,
-          requestedScoringRuleId,
-        );
-        if (ownedSpec !== null) {
-          baseSpec = ownedSpec;
-        } else if (
-          current.inputModeType === 'raw' &&
-          current.scoringRuleId === requestedScoringRuleId &&
-          current.appliedRule !== null
-        ) {
-          baseSpec = current.appliedRuleAsSpec()!;
-        } else {
-          throw new ApiError(
-            400,
-            'RULE_NOT_FOUND',
-            `指定された計算ルールが台帳に存在しません: ${requestedScoringRuleId}`,
-          );
-        }
-      } else {
-        if (hasScoringRuleIdField) {
-          throw new ApiError(
-            400,
-            'INVALID_RULES',
-            '素点入力対局では計算ルール ID または baseRule を指定してください。',
-          );
-        }
-        if (current.inputModeType === 'raw' && current.appliedRule !== null) {
-          nextScoringRuleId = current.scoringRuleId;
-          baseSpec = current.appliedRuleAsSpec()!;
-        } else {
-          throw new ApiError(
-            400,
-            'INVALID_RULES',
-            '素点入力へ変更する場合は計算ルール ID または baseRule を指定してください。',
-          );
-        }
-      }
-
-      nextAppliedRuleSpec = adjustment === null ? baseSpec : baseSpec.applyAdjustment(adjustment);
-      if (
-        current.hasHalfGames() &&
-        current.appliedRule !== null &&
-        nextAppliedRuleSpec.startScoreAmount !== current.appliedRule.startScoreAmount
-      ) {
-        throw new ApiError(
-          400,
-          'START_SCORE_CHANGE_FORBIDDEN',
-          '半荘が登録されているため持ち点が異なる計算ルールへは変更できません。',
-        );
-      }
-      nextAppliedRuleItem = nextAppliedRuleSpec.toAppliedRuleItem();
+    if (
+      nextAppliedRuleSpec !== null &&
+      current.hasHalfGames() &&
+      current.appliedRule !== null &&
+      nextAppliedRuleSpec.startScoreAmount !== current.appliedRule.startScoreAmount
+    ) {
+      throw new ApiError(
+        400,
+        'START_SCORE_CHANGE_FORBIDDEN',
+        '半荘が登録されているため持ち点が異なる計算ルールへは変更できません。',
+      );
     }
+    const nextAppliedRuleItem: AppliedRuleItem | null =
+      nextAppliedRuleSpec === null ? null : nextAppliedRuleSpec.toAppliedRuleItem();
 
     let participantResolution: UpdateParticipantResolution;
     if (payload.hasDefined('participants')) {
-      const participantInputs = new SessionParticipantInputList(payload, true);
+      const participantInputs = new SessionParticipantInputList(payload, true, nextGameFormat);
       const acceptedFriends = await this.gameSessionRepository.findAcceptedFriendsByUser(
         authenticatedUser.userId,
       );
@@ -509,6 +459,16 @@ export class GameSessionService {
         ownedGuestMap,
       );
     } else {
+      if (
+        current.participants.length < nextGameFormat.minParticipants() ||
+        current.participants.length > nextGameFormat.maxParticipants()
+      ) {
+        throw new ApiError(
+          400,
+          'INVALID_PARTICIPANTS',
+          `${nextGameFormat.label()}の対局参加者は${nextGameFormat.minParticipants()}人以上${nextGameFormat.maxParticipants()}人以下である必要があります。`,
+        );
+      }
       participantResolution = {
         nextParticipants: current.participants,
         removedSlotNos: [],
@@ -535,6 +495,7 @@ export class GameSessionService {
     const domainObsoleteTransfers = current
       .toDomainModel({
         gameDate,
+        gameFormatType: nextGameFormat.code(),
         memoText,
         inputModeType: nextInputModeType,
         scoringRuleId: nextScoringRuleId,
@@ -556,6 +517,7 @@ export class GameSessionService {
     );
     plan.appendSettingsHeaderUpdate({
       gameDate,
+      gameFormatType: nextGameFormat.code(),
       memoText,
       inputModeType: nextInputModeType,
       scoringRuleId: nextScoringRuleId,

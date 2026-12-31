@@ -1,8 +1,10 @@
+import type { GameFormat } from '../../../src/domain/GameFormat.js';
 import { ApiError } from '../errors/ApiError.js';
 import { JsonRequestBody } from '../http/JsonRequestBody.js';
 import type { UserRecord } from '../repositories/UserRepository.js';
 import type { GameSessionSnapshot, SessionParticipantItem } from './GameSessionSnapshot.js';
 import type { GuestPlayerItem } from './GuestPlayerRecord.js';
+import { ParticipantSlotNo } from './ParticipantSlotNo.js';
 
 /**
  * リクエスト内の参加者1件の解析済み入力構造。
@@ -46,18 +48,19 @@ export interface UpdateParticipantResolution {
 }
 
 /**
- * 対局作成・設定変更時の参加者配列（4〜6人）を検証・解決する一覧クラス。
+ * 対局作成・設定変更時の参加者配列（4人セット: 4〜6人 / 3人セット: 3〜5人）を検証・解決する一覧クラス。
  */
 export class SessionParticipantInputList implements Iterable<ParsedParticipantInput> {
   private readonly items: readonly ParsedParticipantInput[];
 
   /**
-   * JsonRequestBody の participants 配列を検証して一覧クラスを生成する。
+   * JsonRequestBody の participants 配列を対局形式の人数範囲に基づき検証して一覧クラスを生成する。
    *
    * @param body 入力 JsonRequestBody
    * @param allowWithdrawn 既存 WITHDRAWN 枠の維持指定を許可するか（UPDATE_SETTINGS 時のみ true）
+   * @param gameFormat 対象対局の対局形式区分
    */
-  constructor(body: JsonRequestBody, allowWithdrawn: boolean) {
+  constructor(body: JsonRequestBody, allowWithdrawn: boolean, gameFormat: GameFormat) {
     const items = body.requireMappedArray('participants', (rawItem) => {
       const itemBody = new JsonRequestBody(rawItem);
       const participantType = itemBody.requireString('participantType');
@@ -105,9 +108,13 @@ export class SessionParticipantInputList implements Iterable<ParsedParticipantIn
             'WITHDRAWN 参加者にユーザー ID またはゲスト ID は指定できません。',
           );
         }
-        const slotNo = itemBody.requireInteger('slotNo', 1);
-        if (slotNo > 6) {
-          throw new ApiError(400, 'INVALID_PARTICIPANTS', '参加枠番号は 1〜6 で指定してください。');
+        const slotNo = itemBody.requireInteger('slotNo', ParticipantSlotNo.MIN_SLOT_NO);
+        if (slotNo > ParticipantSlotNo.MAX_SLOT_NO) {
+          throw new ApiError(
+            400,
+            'INVALID_PARTICIPANTS',
+            `参加枠番号は ${ParticipantSlotNo.MIN_SLOT_NO}〜${ParticipantSlotNo.MAX_SLOT_NO} で指定してください。`,
+          );
         }
         return {
           participantType: 'WITHDRAWN' as const,
@@ -124,11 +131,14 @@ export class SessionParticipantInputList implements Iterable<ParsedParticipantIn
       );
     });
 
-    if (items.length < 4 || items.length > 6) {
+    if (
+      items.length < gameFormat.minParticipants() ||
+      items.length > gameFormat.maxParticipants()
+    ) {
       throw new ApiError(
         400,
         'INVALID_PARTICIPANTS',
-        '対局参加者は4人以上6人以下で指定してください。',
+        `${gameFormat.label()}の対局参加者は${gameFormat.minParticipants()}人以上${gameFormat.maxParticipants()}人以下で指定してください。`,
       );
     }
 
@@ -143,7 +153,7 @@ export class SessionParticipantInputList implements Iterable<ParsedParticipantIn
   }
 
   /**
-   * 参加者人数（4〜6）を返す。
+   * 参加者人数（4人セット: 4〜6 / 3人セット: 3〜5）を返す。
    *
    * @returns 参加者人数
    */
@@ -152,7 +162,7 @@ export class SessionParticipantInputList implements Iterable<ParsedParticipantIn
   }
 
   /**
-   * 新規対局作成用に参加者4〜6人を検証・解決し、枠番号1..Nと共有範囲区分（USER 2名以上で SHARED）を確定する。
+   * 新規対局作成用に対局形式に応じた参加者を検証・解決し、枠番号1..Nと共有範囲区分（USER 2名以上で SHARED）を確定する。
    *
    * @param authenticatedUser 作成ユーザー
    * @param acceptedFriends 作成ユーザーの ACCEPTED フレンドユーザーマップ
@@ -416,7 +426,11 @@ export class SessionParticipantInputList implements Iterable<ParsedParticipantIn
     }
 
     const freeSlotNos: number[] = [];
-    for (let slot = 1; slot <= 6; slot += 1) {
+    for (
+      let slot = ParticipantSlotNo.MIN_SLOT_NO;
+      slot <= ParticipantSlotNo.MAX_SLOT_NO;
+      slot += 1
+    ) {
       if (!retainedSlotNos.has(slot)) {
         freeSlotNos.push(slot);
       }
@@ -431,7 +445,7 @@ export class SessionParticipantInputList implements Iterable<ParsedParticipantIn
         throw new ApiError(
           400,
           'INVALID_PARTICIPANTS',
-          '対局参加者は最大6人までです。',
+          `対局参加枠の上限（${ParticipantSlotNo.MAX_SLOT_NO}枠）を超えています。`,
         );
       }
       addedParticipants.push({

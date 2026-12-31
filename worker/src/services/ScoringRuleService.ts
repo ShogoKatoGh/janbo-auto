@@ -1,3 +1,4 @@
+import { GameFormat } from '../../../src/domain/GameFormat.js';
 import type { Clock } from '../clock/Clock.js';
 import { ApiError } from '../errors/ApiError.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
@@ -62,6 +63,7 @@ export class ScoringRuleService {
       overrideRuleId: scoringRuleId,
       defaultIsPreset: false,
       displayOrder: 0,
+      formatSource: 'apiRequired',
     });
     const rule = await this.scoringRuleRepository.createAtTop(
       authenticatedUser.userId,
@@ -85,11 +87,9 @@ export class ScoringRuleService {
     body: JsonRequestBody,
   ): Promise<{ readonly rule: ScoringRuleItem }> {
     const baseVersion = body.requireInteger('baseVersion', 1);
-    const parsedSpec = new ScoringRuleSpec(body, {
-      overrideRuleId: scoringRuleId,
-      defaultIsPreset: false,
-      displayOrder: 0,
-    });
+    const requestedFormat = body.hasOwn('gameFormatType')
+      ? body.requireGameFormat('gameFormatType')
+      : null;
 
     const existing = await this.scoringRuleRepository.findById(
       authenticatedUser.userId,
@@ -98,13 +98,22 @@ export class ScoringRuleService {
     if (existing === null) {
       throw new ApiError(404, 'RULE_NOT_FOUND', '指定された計算ルールが見つかりません。');
     }
-    if (existing.gameFormatType !== 'FOUR_PLAYER') {
+    const existingFormat = GameFormat.of(existing.gameFormatType);
+    if (requestedFormat !== null && !requestedFormat.equals(existingFormat)) {
       throw new ApiError(
         400,
-        'UNSUPPORTED_GAME_FORMAT',
-        `未対応の対局形式です: ${existing.gameFormatType}`,
+        'GAME_FORMAT_CHANGE_FORBIDDEN',
+        '既存計算ルールの対局形式は変更できません。',
       );
     }
+
+    const parsedSpec = new ScoringRuleSpec(body, {
+      overrideRuleId: scoringRuleId,
+      defaultIsPreset: false,
+      displayOrder: 0,
+      formatSource: 'apiKeepExisting',
+      existingGameFormat: existingFormat,
+    });
     if (existing.lockVersion !== baseVersion) {
       throw new ApiError(
         409,
@@ -221,12 +230,15 @@ export class ScoringRuleService {
       );
     }
 
-    const totalCount = await this.scoringRuleRepository.countByOwner(authenticatedUser.userId);
-    if (totalCount <= 1) {
+    const formatCount = await this.scoringRuleRepository.countByOwnerAndFormat(
+      authenticatedUser.userId,
+      existing.gameFormatType,
+    );
+    if (formatCount <= 1) {
       throw new ApiError(
         409,
         'LAST_RULE_CANNOT_BE_DELETED',
-        '最後の1件の計算ルールは削除できません。',
+        '各対局形式の最後の1件の計算ルールは削除できません。',
       );
     }
 
@@ -266,12 +278,15 @@ export class ScoringRuleService {
           },
         );
       }
-      const afterCount = await this.scoringRuleRepository.countByOwner(authenticatedUser.userId);
-      if (afterCount <= 1) {
+      const afterFormatCount = await this.scoringRuleRepository.countByOwnerAndFormat(
+        authenticatedUser.userId,
+        latest.gameFormatType,
+      );
+      if (afterFormatCount <= 1) {
         throw new ApiError(
           409,
           'LAST_RULE_CANNOT_BE_DELETED',
-          '最後の1件の計算ルールは削除できません。',
+          '各対局形式の最後の1件の計算ルールは削除できません。',
         );
       }
       throw new ApiError(

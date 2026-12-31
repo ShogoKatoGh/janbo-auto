@@ -1,3 +1,4 @@
+import type { GameFormatCode } from '../../../src/domain/GameFormat.js';
 import type { D1DatabaseGateway } from '../db/D1DatabaseGateway.js';
 import { ApiError } from '../errors/ApiError.js';
 import {
@@ -147,17 +148,22 @@ export class ScoringRuleRepository {
   }
 
   /**
-   * 指定ユーザーが所有する計算ルール件数を返す。
+   * 指定ユーザーが所有する指定対局形式の計算ルール件数を返す（RULE-00400-004 形式別最後の1件保護用）。
    *
    * @param ownerUserId 所有ユーザー ID
-   * @returns 所有ルール件数
+   * @param gameFormatType 対局形式種別
+   * @returns 当該対局形式の所有ルール件数
    */
-  async countByOwner(ownerUserId: string): Promise<number> {
+  async countByOwnerAndFormat(
+    ownerUserId: string,
+    gameFormatType: GameFormatCode,
+  ): Promise<number> {
     const row = await this.gateway.queryFirst<{ CNT: number }>(
       `SELECT COUNT(*) AS CNT
          FROM M_SCORING_RULE
-        WHERE OWNER_USER_ID = ?`,
-      [ownerUserId],
+        WHERE OWNER_USER_ID = ?
+          AND GAME_FORMAT_TYPE = ?`,
+      [ownerUserId, gameFormatType],
     );
     return row?.CNT ?? 0;
   }
@@ -230,7 +236,7 @@ export class ScoringRuleRepository {
   }
 
   /**
-   * 楽観ロック・残件数2件以上・ACTIVE 対局未参照の3条件を単一 SQL で原子検証して削除する。
+   * 楽観ロック・同一対局形式の残件数2件以上・ACTIVE 対局未参照の3条件を単一 SQL で原子検証して削除する。
    *
    * @param ownerUserId 所有ユーザー ID
    * @param scoringRuleId 計算ルール ID
@@ -249,8 +255,9 @@ export class ScoringRuleRepository {
           AND LOCK_VERSION = ?
           AND (
             SELECT COUNT(*)
-              FROM M_SCORING_RULE
-             WHERE OWNER_USER_ID = ?
+              FROM M_SCORING_RULE r_same
+             WHERE r_same.OWNER_USER_ID = M_SCORING_RULE.OWNER_USER_ID
+               AND r_same.GAME_FORMAT_TYPE = M_SCORING_RULE.GAME_FORMAT_TYPE
           ) > 1
           AND NOT EXISTS (
             SELECT 1
@@ -267,7 +274,7 @@ export class ScoringRuleRepository {
                  )
                )
           )`,
-      [ownerUserId, scoringRuleId, expectedLockVersion, ownerUserId],
+      [ownerUserId, scoringRuleId, expectedLockVersion],
     );
     return result.meta.changes === 1;
   }

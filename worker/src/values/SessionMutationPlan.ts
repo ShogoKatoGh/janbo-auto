@@ -1,3 +1,4 @@
+import type { GameFormatCode } from '../../../src/domain/GameFormat.js';
 import type { SqlStatementInput } from '../db/D1DatabaseGateway.js';
 import type {
   SettledTransferKey,
@@ -11,6 +12,7 @@ import type {
   SessionParticipantItem,
 } from './GameSessionSnapshot.js';
 import type { ScoringRuleSpec } from './ScoringRuleSpec.js';
+import { ParticipantSlotNo } from './ParticipantSlotNo.js';
 import { SessionHalfGameInput } from './SessionHalfGameInput.js';
 import type { ResolvedParticipantAllocation } from './SessionParticipantInputList.js';
 
@@ -142,6 +144,7 @@ export class SessionMutationPlan {
    */
   appendSettingsHeaderUpdate(settings: {
     readonly gameDate: string;
+    readonly gameFormatType: GameFormatCode;
     readonly memoText: string;
     readonly inputModeType: 'raw' | 'point';
     readonly scoringRuleId: string | null;
@@ -152,6 +155,7 @@ export class SessionMutationPlan {
     this.sqlStatements.push({
       sql: `UPDATE T_GAME_SESSION
                SET GAME_DATE = ?,
+                   GAME_FORMAT_TYPE = ?,
                    MEMO_TEXT = ?,
                    INPUT_MODE_TYPE = ?,
                    SCORING_RULE_ID = ?,
@@ -179,6 +183,7 @@ export class SessionMutationPlan {
                AND LOCK_VERSION = ?`,
       bindings: [
         settings.gameDate,
+        settings.gameFormatType,
         settings.memoText,
         settings.inputModeType,
         settings.scoringRuleId,
@@ -449,8 +454,8 @@ export class SessionMutationPlan {
     const chipBySlot = new Map<number, number>();
     const updates = payload.requireMappedArray('participants', (rawItem) => {
       const itemBody = new JsonRequestBody(rawItem);
-      const slotNo = itemBody.requireInteger('slotNo', 1);
-      if (slotNo > 6 || !current.hasParticipantSlot(slotNo)) {
+      const slotNo = itemBody.requireInteger('slotNo', ParticipantSlotNo.MIN_SLOT_NO);
+      if (slotNo > ParticipantSlotNo.MAX_SLOT_NO || !current.hasParticipantSlot(slotNo)) {
         throw new ApiError(
           400,
           'INVALID_PARTICIPANTS',
@@ -547,9 +552,9 @@ export class SessionMutationPlan {
     if (hasParticipants) {
       const parsed = payload.requireMappedArray('participants', (rawItem) => {
         const itemBody = new JsonRequestBody(rawItem);
-        const slotNo = itemBody.requireInteger('slotNo', 1);
+        const slotNo = itemBody.requireInteger('slotNo', ParticipantSlotNo.MIN_SLOT_NO);
         const existing = current.findParticipantBySlot(slotNo);
-        if (slotNo > 6 || existing === null) {
+        if (slotNo > ParticipantSlotNo.MAX_SLOT_NO || existing === null) {
           throw new ApiError(
             400,
             'INVALID_PARTICIPANTS',
@@ -661,11 +666,11 @@ export class SessionMutationPlan {
    * @param payload コマンドペイロード
    */
   planToggleSettledTransfer(current: GameSessionSnapshot, payload: JsonRequestBody): void {
-    const fromSlotNo = payload.requireInteger('fromSlotNo', 1);
-    const toSlotNo = payload.requireInteger('toSlotNo', 1);
+    const fromSlotNo = payload.requireInteger('fromSlotNo', ParticipantSlotNo.MIN_SLOT_NO);
+    const toSlotNo = payload.requireInteger('toSlotNo', ParticipantSlotNo.MIN_SLOT_NO);
     if (
-      fromSlotNo > 6 ||
-      toSlotNo > 6 ||
+      fromSlotNo > ParticipantSlotNo.MAX_SLOT_NO ||
+      toSlotNo > ParticipantSlotNo.MAX_SLOT_NO ||
       !current.hasParticipantSlot(fromSlotNo) ||
       !current.hasParticipantSlot(toSlotNo) ||
       fromSlotNo === toSlotNo
@@ -781,7 +786,7 @@ export class SessionMutationPlan {
   }
 
   /**
-   * 半荘明細4件の楽観ロックガード付き INSERT SQL 群を追記する。
+   * 対局形式に応じた半荘明細（4人セット: 4件 / 3人セット: 3件）の楽観ロックガード付き INSERT SQL 群を追記する。
    *
    * @param halfGameNo 所属半荘順番号
    * @param halfGameInput 検証済み半荘入力

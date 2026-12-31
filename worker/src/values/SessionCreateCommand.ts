@@ -1,15 +1,14 @@
+import type { GameFormat, GameFormatCode } from '../../../src/domain/GameFormat.js';
 import type { SqlStatementInput } from '../db/D1DatabaseGateway.js';
-import { ApiError } from '../errors/ApiError.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
 import { GameDate } from './GameDate.js';
-import { RuleAdjustmentSpec } from './RuleAdjustmentSpec.js';
-import { ScoringRuleSpec } from './ScoringRuleSpec.js';
+import type { ScoringRuleSpec } from './ScoringRuleSpec.js';
 import {
   type CreateParticipantResolution,
   SessionParticipantInputList,
 } from './SessionParticipantInputList.js';
+import { SessionRuleSelection } from './SessionRuleSelection.js';
 
-const ALLOWED_GAME_FORMATS = new Set<'FOUR_PLAYER'>(['FOUR_PLAYER']);
 const ALLOWED_INPUT_MODES = new Set<'raw' | 'point'>(['raw', 'point']);
 const ALLOWED_FEE_SPLIT_TYPES = new Set<'equal' | 'games' | 'last' | 'top' | 'manual'>([
   'equal',
@@ -26,19 +25,19 @@ export class SessionCreateCommand {
   readonly mutationId: string;
   readonly gameSessionId: string;
   readonly gameDate: string;
-  readonly gameFormatType: 'FOUR_PLAYER';
+  readonly gameFormat: GameFormat;
+  readonly gameFormatType: GameFormatCode;
   readonly memoText: string;
   readonly inputModeType: 'raw' | 'point';
   readonly scoringRuleId: string | null;
-  readonly inlineBaseRule: ScoringRuleSpec | null;
-  readonly ruleAdjustment: RuleAdjustmentSpec | null;
   readonly pointRateAmount: number;
   readonly chipRateAmount: number;
   readonly tableFeeSplitType: 'equal' | 'games' | 'last' | 'top' | 'manual';
   readonly participants: SessionParticipantInputList;
+  private readonly ruleSelection: SessionRuleSelection;
 
   /**
-   * リクエストボディから新規対局作成の全入力制約を検証して生成する。
+   * リクエストボディから新規対局作成の全入力制約（gameFormatType 必須・baseRule.gameFormatType 必須）を検証して生成する。
    *
    * @param body 入力 JsonRequestBody
    */
@@ -46,14 +45,8 @@ export class SessionCreateCommand {
     this.mutationId = body.requireString('mutationId');
     this.gameSessionId = body.optionalString('gameSessionId') ?? crypto.randomUUID();
     this.gameDate = new GameDate(body.requireString('gameDate')).toString();
-    this.gameFormatType = body.hasDefined('gameFormatType')
-      ? body.requireAllowedString(
-          'gameFormatType',
-          ALLOWED_GAME_FORMATS,
-          'UNSUPPORTED_GAME_FORMAT',
-          '対局形式種別は FOUR_PLAYER のみ指定可能です。',
-        )
-      : 'FOUR_PLAYER';
+    this.gameFormat = body.requireGameFormat('gameFormatType');
+    this.gameFormatType = this.gameFormat.code();
     this.memoText = body.optionalTextAllowEmpty('memoText');
     this.inputModeType = body.requireAllowedString(
       'inputModeType',
@@ -63,7 +56,7 @@ export class SessionCreateCommand {
     );
     this.pointRateAmount = body.requireInteger('pointRateAmount', 0);
     this.chipRateAmount = body.requireInteger('chipRateAmount', 0);
-    this.participants = new SessionParticipantInputList(body, false);
+    this.participants = new SessionParticipantInputList(body, false, this.gameFormat);
     this.tableFeeSplitType = body.hasDefined('tableFeeSplitType')
       ? body.requireAllowedString(
           'tableFeeSplitType',
@@ -71,52 +64,9 @@ export class SessionCreateCommand {
           'INVALID_FEE_SPLIT_MODE',
           '場代割り勘方式が不正です。',
         )
-      : this.participants.count() === 4
-        ? 'equal'
-        : 'games';
-
-    if (this.inputModeType === 'raw') {
-      const scoringRuleId = body.optionalString('scoringRuleId');
-      const baseRuleBody = body.optionalObject('baseRule');
-      const inlineBaseRule =
-        baseRuleBody === null
-          ? null
-          : new ScoringRuleSpec(baseRuleBody, {
-              overrideRuleId: scoringRuleId ?? '__inline__',
-              defaultIsPreset: false,
-              displayOrder: 0,
-            });
-      if (scoringRuleId === null && inlineBaseRule === null) {
-        throw new ApiError(
-          400,
-          'INVALID_RULES',
-          '素点入力対局では計算ルール ID または baseRule を指定してください。',
-        );
-      }
-      const adjBody = body.optionalObject('ruleAdjustment');
-      this.scoringRuleId = scoringRuleId;
-      this.inlineBaseRule = inlineBaseRule;
-      this.ruleAdjustment = adjBody === null ? null : new RuleAdjustmentSpec(adjBody);
-      return;
-    }
-
-    if (body.hasNonNull('scoringRuleId') || body.hasNonNull('baseRule')) {
-      throw new ApiError(
-        400,
-        'INVALID_RULES',
-        'ポイント入力対局に計算ルール ID または baseRule は指定できません。',
-      );
-    }
-    if (body.hasNonNull('ruleAdjustment')) {
-      throw new ApiError(
-        400,
-        'INVALID_RULE_ADJUSTMENT',
-        'ポイント入力対局に対局別ルール調整は指定できません。',
-      );
-    }
-    this.scoringRuleId = null;
-    this.inlineBaseRule = null;
-    this.ruleAdjustment = null;
+      : this.gameFormat.defaultFeeSplitMode(this.participants.count());
+    this.ruleSelection = new SessionRuleSelection(body, this.inputModeType, false);
+    this.scoringRuleId = this.ruleSelection.scoringRuleId;
   }
 
   /**
@@ -125,35 +75,17 @@ export class SessionCreateCommand {
    * @returns M_SCORING_RULE 参照が必要な場合 true
    */
   needsOwnedRuleLookup(): boolean {
-    return (
-      this.inputModeType === 'raw' &&
-      this.inlineBaseRule === null &&
-      this.scoringRuleId !== null
-    );
+    return this.ruleSelection.needsOwnedRuleLookup();
   }
 
   /**
-   * 凍結保存する実効計算ルール（ruleAdjustment 適用済み）を確定して返す。point 時は null を返す。
+   * 凍結保存する実効計算ルール（ruleAdjustment 適用済み・形式一致検証済み）を確定して返す。point 時は null を返す。
    *
    * @param ownedRuleSpec 本人所有の M_SCORING_RULE から取得した計算ルール仕様（不要または不在時は null）
    * @returns 凍結適用ルール仕様または null
    */
   resolveAppliedRule(ownedRuleSpec: ScoringRuleSpec | null): ScoringRuleSpec | null {
-    if (this.inputModeType === 'point') {
-      return null;
-    }
-    const baseSpec = this.inlineBaseRule ?? ownedRuleSpec;
-    if (baseSpec === null) {
-      throw new ApiError(
-        400,
-        'RULE_NOT_FOUND',
-        `指定された計算ルールが台帳に存在しません: ${this.scoringRuleId ?? ''}`,
-      );
-    }
-    if (this.ruleAdjustment !== null) {
-      return baseSpec.applyAdjustment(this.ruleAdjustment);
-    }
-    return baseSpec;
+    return this.ruleSelection.resolveAppliedRule(this.gameFormat, ownedRuleSpec).appliedRuleSpec;
   }
 
   /**
