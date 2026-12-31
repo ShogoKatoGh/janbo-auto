@@ -1,5 +1,6 @@
 import { EffectiveRank } from './EffectiveRank.js';
 import { GameDate } from './GameDate.js';
+import { GameFormat } from './GameFormat.js';
 import { PlayerList } from './PlayerList.js';
 import { PointAmount } from './PointAmount.js';
 import { PointValue } from './PointValue.js';
@@ -16,6 +17,8 @@ export class SettlementResult {
   #sessionId;
   /** @type {string} */
   #sessionDate;
+  /** @type {GameFormat} */
+  #gameFormat;
   /** @type {string[]} */
   #playerIds;
   /** @type {Map<string, object>} */
@@ -88,11 +91,17 @@ export class SettlementResult {
       rule,
     } = params;
 
+    const format = GameFormat.resolveCompatibleFrom(params);
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error('集計計算の対象セッションIDは非空文字列である必要がある');
     }
     if (rule !== null && !(rule instanceof ScoringRule)) {
       throw new Error('集計計算の適用ルールは ScoringRule インスタンスである必要がある');
+    }
+    if (rule !== null && !rule.gameFormat().equals(format)) {
+      throw new Error(
+        `集計計算の対局形式と適用計算ルールの対局形式が一致しない: 対局形式=${format.code()}, ルール=${rule.gameFormat().code()}`
+      );
     }
     if (!Array.isArray(playerIds) || playerIds.length === 0) {
       throw new Error('集計計算の参加メンバーID一覧は非空配列である必要がある');
@@ -147,6 +156,7 @@ export class SettlementResult {
 
     this.#sessionId = sessionId.trim();
     this.#sessionDate = parsedSessionDate.toIsoString();
+    this.#gameFormat = format;
     this.#playerIds = normalizedPlayerIds;
     this.#memberStats = new Map();
     this.#calculatedGames = new Map();
@@ -166,7 +176,7 @@ export class SettlementResult {
         playerId: pid,
         orderIndex: idx,
         gamesPlayed: 0,
-        rankCounts: new RankCounts(),
+        rankCounts: new RankCounts({ gameFormat: format }),
         effectiveRankSum: new EffectiveRank(0),
         averageRank: null,
         averageRankText: '—',
@@ -183,6 +193,11 @@ export class SettlementResult {
 
     // 全半荘のポイント計算・実効着順集計とメンバー別平均着順算出（RULE-00100-008, RULE-00200-007）
     for (const game of games) {
+      if (!game.gameFormat().equals(format)) {
+        throw new Error(
+          `集計計算の半荘対局形式がセッションと一致しない: 半荘=${game.gameFormat().code()}, セッション=${format.code()}`
+        );
+      }
       const calc = game.calculate(rule);
       this.#calculatedGames.set(game.id(), calc);
       for (const entryResult of calc) {
@@ -201,7 +216,7 @@ export class SettlementResult {
       const stat = this.#memberStats.get(pid);
       stat.rankCounts.validateTotalGames(stat.gamesPlayed);
       if (stat.gamesPlayed >= 1) {
-        stat.averageRank = stat.effectiveRankSum.toAverageRank(stat.gamesPlayed);
+        stat.averageRank = stat.effectiveRankSum.toAverageRank(stat.gamesPlayed, format);
         stat.averageRankText = stat.averageRank.format();
       }
     }
@@ -510,6 +525,15 @@ export class SettlementResult {
    */
   sessionId() {
     return this.#sessionId;
+  }
+
+  /**
+   * 集計対象の対局形式区分を返す。
+   * 形式別の表示・検証参照に用いる。
+   * @returns {GameFormat} 対局形式区分
+   */
+  gameFormat() {
+    return this.#gameFormat;
   }
 
   /**

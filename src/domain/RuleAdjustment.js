@@ -146,12 +146,7 @@ export class RuleAdjustment {
       throw new Error('適用先のベース計算ルールは ScoringRule インスタンスである必要がある');
     }
     return new ScoringRule({
-      id: baseRule.id(),
-      name: baseRule.name(),
-      isPreset: baseRule.isPreset(),
-      startPoints: baseRule.startPoints(),
-      returnPoints: baseRule.returnPoints(),
-      uma: [baseRule.umaAt(0), baseRule.umaAt(1), baseRule.umaAt(2), baseRule.umaAt(3)],
+      ...baseRule.toRecord(),
       roundingUnit: this.#roundingUnit ?? baseRule.roundingUnit(),
       roundingMethod: this.#roundingMethod ?? baseRule.roundingMethod(),
       tieRule: this.#tieRule ?? baseRule.tieRule(),

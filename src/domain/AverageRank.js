@@ -1,21 +1,26 @@
+import { GameFormat } from './GameFormat.js';
+
 /**
  * 0.01単位の平均着順を表す小粒クラスである。
- * 小数第3位四捨五入後の1.00〜4.00範囲検証、0.01単位での大小比較、符号なし小数第2位固定表記、および非損益文字色トーン判定を担う。
+ * 小数第3位四捨五入後の形式別範囲検証（4人セット `1.00〜4.00` / 3人セット `1.00〜3.00`）、0.01単位での大小比較、符号なし小数第2位固定表記、および非損益文字色トーン判定を担う。
  */
 export class AverageRank {
   /** @type {number} */
   #hundredths;
+  /** @type {GameFormat} */
+  #gameFormat;
 
   /**
    * 0.01単位の平均着順数値または100倍整数値から平均着順オブジェクトを生成する。
-   * 単位に応じた数値精度および `1.00` 以上 `4.00` 以下の整合範囲を検証し、範囲外や不正形式の場合はエラーを送出する。
+   * 単位に応じた数値精度および対局形式に応じた整合範囲（4人セット `1.00〜4.00`、3人セット `1.00〜3.00`）を検証し、範囲外や不正形式の場合はエラーを送出する。
    * @param {number} value 平均着順数値または0.01単位の整数
-   * @param {{ unit?: 'rank'|'hundredths' }} [options] 入力単位オプション
+   * @param {{ unit?: 'rank'|'hundredths', gameFormat?: GameFormat|'FOUR_PLAYER'|'THREE_PLAYER' }} [options] 入力単位・対局形式オプション
    */
   constructor(value, options = {}) {
     if (options === null || typeof options !== 'object') {
       throw new Error('平均着順の生成オプションはオブジェクトである必要がある');
     }
+    const format = GameFormat.resolveCompatibleFrom(options);
     const unit = options.unit ?? 'rank';
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       throw new Error(`平均着順の値が不正である: ${String(value)}`);
@@ -38,12 +43,25 @@ export class AverageRank {
       throw new Error(`未定義の平均着順単位である: ${String(unit)}`);
     }
 
-    if (hundredths < 100 || hundredths > 400) {
-      throw new Error(`平均着順が1.00〜4.00の許容範囲外である: ${(hundredths / 100).toFixed(2)}`);
+    const maxHundredths = format.maxAverageRankHundredths();
+    if (hundredths < 100 || hundredths > maxHundredths) {
+      throw new Error(
+        `平均着順が1.00〜${(maxHundredths / 100).toFixed(2)}の許容範囲外である: ${(hundredths / 100).toFixed(2)}`
+      );
     }
 
     this.#hundredths = hundredths;
+    this.#gameFormat = format;
     Object.freeze(this);
+  }
+
+  /**
+   * 検証に用いた対局形式区分を返す。
+   * 4人セット・3人セットの上限整合確認に用いる。
+   * @returns {GameFormat} 対局形式区分
+   */
+  gameFormat() {
+    return this.#gameFormat;
   }
 
   /**
@@ -56,7 +74,7 @@ export class AverageRank {
   }
 
   /**
-   * 内部保持している0.01単位の整数値（100〜400）を返す。
+   * 内部保持している0.01単位の整数値（4人セット `100〜400` / 3人セット `100〜300`）を返す。
    * 浮動小数点誤差のない厳密な同値判定および昇順整列に用いる。
    * @returns {number} 0.01単位の整数値
    */

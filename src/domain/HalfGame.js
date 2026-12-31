@@ -1,4 +1,5 @@
 import { EffectiveRank } from './EffectiveRank.js';
+import { GameFormat } from './GameFormat.js';
 import { HalfGameEntry } from './HalfGameEntry.js';
 import { PointValue } from './PointValue.js';
 import { RawScore } from './RawScore.js';
@@ -6,22 +7,25 @@ import { ScoringRule } from './ScoringRule.js';
 
 /**
  * 1半荘の対局記録とポイント計算を担う結果クラスである。
- * 参加4人の半荘明細を保持し、素点合計一致検証、トビ・箱下清算、順位・同点処理、端数丸め、焼き鳥、および内訳別0.1pt端数調整を実行する。
+ * 対局形式に応じた参加人数（4人セット `4人` / 3人セット `3人`）の半荘明細を保持し、素点合計一致検証、トビ・箱下清算、順位・同点処理、端数丸め、焼き鳥、および内訳別0.1pt端数調整を実行する。
  */
 export class HalfGame {
   /** @type {string} */
   #id;
   /** @type {number} */
   #gameNumber;
+  /** @type {GameFormat} */
+  #gameFormat;
   /** @type {HalfGameEntry[]} */
   #entries;
 
   /**
-   * 半荘情報と参加4人の明細を検証して半荘オブジェクトを生成する。
-   * 参加人数が厳密に4人であること、プレイヤーID重複がないこと、および席順0〜3が過不足なく揃うことを検証する。
+   * 半荘情報と対局形式に応じた参加明細を検証して半荘オブジェクトを生成する。
+   * 参加人数が対局形式の1半荘人数と厳密に一致すること、プレイヤーID重複がないこと、および席順（`0〜3` または `0〜2`）が過不足なく揃うことを検証する。
    * @param {{
    *   id: string,
    *   gameNumber: number,
+   *   gameFormat?: GameFormat|'FOUR_PLAYER'|'THREE_PLAYER',
    *   entries: Array<HalfGameEntry|object>
    * }} params 半荘定義
    */
@@ -30,17 +34,27 @@ export class HalfGame {
       throw new Error('半荘定義オブジェクトが必須である');
     }
     const { id, gameNumber, entries } = params;
+    const format = GameFormat.resolveCompatibleFrom(params);
+    const tableSize = format.tableSize();
     if (typeof id !== 'string' || id.trim().length === 0) {
       throw new Error('半荘IDは非空文字列である必要がある');
     }
     if (typeof gameNumber !== 'number' || !Number.isSafeInteger(gameNumber) || gameNumber < 1) {
       throw new Error(`半荘順番号は1以上の整数である必要がある: ${String(gameNumber)}`);
     }
-    if (!Array.isArray(entries) || entries.length !== 4) {
-      throw new Error(`半荘の参加明細は厳密に4人分である必要がある: 件数=${Array.isArray(entries) ? entries.length : '不正'}`);
+    if (!Array.isArray(entries) || entries.length !== tableSize) {
+      throw new Error(
+        `半荘の参加明細は厳密に${tableSize}人分である必要がある: 件数=${Array.isArray(entries) ? entries.length : '不正'}`
+      );
     }
 
-    const parsedEntries = entries.map((item) => (item instanceof HalfGameEntry ? item : new HalfGameEntry(item)));
+    const parsedEntries = entries.map((item) => {
+      if (item instanceof HalfGameEntry) {
+        format.validateSeatOrder(item.seatOrder());
+        return item;
+      }
+      return new HalfGameEntry({ ...item, gameFormat: format });
+    });
     const firstIsPoint = parsedEntries[0].isPointEntry();
     const seenPlayers = new Set();
     const seenSeats = new Set();
@@ -57,20 +71,30 @@ export class HalfGame {
       seenPlayers.add(entry.playerId());
       seenSeats.add(entry.seatOrder());
     }
-    for (let seat = 0; seat < 4; seat += 1) {
+    for (let seat = 0; seat < tableSize; seat += 1) {
       if (!seenSeats.has(seat)) {
-        throw new Error(`席順0〜3が揃っていない: 欠落席順=${seat}`);
+        throw new Error(`席順0〜${format.maxSeatOrder()}が揃っていない: 欠落席順=${seat}`);
       }
     }
 
     parsedEntries.sort((a, b) => a.seatOrder() - b.seatOrder());
     this.#id = id.trim();
     this.#gameNumber = gameNumber;
+    this.#gameFormat = format;
     this.#entries = parsedEntries;
   }
 
   /**
-   * 席順（東→南→西→北）で半荘明細4件を走査する反復子を返す。
+   * 本半荘の対局形式区分を返す。
+   * セッション・計算ルールとの対局形式一致検証に用いる。
+   * @returns {GameFormat} 対局形式区分
+   */
+  gameFormat() {
+    return this.#gameFormat;
+  }
+
+  /**
+   * 席順（4人セット `0→3` / 3人セット `0→2`）で半荘明細を走査する反復子を返す。
    * 描画や集計での安全な反復アクセスに用いる。
    * @returns {Iterator<HalfGameEntry>} 半荘明細反復子
    */
@@ -160,6 +184,11 @@ export class HalfGame {
     if (!(rule instanceof ScoringRule)) {
       throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
     }
+    if (!rule.gameFormat().equals(this.#gameFormat)) {
+      throw new Error(
+        `半荘の対局形式と適用計算ルールの対局形式が一致しない: 半荘=${this.#gameFormat.code()}, ルール=${rule.gameFormat().code()}`
+      );
+    }
     let rawSum = new RawScore(0);
     for (const entry of this.#entries) {
       rawSum = rawSum.add(entry.rawScore());
@@ -168,7 +197,7 @@ export class HalfGame {
     if (!rawSum.equals(expectedSum)) {
       const diff = rawSum.subtract(expectedSum).value();
       throw new Error(
-        `素点合計が持ち点×4と一致しない: 合計=${rawSum.value()}, 期待=${expectedSum.value()}, 差分=${diff > 0 ? `+${diff}` : String(diff)}`
+        `素点合計が持ち点×${this.#gameFormat.tableSize()}と一致しない: 合計=${rawSum.value()}, 期待=${expectedSum.value()}, 差分=${diff > 0 ? `+${diff}` : String(diff)}`
       );
     }
     for (const entry of this.#entries) {
@@ -213,7 +242,10 @@ export class HalfGame {
         while (j + 1 < sorted.length && sorted[j + 1].directPoint().equals(basePoint)) {
           j += 1;
         }
-        const groupEffectiveRank = new EffectiveRank({ startRank: i + 1, endRank: j + 1 });
+        const groupEffectiveRank = new EffectiveRank(
+          { startRank: i + 1, endRank: j + 1 },
+          { gameFormat: this.#gameFormat }
+        );
         for (let k = i; k <= j; k += 1) {
           rankMap.set(sorted[k].playerId(), i + 1);
           effectiveRankMap.set(sorted[k].playerId(), groupEffectiveRank);
@@ -254,9 +286,11 @@ export class HalfGame {
         entryResultIndex.set(pid, item);
       }
 
-      effectiveRankSum.validateHalfGameTotal();
+      effectiveRankSum.validateHalfGameTotal(this.#gameFormat);
       if (!pointSum.isZero()) {
-        throw new Error(`半荘最終ポイントの4人合計が0.0ptと一致しない: 合計=${pointSum.value()}`);
+        throw new Error(
+          `半荘最終ポイントの${this.#gameFormat.tableSize()}人合計が0.0ptと一致しない: 合計=${pointSum.value()}`
+        );
       }
 
       return Object.freeze({
@@ -311,7 +345,7 @@ export class HalfGame {
       }
       if (!effectiveSum.equals(expectedSum)) {
         throw new Error(
-          `箱下清算後の計算用素点合計が持ち点×4と一致しない: 合計=${effectiveSum.value()}, 期待=${expectedSum.value()}`
+          `箱下清算後の計算用素点合計が持ち点×${this.#gameFormat.tableSize()}と一致しない: 合計=${effectiveSum.value()}, 期待=${expectedSum.value()}`
         );
       }
     }
@@ -343,7 +377,10 @@ export class HalfGame {
         }
         const groupCount = j - i + 1;
         const groupUmaSum = rule.umaSumInRange(i, j);
-        const groupEffectiveRank = new EffectiveRank({ startRank: i + 1, endRank: j + 1 });
+        const groupEffectiveRank = new EffectiveRank(
+          { startRank: i + 1, endRank: j + 1 },
+          { gameFormat: this.#gameFormat }
+        );
         for (let k = i; k <= j; k += 1) {
           rankMap.set(sorted[k].playerId(), i + 1);
           effectiveRankMap.set(sorted[k].playerId(), groupEffectiveRank);
@@ -355,7 +392,10 @@ export class HalfGame {
       for (let idx = 0; idx < sorted.length; idx += 1) {
         const rank = idx + 1;
         rankMap.set(sorted[idx].playerId(), rank);
-        effectiveRankMap.set(sorted[idx].playerId(), new EffectiveRank({ startRank: rank, endRank: rank }));
+        effectiveRankMap.set(
+          sorted[idx].playerId(),
+          new EffectiveRank({ startRank: rank, endRank: rank }, { gameFormat: this.#gameFormat })
+        );
         umaMap.set(sorted[idx].playerId(), rule.umaAt(idx));
       }
     }
@@ -407,7 +447,9 @@ export class HalfGame {
       tobiSum = tobiSum.add(pt);
     }
     if (!tobiSum.isZero()) {
-      throw new Error(`トビ賞ポイントの4人合計が0ptと一致しない: 合計=${tobiSum.value()}`);
+      throw new Error(
+        `トビ賞ポイントの${this.#gameFormat.tableSize()}人合計が0ptと一致しない: 合計=${tobiSum.value()}`
+      );
     }
 
     // 焼き鳥ペナルティの加減算と分配（RULE-00100-012, RULE-00100-013）
@@ -420,7 +462,7 @@ export class HalfGame {
       const penalty = rule.yakitoriPenalty();
       const yakiEntries = this.#entries.filter((entry) => entry.yakitori());
       const nonYakiEntries = this.#entries.filter((entry) => !entry.yakitori());
-      if (yakiEntries.length >= 1 && yakiEntries.length <= 3) {
+      if (this.#gameFormat.isValidYakitoriActiveCount(yakiEntries.length)) {
         let totalPenalty = new PointValue(0);
         for (const entry of yakiEntries) {
           yakitoriPointMap.set(entry.playerId(), yakitoriPointMap.get(entry.playerId()).subtract(penalty));
@@ -472,10 +514,12 @@ export class HalfGame {
       entryResultIndex.set(pid, item);
     }
 
-    effectiveRankSum.validateHalfGameTotal();
+    effectiveRankSum.validateHalfGameTotal(this.#gameFormat);
 
     if (!pointSum.isZero()) {
-      throw new Error(`半荘最終ポイントの4人合計が0.0ptと一致しない: 合計=${pointSum.value()}`);
+      throw new Error(
+        `半荘最終ポイントの${this.#gameFormat.tableSize()}人合計が0.0ptと一致しない: 合計=${pointSum.value()}`
+      );
     }
 
     return Object.freeze({
@@ -512,9 +556,9 @@ export class HalfGame {
   }
 
   /**
-   * 永続化およびJSON出力用の半荘明細ストアレコード4件配列へ変換する。
+   * 永続化およびJSON出力用の半荘明細ストアレコード配列（4人セット4件 / 3人セット3件）へ変換する。
    * 半荘明細ストアの境界電文配列を返す。
-   * @returns {Array<{ halfGameId: string, playerId: string, seatOrder: number, rawScore: number, bustedBy: string|null, yakitori: boolean }>} 半荘明細レコード配列
+   * @returns {Array<{ halfGameId: string, playerId: string, seatOrder: number, rawScore: number|null, directPoint?: number, bustedBy: string|null, yakitori: boolean }>} 半荘明細レコード配列
    */
   toEntryRecords() {
     return this.#entries.map((entry) => entry.toRecord(this.#id));

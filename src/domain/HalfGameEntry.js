@@ -1,9 +1,10 @@
+import { GameFormat } from './GameFormat.js';
 import { PointValue } from './PointValue.js';
 import { RawScore } from './RawScore.js';
 
 /**
  * 半荘に参加する1プレイヤーの明細を表す結果クラスである。
- * 参加プレイヤーID、席順（0:東〜3:北）、入力素点（素点入力時）または直接入力ポイント（ポイント入力時）、飛ばし相手ID、および焼き鳥該当有無を保持・検証する。
+ * 参加プレイヤーID、席順（4人セット `0〜3` / 3人セット `0〜2`）、入力素点（素点入力時）または直接入力ポイント（ポイント入力時）、飛ばし相手ID、および焼き鳥該当有無を保持・検証する。
  */
 export class HalfGameEntry {
   /** @type {string} */
@@ -21,10 +22,11 @@ export class HalfGameEntry {
 
   /**
    * 半荘明細の入力項目を検証して明細オブジェクトを生成する。
-   * 席順の0〜3整数制約、入力素点または直接入力ポイントの排他制約、およびポイント入力時の飛ばし相手・焼き鳥禁止を検証する。
+   * 対局形式に応じた席順の整数制約（4人セット `0〜3` / 3人セット `0〜2`）、入力素点または直接入力ポイントの排他制約、およびポイント入力時の飛ばし相手・焼き鳥禁止を検証する。
    * @param {{
    *   playerId: string,
    *   seatOrder: number,
+   *   gameFormat?: GameFormat|'FOUR_PLAYER'|'THREE_PLAYER',
    *   rawScore?: number|RawScore|null,
    *   directPoint?: number|PointValue|null,
    *   bustedBy?: string|null,
@@ -43,12 +45,11 @@ export class HalfGameEntry {
       bustedBy = null,
       yakitori = false,
     } = params;
+    const format = GameFormat.resolveCompatibleFrom(params);
     if (typeof playerId !== 'string' || playerId.trim().length === 0) {
       throw new Error('半荘明細のプレイヤーIDは非空文字列である必要がある');
     }
-    if (typeof seatOrder !== 'number' || !Number.isSafeInteger(seatOrder) || seatOrder < 0 || seatOrder > 3) {
-      throw new Error(`席順は0〜3の整数である必要がある: ${String(seatOrder)}`);
-    }
+    format.validateSeatOrder(seatOrder);
     const hasRawScore = rawScore !== null && rawScore !== undefined;
     const hasDirectPoint = directPoint !== null && directPoint !== undefined;
     if (hasRawScore === hasDirectPoint) {
@@ -94,7 +95,7 @@ export class HalfGameEntry {
   }
 
   /**
-   * 半荘内の席順番号（0:東, 1:南, 2:西, 3:北）を返す。
+   * 半荘内の席順番号（4人セット `0:東, 1:南, 2:西, 3:北` / 3人セット `0:東, 1:南, 2:西`）を返す。
    * 同点時の順位決定および0.1pt端数調整の先頭者判定に用いる。
    * @returns {number} 席順番号
    */

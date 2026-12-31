@@ -1,4 +1,5 @@
 import { GameDate } from './GameDate.js';
+import { GameFormat } from './GameFormat.js';
 import { GameSession } from './GameSession.js';
 import { GameSessionList } from './GameSessionList.js';
 import { HalfGame } from './HalfGame.js';
@@ -55,7 +56,7 @@ export class JanboStore {
 
   /**
    * ローカルストレージからデータを読み込む。
-   * 保存データが存在しない初回起動時のみプリセット計算ルール5種とプレイヤー0人・対局0件の状態を生成・保存し、既存データ破損時は初期データで暗黙上書きせずエラーを送出する。
+   * 保存データが存在しない初回起動時のみプリセット計算ルール8種（4人用5種・3人用3種）とプレイヤー0人・対局0件の状態を生成・保存し、既存データ破損時は初期データで暗黙上書きせずエラーを送出する。
    * @returns {{ initialized: boolean }} 読込結果（初回生成時は `initialized: true`）
    */
   load() {
@@ -247,14 +248,27 @@ export class JanboStore {
 
   /**
    * 指定IDの計算ルールを更新し、参照セッションのポイント移動完了状態を同期して即時保存する。
-   * 初期生成プリセットを含む全計算ルールを編集対象とし、半荘登録済みセッション参照中の持ち点変更はエラーで拒否する。
+   * 初期生成プリセットを含む全計算ルールを編集対象とし、既存ルールの対局形式変更および半荘登録済みセッション参照中の持ち点変更はエラーで拒否する。
    * @param {string} ruleId 更新対象の計算ルールID
    * @param {object} params 更新パラメータ
    * @returns {ScoringRule} 更新後の計算ルール
    */
   updateRule(ruleId, params) {
     const existing = this.#rules.getById(ruleId);
-    const candidate = new ScoringRule({ ...params, id: ruleId, isPreset: existing.isPreset() });
+    if (params && typeof params === 'object' && Object.prototype.hasOwnProperty.call(params, 'gameFormat')) {
+      const requestedFormat = GameFormat.of(params.gameFormat);
+      if (!requestedFormat.equals(existing.gameFormat())) {
+        throw new Error(
+          `既存計算ルールの対局形式は変更できない: 現在=${existing.gameFormat().code()}, 指定=${requestedFormat.code()}`
+        );
+      }
+    }
+    const candidate = new ScoringRule({
+      ...params,
+      id: ruleId,
+      gameFormat: existing.gameFormat(),
+      isPreset: existing.isPreset(),
+    });
     if (this.#sessions.hasGamesUsingRule(ruleId) && !existing.hasSameStartPoints(candidate)) {
       throw new Error(
         `半荘登録済みセッションから参照中の計算ルールの持ち点は変更できない: ${existing.name()}`
@@ -268,7 +282,7 @@ export class JanboStore {
 
   /**
    * 指定計算ルールを複製して新しいカスタム計算ルールを台帳の先頭（1件目）へ追加し、即時保存する。
-   * 既存ルールから編集用カスタムルールを生成する。
+   * 既存ルールから同一対局形式の編集用カスタムルールを生成する。
    * @param {string} sourceRuleId 複製元の計算ルールID
    * @param {string} newId 新規計算ルールID
    * @param {string} [newName] 新規計算ルール名
@@ -281,19 +295,19 @@ export class JanboStore {
   }
 
   /**
-   * 指定IDの計算ルールが現在削除可能か（対局セッション未参照かつ台帳に2件以上残っているか）を判定する。
+   * 指定IDの計算ルールが現在削除可能か（対局セッション未参照かつ同一対局形式内に2件以上残っているか）を判定する。
    * 計算ルール編集モーダルにおける削除ボタンの表示判定に用い、存在しないID時は対象不在エラーを送出する。
    * @param {string} ruleId 判定対象の計算ルールID
    * @returns {boolean} 削除可能であれば `true`
    */
   canRemoveRule(ruleId) {
-    this.#rules.getById(ruleId);
-    return this.#rules.count() > 1 && !this.#sessions.isRuleReferenced(ruleId);
+    const target = this.#rules.getById(ruleId);
+    return this.#rules.countByFormat(target.gameFormat()) > 1 && !this.#sessions.isRuleReferenced(ruleId);
   }
 
   /**
    * 指定IDの計算ルールを台帳から削除し、即時保存する。
-   * 初期生成プリセットを含む全計算ルールを削除対象とし、対局セッションから参照中または台帳最後の1件の削除はエラーで拒否する。
+   * 初期生成プリセットを含む全計算ルールを削除対象とし、対局セッションから参照中または当該対局形式最後の1件の削除はエラーで拒否する。
    * @param {string} ruleId 削除対象の計算ルールID
    */
   removeRule(ruleId) {
@@ -306,36 +320,68 @@ export class JanboStore {
   }
 
   /**
-   * 素点入力の初期候補となる計算ルールIDを返す。
-   * 過去最新の素点入力対局が存在する場合は当該計算ルールID、存在しない場合は計算ルール台帳の先頭ルールIDを返す。
-   * @returns {string} 初期候補の計算ルールID
+   * 新規対局作成時の対局形式初期値を返す。
+   * 直近対局（対局日の新しい日付順・同日は新しい登録順の先頭）が存在する場合はその対局形式、対局履歴が0件の場合は `FOUR_PLAYER` を返す。
+   * @returns {GameFormat} 初期対局形式区分
    */
-  defaultRuleIdForRawInput() {
-    const recentRuleId = this.#sessions.latestRuleIdOrNull();
-    return recentRuleId !== null ? this.#rules.getById(recentRuleId).id() : this.#rules.first().id();
+  defaultGameFormat() {
+    return this.#sessions.latestGameFormatOrNull() ?? GameFormat.FOUR_PLAYER;
   }
 
   /**
-   * 素点入力の初期候補となる対局別ルール調整を返す。
-   * 過去最新の素点入力対局にルール調整がある場合はベースルール基準で正規化して返し、該当なし時は `null` を返す。
+   * 指定された対局形式における素点入力の初期候補となる計算ルールIDを返す。
+   * 当該対局形式の過去最新の素点入力対局が存在する場合は当該計算ルールID、存在しない場合は計算ルール台帳内の当該対局形式先頭ルールIDを返す。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} [gameFormat] 対局形式区分（省略時は直近対局の形式または4人セット）
+   * @returns {string} 初期候補の計算ルールID
+   */
+  defaultRuleIdForRawInput(gameFormat) {
+    const format = gameFormat === undefined ? this.defaultGameFormat() : GameFormat.of(gameFormat);
+    const recentRuleId = this.#sessions.latestRuleIdOrNull(format);
+    return recentRuleId !== null
+      ? this.#rules.getById(recentRuleId).id()
+      : this.#rules.firstByFormat(format).id();
+  }
+
+  /**
+   * 指定された対局形式における素点入力の初期候補となる対局別ルール調整を返す。
+   * 当該対局形式の過去最新の素点入力対局にルール調整がある場合はベースルール基準で正規化して返し、該当なし時は `null` を返す。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} [gameFormat] 対局形式区分（省略時は直近対局の形式または4人セット）
    * @returns {RuleAdjustment|null} 初期候補の対局別ルール調整または `null`
    */
-  defaultRuleAdjustmentForRawInput() {
-    const latestAdjustment = this.#sessions.latestRuleAdjustmentOrNull();
+  defaultRuleAdjustmentForRawInput(gameFormat) {
+    const format = gameFormat === undefined ? this.defaultGameFormat() : GameFormat.of(gameFormat);
+    const latestAdjustment = this.#sessions.latestRuleAdjustmentOrNull(format);
     if (latestAdjustment === null) {
       return null;
     }
-    const baseRule = this.#rules.getById(this.defaultRuleIdForRawInput());
+    const baseRule = this.#rules.getById(this.defaultRuleIdForRawInput(format));
     return latestAdjustment.normalizeFor(baseRule);
   }
 
   /**
+   * 指定された対局形式における計算ルールIDおよび対局別ルール調整の初期候補組を返す。
+   * 新規対局作成モーダルおよび0半荘対局設定モーダルでの対局形式切替時に用いる。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} gameFormat 対局形式区分
+   * @returns {{ gameFormat: 'FOUR_PLAYER'|'THREE_PLAYER', ruleId: string, ruleAdjustment: RuleAdjustment|null }} 初期候補組
+   */
+  defaultRuleCandidateForFormat(gameFormat) {
+    const format = GameFormat.of(gameFormat);
+    return Object.freeze({
+      gameFormat: format.code(),
+      ruleId: this.defaultRuleIdForRawInput(format),
+      ruleAdjustment: this.defaultRuleAdjustmentForRawInput(format),
+    });
+  }
+
+  /**
    * 新規対局セッション作成モーダル用の初期値ドラフトを生成する。
-   * 登録プレイヤーが4人未満でも生成でき、入力方式・換算（P/pt）・チップ（P/枚）は直近対局の設定値（0件時は `raw`・`50`・`100`）、計算ルールおよび対局別ルール調整の初期候補は過去最新の素点入力対局の設定（該当なし時は台帳先頭ルール・調整なし）を引き継ぐ。
-   * 参加メンバーは「自分」設定時は「自分」を先頭に含め登録順で最大4人、未設定時は登録順で最大4人を初期選択する。
+   * 登録プレイヤーが最小必要人数未満でも生成でき、対局形式・入力方式・換算（P/pt）・チップ（P/枚）は直近対局の設定値（0件時は `FOUR_PLAYER`・`raw`・`50`・`100`）、計算ルールおよび対局別ルール調整の初期候補は選択対局形式に一致する過去最新の素点入力対局の設定（該当なし時は当該形式の台帳先頭ルール・調整なし）を引き継ぐ。
+   * 参加メンバーは「自分」設定時は「自分」を先頭に含め登録順で最大1半荘人数（4人または3人）、未設定時は登録順で最大1半荘人数を初期選択する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
+   * @param {{ gameFormat?: GameFormat|'FOUR_PLAYER'|'THREE_PLAYER' }} [options] 対局形式指定オプション
    * @returns {{
    *   date: string,
+   *   gameFormat: 'FOUR_PLAYER'|'THREE_PLAYER',
    *   memo: string,
    *   inputMode: 'raw'|'point',
    *   ruleId: string,
@@ -346,19 +392,26 @@ export class JanboStore {
    *   feeSplitMode: 'equal'|'games'
    * }} 新規対局初期値ドラフト
    */
-  createDefaultSessionDraft(referenceDate = new Date()) {
+  createDefaultSessionDraft(referenceDate = new Date(), options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('新規対局初期値ドラフトのオプションはオブジェクトである必要がある');
+    }
     const today = new GameDate(referenceDate);
+    const format = Object.prototype.hasOwnProperty.call(options, 'gameFormat')
+      ? GameFormat.of(options.gameFormat)
+      : this.defaultGameFormat();
     const inputMode = this.#sessions.latestInputModeOrNull() ?? 'raw';
-    const ruleId = this.defaultRuleIdForRawInput();
-    const ruleAdjustment = this.defaultRuleAdjustmentForRawInput();
+    const ruleId = this.defaultRuleIdForRawInput(format);
+    const ruleAdjustment = this.defaultRuleAdjustmentForRawInput(format);
     const rate = this.#sessions.latestRateOrNull() ?? 50;
     const chipPrice = this.#sessions.latestChipPriceOrNull() ?? 100;
     const playerIds = [];
-    for (const player of this.#players.defaultSessionParticipants(4)) {
+    for (const player of this.#players.defaultSessionParticipants(format.tableSize())) {
       playerIds.push(player.id());
     }
     return {
       date: today.toIsoString(),
+      gameFormat: format.code(),
       memo: '',
       inputMode,
       ruleId,
@@ -366,13 +419,13 @@ export class JanboStore {
       playerIds,
       rate,
       chipPrice,
-      feeSplitMode: playerIds.length <= 4 ? 'equal' : 'games',
+      feeSplitMode: format.defaultFeeSplitMode(playerIds.length),
     };
   }
 
   /**
    * 新しい対局セッションを作成して選択状態にし、即時保存する。
-   * 参加メンバー4〜6人の存在・重複検証および入力方式に応じた適用計算ルールの整合検証を実施する。
+   * 対局形式に応じた参加メンバー人数（4人セット 4〜6人 / 3人セット 3〜5人）の存在・重複検証、および入力方式・対局形式に応じた適用計算ルールの整合検証を実施する。
    * @param {object} params 対局セッション作成パラメータ
    * @returns {GameSession} 作成された対局セッション
    */
@@ -380,12 +433,18 @@ export class JanboStore {
     if (!params || typeof params !== 'object') {
       throw new Error('対局セッション作成パラメータが必須である');
     }
+    const format = GameFormat.resolveCompatibleFrom(params);
     const inputMode = params.inputMode === undefined ? 'raw' : params.inputMode;
     if (inputMode !== 'raw' && inputMode !== 'point') {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
     if (inputMode === 'raw') {
       const baseRule = this.#rules.getById(params.ruleId);
+      if (!baseRule.gameFormat().equals(format)) {
+        throw new Error(
+          `選択中の対局形式と計算ルールの対局形式が一致しない: 対局形式=${format.code()}, ルール=${baseRule.gameFormat().code()}`
+        );
+      }
       const rawAdjustment = params.ruleAdjustment;
       const candidateAdjustment =
         rawAdjustment === null || rawAdjustment === undefined
@@ -398,6 +457,7 @@ export class JanboStore {
       this.#players.selectByIds(params.playerIds);
       const session = new GameSession({
         ...params,
+        gameFormat: format,
         ruleAdjustment: normalizedAdjustment,
       });
       this.#sessions.add(session);
@@ -406,7 +466,10 @@ export class JanboStore {
       return session;
     }
     this.#players.selectByIds(params.playerIds);
-    const session = new GameSession(params);
+    const session = new GameSession({
+      ...params,
+      gameFormat: format,
+    });
     this.#sessions.add(session);
     this.#currentSessionId = session.id();
     this.save();
@@ -443,7 +506,7 @@ export class JanboStore {
 
   /**
    * 指定対局セッションへ半荘を追加し、即時保存する。
-   * 半荘の参加4人検証、素点合計一致検証、トビ検証、およびポイント移動完了状態同期を実行する。
+   * 半荘の対局形式別参加人数（4人または3人）検証、合計一致検証、トビ検証、およびポイント移動完了状態同期を実行する。
    * @param {string} sessionId 対象セッションID
    * @param {{ id: string, entries: Array<object> }} params 半荘入力
    * @returns {HalfGame} 追加された半荘
@@ -675,17 +738,18 @@ export class JanboStore {
   }
 
   /**
-   * 共通絞り込み条件に基づき、表示対象プレイヤーの4人戦成績・期間内合計P・月別集計・対戦相手別成績を算出して返す。
-   * プレイヤーID未指定時は `resolveCareerTargetPlayer` で解決し、0人登録時・存在しないプレイヤーID・期間逆転時はエラーを送出して停止する。
+   * 対局形式および共通絞り込み条件に基づき、表示対象プレイヤーの4人戦成績または3人戦成績・期間内合計P・年別/月別集計・対戦相手別成績を分離集計して返す。
+   * 対局形式省略時は `FOUR_PLAYER` とし、`'all'`・`null`・未定義の対局形式や存在しないプレイヤーID・形式不一致ルールID・期間逆転時はエラーを送出して停止する。
    * @param {{
    *   playerId?: string|null,
+   *   gameFormat?: GameFormat|'FOUR_PLAYER'|'THREE_PLAYER',
    *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
    *   startDate?: string|Date|GameDate|null,
    *   endDate?: string|Date|GameDate|null,
    *   ruleId?: string|null,
    *   participantIds?: string[],
    *   referenceDate?: string|Date|GameDate
-   * }} [options] 対象プレイヤーID・共通絞り込み条件オプション
+   * }} [options] 対象プレイヤーID・対局形式・共通絞り込み条件オプション
    * @returns {PlayerCareerDetail} プレイヤー通算成績オブジェクト
    */
   playerCareerDetail(options = {}) {
@@ -701,6 +765,7 @@ export class JanboStore {
       participantIds = [],
       referenceDate = new Date(),
     } = options;
+    const format = GameFormat.resolveCompatibleFrom(options);
 
     const targetPlayer = this.resolveCareerTargetPlayer(playerId);
     if (targetPlayer === null) {
@@ -708,6 +773,7 @@ export class JanboStore {
     }
 
     const filteredSessions = this.filterSessions({
+      gameFormat: format,
       period,
       startDate,
       endDate,
@@ -718,6 +784,7 @@ export class JanboStore {
 
     return new PlayerCareerDetail({
       playerId: targetPlayer.id(),
+      gameFormat: format,
       sessions: filteredSessions,
       players: this.#players,
       rules: this.#rules,
@@ -909,6 +976,7 @@ export class JanboStore {
       throw new Error('対局セッションレコードのIDが不正である');
     }
     const sid = sessionRec.id.trim();
+    const resolvedGameFormat = GameFormat.resolveCompatibleFrom(sessionRec);
     const hasInputMode = Object.prototype.hasOwnProperty.call(sessionRec, 'inputMode');
     const resolvedInputMode = hasInputMode ? sessionRec.inputMode : 'raw';
     if (resolvedInputMode !== 'raw' && resolvedInputMode !== 'point') {
@@ -940,6 +1008,11 @@ export class JanboStore {
       if (sourceRule.id() !== sessionRec.ruleId.trim()) {
         throw new Error(
           `対局セッションの計算ルールIDと添付ルールIDが一致しない: session=${sessionRec.ruleId}, rule=${sourceRule.id()}`
+        );
+      }
+      if (!sourceRule.gameFormat().equals(resolvedGameFormat)) {
+        throw new Error(
+          `対局セッションと添付計算ルールの対局形式が一致しない: session=${resolvedGameFormat.code()}, rule=${sourceRule.gameFormat().code()}`
         );
       }
     } else {
@@ -1048,6 +1121,7 @@ export class JanboStore {
           new HalfGameEntry({
             playerId: entryRec.playerId,
             seatOrder: entryRec.seatOrder,
+            gameFormat: resolvedGameFormat,
             rawScore: null,
             directPoint: entryRec.directPoint,
             bustedBy: entryRec.bustedBy,
@@ -1062,6 +1136,7 @@ export class JanboStore {
           new HalfGameEntry({
             playerId: entryRec.playerId,
             seatOrder: entryRec.seatOrder,
+            gameFormat: resolvedGameFormat,
             rawScore: entryRec.rawScore,
             bustedBy: entryRec.bustedBy,
             yakitori: entryRec.yakitori,
@@ -1075,6 +1150,7 @@ export class JanboStore {
         new HalfGame({
           id: gRec.id,
           gameNumber: gRec.gameNumber,
+          gameFormat: resolvedGameFormat,
           entries: entriesByHalfGame.get(gRec.id.trim()),
         })
     );
@@ -1092,6 +1168,7 @@ export class JanboStore {
     const validatedSession = new GameSession({
       id: sid,
       date: sessionRec.date,
+      gameFormat: resolvedGameFormat,
       memo: sessionRec.memo,
       inputMode: resolvedInputMode,
       ruleId: resolvedInputMode === 'point' ? null : sourceRule.id(),
@@ -1599,10 +1676,13 @@ export class JanboStore {
     const sessionIdSet = new Set();
     /** @type {Map<string, 'raw'|'point'>} */
     const sessionInputModeById = new Map();
+    /** @type {Map<string, GameFormat>} */
+    const sessionGameFormatById = new Map();
     for (const rec of parsed.sessions) {
       if (!rec || typeof rec !== 'object' || typeof rec.id !== 'string' || rec.id.trim().length === 0) {
         throw new Error('対局セッションレコードのIDが不正である');
       }
+      const resolvedGameFormat = GameFormat.resolveCompatibleFrom(rec);
       const hasInputMode = Object.prototype.hasOwnProperty.call(rec, 'inputMode');
       const resolvedInputMode = hasInputMode ? rec.inputMode : 'raw';
       if (resolvedInputMode !== 'raw' && resolvedInputMode !== 'point') {
@@ -1624,6 +1704,12 @@ export class JanboStore {
         if (!nextRules.has(rec.ruleId)) {
           throw new Error(`対局セッションが参照する計算ルールが存在しない: ${String(rec.ruleId)}`);
         }
+        const referencedRule = nextRules.getById(rec.ruleId);
+        if (!referencedRule.gameFormat().equals(resolvedGameFormat)) {
+          throw new Error(
+            `対局セッションと参照計算ルールの対局形式が一致しない: session=${resolvedGameFormat.code()}, rule=${referencedRule.gameFormat().code()}`
+          );
+        }
       } else if (rec.ruleId !== null) {
         throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(rec.ruleId)}`);
       }
@@ -1633,6 +1719,7 @@ export class JanboStore {
       }
       sessionIdSet.add(sid);
       sessionInputModeById.set(sid, resolvedInputMode);
+      sessionGameFormatById.set(sid, resolvedGameFormat);
     }
 
     /** @type {Map<string, Array<object>>} */
@@ -1708,6 +1795,7 @@ export class JanboStore {
       }
       const parentGameRec = halfGameRecById.get(entryRec.halfGameId);
       const parentInputMode = sessionInputModeById.get(parentGameRec.sessionId);
+      const parentGameFormat = sessionGameFormatById.get(parentGameRec.sessionId);
       if (parentInputMode === 'point') {
         if (entryRec.rawScore !== null && entryRec.rawScore !== undefined) {
           throw new Error(`ポイント入力の半荘明細に入力素点は保持できない: ${entryRec.halfGameId}:${entryRec.playerId}`);
@@ -1719,6 +1807,7 @@ export class JanboStore {
           new HalfGameEntry({
             playerId: entryRec.playerId,
             seatOrder: entryRec.seatOrder,
+            gameFormat: parentGameFormat,
             rawScore: null,
             directPoint: entryRec.directPoint,
             bustedBy: entryRec.bustedBy,
@@ -1733,6 +1822,7 @@ export class JanboStore {
           new HalfGameEntry({
             playerId: entryRec.playerId,
             seatOrder: entryRec.seatOrder,
+            gameFormat: parentGameFormat,
             rawScore: entryRec.rawScore,
             bustedBy: entryRec.bustedBy,
             yakitori: entryRec.yakitori,
@@ -1745,6 +1835,7 @@ export class JanboStore {
     for (const sessionRec of parsed.sessions) {
       const sid = sessionRec.id.trim();
       const inputMode = sessionInputModeById.get(sid);
+      const gameFormat = sessionGameFormatById.get(sid);
       const parts = participantsBySession.get(sid);
       parts.sort((a, b) => a.orderIndex - b.orderIndex);
       const seenOrders = new Set();
@@ -1768,6 +1859,7 @@ export class JanboStore {
           new HalfGame({
             id: gRec.id,
             gameNumber: gRec.gameNumber,
+            gameFormat,
             entries: entriesByHalfGame.get(gRec.id.trim()),
           })
       );
@@ -1785,6 +1877,7 @@ export class JanboStore {
       const session = new GameSession({
         id: sid,
         date: sessionRec.date,
+        gameFormat,
         memo: sessionRec.memo ?? '',
         inputMode,
         ruleId: inputMode === 'point' ? null : sessionRec.ruleId,
@@ -1862,6 +1955,9 @@ export class JanboStore {
       return { validated: true, restored: false };
     }
 
+    // 2段階検証通過後に3人用計算ルールが0件の場合のみ三麻プリセット3種を末尾へ補充する（RULE-CMN-001, RULE-00400-006, RULE-00400-013）
+    nextRules.appendThreePlayerPresetsIfMissing();
+
     this.#players = nextPlayers;
     this.#rules = nextRules;
     this.#sessions = nextSessions;
@@ -1871,7 +1967,7 @@ export class JanboStore {
   }
 
   /**
-   * 確認承認後にプリセット計算ルール5種のみを生成し、プレイヤー台帳0人（`自分` 未設定 `null`）・対局セッション0件の状態へ全データ初期化する。
+   * 確認承認後にプリセット計算ルール8種（4人用5種・3人用3種）のみを生成し、プレイヤー台帳0人（`自分` 未設定 `null`）・対局セッション0件の状態へ全データ初期化する。
    * 確認がキャンセル（`confirmed !== true`）された場合は既存データを変更せず中止する。
    * @param {{ confirmed?: boolean }} [options] 確認承認オプション
    * @returns {boolean} 初期化を実行した場合は `true`、キャンセル時は `false`

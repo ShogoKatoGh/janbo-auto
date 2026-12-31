@@ -1,15 +1,18 @@
+import { GameFormat } from './GameFormat.js';
 import { PointValue } from './PointValue.js';
 import { RawScore } from './RawScore.js';
 
 /**
  * 計算ルール台帳の1件を表す物クラスである。
- * 持ち点・返し点・ウマ・端数設定・同点処理・トビ・箱下・焼き鳥の制約検証、設定更新、複製、およびルール連動判定を担う。
+ * 対局形式（4人用・3人用）、持ち点・返し点・ウマ・端数設定・同点処理・トビ・箱下・焼き鳥の制約検証、設定更新、複製、およびルール連動判定を担う。
  */
 export class ScoringRule {
   /** @type {string} */
   #id;
   /** @type {string} */
   #name;
+  /** @type {GameFormat} */
+  #gameFormat;
   /** @type {boolean} */
   #isPreset;
   /** @type {RawScore} */
@@ -39,14 +42,15 @@ export class ScoringRule {
 
   /**
    * 計算ルールの全設定値を検証して計算ルールオブジェクトを生成する。
-   * 持ち点・返し点の1000点単位制約、ウマ降順かつ合計0制約、端数・同点・焼き鳥の区分値制約を検証する。
+   * 対局形式区分、持ち点・返し点の1000点単位制約、対局形式別のウマ降順かつ合計0制約（3人用は4位ウマ `null` 必須）、端数・同点・焼き鳥の区分値制約を検証する。
    * @param {{
    *   id: string,
    *   name: string,
+   *   gameFormat?: GameFormat|'FOUR_PLAYER'|'THREE_PLAYER',
    *   isPreset?: boolean,
    *   startPoints: number|RawScore,
    *   returnPoints: number|RawScore,
-   *   uma: Array<number|PointValue>,
+   *   uma: Array<number|PointValue|null>,
    *   roundingUnit: number,
    *   roundingMethod: 'none'|'goshya'|'round'|'floor'|'ceil',
    *   tieRule: 'split'|'seat',
@@ -86,6 +90,7 @@ export class ScoringRule {
     if (typeof name !== 'string' || name.trim().length === 0) {
       throw new Error('計算ルール名は必須である');
     }
+    const resolvedFormat = GameFormat.resolveCompatibleFrom(params);
     if (typeof isPreset !== 'boolean') {
       throw new Error('プリセット区分は真偽値である必要がある');
     }
@@ -105,19 +110,30 @@ export class ScoringRule {
     }
 
     if (!Array.isArray(uma) || uma.length !== 4) {
-      throw new Error('ウマは4順位分の配列である必要がある');
+      throw new Error('ウマは4要素の配列である必要がある（3人用は4位ウマを null とする）');
     }
-    const umaPoints = uma.map((value) => (value instanceof PointValue ? value : new PointValue(value)));
-    if (
-      umaPoints[0].compareTo(umaPoints[1]) < 0 ||
-      umaPoints[1].compareTo(umaPoints[2]) < 0 ||
-      umaPoints[2].compareTo(umaPoints[3]) < 0
-    ) {
-      throw new Error('ウマは1位 >= 2位 >= 3位 >= 4位の順である必要がある');
+    const rankCount = resolvedFormat.tableSize();
+    if (resolvedFormat.isThreePlayer() && uma[3] !== null) {
+      throw new Error(`3人用計算ルールの4位ウマは null である必要がある: ${String(uma[3])}`);
+    }
+    /** @type {PointValue[]} */
+    const umaPoints = [];
+    for (let idx = 0; idx < rankCount; idx += 1) {
+      const val = uma[idx];
+      umaPoints.push(val instanceof PointValue ? val : new PointValue(val));
+    }
+    for (let idx = 0; idx < rankCount - 1; idx += 1) {
+      if (umaPoints[idx].compareTo(umaPoints[idx + 1]) < 0) {
+        throw new Error(
+          resolvedFormat.isThreePlayer()
+            ? 'ウマは1位 >= 2位 >= 3位の順である必要がある'
+            : 'ウマは1位 >= 2位 >= 3位 >= 4位の順である必要がある'
+        );
+      }
     }
     const umaSum = umaPoints.reduce((acc, p) => acc.add(p), new PointValue(0));
     if (!umaSum.isZero()) {
-      throw new Error(`ウマの4順位合計は0である必要がある: 合計=${umaSum.value()}`);
+      throw new Error(`ウマの${rankCount}順位合計は0である必要がある: 合計=${umaSum.value()}`);
     }
 
     // 端数対象位・丸め方式の区分検証を RawScore.round 1箇所へ委譲する
@@ -150,6 +166,7 @@ export class ScoringRule {
 
     this.#id = id.trim();
     this.#name = name.trim();
+    this.#gameFormat = resolvedFormat;
     this.#isPreset = isPreset;
     this.#startPoints = startScore;
     this.#returnPoints = returnScore;
@@ -184,6 +201,24 @@ export class ScoringRule {
   }
 
   /**
+   * 計算ルールが対象とする対局形式区分（`FOUR_PLAYER` / `THREE_PLAYER`）を返す。
+   * 形式別の台帳絞り込み、セッション整合検証、および計算制約参照に用いる。
+   * @returns {GameFormat} 対局形式区分
+   */
+  gameFormat() {
+    return this.#gameFormat;
+  }
+
+  /**
+   * 計算ルールの対局形式区分コード文字列を返す。
+   * 永続化・UI選択値照合に用いる。
+   * @returns {'FOUR_PLAYER'|'THREE_PLAYER'} 対局形式区分コード
+   */
+  gameFormatCode() {
+    return this.#gameFormat.code();
+  }
+
+  /**
    * 初期生成のプリセット計算ルール由来かを返す。
    * 既存保存データ・JSON入出力との互換維持に用いる。
    * @returns {boolean} 初期プリセット由来であれば `true`
@@ -211,44 +246,34 @@ export class ScoringRule {
   }
 
   /**
-   * 4人対局の期待素点合計（持ち点 × 4）を返す。
-   * 半荘素点合計一致検証および4人目自動計算に用いる。
-   * @returns {RawScore} 4人分の期待素点合計
+   * 対局形式に応じた期待素点合計（4人用は `持ち点 × 4`、3人用は `持ち点 × 3`）を返す。
+   * 半荘素点合計一致検証および最後1人の自動計算に用いる。
+   * @returns {RawScore} 1半荘分の期待素点合計
    */
   expectedTotalScore() {
-    return new RawScore(this.#startPoints.value() * 4);
+    return new RawScore(this.#startPoints.value() * this.#gameFormat.tableSize());
   }
 
   /**
-   * 指定した順位インデックス（0〜3）のウマポイントを返す。
+   * 指定した順位インデックス（4人用 `0〜3` / 3人用 `0〜2`）のウマポイントを返す。
    * 席順優先時の個別ウマ付与に用いる。
-   * @param {number} rankIndex 0始まりの順位位置（0:1位〜3:4位）
+   * @param {number} rankIndex 0始まりの順位位置
    * @returns {PointValue} 該当順位のウマポイント
    */
   umaAt(rankIndex) {
-    if (!Number.isSafeInteger(rankIndex) || rankIndex < 0 || rankIndex > 3) {
-      throw new Error(`順位インデックスは0〜3の整数である必要がある: ${String(rankIndex)}`);
-    }
+    this.#gameFormat.validateUmaIndex(rankIndex);
     return this.#uma[rankIndex];
   }
 
   /**
    * 指定した順位範囲（両端含む）のウマ合計ポイントを返す。
    * 同点折半時の順位枠ウマ均等配分の元合計算出に用いる。
-   * @param {number} startIndex 開始順位位置（0〜3）
-   * @param {number} endIndex 終了順位位置（0〜3）
+   * @param {number} startIndex 開始順位位置
+   * @param {number} endIndex 終了順位位置
    * @returns {PointValue} 範囲内ウマの合計ポイント
    */
   umaSumInRange(startIndex, endIndex) {
-    if (
-      !Number.isSafeInteger(startIndex) ||
-      !Number.isSafeInteger(endIndex) ||
-      startIndex < 0 ||
-      endIndex > 3 ||
-      startIndex > endIndex
-    ) {
-      throw new Error(`ウマ集計の順位範囲が不正である: ${String(startIndex)}..${String(endIndex)}`);
-    }
+    this.#gameFormat.validateUmaRange(startIndex, endIndex);
     let sum = new PointValue(0);
     for (let idx = startIndex; idx <= endIndex; idx += 1) {
       sum = sum.add(this.#uma[idx]);
@@ -406,22 +431,26 @@ export class ScoringRule {
   }
 
   /**
-   * 別の計算ルールと計算設定（持ち点・返し点・ウマ・端数設定・同点処理・トビ・箱下・焼き鳥）がすべて一致するかを判定する。
+   * 別の計算ルールと対局形式および計算設定（持ち点・返し点・ウマ・端数設定・同点処理・トビ・箱下・焼き鳥）がすべて一致するかを判定する。
    * 対局JSONインポート時の既存計算ルールへの自動紐付け可否判定に用いる（ID・名称・プリセット区分は比較対象外）。
    * @param {ScoringRule} otherRule 比較対象の計算ルール
-   * @returns {boolean} 計算設定がすべて一致すれば `true`
+   * @returns {boolean} 対局形式と計算設定がすべて一致すれば `true`
    */
   hasSameSettings(otherRule) {
     if (!(otherRule instanceof ScoringRule)) {
       throw new Error('比較対象は ScoringRule インスタンスである必要がある');
     }
+    if (!this.#gameFormat.equals(otherRule.gameFormat())) {
+      return false;
+    }
+    for (let idx = 0; idx < this.#uma.length; idx += 1) {
+      if (!this.#uma[idx].equals(otherRule.umaAt(idx))) {
+        return false;
+      }
+    }
     return (
       this.#startPoints.equals(otherRule.startPoints()) &&
       this.#returnPoints.equals(otherRule.returnPoints()) &&
-      this.#uma[0].equals(otherRule.umaAt(0)) &&
-      this.#uma[1].equals(otherRule.umaAt(1)) &&
-      this.#uma[2].equals(otherRule.umaAt(2)) &&
-      this.#uma[3].equals(otherRule.umaAt(3)) &&
       this.#roundingUnit === otherRule.roundingUnit() &&
       this.#roundingMethod === otherRule.roundingMethod() &&
       this.#tieRule === otherRule.tieRule() &&
@@ -436,12 +465,13 @@ export class ScoringRule {
 
   /**
    * 計算ルールの設定値を検証のうえ更新する。
-   * 初期生成プリセットを含むすべての計算ルールを対象とし、検証済み新インスタンスの属性で自身を更新する（初期生成区分 `isPreset` は維持する）。
+   * 初期生成プリセットを含むすべての計算ルールを対象とし、既存ルールの対局形式変更を禁止したうえで検証済み新インスタンスの属性で自身を更新する（初期生成区分 `isPreset` は維持する）。
    * @param {{
    *   name: string,
+   *   gameFormat?: GameFormat|'FOUR_PLAYER'|'THREE_PLAYER',
    *   startPoints: number|RawScore,
    *   returnPoints: number|RawScore,
-   *   uma: Array<number|PointValue>,
+   *   uma: Array<number|PointValue|null>,
    *   roundingUnit: number,
    *   roundingMethod: 'none'|'goshya'|'round'|'floor'|'ceil',
    *   tieRule: 'split'|'seat',
@@ -454,15 +484,31 @@ export class ScoringRule {
    * }} params 更新パラメータ
    */
   update(params) {
+    if (!params || typeof params !== 'object') {
+      throw new Error('計算ルール更新パラメータが必須である');
+    }
+    if (Object.prototype.hasOwnProperty.call(params, 'gameFormat')) {
+      const requestedFormat = GameFormat.of(params.gameFormat);
+      if (!requestedFormat.equals(this.#gameFormat)) {
+        throw new Error(
+          `既存計算ルールの対局形式は変更できない: 現在=${this.#gameFormat.code()}, 指定=${requestedFormat.code()}`
+        );
+      }
+    }
     const validated = new ScoringRule({
       ...params,
       id: this.#id,
+      gameFormat: this.#gameFormat,
       isPreset: this.#isPreset,
     });
     this.#name = validated.name();
     this.#startPoints = validated.startPoints();
     this.#returnPoints = validated.returnPoints();
-    this.#uma = [validated.umaAt(0), validated.umaAt(1), validated.umaAt(2), validated.umaAt(3)];
+    const nextUma = [];
+    for (let idx = 0; idx < this.#gameFormat.tableSize(); idx += 1) {
+      nextUma.push(validated.umaAt(idx));
+    }
+    this.#uma = nextUma;
     this.#roundingUnit = validated.roundingUnit();
     this.#roundingMethod = validated.roundingMethod();
     this.#tieRule = validated.tieRule();
@@ -475,7 +521,7 @@ export class ScoringRule {
   }
 
   /**
-   * 本ルールの設定値を複製した新しいカスタム計算ルールを生成する。
+   * 本ルールの設定値を同一対局形式で複製した新しいカスタム計算ルールを生成する。
    * プリセットルールを含む任意ルールから編集可能なカスタムルールを作成する用途に用いる。
    * @param {string} newId 新規計算ルールID
    * @param {string} [newName] 新規計算ルール名（省略時は末尾に `（複製）` を付与する）
@@ -484,21 +530,10 @@ export class ScoringRule {
   duplicate(newId, newName) {
     const resolvedName = newName === undefined ? `${this.#name}（複製）` : newName;
     return new ScoringRule({
+      ...this.toRecord(),
       id: newId,
       name: resolvedName,
       isPreset: false,
-      startPoints: this.#startPoints,
-      returnPoints: this.#returnPoints,
-      uma: [this.#uma[0], this.#uma[1], this.#uma[2], this.#uma[3]],
-      roundingUnit: this.#roundingUnit,
-      roundingMethod: this.#roundingMethod,
-      tieRule: this.#tieRule,
-      tobiEnabled: this.#tobiEnabled,
-      tobiBonus: this.#tobiBonus,
-      hakoshita: this.#hakoshita,
-      yakitoriEnabled: this.#yakitoriEnabled,
-      yakitoriPenalty: this.#yakitoriPenalty,
-      yakitoriMode: this.#yakitoriMode,
     });
   }
 
@@ -535,17 +570,22 @@ export class ScoringRule {
 
   /**
    * 永続化およびJSON出力用の計算ルールレコードへ変換する。
-   * 計算ルール台帳ストアの1レコード構造を返す。
+   * 計算ルール台帳ストアの1レコード構造（`gameFormat` を含み、3人用ルールは4位ウマ `null`）を返す。
    * @returns {object} 計算ルールレコード
    */
   toRecord() {
+    const umaRecord = this.#uma.map((u) => u.value());
+    if (this.#gameFormat.isThreePlayer()) {
+      umaRecord.push(null);
+    }
     return {
       id: this.#id,
       name: this.#name,
+      gameFormat: this.#gameFormat.code(),
       isPreset: this.#isPreset,
       startPoints: this.#startPoints.value(),
       returnPoints: this.#returnPoints.value(),
-      uma: this.#uma.map((u) => u.value()),
+      uma: umaRecord,
       roundingUnit: this.#roundingUnit,
       roundingMethod: this.#roundingMethod,
       tieRule: this.#tieRule,

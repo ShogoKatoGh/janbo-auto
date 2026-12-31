@@ -1,5 +1,6 @@
 import { AverageRank } from './AverageRank.js';
 import { EffectiveRank } from './EffectiveRank.js';
+import { GameFormat } from './GameFormat.js';
 import { GameSessionList } from './GameSessionList.js';
 import { MonthlyPlayerStat } from './MonthlyPlayerStat.js';
 import { MonthlyPlayerStatList } from './MonthlyPlayerStatList.js';
@@ -15,14 +16,16 @@ import { YearlyPlayerStat } from './YearlyPlayerStat.js';
 import { YearlyPlayerStatList } from './YearlyPlayerStatList.js';
 
 /**
- * 通算成績画面および対戦相手別成績画面で表示する1プレイヤーの通算成績を集約保持する不変結果クラスである。
- * 4人戦成績（1〜4着回数と構成比・連対率・平均着順・総チップ・総スコア・対局数・飛び率）、期間内合計P、年別・月別集計一覧、および対戦相手別直接差一覧を一括算出・整合検証する。
+ * 通算成績画面および対戦相手別成績画面で表示する1プレイヤーの対局形式別通算成績を集約保持する不変結果クラスである。
+ * 4人戦成績（1〜4着）または3人戦成績（1〜3着）の着順獲得回数と構成比・連対率・平均着順・総チップ・総スコア・対局数・飛び率、期間内合計P、年別・月別集計一覧、および対戦相手別直接差一覧を一括算出・整合検証する。
  */
 export class PlayerCareerDetail {
   /** @type {string} */
   #playerId;
   /** @type {string} */
   #playerName;
+  /** @type {GameFormat} */
+  #gameFormat;
   /** @type {boolean} */
   #isSelf;
   /** @type {number} */
@@ -85,6 +88,8 @@ export class PlayerCareerDetail {
       throw new Error('プレイヤー通算詳細の生成パラメータはオブジェクトである必要がある');
     }
 
+    const resolvedGameFormat = GameFormat.resolveCompatibleFrom(params);
+
     let resolvedPlayerId;
     let resolvedPlayerName;
     let resolvedIsSelf;
@@ -131,9 +136,14 @@ export class PlayerCareerDetail {
         regIdx += 1;
       }
 
-      // 表示対象プレイヤーが対局参加者ストアに含まれるセッションを対局日昇順・同日登録順昇順に整列する
+      // 表示対象プレイヤーが対局参加者ストアに含まれるセッションを対局日昇順・同日登録順昇順に整列する（異なる形式の混在を禁止）
       const joinedSessions = [];
       for (const session of sessions) {
+        if (!session.gameFormat().equals(resolvedGameFormat)) {
+          throw new Error(
+            `通算成績集計に異なる対局形式のセッションが混在している: 期待=${resolvedGameFormat.code()}, 実際=${session.gameFormat().code()}`
+          );
+        }
         if (session.hasParticipant(targetId)) {
           joinedSessions.push(session);
         }
@@ -146,7 +156,7 @@ export class PlayerCareerDetail {
       let totalChips = 0;
       let totalBalance = new PointAmount(0);
       let effectiveRankSum = new EffectiveRank(0);
-      let rankCounts = new RankCounts();
+      let rankCounts = new RankCounts({ gameFormat: resolvedGameFormat });
       let tobiCount = 0;
 
       /** @type {Map<string, {
@@ -314,10 +324,13 @@ export class PlayerCareerDetail {
       for (const mBucket of sortedMonthBuckets) {
         runningCumulativeBalance = runningCumulativeBalance.add(mBucket.balance);
         const monthlyAvgRank =
-          mBucket.gamesPlayed >= 1 ? mBucket.effectiveRankSum.toAverageRank(mBucket.gamesPlayed) : null;
+          mBucket.gamesPlayed >= 1
+            ? mBucket.effectiveRankSum.toAverageRank(mBucket.gamesPlayed, resolvedGameFormat)
+            : null;
         monthlyItems.push(
           new MonthlyPlayerStat({
             yearMonth: mBucket.yearMonth,
+            gameFormat: resolvedGameFormat,
             sessionsPlayed: mBucket.sessionsPlayed,
             gamesPlayed: mBucket.gamesPlayed,
             averageRank: monthlyAvgRank,
@@ -334,10 +347,13 @@ export class PlayerCareerDetail {
       for (const yBucket of sortedYearBuckets) {
         runningYearlyCumulativeBalance = runningYearlyCumulativeBalance.add(yBucket.balance);
         const yearlyAvgRank =
-          yBucket.gamesPlayed >= 1 ? yBucket.effectiveRankSum.toAverageRank(yBucket.gamesPlayed) : null;
+          yBucket.gamesPlayed >= 1
+            ? yBucket.effectiveRankSum.toAverageRank(yBucket.gamesPlayed, resolvedGameFormat)
+            : null;
         yearlyItems.push(
           new YearlyPlayerStat({
             year: yBucket.year,
+            gameFormat: resolvedGameFormat,
             sessionsPlayed: yBucket.sessionsPlayed,
             gamesPlayed: yBucket.gamesPlayed,
             averageRank: yearlyAvgRank,
@@ -372,7 +388,8 @@ export class PlayerCareerDetail {
       resolvedTotalPoints = totalPoints;
       resolvedTotalChips = totalChips;
       resolvedTotalBalance = totalBalance;
-      resolvedAverageRank = gamesPlayed >= 1 ? effectiveRankSum.toAverageRank(gamesPlayed) : null;
+      resolvedAverageRank =
+        gamesPlayed >= 1 ? effectiveRankSum.toAverageRank(gamesPlayed, resolvedGameFormat) : null;
       resolvedRankCounts = rankCounts;
       resolvedTobiCount = tobiCount;
       resolvedMonthlyStats = new MonthlyPlayerStatList(monthlyItems, { expectedTotalBalance: totalBalance });
@@ -389,7 +406,7 @@ export class PlayerCareerDetail {
       resolvedTotalChips = params.totalChips ?? 0;
       resolvedTotalBalance = params.totalBalance ?? 0;
       resolvedAverageRank = params.averageRank ?? null;
-      resolvedRankCounts = params.rankCounts ?? new RankCounts();
+      resolvedRankCounts = params.rankCounts ?? new RankCounts({ gameFormat: resolvedGameFormat });
       resolvedTobiCount = params.tobiCount ?? 0;
       resolvedMonthlyStats = params.monthlyStats ?? new MonthlyPlayerStatList();
       resolvedYearlyStats = params.yearlyStats ?? new YearlyPlayerStatList();
@@ -449,8 +466,17 @@ export class PlayerCareerDetail {
         ? resolvedTotalBalance
         : new PointAmount(resolvedTotalBalance, { label: '期間内合計P' });
 
-    const parsedRankCounts =
-      resolvedRankCounts instanceof RankCounts ? resolvedRankCounts : new RankCounts(resolvedRankCounts);
+    let parsedRankCounts;
+    if (resolvedRankCounts instanceof RankCounts) {
+      if (!resolvedRankCounts.gameFormat().equals(resolvedGameFormat)) {
+        throw new Error(
+          `着順獲得回数の対局形式が通算成績と一致しない: 期待=${resolvedGameFormat.code()}, 実際=${resolvedRankCounts.gameFormat().code()}`
+        );
+      }
+      parsedRankCounts = resolvedRankCounts;
+    } else {
+      parsedRankCounts = new RankCounts({ ...resolvedRankCounts, gameFormat: resolvedGameFormat });
+    }
     parsedRankCounts.validateTotalGames(resolvedGamesPlayed);
 
     let parsedAverageRank = null;
@@ -466,7 +492,7 @@ export class PlayerCareerDetail {
       if (!parsedTotalPoints.isZero()) {
         throw new Error(`対局数が0回のとき総スコアは0である必要がある: ${parsedTotalPoints.value()}`);
       }
-      for (const rank of [1, 2, 3, 4]) {
+      for (const rank of resolvedGameFormat.ranksIterable()) {
         shareRateMap.set(rank, null);
       }
     } else {
@@ -474,8 +500,13 @@ export class PlayerCareerDetail {
         throw new Error('対局数が1回以上のとき平均着順が必須である');
       }
       parsedAverageRank =
-        resolvedAverageRank instanceof AverageRank ? resolvedAverageRank : new AverageRank(resolvedAverageRank);
-      for (const rank of [1, 2, 3, 4]) {
+        resolvedAverageRank instanceof AverageRank
+          ? new AverageRank(resolvedAverageRank.hundredths(), {
+              unit: 'hundredths',
+              gameFormat: resolvedGameFormat,
+            })
+          : new AverageRank(resolvedAverageRank, { gameFormat: resolvedGameFormat });
+      for (const rank of resolvedGameFormat.ranksIterable()) {
         shareRateMap.set(rank, parsedRankCounts.shareRateOf(rank, resolvedGamesPlayed));
       }
       derivedRentaiRate = parsedRankCounts.rentaiRate(resolvedGamesPlayed);
@@ -512,6 +543,7 @@ export class PlayerCareerDetail {
 
     this.#playerId = normalizedId;
     this.#playerName = resolvedPlayerName.trim();
+    this.#gameFormat = resolvedGameFormat;
     this.#isSelf = resolvedIsSelf;
     this.#filteredSessionCount = resolvedFilteredSessionCount;
     this.#sessionsPlayed = resolvedSessionsPlayed;
@@ -550,6 +582,31 @@ export class PlayerCareerDetail {
   }
 
   /**
+   * 本通算成績の集計対象となった対局形式区分を返す。
+   * 4人戦成績・3人戦成績の見出し・順位行数切替に用いる。
+   * @returns {GameFormat} 対局形式区分
+   */
+  gameFormat() {
+    return this.#gameFormat;
+  }
+
+  /**
+   * 本通算成績の対局形式区分コード文字列を返す。
+   * @returns {'FOUR_PLAYER'|'THREE_PLAYER'} 対局形式区分コード
+   */
+  gameFormatCode() {
+    return this.#gameFormat.code();
+  }
+
+  /**
+   * 本通算成績で対象とする順位番号（4人セット `1..4` / 3人セット `1..3`）を昇順で走査する反復子を返す。
+   * @returns {Iterator<number>} 順位番号反復子
+   */
+  ranksIterable() {
+    return this.#gameFormat.ranksIterable();
+  }
+
+  /**
    * 表示対象プレイヤーが「自分」に設定されているかを返す。
    * 表示対象プレイヤーの「自分」該当判定に用いる。
    * @returns {boolean} 自分プレイヤーであれば `true`
@@ -578,7 +635,7 @@ export class PlayerCareerDetail {
 
   /**
    * 対象セッション群における表示対象プレイヤーの対局数（抜け番除外の実参加半荘数）を返す。
-   * `4人戦成績` カードの `対局数` 表示および0回判定に用いる。
+   * 4人戦成績／3人戦成績カードの `対局数` 表示および0回判定に用いる。
    * @returns {number} 対局数
    */
   gamesPlayed() {
@@ -620,7 +677,7 @@ export class PlayerCareerDetail {
 
   /**
    * 通算の総スコア（半荘最終pt通算合計）オブジェクトを返す。
-   * `4人戦成績` カードの `総スコア` 表示に用いる。
+   * 4人戦成績／3人戦成績カードの `総スコア` 表示に用いる。
    * @returns {PointValue} 総スコア
    */
   totalPoints() {
@@ -629,7 +686,7 @@ export class PlayerCareerDetail {
 
   /**
    * 対象セッションにおける総チップ（チップ増減枚数合計）を返す。
-   * `4人戦成績` カードの `総チップ` 参照に用いる。
+   * 4人戦成績／3人戦成績カードの `総チップ` 参照に用いる。
    * @returns {number} 総チップ枚数
    */
   totalChips() {
@@ -719,8 +776,8 @@ export class PlayerCareerDetail {
   }
 
   /**
-   * 通算の1着〜4着獲得回数オブジェクトを返す。
-   * `4人戦成績` カードの着順獲得回数参照に用いる。
+   * 通算の着順獲得回数オブジェクト（4人セット `1着〜4着` / 3人セット `1着〜3着`）を返す。
+   * 4人戦成績／3人戦成績カードの着順獲得回数参照に用いる。
    * @returns {RankCounts} 着順獲得回数
    */
   rankCounts() {
@@ -728,9 +785,9 @@ export class PlayerCareerDetail {
   }
 
   /**
-   * 指定順位（1〜4）の着順構成比オブジェクトを返す。
-   * 対局数が0回の場合は `null` を返し、1〜4以外の順位番号はエラーを送出する。
-   * @param {1|2|3|4} rank 順位番号（1〜4）
+   * 指定順位（4人セット `1〜4` / 3人セット `1〜3`）の着順構成比オブジェクトを返す。
+   * 対局数が0回の場合は `null` を返し、対局形式の範囲外の順位番号はエラーを送出する。
+   * @param {number} rank 順位番号（4人セット `1〜4` / 3人セット `1〜3`）
    * @returns {PercentageRate|null} 着順構成比または `null`
    */
   rankShareRateOf(rank) {
@@ -739,9 +796,9 @@ export class PlayerCareerDetail {
   }
 
   /**
-   * 指定順位（1〜4）の着順構成比を表示用文字列として返す。
+   * 指定順位（4人セット `1〜4` / 3人セット `1〜3`）の着順構成比を表示用文字列として返す。
    * 1回以上は0.1%単位の小数第1位固定文字列、0回時は `—` を返す。
-   * @param {1|2|3|4} rank 順位番号（1〜4）
+   * @param {number} rank 順位番号（4人セット `1〜4` / 3人セット `1〜3`）
    * @param {{ withUnit?: boolean }} [options] 書式オプション
    * @returns {string} 着順構成比文字列
    */
@@ -757,9 +814,9 @@ export class PlayerCareerDetail {
   }
 
   /**
-   * 指定順位（1〜4）の着順構成比に対する文字色トーン区分を返す。
+   * 指定順位（4人セット `1〜4` / 3人セット `1〜3`）の着順構成比に対する文字色トーン区分を返す。
    * 分母1回以上は `0.0%` を含め標準文字色 `positive`、分母0回（`—` 表示）は補助文字色 `zero` を返す。
-   * @param {1|2|3|4} rank 順位番号（1〜4）
+   * @param {number} rank 順位番号（4人セット `1〜4` / 3人セット `1〜3`）
    * @param {'unsigned'} [kind] 表示区分値
    * @returns {'positive'|'zero'} 表示トーン区分
    */

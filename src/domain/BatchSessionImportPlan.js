@@ -105,8 +105,13 @@ export class BatchSessionImportPlan {
         if (sourceRule !== null) {
           throw new Error('ポイント入力の対局に計算ルールは設定できない');
         }
-      } else if (!(sourceRule instanceof ScoringRule)) {
-        throw new Error('素点入力の対局には計算ルール ScoringRule が必須である');
+      } else {
+        if (!(sourceRule instanceof ScoringRule)) {
+          throw new Error('素点入力の対局には計算ルール ScoringRule が必須である');
+        }
+        if (!sourceRule.gameFormat().equals(session.gameFormat())) {
+          throw new Error('素点入力の対局と計算ルールの対局形式が一致しない');
+        }
       }
       if (existingConflictSession !== null && !(existingConflictSession instanceof GameSession)) {
         throw new Error('衝突先の既存対局セッションは GameSession または null である必要がある');

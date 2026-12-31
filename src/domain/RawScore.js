@@ -133,9 +133,8 @@ export class RawScore {
       throw new Error(`未定義の端数対象位である: ${String(unit)}`);
     }
     if (unit === 100) {
-      const allowedForHundred = ['none', 'goshya', 'round', 'floor', 'ceil'];
-      if (!allowedForHundred.includes(method)) {
-        throw new Error(`未定義の丸め方式である: ${String(method)}`);
+      if (method !== 'none') {
+        throw new Error(`端数対象位が100点のとき丸め方式は none である必要がある: ${String(method)}`);
       }
       return this;
     }

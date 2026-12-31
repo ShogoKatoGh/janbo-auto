@@ -3,6 +3,7 @@
  * すべてのドメイン小粒クラス・物クラス・結果クラス・一覧クラス・統合ストアを一括公開する。
  */
 export { GameDate } from './GameDate.js';
+export { GameFormat } from './GameFormat.js';
 export { PointAmount } from './PointAmount.js';
 export { RawScore } from './RawScore.js';
 export { PointValue } from './PointValue.js';

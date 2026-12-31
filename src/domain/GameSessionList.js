@@ -1,4 +1,5 @@
 import { GameDate } from './GameDate.js';
+import { GameFormat } from './GameFormat.js';
 import { GameSession } from './GameSession.js';
 import { PlayerList } from './PlayerList.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
@@ -201,6 +202,16 @@ export class GameSessionList {
   }
 
   /**
+   * 対局日の新しい日付順・同日は新しい登録順の先頭である直近対局の対局形式区分を返す。
+   * 新規対局作成時の対局形式初期値引き継ぎに用い、対局セッションが0件のときは `null` を返す。
+   * @returns {GameFormat|null} 直近対局の対局形式区分または `null`
+   */
+  latestGameFormatOrNull() {
+    const latest = this.sortByDateDesc().firstOrNull();
+    return latest !== null ? latest.gameFormat() : null;
+  }
+
+  /**
    * 対局日の新しい日付順・同日は新しい登録順の先頭である直近対局の入力方式を返す。
    * 新規対局作成時の入力方式初期値引き継ぎに用い、対局セッションが0件のときは `null` を返す。
    * @returns {'raw'|'point'|null} 直近対局の入力方式または `null`
@@ -232,35 +243,43 @@ export class GameSessionList {
 
   /**
    * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局セッションを返す。
-   * 素点入力セッションが0件のときは `null` を返す。
+   * 対局形式が指定された場合は当該対局形式に一致する最新の素点入力対局のみを対象とし、該当が0件のときは `null` を返す。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} [gameFormat] 絞り込み対象の対局形式区分
    * @returns {GameSession|null} 最新素点入力対局セッションまたは `null`
    */
-  latestRawSessionOrNull() {
+  latestRawSessionOrNull(gameFormat) {
+    const targetFormat = gameFormat === undefined ? null : GameFormat.of(gameFormat);
     for (const session of this.sortByDateDesc()) {
-      if (!session.isPointInput()) {
-        return session;
+      if (session.isPointInput()) {
+        continue;
       }
+      if (targetFormat !== null && !session.gameFormat().equals(targetFormat)) {
+        continue;
+      }
+      return session;
     }
     return null;
   }
 
   /**
    * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局の適用計算ルールIDを返す。
-   * 新規対局作成時および0半荘対局設定切替時の計算ルール初期候補引き継ぎに用い、素点入力セッションが0件のときは `null` を返す。
+   * 対局形式が指定された場合は当該対局形式の最新素点入力対局から取得し、該当が0件のときは `null` を返す。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} [gameFormat] 絞り込み対象の対局形式区分
    * @returns {string|null} 最新素点入力対局の計算ルールIDまたは `null`
    */
-  latestRuleIdOrNull() {
-    const latestRaw = this.latestRawSessionOrNull();
+  latestRuleIdOrNull(gameFormat) {
+    const latestRaw = this.latestRawSessionOrNull(gameFormat);
     return latestRaw !== null ? latestRaw.ruleId() : null;
   }
 
   /**
    * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局の対局別ルール調整を返す。
-   * 新規対局作成時の対局別ルール調整引き継ぎに用い、素点入力セッションが0件または未調整のときは `null` を返す。
+   * 対局形式が指定された場合は当該対局形式の最新素点入力対局から取得し、該当が0件または未調整のときは `null` を返す。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} [gameFormat] 絞り込み対象の対局形式区分
    * @returns {import('./RuleAdjustment.js').RuleAdjustment|null} 最新素点入力対局の対局別ルール調整または `null`
    */
-  latestRuleAdjustmentOrNull() {
-    const latestRaw = this.latestRawSessionOrNull();
+  latestRuleAdjustmentOrNull(gameFormat) {
+    const latestRaw = this.latestRawSessionOrNull(gameFormat);
     return latestRaw !== null ? latestRaw.ruleAdjustment() : null;
   }
 
@@ -284,9 +303,10 @@ export class GameSessionList {
   }
 
   /**
-   * 期間区分・適用計算ルール・同卓参加メンバーの3条件すべてを満たす対局セッション一覧を登録順を維持して抽出する。
-   * 期間指定の開始日・終了日逆転、不正日付、未定義の期間区分、および台帳に存在しない計算ルールID・プレイヤーIDは入力検証エラーを送出する。
+   * 対局形式・期間区分・適用計算ルール・同卓参加メンバー・メンバー検索語の条件すべてを満たす対局セッション一覧を登録順を維持して抽出する。
+   * 未定義の対局形式区分、対局形式と一致しない特定計算ルールID、期間指定の開始日・終了日逆転、不正日付、未定義の期間区分、および台帳に存在しない計算ルールID・プレイヤーIDは入力検証エラーを送出する。
    * @param {{
+   *   gameFormat?: 'all'|'FOUR_PLAYER'|'THREE_PLAYER'|GameFormat,
    *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
    *   startDate?: string|Date|GameDate|null,
    *   endDate?: string|Date|GameDate|null,
@@ -325,6 +345,12 @@ export class GameSessionList {
       memberQuery = '',
       referenceDate = new Date(),
     } = criteria;
+    /** @type {GameFormat|null} */
+    const targetFormat = !Object.prototype.hasOwnProperty.call(criteria, 'gameFormat')
+      ? null
+      : criteria.gameFormat === 'all'
+        ? null
+        : GameFormat.of(criteria.gameFormat);
     if (typeof memberQuery !== 'string') {
       throw new Error('メンバー検索語は文字列である必要がある');
     }
@@ -347,7 +373,13 @@ export class GameSessionList {
       if (trimmedRuleId === GameSession.POINT_INPUT_FILTER_ID) {
         filterPointOnly = true;
       } else {
-        targetRuleId = rules.getById(trimmedRuleId).id();
+        const foundRule = rules.getById(trimmedRuleId);
+        if (targetFormat !== null && !foundRule.gameFormat().equals(targetFormat)) {
+          throw new Error(
+            `選択中の対局形式と計算ルールの対局形式が一致しない: 対局形式=${targetFormat.code()}, ルール=${foundRule.gameFormat().code()}`
+          );
+        }
+        targetRuleId = foundRule.id();
       }
     }
 
@@ -363,6 +395,9 @@ export class GameSessionList {
     players.selectByIds(normalizedParticipantIds);
 
     const matched = this.#sessions.filter((session) => {
+      if (targetFormat !== null && !session.gameFormat().equals(targetFormat)) {
+        return false;
+      }
       if (!session.gameDate().isWithinRange(range.startDate, range.endDate)) {
         return false;
       }

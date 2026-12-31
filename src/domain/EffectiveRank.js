@@ -1,8 +1,9 @@
 import { AverageRank } from './AverageRank.js';
+import { GameFormat } from './GameFormat.js';
 
 /**
  * 半荘の実効着順および複数半荘の実効着順合計を表す0.5単位の小粒クラスである。
- * 順位枠からの実効着順算出、半荘4人合計10一致検証、実効着順の累積加算、および参加半荘数除算による0.01単位平均着順への丸め変換を担う。
+ * 順位枠からの実効着順算出、対局形式別の半荘実効着順合計一致検証（4人セット `10` / 3人セット `6`）、実効着順の累積加算、および参加半荘数除算による0.01単位平均着順への丸め変換を担う。
  */
 export class EffectiveRank {
   /** @type {number} */
@@ -10,32 +11,23 @@ export class EffectiveRank {
 
   /**
    * 順位枠オブジェクト、0.5単位の実効着順数値、または0.5単位整数から実効着順オブジェクトを生成する。
-   * 順位枠指定時は1〜4位の整数順序を検証して `(開始順位 + 終了順位) / 2` を保持し、数値指定時は0以上の0.5単位制約を検証する。
+   * 順位枠指定時は対局形式に応じた順位範囲（4人セット `1〜4` / 3人セット `1〜3`）の整数順序を検証して `(開始順位 + 終了順位) / 2` を保持し、数値指定時は0以上の0.5単位制約を検証する。
    * @param {number|{ startRank: number, endRank: number }} value 実効着順数値または開始・終了順位枠
-   * @param {{ unit?: 'rank'|'halves' }} [options] 数値指定時の入力単位オプション
+   * @param {{ unit?: 'rank'|'halves', gameFormat?: GameFormat|'FOUR_PLAYER'|'THREE_PLAYER' }} [options] 入力単位・対局形式オプション
    */
   constructor(value, options = {}) {
+    if (options === null || typeof options !== 'object') {
+      throw new Error('実効着順の生成オプションはオブジェクトである必要がある');
+    }
     if (value !== null && typeof value === 'object') {
       const { startRank, endRank } = value;
-      if (
-        typeof startRank !== 'number' ||
-        typeof endRank !== 'number' ||
-        !Number.isSafeInteger(startRank) ||
-        !Number.isSafeInteger(endRank) ||
-        startRank < 1 ||
-        endRank > 4 ||
-        startRank > endRank
-      ) {
-        throw new Error(`実効着順の順位枠が不正である: ${String(startRank)}..${String(endRank)}`);
-      }
+      const format = GameFormat.resolveCompatibleFrom(options);
+      format.validateRankRange(startRank, endRank);
       this.#halves = startRank + endRank;
       Object.freeze(this);
       return;
     }
 
-    if (options === null || typeof options !== 'object') {
-      throw new Error('実効着順の生成オプションはオブジェクトである必要がある');
-    }
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       throw new Error(`実効着順の値が不正である: ${String(value)}`);
     }
@@ -93,22 +85,28 @@ export class EffectiveRank {
   }
 
   /**
-   * 半荘参加4人の実効着順合計が `10` と一致することを検証する。
-   * `10` と一致しない場合は計算整合性エラーを送出して半荘計算を停止する。
+   * 半荘参加全員の実効着順合計が対局形式別の期待値（4人セット `10` / 3人セット `6`）と一致することを検証する。
+   * 一致しない場合は計算整合性エラーを送出して半荘計算を停止する。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} [gameFormat=GameFormat.FOUR_PLAYER] 検証対象の対局形式
    */
-  validateHalfGameTotal() {
-    if (this.#halves !== 20) {
-      throw new Error(`半荘参加4人の実効着順合計が10と一致しない: 合計=${this.value()}`);
+  validateHalfGameTotal(gameFormat = GameFormat.FOUR_PLAYER) {
+    const format = GameFormat.of(gameFormat);
+    if (this.#halves !== format.expectedEffectiveRankHalves()) {
+      throw new Error(
+        `半荘参加${format.tableSize()}人の実効着順合計が${format.expectedEffectiveRankSum()}と一致しない: 合計=${this.value()}`
+      );
     }
   }
 
   /**
    * 累積した実効着順合計を参加半荘数で割り、小数第3位を四捨五入した平均着順オブジェクトを返す。
-   * 浮動小数点誤差を排除するため整数演算で小数第3位を四捨五入し、`1.00`〜`4.00` の範囲整合性を検証する。
+   * 浮動小数点誤差を排除するため整数演算で小数第3位を四捨五入し、対局形式別の範囲整合性（4人セット `1.00〜4.00` / 3人セット `1.00〜3.00`）を検証する。
    * @param {number} gamesPlayed 参加半荘数（1以上の整数）
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} [gameFormat=GameFormat.FOUR_PLAYER] 対局形式
    * @returns {AverageRank} 0.01単位の平均着順オブジェクト
    */
-  toAverageRank(gamesPlayed) {
+  toAverageRank(gamesPlayed, gameFormat = GameFormat.FOUR_PLAYER) {
+    const format = GameFormat.of(gameFormat);
     if (typeof gamesPlayed !== 'number' || !Number.isSafeInteger(gamesPlayed) || gamesPlayed < 1) {
       throw new Error(`平均着順算出の参加半荘数は1以上の整数である必要がある: ${String(gamesPlayed)}`);
     }
@@ -118,7 +116,7 @@ export class EffectiveRank {
       throw new Error('実効着順合計が安全な整数演算の範囲を超過している');
     }
     const hundredths = Math.floor(numerator / denominator);
-    return new AverageRank(hundredths, { unit: 'hundredths' });
+    return new AverageRank(hundredths, { unit: 'hundredths', gameFormat: format });
   }
 
   /**

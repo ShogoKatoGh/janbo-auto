@@ -1,4 +1,5 @@
 import { GameDate } from './GameDate.js';
+import { GameFormat } from './GameFormat.js';
 import { HalfGame } from './HalfGame.js';
 import { PointAmount } from './PointAmount.js';
 import { PointValue } from './PointValue.js';
@@ -10,7 +11,7 @@ import { TransferItem } from './TransferItem.js';
 
 /**
  * 1件の対局セッションを表すヘッダ結果クラスである。
- * 参加メンバー4〜6人、入力方式（素点入力／ポイント入力）、計算ルール、チップ・場代立替・各自の場代負担、半荘一覧、およびポイント移動完了状態を保持し、更新制約・自動補完・集計・完了同期を担う。
+ * 対局形式（4人セット: 参加4〜6人・1半荘4人 / 3人セット: 参加3〜5人・1半荘3人）、入力方式（素点入力／ポイント入力）、計算ルール、チップ・場代立替・各自の場代負担、半荘一覧、およびポイント移動完了状態を保持し、更新制約・自動補完・集計・完了同期を担う。
  */
 export class GameSession {
   /** 通算成績・対戦相手別成績の共通絞り込みでポイント入力セッションを表すフィルタ識別値 */
@@ -20,6 +21,8 @@ export class GameSession {
   #id;
   /** @type {GameDate} */
   #date;
+  /** @type {GameFormat} */
+  #gameFormat;
   /** @type {string} */
   #memo;
   /** @type {'raw'|'point'} */
@@ -97,6 +100,7 @@ export class GameSession {
       throw new Error('対局メモは文字列である必要がある');
     }
     const parsedDate = new GameDate(date);
+    const resolvedGameFormat = GameFormat.resolveCompatibleFrom(params);
     if (inputMode !== 'raw' && inputMode !== 'point') {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
@@ -122,11 +126,10 @@ export class GameSession {
         throw new Error('ポイント入力の対局セッションに対局別ルール調整は指定できない');
       }
     }
-    if (!Array.isArray(playerIds) || playerIds.length < 4 || playerIds.length > 6) {
-      throw new Error(
-        `対局参加メンバーは4人以上6人以下である必要がある: 人数=${Array.isArray(playerIds) ? playerIds.length : '不正'}`
-      );
+    if (!Array.isArray(playerIds)) {
+      throw new Error('対局参加メンバーは配列である必要がある');
     }
+    resolvedGameFormat.validateParticipantCount(playerIds.length);
     const uniquePlayerIds = [];
     const seenPlayers = new Set();
     for (const pid of playerIds) {
@@ -150,13 +153,15 @@ export class GameSession {
         ? new PointAmount(chipPrice.value(), { nonNegative: true, label: 'チップ換算' })
         : new PointAmount(chipPrice, { nonNegative: true, label: 'チップ換算' });
 
-    const resolvedFeeSplitMode = feeSplitMode ?? (uniquePlayerIds.length === 4 ? 'equal' : 'games');
+    const resolvedFeeSplitMode =
+      feeSplitMode ?? resolvedGameFormat.defaultFeeSplitMode(uniquePlayerIds.length);
     if (!['equal', 'games', 'last', 'top', 'manual'].includes(resolvedFeeSplitMode)) {
       throw new Error(`未定義の場代割り勘方法である: ${String(resolvedFeeSplitMode)}`);
     }
 
     this.#id = id.trim();
     this.#date = parsedDate;
+    this.#gameFormat = resolvedGameFormat;
     this.#memo = memo;
     this.#inputMode = inputMode;
     this.#ruleId = resolvedRuleId;
@@ -192,7 +197,26 @@ export class GameSession {
     this.#games = [];
     const seenGameIds = new Set();
     for (let idx = 0; idx < games.length; idx += 1) {
-      const game = games[idx] instanceof HalfGame ? games[idx] : new HalfGame(games[idx]);
+      let game;
+      if (games[idx] instanceof HalfGame) {
+        game = games[idx];
+        if (!game.gameFormat().equals(this.#gameFormat)) {
+          throw new Error(
+            `半荘の対局形式が対局セッションの対局形式と一致しない: 半荘=${game.gameFormat().code()}, セッション=${this.#gameFormat.code()}`
+          );
+        }
+      } else {
+        const rawGame = games[idx];
+        if (rawGame && typeof rawGame === 'object' && rawGame.gameFormat !== undefined) {
+          const itemFormat = GameFormat.of(rawGame.gameFormat);
+          if (!itemFormat.equals(this.#gameFormat)) {
+            throw new Error(
+              `半荘の対局形式が対局セッションの対局形式と一致しない: 半荘=${itemFormat.code()}, セッション=${this.#gameFormat.code()}`
+            );
+          }
+        }
+        game = new HalfGame({ ...rawGame, gameFormat: this.#gameFormat });
+      }
       if (game.isPointGame() !== (this.#inputMode === 'point')) {
         throw new Error(`半荘の入力方式が対局セッションの入力方式と一致しない: ${game.id()}`);
       }
@@ -255,6 +279,42 @@ export class GameSession {
    */
   gameDate() {
     return this.#date;
+  }
+
+  /**
+   * 対局セッションの対局形式区分（`FOUR_PLAYER` / `THREE_PLAYER`）を返す。
+   * 形式別の計算・集計・表示・絞り込みに用いる。
+   * @returns {GameFormat} 対局形式区分
+   */
+  gameFormat() {
+    return this.#gameFormat;
+  }
+
+  /**
+   * 対局セッションの対局形式区分コード文字列を返す。
+   * 永続化・UI選択値照合に用いる。
+   * @returns {'FOUR_PLAYER'|'THREE_PLAYER'} 対局形式区分コード
+   */
+  gameFormatCode() {
+    return this.#gameFormat.code();
+  }
+
+  /**
+   * 本対局セッションが3人麻雀セットかを判定する。
+   * 対局一覧の「三麻」バッジ表示や形式別制御に用いる。
+   * @returns {boolean} 3人麻雀セットであれば `true`
+   */
+  isThreePlayer() {
+    return this.#gameFormat.isThreePlayer();
+  }
+
+  /**
+   * 本対局セッションが対局形式の変更を許可する状態（登録済み半荘0件）かを判定する。
+   * 対局設定モーダルでの対局形式選択欄の活性制御に用いる。
+   * @returns {boolean} 対局形式を変更可能であれば `true`
+   */
+  canChangeGameFormat() {
+    return this.#games.length === 0;
   }
 
   /**
@@ -322,7 +382,7 @@ export class GameSession {
 
   /**
    * 計算ルール台帳から本セッションに適用すべき実効計算ルールを解決して返す。
-   * ポイント入力時は `null` を返し、素点入力時は台帳から取得したベースルールへ対局別ルール調整を適用して返す。
+   * ポイント入力時は `null` を返し、素点入力時は台帳から取得したベースルールの対局形式一致を検証のうえ対局別ルール調整を適用して返す。
    * @param {import('./ScoringRuleList.js').ScoringRuleList} ruleList 計算ルール台帳
    * @returns {ScoringRule|null} 実効計算ルールまたは `null`
    */
@@ -331,6 +391,11 @@ export class GameSession {
       return null;
     }
     const baseRule = ruleList.getById(this.#ruleId);
+    if (!baseRule.gameFormat().equals(this.#gameFormat)) {
+      throw new Error(
+        `対局セッションと計算ルールの対局形式が一致しない: セッション=${this.#gameFormat.code()}, ルール=${baseRule.gameFormat().code()}`
+      );
+    }
     return this.#ruleAdjustment !== null ? this.#ruleAdjustment.applyTo(baseRule) : baseRule;
   }
 
@@ -362,7 +427,7 @@ export class GameSession {
   }
 
   /**
-   * 参加メンバー人数（4〜6人）を返す。
+   * 参加メンバー人数（4人セット `4〜6人` / 3人セット `3〜5人`）を返す。
    * 抜け番有無の判定などに用いる。
    * @returns {number} 参加メンバー数
    */
@@ -505,14 +570,14 @@ export class GameSession {
   }
 
   /**
-   * 次に入力する半荘の初期参加4人をセッションの参加登録順（スコア帳列順）で返す。
-   * 初回半荘はセッション先頭4人、2戦目以降は直前半荘の参加4人をスコア帳列順で初期選択とする。
+   * 次に入力する半荘の初期参加メンバー（4人セット `4人` / 3人セット `3人`）をセッションの参加登録順（スコア帳列順）で返す。
+   * 初回半荘はセッション先頭の所定人数、2戦目以降は直前半荘の参加メンバーをスコア帳列順で初期選択とする。
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
-   * @returns {import('./PlayerList.js').PlayerList} 初期参加4人のプレイヤー一覧
+   * @returns {import('./PlayerList.js').PlayerList} 初期参加メンバーのプレイヤー一覧
    */
   defaultNextParticipants(playerList) {
     if (this.#games.length === 0) {
-      return playerList.selectByIds(this.#playerIds.slice(0, 4));
+      return playerList.selectByIds(this.#playerIds.slice(0, this.#gameFormat.tableSize()));
     }
     const lastGame = this.#games[this.#games.length - 1];
     const lastIds = this.#playerIds.filter((pid) => lastGame.hasPlayer(pid));
@@ -520,14 +585,14 @@ export class GameSession {
   }
 
   /**
-   * インライン半荘入力行の百点単位素点入力を検証し、3人入力完了時の4人目自動計算・連動再計算および空欄復帰クリアを行う。
-   * 手動入力済みが3人の場合は未入力または未編集自動入力の残り1人を算出し、3人未満へ戻った場合は未編集自動入力項目を空欄へクリアする。
+   * インライン半荘入力行の百点単位素点入力を検証し、最後1人手前（4人セットは3人 / 3人セットは2人）入力完了時の最後1人自動計算・連動再計算および空欄復帰クリアを行う。
+   * 手動入力済みが `tableSize - 1` 人の場合は未入力または未編集自動入力の残り1人を算出し、それ未満へ戻った場合は未編集自動入力項目を空欄へクリアする。
    * @param {Array<{
    *   playerId: string,
    *   hundredsInput: string|null,
    *   autoFilled?: boolean,
    *   manuallyEdited?: boolean
-   * }>} draftInputs 参加4人分のインライン入力ドラフト
+   * }>} draftInputs 参加メンバー分のインライン入力ドラフト
    * @param {ScoringRule} rule 適用計算ルール
    * @returns {{
    *   entries: Array<{
@@ -547,9 +612,15 @@ export class GameSession {
     if (!(rule instanceof ScoringRule)) {
       throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
     }
-    if (!Array.isArray(draftInputs) || draftInputs.length !== 4) {
+    if (!rule.gameFormat().equals(this.#gameFormat)) {
       throw new Error(
-        `半荘参加メンバーは4人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
+        `対局セッションと計算ルールの対局形式が一致しない: セッション=${this.#gameFormat.code()}, ルール=${rule.gameFormat().code()}`
+      );
+    }
+    const tableSize = this.#gameFormat.tableSize();
+    if (!Array.isArray(draftInputs) || draftInputs.length !== tableSize) {
+      throw new Error(
+        `半荘参加メンバーは${tableSize}人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
       );
     }
 
@@ -587,15 +658,15 @@ export class GameSession {
       (item) => item.rawScore === null || (item.autoFilled && !item.manuallyEdited)
     );
 
-    if (manualFilled.length === 3 && autoTargetCandidates.length === 1) {
-      let threeSum = new RawScore(0);
+    if (manualFilled.length === tableSize - 1 && autoTargetCandidates.length === 1) {
+      let filledSum = new RawScore(0);
       for (const item of manualFilled) {
-        threeSum = threeSum.add(item.rawScore);
+        filledSum = filledSum.add(item.rawScore);
       }
-      const fourthScore = expectedSum.subtract(threeSum);
+      const lastScore = expectedSum.subtract(filledSum);
       const target = autoTargetCandidates[0];
-      target.rawScore = fourthScore;
-      target.hundredsInput = fourthScore.toHundredsString();
+      target.rawScore = lastScore;
+      target.hundredsInput = lastScore.toHundredsString();
       target.autoFilled = true;
       target.manuallyEdited = false;
     } else {
@@ -627,13 +698,13 @@ export class GameSession {
 
   /**
    * 合計差分が生じている状態で直前編集欄以外の入力欄へフォーカスが入った時点で残り素点を自動計算・自動入力する。
-   * 対象以外の3人が有効な素点入力済みかつ現在の4人合計が `持ち点 × 4` と一致しない場合のみ対象欄を更新し、`-` 入力途中の欄および直前編集欄は上書きしない。
+   * 対象以外の全員が有効な素点入力済みかつ現在の合計が所定合計（`持ち点 × tableSize`）と一致しない場合のみ対象欄を更新し、`-` 入力途中の欄および直前編集欄は上書きしない。
    * @param {Array<{
    *   playerId: string,
    *   hundredsInput: string|null,
    *   autoFilled?: boolean,
    *   manuallyEdited?: boolean
-   * }>} draftInputs 参加4人分の入力ドラフト
+   * }>} draftInputs 参加メンバー分の入力ドラフト
    * @param {string} targetPlayerId フォーカスが入ったプレイヤーID
    * @param {ScoringRule} rule 適用計算ルール
    * @param {{ lastEditedPlayerId?: string|null }} [options] 直前編集プレイヤーIDオプション
@@ -650,9 +721,15 @@ export class GameSession {
     if (!(rule instanceof ScoringRule)) {
       throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
     }
-    if (!Array.isArray(draftInputs) || draftInputs.length !== 4) {
+    if (!rule.gameFormat().equals(this.#gameFormat)) {
       throw new Error(
-        `半荘参加メンバーは4人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
+        `対局セッションと計算ルールの対局形式が一致しない: セッション=${this.#gameFormat.code()}, ルール=${rule.gameFormat().code()}`
+      );
+    }
+    const tableSize = this.#gameFormat.tableSize();
+    if (!Array.isArray(draftInputs) || draftInputs.length !== tableSize) {
+      throw new Error(
+        `半荘参加メンバーは${tableSize}人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
       );
     }
 
@@ -686,7 +763,7 @@ export class GameSession {
     }
 
     if (!targetItem) {
-      throw new Error(`フォーカス対象プレイヤーが参加4人に含まれない: ${String(targetPlayerId)}`);
+      throw new Error(`フォーカス対象プレイヤーが参加${tableSize}人に含まれない: ${String(targetPlayerId)}`);
     }
 
     const expectedSum = rule.expectedTotalScore();
@@ -736,14 +813,14 @@ export class GameSession {
   }
 
   /**
-   * ポイント直接入力の半荘入力ドラフトを検証し、3人入力完了時の4人目自動計算（合計0.0pt）・連動再計算および空欄復帰クリアを行う。
-   * 手動入力済みが3人の場合は未入力または未編集自動入力の残り1人へ `- Σ(3人のポイント)` を算出し、3人未満へ戻った場合は未編集自動入力項目を空欄へクリアする。
+   * ポイント直接入力の半荘入力ドラフトを検証し、最後1人手前（4人セットは3人 / 3人セットは2人）入力完了時の最後1人自動計算（合計0.0pt）・連動再計算および空欄復帰クリアを行う。
+   * 手動入力済みが `tableSize - 1` 人の場合は未入力または未編集自動入力の残り1人へ `- Σ(入力済みポイント)` を算出し、それ未満へ戻った場合は未編集自動入力項目を空欄へクリアする。
    * @param {Array<{
    *   playerId: string,
    *   pointInput: string|null,
    *   autoFilled?: boolean,
    *   manuallyEdited?: boolean
-   * }>} draftInputs 参加4人分のポイント入力ドラフト
+   * }>} draftInputs 参加メンバー分のポイント入力ドラフト
    * @returns {{
    *   entries: Array<{
    *     playerId: string,
@@ -757,9 +834,10 @@ export class GameSession {
    * }} 再計算後のポイント入力ドラフト結果
    */
   recalculatePointInlineDraft(draftInputs) {
-    if (!Array.isArray(draftInputs) || draftInputs.length !== 4) {
+    const tableSize = this.#gameFormat.tableSize();
+    if (!Array.isArray(draftInputs) || draftInputs.length !== tableSize) {
       throw new Error(
-        `半荘参加メンバーは4人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
+        `半荘参加メンバーは${tableSize}人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
       );
     }
 
@@ -796,15 +874,15 @@ export class GameSession {
       (item) => item.pointValue === null || (item.autoFilled && !item.manuallyEdited)
     );
 
-    if (manualFilled.length === 3 && autoTargetCandidates.length === 1) {
-      let threeSum = new PointValue(0);
+    if (manualFilled.length === tableSize - 1 && autoTargetCandidates.length === 1) {
+      let filledSum = new PointValue(0);
       for (const item of manualFilled) {
-        threeSum = threeSum.add(item.pointValue);
+        filledSum = filledSum.add(item.pointValue);
       }
-      const fourthPoint = threeSum.negate();
+      const lastPoint = filledSum.negate();
       const target = autoTargetCandidates[0];
-      target.pointValue = fourthPoint;
-      target.pointInput = fourthPoint.toInputString();
+      target.pointValue = lastPoint;
+      target.pointInput = lastPoint.toInputString();
       target.autoFilled = true;
       target.manuallyEdited = false;
     } else {
@@ -832,13 +910,13 @@ export class GameSession {
 
   /**
    * ポイント直接入力で合計差分が生じている状態で直前編集欄以外の入力欄へフォーカスが入った時点で合計0.0ptとなる残りポイントを自動計算・自動入力する。
-   * 対象以外の3人が有効な0.1pt入力済みかつ現在の4人合計が0.0ptと一致しない場合のみ対象欄を更新し、`-` や末尾 `.` 入力途中の欄および直前編集欄は上書きしない。
+   * 対象以外の全員が有効な0.1pt入力済みかつ現在の合計が0.0ptと一致しない場合のみ対象欄を更新し、`-` や末尾 `.` 入力途中の欄および直前編集欄は上書きしない。
    * @param {Array<{
    *   playerId: string,
    *   pointInput: string|null,
    *   autoFilled?: boolean,
    *   manuallyEdited?: boolean
-   * }>} draftInputs 参加4人分のポイント入力ドラフト
+   * }>} draftInputs 参加メンバー分のポイント入力ドラフト
    * @param {string} targetPlayerId フォーカスが入ったプレイヤーID
    * @param {{ lastEditedPlayerId?: string|null }} [options] 直前編集プレイヤーIDオプション
    * @returns {{
@@ -849,9 +927,10 @@ export class GameSession {
    * }} フォーカス補完後のポイント入力ドラフト結果
    */
   fillFocusedPointDraftSlot(draftInputs, targetPlayerId, options = {}) {
-    if (!Array.isArray(draftInputs) || draftInputs.length !== 4) {
+    const tableSize = this.#gameFormat.tableSize();
+    if (!Array.isArray(draftInputs) || draftInputs.length !== tableSize) {
       throw new Error(
-        `半荘参加メンバーは4人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
+        `半荘参加メンバーは${tableSize}人選択する必要がある: 選択人数=${Array.isArray(draftInputs) ? draftInputs.length : '不正'}`
       );
     }
 
@@ -885,7 +964,7 @@ export class GameSession {
     }
 
     if (!targetItem) {
-      throw new Error(`フォーカス対象プレイヤーが参加4人に含まれない: ${String(targetPlayerId)}`);
+      throw new Error(`フォーカス対象プレイヤーが参加${tableSize}人に含まれない: ${String(targetPlayerId)}`);
     }
 
     const others = items.filter((item) => item.playerId !== targetPlayerId);
@@ -937,7 +1016,7 @@ export class GameSession {
    *   playerId: string,
    *   rawScore: RawScore|null,
    *   bustedBy?: string|null
-   * }>} draftEntries 現在の同点優先順（上位から下位）で並べた参加4人分のドラフト明細
+   * }>} draftEntries 現在の同点優先順（上位から下位）で並べた1半荘参加人数分（4人または3人）のドラフト明細
    * @param {ScoringRule} rule 適用計算ルール
    * @returns {Array<{ score: RawScore, playerIds: readonly string[] }>} 同点グループ一覧（素点降順）
    */
@@ -945,9 +1024,15 @@ export class GameSession {
     if (!(rule instanceof ScoringRule)) {
       throw new Error('適用ルールは ScoringRule インスタンスである必要がある');
     }
-    if (!Array.isArray(draftEntries) || draftEntries.length !== 4) {
+    if (!rule.gameFormat().equals(this.#gameFormat)) {
       throw new Error(
-        `同点検出の対象明細は4人分である必要がある: 件数=${Array.isArray(draftEntries) ? draftEntries.length : '不正'}`
+        `対局セッションと計算ルールの対局形式が一致しない: セッション=${this.#gameFormat.code()}, ルール=${rule.gameFormat().code()}`
+      );
+    }
+    const tableSize = this.#gameFormat.tableSize();
+    if (!Array.isArray(draftEntries) || draftEntries.length !== tableSize) {
+      throw new Error(
+        `同点検出の対象明細は${tableSize}人分である必要がある: 件数=${Array.isArray(draftEntries) ? draftEntries.length : '不正'}`
       );
     }
 
@@ -1058,16 +1143,17 @@ export class GameSession {
   }
 
   /**
-   * 参加4人の同点優先順配列に対して、指定された同点グループ内メンバーの上下順のみを差し替えて返す。
+   * 1半荘参加人数分（4人または3人）の同点優先順配列に対して、指定された同点グループ内メンバーの上下順のみを差し替えて返す。
    * 同点グループ外メンバーの相対順を維持しつつ、2人同点の1タップ選択および3人以上同点の順位入替を安全に反映する。
-   * @param {string[]} seatOrderIds 現在の参加4人の同点優先順ID配列
+   * @param {string[]} seatOrderIds 現在の1半荘参加メンバーの同点優先順ID配列
    * @param {readonly string[]} groupPlayerIds 並び替え対象の同点グループメンバーID配列
    * @param {readonly string[]} nextGroupOrder 変更後の同点グループメンバー上位順ID配列
-   * @returns {string[]} 更新後の参加4人の同点優先順ID配列
+   * @returns {string[]} 更新後の同点優先順ID配列
    */
   applyTieGroupOrder(seatOrderIds, groupPlayerIds, nextGroupOrder) {
-    if (!Array.isArray(seatOrderIds) || seatOrderIds.length !== 4) {
-      throw new Error('同点優先順配列は4人分である必要がある');
+    const tableSize = this.#gameFormat.tableSize();
+    if (!Array.isArray(seatOrderIds) || seatOrderIds.length !== tableSize) {
+      throw new Error(`同点優先順配列は${tableSize}人分である必要がある`);
     }
     const seatSet = new Set();
     for (const pid of seatOrderIds) {
@@ -1088,7 +1174,7 @@ export class GameSession {
     }
     for (const pid of groupSet) {
       if (!seatSet.has(pid)) {
-        throw new Error(`同点グループ内のプレイヤーが参加4人に含まれない: ${String(pid)}`);
+        throw new Error(`同点グループ内のプレイヤーが参加${tableSize}人に含まれない: ${String(pid)}`);
       }
     }
     if (!Array.isArray(nextGroupOrder) || nextGroupOrder.length !== groupPlayerIds.length) {
@@ -1113,10 +1199,11 @@ export class GameSession {
   }
 
   /**
-   * 対局セッションの設定（日付・メモ・入力方式・ルール・参加メンバー）を検証のうえ更新する。
-   * 換算（P/pt）・チップ（P/枚）は現在の値を維持し、実績保持メンバーの除外禁止、半荘登録済みセッションでの入力方式変更禁止および素点入力時の持ち点変更禁止を検証した後に完了状態を同期する。
+   * 対局セッションの設定（日付・メモ・対局形式・入力方式・ルール・参加メンバー）を検証のうえ更新する。
+   * 換算（P/pt）・チップ（P/枚）は現在の値を維持し、実績保持メンバーの除外禁止、半荘登録済みセッションでの対局形式変更禁止・入力方式変更禁止および素点入力時の持ち点変更禁止を検証した後に完了状態を同期する。
    * @param {{
    *   date: string|Date|GameDate,
+   *   gameFormat?: GameFormat|'FOUR_PLAYER'|'THREE_PLAYER',
    *   memo?: string,
    *   inputMode?: 'raw'|'point',
    *   ruleId?: string|null,
@@ -1127,9 +1214,15 @@ export class GameSession {
    * @param {import('./PlayerList.js').PlayerList} playerList プレイヤー台帳
    */
   updateSettings(params, ruleList, playerList) {
+    const nextGameFormat = Object.prototype.hasOwnProperty.call(params, 'gameFormat')
+      ? GameFormat.of(params.gameFormat)
+      : this.#gameFormat;
     const nextInputMode = params.inputMode === undefined ? this.#inputMode : params.inputMode;
     if (nextInputMode !== 'raw' && nextInputMode !== 'point') {
       throw new Error(`未定義の入力方式である: ${String(nextInputMode)}`);
+    }
+    if (this.#games.length > 0 && !nextGameFormat.equals(this.#gameFormat)) {
+      throw new Error('半荘登録済みセッションでは対局形式を変更できない');
     }
     if (this.#games.length > 0 && nextInputMode !== this.#inputMode) {
       throw new Error('半荘登録済みセッションでは入力方式を変更できない');
@@ -1140,6 +1233,11 @@ export class GameSession {
     let nextRuleAdjustment = null;
     if (nextInputMode === 'raw') {
       const nextBaseRule = ruleList.getById(params.ruleId);
+      if (!nextBaseRule.gameFormat().equals(nextGameFormat)) {
+        throw new Error(
+          `選択中の対局形式と計算ルールの対局形式が一致しない: 対局形式=${nextGameFormat.code()}, ルール=${nextBaseRule.gameFormat().code()}`
+        );
+      }
       nextRuleId = nextBaseRule.id();
       if (this.#games.length > 0) {
         const currentRule = ruleList.getById(this.#ruleId);
@@ -1173,9 +1271,10 @@ export class GameSession {
       }
     }
 
-    if (!Array.isArray(params.playerIds) || params.playerIds.length < 4 || params.playerIds.length > 6) {
-      throw new Error('参加メンバーは4人以上6人以下である必要がある');
+    if (!Array.isArray(params.playerIds)) {
+      throw new Error('参加メンバーは配列である必要がある');
     }
+    nextGameFormat.validateParticipantCount(params.playerIds.length);
     playerList.selectByIds(params.playerIds);
 
     const nextPlayerSet = new Set(params.playerIds);
@@ -1188,6 +1287,7 @@ export class GameSession {
     const validated = new GameSession({
       id: this.#id,
       date: params.date,
+      gameFormat: nextGameFormat,
       memo: params.memo ?? '',
       inputMode: nextInputMode,
       ruleId: nextRuleId,
@@ -1199,6 +1299,7 @@ export class GameSession {
     });
 
     this.#date = validated.gameDate();
+    this.#gameFormat = validated.gameFormat();
     this.#memo = validated.memo();
     this.#inputMode = validated.inputMode();
     this.#ruleId = validated.ruleId();
@@ -1471,10 +1572,16 @@ export class GameSession {
     if (this.#games.some((existing) => existing.id() === params.id)) {
       throw new Error(`半荘IDが重複している: ${String(params.id)}`);
     }
+    if (params.gameFormat !== undefined && !GameFormat.of(params.gameFormat).equals(this.#gameFormat)) {
+      throw new Error(
+        `半荘の対局形式が対局セッションの対局形式と一致しない: 半荘=${String(params.gameFormat)}, セッション=${this.#gameFormat.code()}`
+      );
+    }
     const nextGameNumber = this.#games.length + 1;
     const game = new HalfGame({
       id: params.id,
       gameNumber: nextGameNumber,
+      gameFormat: this.#gameFormat,
       entries: params.entries,
     });
     if (game.isPointGame() !== this.isPointInput()) {
@@ -1504,10 +1611,16 @@ export class GameSession {
     if (index === -1) {
       throw new Error(`更新対象の半荘が存在しない: ${String(gameId)}`);
     }
+    if (params.gameFormat !== undefined && !GameFormat.of(params.gameFormat).equals(this.#gameFormat)) {
+      throw new Error(
+        `半荘の対局形式が対局セッションの対局形式と一致しない: 半荘=${String(params.gameFormat)}, セッション=${this.#gameFormat.code()}`
+      );
+    }
     const currentNumber = this.#games[index].gameNumber();
     const updated = new HalfGame({
       id: gameId,
       gameNumber: currentNumber,
+      gameFormat: this.#gameFormat,
       entries: params.entries,
     });
     if (updated.isPointGame() !== this.isPointInput()) {
@@ -1553,12 +1666,20 @@ export class GameSession {
       if (rule !== null && rule !== undefined) {
         throw new Error('ポイント入力の対局セッションに計算ルールは指定できない');
       }
-    } else if (!(rule instanceof ScoringRule)) {
-      throw new Error('集計計算の適用ルールは ScoringRule インスタンスである必要がある');
+    } else {
+      if (!(rule instanceof ScoringRule)) {
+        throw new Error('集計計算の適用ルールは ScoringRule インスタンスである必要がある');
+      }
+      if (!rule.gameFormat().equals(this.#gameFormat)) {
+        throw new Error(
+          `対局セッションと計算ルールの対局形式が一致しない: セッション=${this.#gameFormat.code()}, ルール=${rule.gameFormat().code()}`
+        );
+      }
     }
     return new SettlementResult({
       sessionId: this.#id,
       sessionDate: this.#date.toIsoString(),
+      gameFormat: this.#gameFormat,
       playerIds: this.#playerIds,
       rate: this.#rate,
       chipPrice: this.#chipPrice,
@@ -1721,6 +1842,7 @@ export class GameSession {
     const sessionRecord = {
       id: this.#id,
       date: this.#date.toIsoString(),
+      gameFormat: this.#gameFormat.code(),
       memo: this.#memo,
       inputMode: this.#inputMode,
       ruleId: this.#ruleId,

@@ -1,5 +1,6 @@
 import { AverageRank } from './AverageRank.js';
 import { GameDate } from './GameDate.js';
+import { GameFormat } from './GameFormat.js';
 import { PointValue } from './PointValue.js';
 import { PointAmount } from './PointAmount.js';
 
@@ -49,6 +50,11 @@ export class YearlyPlayerStat {
       balance,
       cumulativeBalance,
     } = params;
+    const format = Object.prototype.hasOwnProperty.call(params, 'gameFormat')
+      ? GameFormat.of(params.gameFormat)
+      : averageRank instanceof AverageRank
+        ? averageRank.gameFormat()
+        : GameFormat.FOUR_PLAYER;
 
     if (typeof year !== 'string' || !/^\d{4}$/.test(year)) {
       throw new Error(`対局年は YYYY 形式である必要がある: ${String(year)}`);
@@ -82,7 +88,10 @@ export class YearlyPlayerStat {
       if (averageRank === null || averageRank === undefined) {
         throw new Error('年内の対局数が1回以上のとき平均着順が必須である');
       }
-      parsedAverageRank = averageRank instanceof AverageRank ? averageRank : new AverageRank(averageRank);
+      parsedAverageRank =
+        averageRank instanceof AverageRank
+          ? new AverageRank(averageRank.hundredths(), { unit: 'hundredths', gameFormat: format })
+          : new AverageRank(averageRank, { gameFormat: format });
     }
 
     this.#year = validatedYearStart.toYearMonthString().slice(0, 4);

@@ -81,8 +81,13 @@ export class SessionImportPlan {
       if (typeof resolvedRuleName !== 'string' || resolvedRuleName.trim().length === 0) {
         throw new Error('解決先計算ルール名が必須である');
       }
-      if (ruleAction === 'new' && !(newRuleCandidate instanceof ScoringRule)) {
-        throw new Error('新規追加する計算ルール候補が必須である');
+      if (ruleAction === 'new') {
+        if (!(newRuleCandidate instanceof ScoringRule)) {
+          throw new Error('新規追加する計算ルール候補が必須である');
+        }
+        if (!newRuleCandidate.gameFormat().equals(validatedSourceSession.gameFormat())) {
+          throw new Error('新規追加する計算ルール候補の対局形式が対局セッションと一致しない');
+        }
       }
       if (ruleAction === 'existing' && newRuleCandidate !== null) {
         throw new Error('既存ルール紐付け時に新規計算ルール候補は設定できない');
@@ -180,6 +185,23 @@ export class SessionImportPlan {
    */
   inputMode() {
     return this.#validatedSourceSession.inputMode();
+  }
+
+  /**
+   * 取り込み対象対局の対局形式区分（`FOUR_PLAYER` / `THREE_PLAYER`）を返す。
+   * 確認モーダルでの対局形式表示に用いる。
+   * @returns {import('./GameFormat.js').GameFormat} 対局形式区分
+   */
+  gameFormat() {
+    return this.#validatedSourceSession.gameFormat();
+  }
+
+  /**
+   * 取り込み対象対局の対局形式区分コード文字列を返す。
+   * @returns {'FOUR_PLAYER'|'THREE_PLAYER'} 対局形式区分コード
+   */
+  gameFormatCode() {
+    return this.#validatedSourceSession.gameFormatCode();
   }
 
   /**
@@ -336,6 +358,7 @@ export class SessionImportPlan {
     }
 
     const src = this.#validatedSourceSession;
+    const srcFormat = src.gameFormat();
     const records = src.toStoreRecords();
 
     const mappedPlayerIds = [];
@@ -363,6 +386,7 @@ export class SessionImportPlan {
             new HalfGameEntry({
               playerId: resolvedPid,
               seatOrder: entry.seatOrder(),
+              gameFormat: srcFormat,
               rawScore: null,
               directPoint: entry.directPoint().value(),
               bustedBy: null,
@@ -374,6 +398,7 @@ export class SessionImportPlan {
             new HalfGameEntry({
               playerId: resolvedPid,
               seatOrder: entry.seatOrder(),
+              gameFormat: srcFormat,
               rawScore: entry.rawScore().value(),
               bustedBy: resolvedBustedBy,
               yakitori: entry.yakitori(),
@@ -385,6 +410,7 @@ export class SessionImportPlan {
         new HalfGame({
           id: nextGameId,
           gameNumber: game.gameNumber(),
+          gameFormat: srcFormat,
           entries: mappedEntries,
         })
       );
@@ -403,6 +429,7 @@ export class SessionImportPlan {
     return new GameSession({
       id: targetSessionId.trim(),
       date: src.date(),
+      gameFormat: srcFormat,
       memo: src.memo(),
       inputMode: src.inputMode(),
       ruleId: this.#resolvedRuleId,

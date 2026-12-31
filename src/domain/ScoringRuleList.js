@@ -1,8 +1,9 @@
+import { GameFormat } from './GameFormat.js';
 import { ScoringRule } from './ScoringRule.js';
 
 /**
  * 計算ルール台帳ストアのコレクションを封入する一覧クラスである。
- * プリセット5種の初期生成、新規計算ルールの先頭追加、全ルールの更新・複製・削除、および台帳最後の1件の削除保護を担う。
+ * プリセット8種（4人用5種・3人用3種）の初期生成、3人用ルール0件時の末尾補充、対局形式別の抽出・先頭取得、新規計算ルールの先頭追加、全ルールの更新・複製・削除、および各対局形式の最後の1件削除保護を担う。
  */
 export class ScoringRuleList {
   /** @type {ScoringRule[]} */
@@ -93,11 +94,58 @@ export class ScoringRuleList {
   }
 
   /**
-   * 台帳先頭の計算ルールを返す。
-   * 新規対局作成時の既定ルール選択に用いる。台帳が空の場合はエラーを送出する。
+   * 指定された対局形式に一致する計算ルールのみを登録順を維持して抽出した一覧を返す。
+   * 設定画面の `4人用` / `3人用` 切替表示および対局作成・設定モーダルの形式別候補表示に用いる。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} gameFormat 対局形式区分
+   * @returns {ScoringRuleList} 該当形式の計算ルール一覧
+   */
+  filterByFormat(gameFormat) {
+    const format = GameFormat.of(gameFormat);
+    return new ScoringRuleList(this.#rules.filter((rule) => rule.gameFormat().equals(format)));
+  }
+
+  /**
+   * 指定された対局形式に一致する計算ルール件数を返す。
+   * 各形式の最後の1件削除保護および3人用ルール0件時の補充判定に用いる。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} gameFormat 対局形式区分
+   * @returns {number} 該当形式のルール数
+   */
+  countByFormat(gameFormat) {
+    const format = GameFormat.of(gameFormat);
+    let total = 0;
+    for (const rule of this.#rules) {
+      if (rule.gameFormat().equals(format)) {
+        total += 1;
+      }
+    }
+    return total;
+  }
+
+  /**
+   * 指定された対局形式の先頭計算ルールを返す。
+   * 当該対局形式の過去素点対局がないときの初期候補ルール選択に用い、0件の場合はエラーを送出する。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} gameFormat 対局形式区分
+   * @returns {ScoringRule} 該当形式の先頭計算ルール
+   */
+  firstByFormat(gameFormat) {
+    const format = GameFormat.of(gameFormat);
+    const found = this.#rules.find((rule) => rule.gameFormat().equals(format));
+    if (!found) {
+      throw new Error(`${format.ruleTabLabel()}計算ルール台帳が空である`);
+    }
+    return found;
+  }
+
+  /**
+   * 台帳先頭（または指定対局形式の先頭）の計算ルールを返す。
+   * 対局形式省略時は台帳全体の先頭ルール、対局形式指定時は当該形式の先頭ルールを返し、該当が空の場合はエラーを送出する。
+   * @param {GameFormat|'FOUR_PLAYER'|'THREE_PLAYER'} [gameFormat] 対局形式区分
    * @returns {ScoringRule} 先頭計算ルール
    */
-  first() {
+  first(gameFormat) {
+    if (gameFormat !== undefined) {
+      return this.firstByFormat(gameFormat);
+    }
     if (this.#rules.length === 0) {
       throw new Error('計算ルール台帳が空である');
     }
@@ -148,7 +196,7 @@ export class ScoringRuleList {
 
   /**
    * 指定IDの計算ルールを台帳から削除する。
-   * 存在しないIDまたは台帳に最後の1件として残るルールの削除要求はエラーを送出して拒否する。
+   * 存在しないIDまたは当該対局形式の最後の1件として残るルールの削除要求はエラーを送出して拒否する。
    * @param {string} ruleId 削除対象の計算ルールID
    */
   remove(ruleId) {
@@ -156,21 +204,25 @@ export class ScoringRuleList {
     if (index === -1) {
       throw new Error(`削除対象の計算ルールが存在しない: ${String(ruleId)}`);
     }
-    if (this.#rules.length <= 1) {
-      throw new Error(`計算ルール台帳の最後の1件は削除できない: ${this.#rules[index].name()}`);
+    const target = this.#rules[index];
+    if (this.countByFormat(target.gameFormat()) <= 1) {
+      throw new Error(
+        `${target.gameFormat().ruleTabLabel()}計算ルール台帳の最後の1件は削除できない: ${target.name()}`
+      );
     }
     this.#rules.splice(index, 1);
   }
 
   /**
-   * 業務ルール表に定義されたプリセット計算ルール5種で台帳を初期化する。
-   * 定番3種（ワンスリー・ワンツー・ゴットー）とMリーグ・セット盛り盛り2種を生成する。
+   * 業務ルール表に定義されたプリセット計算ルール8種（4人用5種・3人用3種）で台帳を初期化する。
+   * 4人用定番3種（ワンスリー・ワンツー・ゴットー）・Mリーグ・セット盛り盛り、および3人用3種（三麻定番0-20・三麻定番0-30・三麻シンプル）を生成する。
    */
   loadPresets() {
     this.#rules = [
       new ScoringRule({
         id: 'rule-one-three',
         name: '定番ワンスリー (10-30)',
+        gameFormat: GameFormat.FOUR_PLAYER,
         isPreset: true,
         startPoints: 25000,
         returnPoints: 30000,
@@ -188,6 +240,7 @@ export class ScoringRuleList {
       new ScoringRule({
         id: 'rule-one-two',
         name: '定番ワンツー (10-20)',
+        gameFormat: GameFormat.FOUR_PLAYER,
         isPreset: true,
         startPoints: 25000,
         returnPoints: 30000,
@@ -205,6 +258,7 @@ export class ScoringRuleList {
       new ScoringRule({
         id: 'rule-gotto',
         name: '定番ゴットー (5-10)',
+        gameFormat: GameFormat.FOUR_PLAYER,
         isPreset: true,
         startPoints: 25000,
         returnPoints: 30000,
@@ -222,6 +276,7 @@ export class ScoringRuleList {
       new ScoringRule({
         id: 'rule-mleague',
         name: 'Mリーグルール (0.1pt・トビなし)',
+        gameFormat: GameFormat.FOUR_PLAYER,
         isPreset: true,
         startPoints: 25000,
         returnPoints: 30000,
@@ -239,6 +294,7 @@ export class ScoringRuleList {
       new ScoringRule({
         id: 'rule-yakitori-set',
         name: 'セット盛り盛り (10-30・トビ・焼鳥)',
+        gameFormat: GameFormat.FOUR_PLAYER,
         isPreset: true,
         startPoints: 25000,
         returnPoints: 30000,
@@ -254,6 +310,84 @@ export class ScoringRuleList {
         yakitoriMode: 'top',
       }),
     ];
+    this.appendThreePlayerPresetsIfMissing();
+  }
+
+  /**
+   * 計算ルール台帳内に3人用（`THREE_PLAYER`）の計算ルールが0件の場合のみ、`RULE-00400-013` の三麻プリセット3種を台帳の末尾へ補充する。
+   * 既に1件以上の3人用ルールが存在する場合は何も追加せず `false` を返す。既存ルールとIDが衝突する場合は末尾連番で回避する。
+   * @returns {boolean} 三麻プリセット3種を補充した場合は `true`、既に存在し補充しなかった場合は `false`
+   */
+  appendThreePlayerPresetsIfMissing() {
+    if (this.countByFormat(GameFormat.THREE_PLAYER) > 0) {
+      return false;
+    }
+    const presetDefs = [
+      {
+        id: 'rule-sanma-0-20',
+        name: '三麻定番 (0-20)',
+        gameFormat: GameFormat.THREE_PLAYER,
+        isPreset: true,
+        startPoints: 35000,
+        returnPoints: 40000,
+        uma: [20, 0, -20, null],
+        roundingUnit: 1000,
+        roundingMethod: 'goshya',
+        tieRule: 'split',
+        tobiEnabled: true,
+        tobiBonus: 10,
+        hakoshita: true,
+        yakitoriEnabled: false,
+        yakitoriPenalty: 0,
+        yakitoriMode: 'top',
+      },
+      {
+        id: 'rule-sanma-0-30',
+        name: '三麻定番 (0-30)',
+        gameFormat: GameFormat.THREE_PLAYER,
+        isPreset: true,
+        startPoints: 35000,
+        returnPoints: 40000,
+        uma: [30, 0, -30, null],
+        roundingUnit: 1000,
+        roundingMethod: 'goshya',
+        tieRule: 'split',
+        tobiEnabled: true,
+        tobiBonus: 10,
+        hakoshita: true,
+        yakitoriEnabled: false,
+        yakitoriPenalty: 0,
+        yakitoriMode: 'top',
+      },
+      {
+        id: 'rule-sanma-simple',
+        name: '三麻シンプル (ウマなし)',
+        gameFormat: GameFormat.THREE_PLAYER,
+        isPreset: true,
+        startPoints: 35000,
+        returnPoints: 35000,
+        uma: [0, 0, 0, null],
+        roundingUnit: 1000,
+        roundingMethod: 'goshya',
+        tieRule: 'split',
+        tobiEnabled: false,
+        tobiBonus: 0,
+        hakoshita: true,
+        yakitoriEnabled: false,
+        yakitoriPenalty: 0,
+        yakitoriMode: 'top',
+      },
+    ];
+    for (const def of presetDefs) {
+      let resolvedId = def.id;
+      let suffix = 1;
+      while (this.has(resolvedId)) {
+        resolvedId = `${def.id}-${suffix}`;
+        suffix += 1;
+      }
+      this.#rules.push(new ScoringRule({ ...def, id: resolvedId }));
+    }
+    return true;
   }
 
   /**
