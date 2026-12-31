@@ -2,9 +2,16 @@ name = "jantaku-api"
 main = "src/index.ts"
 compatibility_date = "2025-09-01"
 
+routes = [
+  { pattern = "jantaku.app/api/*", zone_name = "jantaku.app" },
+  { pattern = "jantaku.app/s/*", zone_name = "jantaku.app" },
+  { pattern = "jantaku.app/invite/*", zone_name = "jantaku.app" },
+  { pattern = "jantaku.app/.well-known/*", zone_name = "jantaku.app" },
+]
+
 [vars]
 APP_PUBLIC_BASE_URL = "https://jantaku.app"
-ALLOWED_CORS_ORIGINS = "https://jantaku.app,https://api.jantaku.app,http://localhost:8080,capacitor://localhost,ionic://localhost"
+ALLOWED_CORS_ORIGINS = "https://jantaku.app,http://localhost:8080,capacitor://localhost,ionic://localhost"
 APPLE_BUNDLE_ID = "io.github.shogokatogh.tenbako"
 APPLE_SERVICE_ID = "io.github.shogokatogh.tenbako.web"
 RESEND_FROM_ADDRESS = "noreply@mail.jantaku.app"
@@ -12,5 +19,5 @@ RESEND_FROM_ADDRESS = "noreply@mail.jantaku.app"
 [[d1_databases]]
 binding = "DB"
 database_name = "jantaku-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "bdb4ec5e-a229-412d-91cc-d6ae85caaa9c"
 migrations_dir = "migrations"
