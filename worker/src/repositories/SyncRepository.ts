@@ -1,12 +1,11 @@
 import type { D1DatabaseGateway } from '../db/D1DatabaseGateway.js';
 import { ApiError } from '../errors/ApiError.js';
-import { FriendRelationList } from '../values/FriendRelationList.js';
 import { GuestClaimList } from '../values/GuestClaimList.js';
 import type { InitialUploadPayload } from '../values/InitialUploadPayload.js';
 import type { UtcTimestamp } from '../values/UtcTimestamp.js';
 
 /**
- * 初回ローカル統合（initial-upload）および初期一括取得用のフレンド・引き継ぎ申請照会を担うリポジトリクラス。
+ * 初回ローカル統合（initial-upload）および初期一括取得用の引き継ぎ申請照会を担うリポジトリクラス。
  */
 export class SyncRepository {
   private readonly gateway: D1DatabaseGateway;
@@ -49,62 +48,6 @@ export class SyncRepository {
       }
       throw error;
     }
-  }
-
-  /**
-   * 自己が関与するフレンド関係一覧を相手プロフィール結合で取得し、FriendRelationList として返す。
-   *
-   * @param userId 対象ユーザー ID
-   * @returns フレンド関係一覧クラス
-   */
-  async listFriendsByUser(userId: string): Promise<FriendRelationList> {
-    const rows = await this.gateway.queryAll<{
-      REQUESTER_USER_ID: string;
-      ADDRESSEE_USER_ID: string;
-      FRIEND_STATUS: string;
-      BLOCKED_BY_USER_ID: string | null;
-      REQUESTED_DATETIME: string;
-      RESPONDED_DATETIME: string | null;
-      LOCK_VERSION: number;
-      COUNTERPART_USER_ID: string;
-      COUNTERPART_FRIEND_CODE: string;
-      COUNTERPART_DISPLAY_NAME: string;
-      COUNTERPART_USER_STATUS: string;
-    }>(
-      `SELECT f.REQUESTER_USER_ID, f.ADDRESSEE_USER_ID, f.FRIEND_STATUS,
-              f.BLOCKED_BY_USER_ID, f.REQUESTED_DATETIME, f.RESPONDED_DATETIME, f.LOCK_VERSION,
-              u.USER_ID AS COUNTERPART_USER_ID,
-              u.FRIEND_CODE AS COUNTERPART_FRIEND_CODE,
-              u.DISPLAY_NAME AS COUNTERPART_DISPLAY_NAME,
-              u.USER_STATUS AS COUNTERPART_USER_STATUS
-         FROM T_FRIEND_RELATION f
-        INNER JOIN M_USER u
-           ON u.USER_ID = CASE
-             WHEN f.REQUESTER_USER_ID = ? THEN f.ADDRESSEE_USER_ID
-             ELSE f.REQUESTER_USER_ID
-           END
-        WHERE f.REQUESTER_USER_ID = ?
-           OR f.ADDRESSEE_USER_ID = ?
-        ORDER BY f.REQUESTED_DATETIME DESC`,
-      [userId, userId, userId],
-    );
-    return new FriendRelationList(
-      rows.map((row) => ({
-        requesterUserId: row.REQUESTER_USER_ID,
-        addresseeUserId: row.ADDRESSEE_USER_ID,
-        friendStatus: row.FRIEND_STATUS,
-        blockedByUserId: row.BLOCKED_BY_USER_ID,
-        requestedDatetime: row.REQUESTED_DATETIME,
-        respondedDatetime: row.RESPONDED_DATETIME,
-        lockVersion: row.LOCK_VERSION,
-        counterpartUser: {
-          userId: row.COUNTERPART_USER_ID,
-          friendCode: row.COUNTERPART_FRIEND_CODE,
-          displayName: row.COUNTERPART_DISPLAY_NAME,
-          userStatus: row.COUNTERPART_USER_STATUS,
-        },
-      })),
-    );
   }
 
   /**

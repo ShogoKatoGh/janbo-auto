@@ -1,5 +1,6 @@
 import type { Clock } from '../clock/Clock.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
+import type { FriendRelationRepository } from '../repositories/FriendRelationRepository.js';
 import type { GameSessionRepository } from '../repositories/GameSessionRepository.js';
 import type { GuestPlayerRepository } from '../repositories/GuestPlayerRepository.js';
 import type { ScoringRuleRepository } from '../repositories/ScoringRuleRepository.js';
@@ -51,6 +52,7 @@ export class SyncService {
   private readonly guestPlayerRepository: GuestPlayerRepository;
   private readonly scoringRuleRepository: ScoringRuleRepository;
   private readonly gameSessionRepository: GameSessionRepository;
+  private readonly friendRelationRepository: FriendRelationRepository;
   private readonly syncRepository: SyncRepository;
   private readonly idempotencyStore: IdempotencyStore;
   private readonly clock: Clock;
@@ -63,6 +65,7 @@ export class SyncService {
     readonly guestPlayerRepository: GuestPlayerRepository;
     readonly scoringRuleRepository: ScoringRuleRepository;
     readonly gameSessionRepository: GameSessionRepository;
+    readonly friendRelationRepository: FriendRelationRepository;
     readonly syncRepository: SyncRepository;
     readonly idempotencyStore: IdempotencyStore;
     readonly clock: Clock;
@@ -71,6 +74,7 @@ export class SyncService {
     this.guestPlayerRepository = dependencies.guestPlayerRepository;
     this.scoringRuleRepository = dependencies.scoringRuleRepository;
     this.gameSessionRepository = dependencies.gameSessionRepository;
+    this.friendRelationRepository = dependencies.friendRelationRepository;
     this.syncRepository = dependencies.syncRepository;
     this.idempotencyStore = dependencies.idempotencyStore;
     this.clock = dependencies.clock;
@@ -118,7 +122,7 @@ export class SyncService {
     const sessions = await this.gameSessionRepository.listVisibleActiveSessions(
       authenticatedUser.userId,
     );
-    const friends = await this.syncRepository.listFriendsByUser(authenticatedUser.userId);
+    const friends = await this.friendRelationRepository.listByUser(authenticatedUser.userId);
     const guestClaims = await this.syncRepository.listGuestClaimsByUser(authenticatedUser.userId);
 
     return {

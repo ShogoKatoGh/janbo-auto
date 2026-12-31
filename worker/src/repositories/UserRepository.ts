@@ -104,6 +104,33 @@ export class UserRepository {
   }
 
   /**
+   * FRIEND_CODE 完全一致でユーザーレコードを取得する。
+   *
+   * @param friendCode 検証・正規化済みフレンドコード
+   * @returns ユーザーレコード（不在時は null）
+   */
+  async findByFriendCode(friendCode: FriendCode): Promise<UserRecord | null> {
+    const row = await this.gateway.queryFirst<RawUserRow>(
+      `SELECT USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION
+         FROM M_USER
+        WHERE FRIEND_CODE = ?`,
+      [friendCode.toString()],
+    );
+    if (row === null) {
+      return null;
+    }
+    return {
+      userId: row.USER_ID,
+      friendCode: row.FRIEND_CODE,
+      displayName: row.DISPLAY_NAME,
+      userStatus: row.USER_STATUS,
+      registeredDatetime: row.REGISTERED_DATETIME,
+      deletedDatetime: row.DELETED_DATETIME,
+      lockVersion: row.LOCK_VERSION,
+    };
+  }
+
+  /**
    * 認証プロバイダ種別とプロバイダ主体 ID の複合主キーで認証手段レコードを取得する。
    *
    * @param providerType 認証プロバイダ種別
