@@ -8032,16 +8032,17 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(autoSynced.selfPlayerId, 'u-empty');
   });
 
-  it('Sign in with Apple（未提供エラー・注入成功）・追加認証連携（成功/409）・表示名更新（成功/409）・ログアウト・5段階アカウント削除（同意制御/503停止/確定）を検証する', async () => {
-    // 1. appleAuthProvider 未提供環境では暗黙補完せず明示エラーを通知する
+  it('Sign in with Apple（未提供環境の非表示・直接呼出エラー・注入成功）・追加認証連携（成功/409）・表示名更新（成功/409）・ログアウト・5段階アカウント削除（同意制御/503停止/確定）を検証する', async () => {
+    // 1. appleAuthProvider 未提供環境では Sign in with Apple ログイン UI を非表示にし、直接呼出時も暗黙補完せず明示エラーを通知する
     const noAppleEnv = mountTestApp(seedFivePlayersWithSelf, {
       location: { protocol: 'https:' },
       fetch: async () => createJsonResponse(200, {}),
     });
     noAppleEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     noAppleEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
-    noAppleEnv.root.querySelector('[data-action="account-apple-login"]').click();
-    await noAppleEnv.app.lastCloudActionResult();
+    assert.equal(noAppleEnv.root.querySelector('[data-account-apple-card]'), null);
+    assert.equal(noAppleEnv.root.querySelector('[data-action="account-apple-login"]'), null);
+    await noAppleEnv.app.handleAccountAppleAuth({ linkToCurrentUser: false });
     assert.match(
       noAppleEnv.root.querySelector('.banner-error[role="alert"]').textContent,
       /認証プロバイダ未設定/
@@ -8296,6 +8297,109 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(fullEnv.app.cloudClient().isAuthenticated(), false);
     assert.equal(fullEnv.storage.getItem('janbo_auto_cloud_refresh_token_v1'), null);
     assert.ok(fullEnv.root.querySelector('form[data-form="account-otp-request"]'));
+
+    // 3. appleAuthProvider 提供環境でメール OTP ログイン後、Sign in with Apple 追加連携 UI が表示・実行され連携後に非表示へ切り替わる
+    let linkAuthProviders = [
+      { authProviderType: 'EMAIL_OTP', emailAddress: 'otp-only@example.com', linkedDatetime: '2026-06-01T00:00:00.000Z' },
+    ];
+    let appleLinkAuthHeader = null;
+    let appleLinkBody = null;
+    const linkAppleEnv = mountTestApp(undefined, {
+      location: { protocol: 'https:' },
+      appleAuthProvider: async () => ({
+        idToken: 'apple-link-id-token',
+        authorizationCode: 'apple-link-auth-code',
+        displayName: '追加連携太郎',
+      }),
+      fetch: async (url, init) => {
+        const body = init.body ? JSON.parse(init.body) : null;
+        const auth = init.headers?.Authorization ?? null;
+        if (url === '/api/v1/auth/otp/request') {
+          return createJsonResponse(202, { challengeId: 'ch-apple-link', expiresAt: '2026-07-01T00:10:00.000Z' });
+        }
+        if (url === '/api/v1/auth/otp/verify') {
+          return createJsonResponse(200, {
+            accessToken: 'at-otp-link',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-otp-link',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: { userId: 'u-otp-link', friendCode: 'OTPL1234', displayName: 'メール太郎', userStatus: 'ACTIVE' },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap') {
+          return createJsonResponse(200, {
+            account: {
+              user: {
+                userId: 'u-otp-link',
+                friendCode: 'OTPL1234',
+                displayName: 'メール太郎',
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-06-01T00:00:00.000Z',
+                lockVersion: 1,
+              },
+              authProviders: linkAuthProviders,
+            },
+            guests: [],
+            rules: [],
+            sessions: [],
+            friends: [],
+            guestClaims: [],
+            pendingApprovalCount: 0,
+          });
+        }
+        if (url === '/api/v1/auth/apple') {
+          appleLinkAuthHeader = auth;
+          appleLinkBody = body;
+          linkAuthProviders = [
+            ...linkAuthProviders,
+            { authProviderType: 'APPLE', emailAddress: null, linkedDatetime: '2026-06-02T00:00:00.000Z' },
+          ];
+          return createJsonResponse(200, { linked: true, provider: 'APPLE' });
+        }
+        if (url === '/api/v1/account' && init.method === 'GET') {
+          return createJsonResponse(200, {
+            user: {
+              userId: 'u-otp-link',
+              friendCode: 'OTPL1234',
+              displayName: 'メール太郎',
+              userStatus: 'ACTIVE',
+              registeredDatetime: '2026-06-01T00:00:00.000Z',
+              lockVersion: 1,
+            },
+            authProviders: linkAuthProviders,
+          });
+        }
+        throw new Error(`未想定API: ${init.method} ${url}`);
+      },
+    });
+    linkAppleEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+    linkAppleEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
+    linkAppleEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    linkAppleEnv.root.querySelector('#account-otp-email').value = 'otp-only@example.com';
+    linkAppleEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await linkAppleEnv.app.lastCloudActionResult();
+    linkAppleEnv.root.querySelector('#account-otp-code').value = '654321';
+    linkAppleEnv.root.querySelector('form[data-form="account-otp-verify"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await linkAppleEnv.app.lastCloudActionResult();
+
+    assert.ok(linkAppleEnv.root.querySelector('[data-account-link-apple]'));
+    const linkAppleBtn = linkAppleEnv.root.querySelector('[data-action="account-apple-link"]');
+    assert.ok(linkAppleBtn);
+    linkAppleBtn.click();
+    await linkAppleEnv.app.lastCloudActionResult();
+
+    assert.equal(appleLinkAuthHeader, 'Bearer at-otp-link');
+    assert.deepEqual(appleLinkBody, {
+      idToken: 'apple-link-id-token',
+      authorizationCode: 'apple-link-auth-code',
+    });
+    assert.ok(linkAppleEnv.root.querySelector('[data-auth-provider-row="APPLE"]'));
+    assert.equal(linkAppleEnv.root.querySelector('[data-account-link-apple]'), null);
+    assert.equal(linkAppleEnv.root.querySelector('[data-action="account-apple-link"]'), null);
   });
 
   it('第1階層ヘッダー(00500/00600)の承認待ち件数バッジ・ログアウト時非表示・プライバシー案内更新(RULE-00400-008)・単一HTMLビルドおよびCSS定量基準を検証する', async () => {
@@ -8364,6 +8468,9 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
     await badgeEnv.app.lastCloudActionResult();
+    // appleAuthProvider 未提供環境ではログイン後の Sign in with Apple 追加連携 UI も非表示であること
+    assert.equal(badgeEnv.root.querySelector('[data-account-link-apple]'), null);
+    assert.equal(badgeEnv.root.querySelector('[data-action="account-apple-link"]'), null);
 
     // 00600 へ戻ると承認待ちバッジ "3" が表示される
     badgeEnv.root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();

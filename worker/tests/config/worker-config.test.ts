@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WorkerConfig } from '../../src/config/WorkerConfig.js';
 import type { WorkerEnv } from '../../src/config/WorkerEnv.js';
@@ -123,5 +125,23 @@ describe('WorkerConfig 設定保持と欠落・不正値検証', () => {
     expect(() =>
       new WorkerConfig({ ...base, RESEND_FROM_ADDRESS: 'invalid-email' }).requireResendFromAddress(),
     ).toThrow(ApiError);
+  });
+
+  it('実ファイル wrangler.toml の ALLOWED_CORS_ORIGINS が WorkerConfig 形式制約を満たし GitHub Pages を許可する', () => {
+    const wranglerTomlPath = fileURLToPath(new URL('../../wrangler.toml', import.meta.url).href);
+    const wranglerToml = readFileSync(wranglerTomlPath, 'utf8');
+    const corsMatch = wranglerToml.match(/^ALLOWED_CORS_ORIGINS\s*=\s*"([^"]*)"$/m);
+    expect(corsMatch).not.toBeNull();
+
+    const config = new WorkerConfig({
+      ...createCompleteEnv(),
+      ALLOWED_CORS_ORIGINS: corsMatch?.[1],
+    });
+    expect(config.isOriginAllowed('https://jantaku.app')).toBe(true);
+    expect(config.isOriginAllowed('https://shogokatogh.github.io')).toBe(true);
+    expect(config.isOriginAllowed('http://localhost:8080')).toBe(true);
+    expect(config.isOriginAllowed('capacitor://localhost')).toBe(true);
+    expect(config.isOriginAllowed('ionic://localhost')).toBe(true);
+    expect(config.isOriginAllowed('https://shogokatogh.github.io.evil.com')).toBe(false);
   });
 });

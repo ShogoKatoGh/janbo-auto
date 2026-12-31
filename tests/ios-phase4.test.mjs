@@ -443,11 +443,68 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
     assert.match(spmPackage, /CapacitorApp/);
     assert.match(spmPackage, /capacitor-swift-pm\.git",\s*exact:\s*"8\./);
 
-    // build-index.mjs に AppleAuthBridge とネイティブ API ベース URL 解決が含まれること
+    // build-index.mjs に AppleAuthBridge とクラウド API ベース URL 解決が含まれ、各環境で期待通りに解決されること
     const builder = new SingleFileHtmlBuilder(rootDir);
     const bundled = builder.buildBundleScript();
     assert.match(bundled, /class AppleAuthBridge/);
-    assert.match(bundled, /const DEFAULT_NATIVE_CLOUD_API_BASE_URL = "https:\/\/jantaku\.app";/);
+    assert.match(bundled, /const DEFAULT_CLOUD_API_BASE_URL = "https:\/\/jantaku\.app";/);
+    const resolverMatch = bundled.match(
+      /const DEFAULT_CLOUD_API_BASE_URL = "https:\/\/jantaku\.app";\s*function resolveDefaultCloudApiBaseUrl\(isNative, loc\) \{[\s\S]*?\n\}/
+    );
+    assert.ok(resolverMatch, 'resolveDefaultCloudApiBaseUrl が結合スクリプトへ含まれること');
+    const resolveDefaultCloudApiBaseUrl = new Function(`${resolverMatch[0]}\nreturn resolveDefaultCloudApiBaseUrl;`)();
+    assert.equal(
+      resolveDefaultCloudApiBaseUrl(true, { protocol: 'capacitor:', hostname: 'localhost' }),
+      'https://jantaku.app'
+    );
+    assert.equal(
+      resolveDefaultCloudApiBaseUrl(false, { protocol: 'ionic:', hostname: 'localhost' }),
+      'https://jantaku.app'
+    );
+    assert.equal(
+      resolveDefaultCloudApiBaseUrl(false, { protocol: 'https:', hostname: 'shogokatogh.github.io' }),
+      'https://jantaku.app'
+    );
+    assert.equal(
+      resolveDefaultCloudApiBaseUrl(false, { protocol: 'https:', hostname: 'jantaku.app' }),
+      'https://jantaku.app'
+    );
+    assert.equal(
+      resolveDefaultCloudApiBaseUrl(false, { protocol: 'http:', hostname: 'localhost' }),
+      ''
+    );
+    assert.equal(
+      resolveDefaultCloudApiBaseUrl(false, { protocol: 'https:', hostname: 'localhost' }),
+      ''
+    );
+    assert.equal(
+      resolveDefaultCloudApiBaseUrl(false, { protocol: 'https:', hostname: '127.0.0.1' }),
+      ''
+    );
+    assert.equal(
+      resolveDefaultCloudApiBaseUrl(false, { protocol: 'file:', hostname: '' }),
+      ''
+    );
+
+    // worker/wrangler.toml の CORS 許可オリジンに GitHub Pages が厳格オリジン形式で含まれること
+    const wranglerToml = readFileSync(resolve(rootDir, 'worker/wrangler.toml'), 'utf8');
+    const corsMatch = wranglerToml.match(/^ALLOWED_CORS_ORIGINS\s*=\s*"([^"]*)"$/m);
+    assert.ok(corsMatch, 'worker/wrangler.toml に ALLOWED_CORS_ORIGINS が定義されていること');
+    const corsOrigins = corsMatch[1].split(',').map((s) => s.trim());
+    assert.ok(corsOrigins.every((origin) => origin.length > 0), 'ALLOWED_CORS_ORIGINS に空要素がないこと');
+    for (const origin of corsOrigins) {
+      const parsed = new URL(origin);
+      const isHttp = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      const isApp = parsed.protocol === 'capacitor:' || parsed.protocol === 'ionic:';
+      assert.ok(isHttp || isApp, `許可外のスキームが含まれないこと: ${origin}`);
+      assert.equal(parsed.search, '', `クエリを含まないこと: ${origin}`);
+      assert.equal(parsed.hash, '', `フラグメントを含まないこと: ${origin}`);
+      if (isHttp) {
+        assert.equal(parsed.pathname, '/', `HTTP(S) オリジンにパスを含まないこと: ${origin}`);
+      }
+    }
+    assert.ok(corsOrigins.includes('https://jantaku.app'));
+    assert.ok(corsOrigins.includes('https://shogokatogh.github.io'));
 
     // 00400 案内文（JanboApp.js）と privacy.html が整合する主要項目を含むこと
     const appSource = readFileSync(resolve(rootDir, 'src/ui/JanboApp.js'), 'utf8');
