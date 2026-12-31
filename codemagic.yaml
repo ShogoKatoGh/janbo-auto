@@ -24,8 +24,16 @@ workflows:
       - name: 単体テスト検証
         script: |
           npm test
-      - name: Xcode プロジェクトへの署名プロファイル適用
+      - name: Apple Developer Portal から最新プロファイルを取得し適用
         script: |
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision \
+                "$HOME/Library/MobileDevice/Provisioning Profiles"/*.provisionprofile \
+                "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision \
+                "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.provisionprofile
+          app-store-connect profiles list \
+            --type IOS_APP_STORE \
+            --state ACTIVE \
+            --save
           xcode-project use-profiles --project "$XCODE_PROJECT"
       - name: Codemagic BUILD_NUMBER の反映
         script: |
