@@ -1,0 +1,124 @@
+import type { Clock } from '../clock/Clock.js';
+import type { JsonRequestBody } from '../http/JsonRequestBody.js';
+import type {
+  BootstrapGuestItem,
+  BootstrapRuleItem,
+  BootstrapSessionItem,
+  SyncRepository,
+} from '../repositories/SyncRepository.js';
+import type { UserRecord, UserRepository } from '../repositories/UserRepository.js';
+import type { IdempotencyStore } from '../security/IdempotencyStore.js';
+import {
+  type AccountDetailsView,
+  AccountProfileSnapshot,
+} from '../values/AccountProfileSnapshot.js';
+import type { BootstrapFriendItem } from '../values/FriendRelationList.js';
+import type { BootstrapGuestClaimItem } from '../values/GuestClaimList.js';
+import { InitialUploadPayload } from '../values/InitialUploadPayload.js';
+
+/**
+ * POST /api/v1/sync/initial-upload の応答データ構造。
+ */
+export interface InitialUploadOutcome {
+  readonly mutationId: string;
+  readonly uploaded: {
+    readonly guestCount: number;
+    readonly ruleCount: number;
+    readonly sessionCount: number;
+    readonly halfGameCount: number;
+  };
+}
+
+/**
+ * GET /api/v1/sync/bootstrap の応答データ構造。
+ */
+export interface BootstrapOutcome {
+  readonly account: AccountDetailsView;
+  readonly guests: readonly BootstrapGuestItem[];
+  readonly rules: readonly BootstrapRuleItem[];
+  readonly sessions: readonly BootstrapSessionItem[];
+  readonly friends: readonly BootstrapFriendItem[];
+  readonly guestClaims: readonly BootstrapGuestClaimItem[];
+  readonly pendingApprovalCount: number;
+}
+
+/**
+ * 初回ローカルデータ一括統合（mutationId 冪等）および初期一括取得を担う同期サービスプログラムクラス。
+ */
+export class SyncService {
+  private readonly userRepository: UserRepository;
+  private readonly syncRepository: SyncRepository;
+  private readonly idempotencyStore: IdempotencyStore;
+  private readonly clock: Clock;
+
+  /**
+   * 同期処理に必要なリポジトリ・冪等ストア・時計を保持するサービスを生成する。
+   */
+  constructor(dependencies: {
+    readonly userRepository: UserRepository;
+    readonly syncRepository: SyncRepository;
+    readonly idempotencyStore: IdempotencyStore;
+    readonly clock: Clock;
+  }) {
+    this.userRepository = dependencies.userRepository;
+    this.syncRepository = dependencies.syncRepository;
+    this.idempotencyStore = dependencies.idempotencyStore;
+    this.clock = dependencies.clock;
+  }
+
+  /**
+   * 初回ローカルデータ一式を検証し、mutationId 冪等性を担保して D1 へ一括登録する。
+   *
+   * @param authenticatedUser Bearer 認証済みユーザー
+   * @param body 入力 JsonRequestBody
+   * @returns 一括アップロード確定結果
+   */
+  async initialUpload(
+    authenticatedUser: UserRecord,
+    body: JsonRequestBody,
+  ): Promise<InitialUploadOutcome> {
+    const payload = new InitialUploadPayload(body);
+    const idempotencyKey = `initial-upload:${authenticatedUser.userId}:${payload.mutationId}`;
+    const cached = this.idempotencyStore.get<InitialUploadOutcome>(idempotencyKey);
+    if (cached !== null) {
+      return cached;
+    }
+
+    const now = this.clock.now();
+    await this.syncRepository.persistInitialUpload(authenticatedUser.userId, payload, now);
+
+    const outcome: InitialUploadOutcome = {
+      mutationId: payload.mutationId,
+      uploaded: payload.counts(),
+    };
+    this.idempotencyStore.set(idempotencyKey, outcome);
+    return outcome;
+  }
+
+  /**
+   * ログイン本人のアカウント・ゲスト台帳・計算ルール・可視 ACTIVE 対局・フレンド・引き継ぎ申請および承認待ち件数を一括取得する。
+   *
+   * @param authenticatedUser Bearer 認証済みユーザー
+   * @returns 初期取得結果一式
+   */
+  async getBootstrap(authenticatedUser: UserRecord): Promise<BootstrapOutcome> {
+    const authRecords = await this.userRepository.listAuthByUserId(authenticatedUser.userId);
+    const guests = await this.syncRepository.listGuestsByOwner(authenticatedUser.userId);
+    const rules = await this.syncRepository.listRulesByOwner(authenticatedUser.userId);
+    const sessions = await this.syncRepository.listVisibleActiveSessions(authenticatedUser.userId);
+    const friends = await this.syncRepository.listFriendsByUser(authenticatedUser.userId);
+    const guestClaims = await this.syncRepository.listGuestClaimsByUser(authenticatedUser.userId);
+
+    return {
+      account: new AccountProfileSnapshot(authenticatedUser, authRecords).toAccountDetailsView(),
+      guests,
+      rules,
+      sessions,
+      friends: friends.toResponseItems(),
+      guestClaims: guestClaims.toResponseItems(),
+      pendingApprovalCount:
+        friends.pendingIncomingCount(authenticatedUser.userId) +
+        guestClaims.pendingIncomingCount(authenticatedUser.userId),
+    };
+  }
+}

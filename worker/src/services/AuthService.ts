@@ -11,6 +11,7 @@ import type { JwtTokenSigner } from '../security/JwtTokenSigner.js';
 import { OpaqueToken } from '../security/OpaqueToken.js';
 import type { RateLimiter } from '../security/RateLimiter.js';
 import type { SecretHasher } from '../security/SecretHasher.js';
+import { AppleRefreshCredential } from '../values/AppleRefreshCredential.js';
 import { DisplayName } from '../values/DisplayName.js';
 import { EmailAddress } from '../values/EmailAddress.js';
 import { OtpCode } from '../values/OtpCode.js';
@@ -339,7 +340,13 @@ export class AuthService {
       verified.audience,
       now,
     );
-    const encryptedAppleRefreshToken = await this.aesGcmCipher.encrypt(appleRefreshToken);
+    const appleCredential = new AppleRefreshCredential({
+      clientId: verified.audience,
+      refreshToken: appleRefreshToken,
+    });
+    const encryptedAppleRefreshToken = await this.aesGcmCipher.encrypt(
+      appleCredential.toSerializedJson(),
+    );
     const existingAuth = await this.userRepository.findAuth('APPLE', verified.subjectId);
 
     if (authenticatedUser !== null) {

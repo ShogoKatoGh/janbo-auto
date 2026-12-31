@@ -7,6 +7,7 @@ import type { AppleIdentityClient, VerifiedAppleIdentity } from './AppleIdentity
 const APPLE_ISSUER = 'https://appleid.apple.com';
 const DEFAULT_APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys';
 const DEFAULT_APPLE_TOKEN_URL = 'https://appleid.apple.com/auth/token';
+const DEFAULT_APPLE_REVOKE_URL = 'https://appleid.apple.com/auth/revoke';
 const MAX_CLOCK_SKEW_SECONDS = 60;
 const CLIENT_SECRET_TTL_SECONDS = 300;
 
@@ -27,6 +28,7 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
   private readonly privateKeyPem: string;
   private readonly jwksUrl: string;
   private readonly tokenUrl: string;
+  private readonly revokeUrl: string;
   private readonly fetcher: typeof fetch;
 
   /**
@@ -38,6 +40,7 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
    * @param jwksUrl Apple JWKS エンドポイント URL
    * @param tokenUrl Apple トークン交換エンドポイント URL
    * @param fetcher HTTP 実行関数
+   * @param revokeUrl Apple トークン失効エンドポイント URL
    */
   constructor(
     teamId: string,
@@ -46,6 +49,7 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
     jwksUrl: string = DEFAULT_APPLE_JWKS_URL,
     tokenUrl: string = DEFAULT_APPLE_TOKEN_URL,
     fetcher: typeof fetch = fetch,
+    revokeUrl: string = DEFAULT_APPLE_REVOKE_URL,
   ) {
     if (teamId.trim().length === 0 || keyId.trim().length === 0 || privateKeyPem.trim().length === 0) {
       throw new ApiError(500, 'CONFIG_MISSING', 'Apple 認証の必須設定が未設定です。');
@@ -55,6 +59,7 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
     this.privateKeyPem = privateKeyPem.trim();
     this.jwksUrl = jwksUrl;
     this.tokenUrl = tokenUrl;
+    this.revokeUrl = revokeUrl;
     this.fetcher = fetcher;
   }
 
@@ -383,5 +388,54 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
       );
     }
     return refreshToken.trim();
+  }
+
+  /**
+   * Apple /auth/revoke を呼び出してリフレッシュトークンを失効する。
+   *
+   * @param refreshToken 復号済み Apple リフレッシュトークン
+   * @param clientId 対象クライアント ID
+   * @param now 実行基準 UTC 日時
+   */
+  async revokeRefreshToken(
+    refreshToken: string,
+    clientId: string,
+    now: UtcTimestamp,
+  ): Promise<void> {
+    if (refreshToken.trim().length === 0) {
+      throw new ApiError(500, 'APPLE_REVOKE_FAILED', '失効対象の Apple リフレッシュトークンが空です。');
+    }
+    const clientSecret = await this.createClientSecret(clientId, now);
+    const form = new URLSearchParams();
+    form.set('client_id', clientId);
+    form.set('client_secret', clientSecret);
+    form.set('token', refreshToken.trim());
+    form.set('token_type_hint', 'refresh_token');
+
+    let response: Response;
+    try {
+      response = await this.fetcher(this.revokeUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      });
+    } catch {
+      throw new ApiError(
+        503,
+        'APPLE_REVOKE_FAILED',
+        'Apple 連携の失効処理で通信エラーが発生しました。しばらくしてからお試しください。',
+      );
+    }
+
+    if (!response.ok) {
+      throw new ApiError(
+        503,
+        'APPLE_REVOKE_FAILED',
+        'Apple 連携の失効処理に失敗しました。しばらくしてからお試しください。',
+        { upstreamStatus: response.status },
+      );
+    }
   }
 }

@@ -42,4 +42,18 @@ export interface AppleIdentityClient {
     clientId: string,
     now: UtcTimestamp,
   ): Promise<string>;
+
+  /**
+   * アカウント削除時に Apple /auth/revoke を呼び出して Apple リフレッシュトークンを失効する。
+   * 失敗時は例外を握り潰さず ApiError(503) を送出する。
+   *
+   * @param refreshToken 復号済み Apple リフレッシュトークン
+   * @param clientId 対象クライアント ID（Bundle ID または Service ID）
+   * @param now 実行基準 UTC 日時
+   */
+  revokeRefreshToken(
+    refreshToken: string,
+    clientId: string,
+    now: UtcTimestamp,
+  ): Promise<void>;
 }

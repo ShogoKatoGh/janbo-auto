@@ -6,7 +6,7 @@ import type { JwtTokenSigner } from './JwtTokenSigner.js';
 const BEARER_PREFIX = 'Bearer ';
 
 /**
- * Authorization: Bearer ヘッダの JWT 検証と有効ユーザー（ACTIVE）照合を担う共通認証クラス。
+ * Authorization: Bearer ヘッダの JWT 検証とユーザー照合を担う共通認証クラス。
  */
 export class BearerAuthenticator {
   private readonly jwtTokenSigner: JwtTokenSigner;
@@ -31,13 +31,13 @@ export class BearerAuthenticator {
   }
 
   /**
-   * Bearer トークンを必須検証し、ACTIVE なログインユーザーレコードを返す。
-   * トークン欠落・不正・期限切れ・ユーザー不在・DELETED ユーザーは 401 Unauthorized を送出する。
+   * Bearer トークンの JWT 署名・期限・ユーザー実在を検証し、ACTIVE・DELETED いずれの UserRecord も返す。
+   * トークン欠落・不正・期限切れ・ユーザー不在は 401 Unauthorized を送出する（DELETE /api/v1/account の STATE-M_USER-004 判定用）。
    *
    * @param request 受信 HTTP リクエスト
-   * @returns 有効なログインユーザーレコード
+   * @returns 検証済みユーザーレコード
    */
-  async authenticateRequired(request: Request): Promise<UserRecord> {
+  async authenticateAllowDeleted(request: Request): Promise<UserRecord> {
     const authHeader = request.headers.get('Authorization');
     if (authHeader === null || !authHeader.startsWith(BEARER_PREFIX)) {
       throw new ApiError(401, 'UNAUTHORIZED', 'ログイン認証が必要です。');
@@ -48,7 +48,22 @@ export class BearerAuthenticator {
     }
     const verified = await this.jwtTokenSigner.verifyAccessToken(token, this.clock.now());
     const user = await this.userRepository.findById(verified.userId);
-    if (user === null || user.userStatus !== 'ACTIVE') {
+    if (user === null) {
+      throw new ApiError(401, 'ACCOUNT_DELETED', 'このアカウントは現在利用できません。');
+    }
+    return user;
+  }
+
+  /**
+   * Bearer トークンを必須検証し、ACTIVE なログインユーザーレコードを返す。
+   * トークン欠落・不正・期限切れ・ユーザー不在・DELETED ユーザーは 401 Unauthorized を送出する。
+   *
+   * @param request 受信 HTTP リクエスト
+   * @returns 有効なログインユーザーレコード
+   */
+  async authenticateRequired(request: Request): Promise<UserRecord> {
+    const user = await this.authenticateAllowDeleted(request);
+    if (user.userStatus !== 'ACTIVE') {
       throw new ApiError(401, 'ACCOUNT_DELETED', 'このアカウントは現在利用できません。');
     }
     return user;

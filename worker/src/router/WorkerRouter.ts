@@ -7,26 +7,39 @@ import type { AppleIdentityClient } from '../external/AppleIdentityClient.js';
 import type { EmailSender } from '../external/EmailSender.js';
 import { LiveAppleIdentityClient } from '../external/LiveAppleIdentityClient.js';
 import { ResendEmailSender } from '../external/ResendEmailSender.js';
+import { AccountDeletionRepository } from '../repositories/AccountDeletionRepository.js';
 import { EmailOtpRepository } from '../repositories/EmailOtpRepository.js';
 import { RefreshTokenRepository } from '../repositories/RefreshTokenRepository.js';
+import { SyncRepository } from '../repositories/SyncRepository.js';
 import { UserRepository } from '../repositories/UserRepository.js';
+import { AccountRoute } from '../routes/AccountRoute.js';
 import { AuthRoute } from '../routes/AuthRoute.js';
 import { HealthRoute } from '../routes/HealthRoute.js';
+import { SyncRoute } from '../routes/SyncRoute.js';
 import { AesGcmCipher } from '../security/AesGcmCipher.js';
 import { BearerAuthenticator } from '../security/BearerAuthenticator.js';
+import type { IdempotencyStore } from '../security/IdempotencyStore.js';
+import { InMemoryIdempotencyStore } from '../security/InMemoryIdempotencyStore.js';
 import { InMemoryRateLimiter } from '../security/InMemoryRateLimiter.js';
 import { JwtTokenSigner } from '../security/JwtTokenSigner.js';
 import type { RateLimiter } from '../security/RateLimiter.js';
 import { SecretHasher } from '../security/SecretHasher.js';
+import { AccountService } from '../services/AccountService.js';
 import { AuthService } from '../services/AuthService.js';
+import { SyncService } from '../services/SyncService.js';
 
 const HEALTH_PATH = '/api/v1/health';
+const ACCOUNT_PATH = '/api/v1/account';
 const AUTH_PATHS = new Set<string>([
   '/api/v1/auth/otp/request',
   '/api/v1/auth/otp/verify',
   '/api/v1/auth/apple',
   '/api/v1/auth/refresh',
   '/api/v1/auth/logout',
+]);
+const SYNC_PATHS = new Set<string>([
+  '/api/v1/sync/initial-upload',
+  '/api/v1/sync/bootstrap',
 ]);
 const ALLOWED_CORS_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const ALLOWED_CORS_HEADERS = 'Authorization, Content-Type';
@@ -38,12 +51,13 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 
 /**
- * WorkerRouter へ外部連携クライアント・レート制限器・時計を差し替えるための依存注入オプション。
+ * WorkerRouter へ外部連携クライアント・レート制限器・冪等ストア・時計を差し替えるための依存注入オプション。
  */
 export interface WorkerRouterDependencies {
   readonly emailSender?: EmailSender;
   readonly appleIdentityClient?: AppleIdentityClient;
   readonly rateLimiter?: RateLimiter;
+  readonly idempotencyStore?: IdempotencyStore;
   readonly clock?: Clock;
 }
 
@@ -58,7 +72,7 @@ export class WorkerRouter {
    * 設定保持クラスおよび任意の差し替え依存を受け取りルーターを生成する。
    *
    * @param config Workers 実行環境設定
-   * @param dependencies 外部クライアント・レート制限器・時計の任意差し替え依存
+   * @param dependencies 外部クライアント・レート制限器・冪等ストア・時計の任意差し替え依存
    */
   constructor(config: WorkerConfig, dependencies: WorkerRouterDependencies = {}) {
     this.config = config;
@@ -135,6 +149,65 @@ export class WorkerRouter {
   }
 
   /**
+   * アカウント管理ルート（/api/v1/account）処理用の AccountRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み AccountRoute
+   */
+  createAccountRoute(): AccountRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const deletionRepository = new AccountDeletionRepository(gateway);
+    const jwtTokenSigner = new JwtTokenSigner(
+      this.config.requireJwtSigningSecret(),
+      this.config.requirePublicBaseUrl(),
+    );
+    const aesGcmCipher = new AesGcmCipher(this.config.requireTokenEncryptionKey());
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const appleIdentityClient =
+      this.dependencies.appleIdentityClient ??
+      new LiveAppleIdentityClient(
+        this.config.requireAppleTeamId(),
+        this.config.requireAppleKeyId(),
+        this.config.requireApplePrivateKey(),
+      );
+    const accountService = new AccountService({
+      config: this.config,
+      userRepository,
+      deletionRepository,
+      aesGcmCipher,
+      appleIdentityClient,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new AccountRoute(accountService, bearerAuthenticator);
+  }
+
+  /**
+   * 初期同期ルート（/api/v1/sync/*）処理用の SyncRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み SyncRoute
+   */
+  createSyncRoute(): SyncRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const syncRepository = new SyncRepository(gateway);
+    const jwtTokenSigner = new JwtTokenSigner(
+      this.config.requireJwtSigningSecret(),
+      this.config.requirePublicBaseUrl(),
+    );
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const idempotencyStore = this.dependencies.idempotencyStore ?? new InMemoryIdempotencyStore();
+    const syncService = new SyncService({
+      userRepository,
+      syncRepository,
+      idempotencyStore,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new SyncRoute(syncService, bearerAuthenticator);
+  }
+
+  /**
    * HTTP リクエストを処理し、正常応答または統一エラー JSON 応答を返す。
    *
    * @param request 受信 HTTP リクエスト
@@ -176,6 +249,14 @@ export class WorkerRouter {
 
       if (AUTH_PATHS.has(url.pathname)) {
         return await this.createAuthRoute().handle(request, url.pathname, responseHeaders);
+      }
+
+      if (url.pathname === ACCOUNT_PATH) {
+        return await this.createAccountRoute().handle(request, responseHeaders);
+      }
+
+      if (SYNC_PATHS.has(url.pathname)) {
+        return await this.createSyncRoute().handle(request, url.pathname, responseHeaders);
       }
 
       throw new ApiError(404, 'NOT_FOUND', '指定されたエンドポイントは見つかりません。');

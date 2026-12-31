@@ -296,4 +296,63 @@ export class UserRepository {
       [appleRefreshTokenEnc, nowIso, subjectId],
     );
   }
+
+  /**
+   * 指定ユーザーに紐づく全認証手段レコードを取得する。
+   *
+   * @param userId 対象ユーザー ID
+   * @returns 連携済み認証手段レコード一覧
+   */
+  async listAuthByUserId(userId: string): Promise<UserAuthRecord[]> {
+    const rows = await this.gateway.queryAll<RawUserAuthRow>(
+      `SELECT AUTH_PROVIDER_TYPE, PROVIDER_SUBJECT_ID, USER_ID, EMAIL_ADDRESS, APPLE_REFRESH_TOKEN_ENC, LINKED_DATETIME
+         FROM M_USER_AUTH
+        WHERE USER_ID = ?
+        ORDER BY LINKED_DATETIME ASC, AUTH_PROVIDER_TYPE ASC`,
+      [userId],
+    );
+    const result: UserAuthRecord[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (row !== undefined) {
+        result.push({
+          authProviderType: row.AUTH_PROVIDER_TYPE,
+          providerSubjectId: row.PROVIDER_SUBJECT_ID,
+          userId: row.USER_ID,
+          emailAddress: row.EMAIL_ADDRESS,
+          appleRefreshTokenEnc: row.APPLE_REFRESH_TOKEN_ENC,
+          linkedDatetime: row.LINKED_DATETIME,
+        });
+      }
+    }
+    return result;
+  }
+
+  /**
+   * 楽観ロック（LOCK_VERSION）を用いて有効ユーザーの表示名を更新する。
+   *
+   * @param userId 対象ユーザー ID
+   * @param displayName 更新後の検証済み表示名
+   * @param baseVersion クライアント保持の楽観ロックバージョン
+   * @param now 更新日時
+   * @returns 更新成功時は true、バージョン不一致または非 ACTIVE 時は false
+   */
+  async updateDisplayNameWithLock(
+    userId: string,
+    displayName: DisplayName,
+    baseVersion: number,
+    now: UtcTimestamp,
+  ): Promise<boolean> {
+    const result = await this.gateway.execute(
+      `UPDATE M_USER
+          SET DISPLAY_NAME = ?,
+              LOCK_VERSION = LOCK_VERSION + 1,
+              SYS_UPDATED_DATETIME = ?
+        WHERE USER_ID = ?
+          AND USER_STATUS = 'ACTIVE'
+          AND LOCK_VERSION = ?`,
+      [displayName.toString(), now.toIsoString(), userId, baseVersion],
+    );
+    return result.meta.changes === 1;
+  }
 }
