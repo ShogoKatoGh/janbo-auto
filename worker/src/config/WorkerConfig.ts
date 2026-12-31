@@ -5,7 +5,7 @@ import type { WorkerEnv } from './WorkerEnv.js';
 /**
  * テキスト系環境設定・Secret キー名型。
  */
-export type WorkerTextConfigKey = Exclude<keyof WorkerEnv, 'DB'>;
+export type WorkerTextConfigKey = Exclude<keyof WorkerEnv, 'DB' | 'GAME_SESSION_ROOM'>;
 
 const ALLOWED_LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1']);
 
@@ -52,6 +52,20 @@ export class WorkerConfig {
       });
     }
     return this.rawEnv.DB;
+  }
+
+  /**
+   * GameSessionRoom Durable Object 名前空間バインディングを取得する。未バインドの場合は即エラーを送出する。
+   *
+   * @returns DurableObjectNamespace バインディング
+   */
+  requireGameSessionRoomNamespace(): DurableObjectNamespace {
+    if (this.rawEnv.GAME_SESSION_ROOM === undefined) {
+      throw new ApiError(500, 'CONFIG_MISSING', '必須設定 GAME_SESSION_ROOM が未設定です。', {
+        missingKey: 'GAME_SESSION_ROOM',
+      });
+    }
+    return this.rawEnv.GAME_SESSION_ROOM;
   }
 
   /**
@@ -233,6 +247,7 @@ export class WorkerConfig {
    */
   validateAllRequired(): void {
     this.requireDb();
+    this.requireGameSessionRoomNamespace();
     this.requirePublicBaseUrl();
     this.isOriginAllowed('https://validation-check.invalid');
     this.requireAppleBundleId();

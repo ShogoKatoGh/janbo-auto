@@ -1,5 +1,6 @@
 import type { Clock } from '../clock/Clock.js';
 import type { WorkerConfig } from '../config/WorkerConfig.js';
+import type { GameSessionRoomGateway } from '../durable/GameSessionRoomGateway.js';
 import { ApiError } from '../errors/ApiError.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
 import type { GameSessionRepository } from '../repositories/GameSessionRepository.js';
@@ -34,9 +35,10 @@ export class SessionPublicShareService {
   private readonly sessionPublicShareRepository: SessionPublicShareRepository;
   private readonly rateLimiter: RateLimiter;
   private readonly clock: Clock;
+  private readonly roomGateway: GameSessionRoomGateway;
 
   /**
-   * 閲覧共有制御に必要な設定・リポジトリ・レート制限器・時計を保持するサービスを生成する。
+   * 閲覧共有制御に必要な設定・リポジトリ・レート制限器・時計・DO ルームゲートウェイを保持するサービスを生成する。
    *
    * @param dependencies 依存コンポーネント一式
    */
@@ -46,16 +48,19 @@ export class SessionPublicShareService {
     readonly sessionPublicShareRepository: SessionPublicShareRepository;
     readonly rateLimiter: RateLimiter;
     readonly clock: Clock;
+    readonly roomGateway: GameSessionRoomGateway;
   }) {
     this.config = dependencies.config;
     this.gameSessionRepository = dependencies.gameSessionRepository;
     this.sessionPublicShareRepository = dependencies.sessionPublicShareRepository;
     this.rateLimiter = dependencies.rateLimiter;
     this.clock = dependencies.clock;
+    this.roomGateway = dependencies.roomGateway;
   }
 
   /**
    * 参加ログインメンバーによる閲覧共有の初回作成または公開状態・有効期限更新を実行する（AUTH-CLD-011 / RULE-CLD-012）。
+   * 共有対局（SHARED）は DO 内で直列実行＋即時配信し、単独対局（PRIVATE）は D1 へ直接実行する。
    *
    * @param authenticatedUser Bearer 認証済みユーザー
    * @param gameSessionId 対象対局セッション ID
@@ -63,6 +68,30 @@ export class SessionPublicShareService {
    * @returns 更新済み閲覧共有情報および共有 URL
    */
   async upsertPublicShare(
+    authenticatedUser: UserRecord,
+    gameSessionId: string,
+    body: JsonRequestBody,
+  ): Promise<PublicShareMutationOutcome> {
+    const snapshot = await this.gameSessionRepository.findById(gameSessionId);
+    if (snapshot !== null && snapshot.shareScopeType === 'SHARED') {
+      return this.roomGateway.upsertPublicShare(
+        gameSessionId,
+        authenticatedUser.userId,
+        body.toPlainObject(),
+      );
+    }
+    return this.executeUpsertPublicShareDirect(authenticatedUser, gameSessionId, body);
+  }
+
+  /**
+   * 閲覧共有の初回作成または公開状態・有効期限更新を D1 へ直接実行する（DO runSerialized 内および PRIVATE 対局共用）。
+   *
+   * @param authenticatedUser 認証済みユーザー
+   * @param gameSessionId 対象対局セッション ID
+   * @param body 入力 JsonRequestBody
+   * @returns 更新済み閲覧共有情報および共有 URL
+   */
+  async executeUpsertPublicShareDirect(
     authenticatedUser: UserRecord,
     gameSessionId: string,
     body: JsonRequestBody,
@@ -178,6 +207,7 @@ export class SessionPublicShareService {
 
   /**
    * 参加ログインメンバーによる公開トークン再発行を実行し、旧トークンを即時失効させる（AUTH-CLD-011 / RULE-CLD-012）。
+   * 共有対局（SHARED）は DO 内で直列実行＋即時配信し、単独対局（PRIVATE）は D1 へ直接実行する。
    *
    * @param authenticatedUser Bearer 認証済みユーザー
    * @param gameSessionId 対象対局セッション ID
@@ -185,6 +215,30 @@ export class SessionPublicShareService {
    * @returns 再発行後の閲覧共有情報および新共有 URL
    */
   async rotatePublicShare(
+    authenticatedUser: UserRecord,
+    gameSessionId: string,
+    body: JsonRequestBody,
+  ): Promise<PublicShareMutationOutcome> {
+    const snapshot = await this.gameSessionRepository.findById(gameSessionId);
+    if (snapshot !== null && snapshot.shareScopeType === 'SHARED') {
+      return this.roomGateway.rotatePublicShare(
+        gameSessionId,
+        authenticatedUser.userId,
+        body.toPlainObject(),
+      );
+    }
+    return this.executeRotatePublicShareDirect(authenticatedUser, gameSessionId, body);
+  }
+
+  /**
+   * 公開トークン再発行を D1 へ直接実行する（DO runSerialized 内および PRIVATE 対局共用）。
+   *
+   * @param authenticatedUser 認証済みユーザー
+   * @param gameSessionId 対象対局セッション ID
+   * @param body 入力 JsonRequestBody（baseVersion 必須）
+   * @returns 再発行後の閲覧共有情報および新共有 URL
+   */
+  async executeRotatePublicShareDirect(
     authenticatedUser: UserRecord,
     gameSessionId: string,
     body: JsonRequestBody,

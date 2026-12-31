@@ -1,5 +1,6 @@
 import type { Clock } from '../clock/Clock.js';
 import type { WorkerConfig } from '../config/WorkerConfig.js';
+import type { GameSessionRoomGateway } from '../durable/GameSessionRoomGateway.js';
 import { ApiError } from '../errors/ApiError.js';
 import type { AppleIdentityClient } from '../external/AppleIdentityClient.js';
 import type { AccountDeletionRepository } from '../repositories/AccountDeletionRepository.js';
@@ -31,9 +32,10 @@ export class AccountService {
   private readonly aesGcmCipher: AesGcmCipher;
   private readonly appleIdentityClient: AppleIdentityClient;
   private readonly clock: Clock;
+  private readonly roomGateway: GameSessionRoomGateway;
 
   /**
-   * アカウント管理に必要なリポジトリ・暗号器・Apple 連携クライアント・時計を保持するサービスを生成する。
+   * アカウント管理に必要なリポジトリ・暗号器・Apple 連携クライアント・時計・DO ルームゲートウェイを保持するサービスを生成する。
    */
   constructor(dependencies: {
     readonly config: WorkerConfig;
@@ -42,6 +44,7 @@ export class AccountService {
     readonly aesGcmCipher: AesGcmCipher;
     readonly appleIdentityClient: AppleIdentityClient;
     readonly clock: Clock;
+    readonly roomGateway: GameSessionRoomGateway;
   }) {
     this.config = dependencies.config;
     this.userRepository = dependencies.userRepository;
@@ -49,6 +52,7 @@ export class AccountService {
     this.aesGcmCipher = dependencies.aesGcmCipher;
     this.appleIdentityClient = dependencies.appleIdentityClient;
     this.clock = dependencies.clock;
+    this.roomGateway = dependencies.roomGateway;
   }
 
   /**
@@ -166,6 +170,10 @@ export class AccountService {
       );
     }
 
+    const affectedSharedSessionIds = await this.deletionRepository.listAffectedSharedSessionIds(
+      latestUser.userId,
+    );
+
     const deleted = await this.deletionRepository.executeFiveStageDeletion({
       userId: latestUser.userId,
       expectedLockVersion: latestUser.lockVersion,
@@ -186,6 +194,13 @@ export class AccountService {
           user: afterProfile,
         },
       );
+    }
+
+    for (let i = 0; i < affectedSharedSessionIds.length; i += 1) {
+      const sessionId = affectedSharedSessionIds[i];
+      if (sessionId !== undefined) {
+        await this.roomGateway.notifyUserWithdrawn(sessionId, latestUser.userId);
+      }
     }
 
     return {

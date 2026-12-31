@@ -2,6 +2,7 @@ import type { Clock } from '../clock/Clock.js';
 import { SystemClock } from '../clock/SystemClock.js';
 import type { WorkerConfig } from '../config/WorkerConfig.js';
 import { D1DatabaseGateway } from '../db/D1DatabaseGateway.js';
+import { GameSessionRoomGateway } from '../durable/GameSessionRoomGateway.js';
 import { ApiError } from '../errors/ApiError.js';
 import type { AppleIdentityClient } from '../external/AppleIdentityClient.js';
 import type { EmailSender } from '../external/EmailSender.js';
@@ -205,6 +206,7 @@ export class WorkerRouter {
       aesGcmCipher,
       appleIdentityClient,
       clock,
+      roomGateway: this.createRequiredRoomGateway(),
     });
     const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
     return new AccountRoute(accountService, bearerAuthenticator);
@@ -246,6 +248,15 @@ export class WorkerRouter {
   }
 
   /**
+   * 必須バインディング GAME_SESSION_ROOM から GameSessionRoomGateway を生成する。未バインド時は即 500 CONFIG_MISSING を送出する。
+   *
+   * @returns GameSessionRoomGateway
+   */
+  createRequiredRoomGateway(): GameSessionRoomGateway {
+    return new GameSessionRoomGateway(this.config.requireGameSessionRoomNamespace());
+  }
+
+  /**
    * クラウド対局ルート（/api/v1/sessions*）処理用の SessionRoute インスタンスを構成して返す。
    *
    * @returns 構成済み SessionRoute
@@ -256,10 +267,9 @@ export class WorkerRouter {
     const guestPlayerRepository = new GuestPlayerRepository(gateway);
     const scoringRuleRepository = new ScoringRuleRepository(gateway);
     const gameSessionRepository = new GameSessionRepository(gateway);
-    const jwtTokenSigner = new JwtTokenSigner(
-      this.config.requireJwtSigningSecret(),
-      this.config.requirePublicBaseUrl(),
-    );
+    const jwtSecret = this.config.requireJwtSigningSecret();
+    const issuer = this.config.requirePublicBaseUrl();
+    const jwtTokenSigner = new JwtTokenSigner(jwtSecret, issuer);
     const clock = this.dependencies.clock ?? new SystemClock();
     const idempotencyStore = this.dependencies.idempotencyStore ?? new InMemoryIdempotencyStore();
     const gameSessionService = new GameSessionService({
@@ -270,7 +280,14 @@ export class WorkerRouter {
       clock,
     });
     const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
-    return new SessionRoute(gameSessionService, bearerAuthenticator);
+    return new SessionRoute({
+      gameSessionService,
+      bearerAuthenticator,
+      jwtTokenSigner,
+      userRepository,
+      clock,
+      roomGateway: this.createRequiredRoomGateway(),
+    });
   }
 
   /**
@@ -364,6 +381,7 @@ export class WorkerRouter {
       userRepository,
       idempotencyStore,
       clock,
+      roomGateway: this.createRequiredRoomGateway(),
     });
     const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
     return new GuestClaimRoute(guestClaimService, bearerAuthenticator);
@@ -395,6 +413,7 @@ export class WorkerRouter {
       rateLimiter,
       idempotencyStore,
       clock,
+      roomGateway: this.createRequiredRoomGateway(),
     });
     const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
     return new SessionInviteRoute(sessionInviteService, bearerAuthenticator);
@@ -422,6 +441,7 @@ export class WorkerRouter {
       sessionPublicShareRepository,
       rateLimiter,
       clock,
+      roomGateway: this.createRequiredRoomGateway(),
     });
     const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
     return new SessionPublicShareRoute(sessionPublicShareService, bearerAuthenticator);

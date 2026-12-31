@@ -135,6 +135,17 @@ export class GameSessionService {
   }
 
   /**
+   * 指定対局セッションが共有対局（SHARE_SCOPE_TYPE = 'SHARED'）かを判定する。不在時は false を返す。
+   *
+   * @param gameSessionId 対象対局セッション ID
+   * @returns 共有対局である場合 true
+   */
+  async isSharedSession(gameSessionId: string): Promise<boolean> {
+    const snapshot = await this.gameSessionRepository.findById(gameSessionId);
+    return snapshot !== null && snapshot.shareScopeType === 'SHARED';
+  }
+
+  /**
    * 新規対局を mutationId 冪等・参加者検証・適用ルール凍結付きで作成する（STATE-T_GAME_SESSION-001）。
    *
    * @param authenticatedUser Bearer 認証済みユーザー
@@ -204,15 +215,22 @@ export class GameSessionService {
    * @param authenticatedUser Bearer 認証済みユーザー
    * @param gameSessionId 対象対局セッション ID
    * @param body 入力 JsonRequestBody
+   * @param options DO 内実行時の重複読取・重複解析・重複冪等抑止オプション
    * @returns 更新確定結果
    */
   async mutateSession(
     authenticatedUser: UserRecord,
     gameSessionId: string,
     body: JsonRequestBody,
+    options: {
+      readonly preloadedSnapshot?: GameSessionSnapshot;
+      readonly parsedCommand?: SessionMutationCommand;
+      readonly skipIdempotencyStore?: boolean;
+    } = {},
   ): Promise<SessionMutationOutcome> {
-    const command = new SessionMutationCommand(body);
-    const current = await this.gameSessionRepository.findById(gameSessionId);
+    const command = options.parsedCommand ?? new SessionMutationCommand(body);
+    const current =
+      options.preloadedSnapshot ?? (await this.gameSessionRepository.findById(gameSessionId));
     if (current === null) {
       throw new ApiError(404, 'SESSION_NOT_FOUND', '指定された対局が見つかりません。');
     }
@@ -220,10 +238,13 @@ export class GameSessionService {
       throw new ApiError(403, 'SESSION_FORBIDDEN', 'この対局を編集する権限がありません。');
     }
 
+    const useIdempotencyStore = options.skipIdempotencyStore !== true;
     const idempotencyKey = `session-mutation:${authenticatedUser.userId}:${gameSessionId}:${command.mutationId}`;
-    const cached = this.idempotencyStore.get<SessionMutationOutcome>(idempotencyKey);
-    if (cached !== null) {
-      return cached;
+    if (useIdempotencyStore) {
+      const cached = this.idempotencyStore.get<SessionMutationOutcome>(idempotencyKey);
+      if (cached !== null) {
+        return cached;
+      }
     }
 
     if (command.isRestoreRequest()) {
@@ -321,7 +342,9 @@ export class GameSessionService {
         lockVersion: command.baseVersion + 1,
         deletedDatetime: nowIso,
       };
-      this.idempotencyStore.set(idempotencyKey, deletedOutcome);
+      if (useIdempotencyStore) {
+        this.idempotencyStore.set(idempotencyKey, deletedOutcome);
+      }
       return deletedOutcome;
     }
 
@@ -336,7 +359,9 @@ export class GameSessionService {
       lockVersion: updated.lockVersion,
       session: updated.toResponseItem(),
     };
-    this.idempotencyStore.set(idempotencyKey, updatedOutcome);
+    if (useIdempotencyStore) {
+      this.idempotencyStore.set(idempotencyKey, updatedOutcome);
+    }
     return updatedOutcome;
   }
 

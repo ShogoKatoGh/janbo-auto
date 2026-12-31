@@ -18,3 +18,11 @@ binding = "DB"
 database_name = "jantaku-db"
 database_id = "bdb4ec5e-a229-412d-91cc-d6ae85caaa9c"
 migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "GAME_SESSION_ROOM"
+class_name = "GameSessionRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameSessionRoom"]

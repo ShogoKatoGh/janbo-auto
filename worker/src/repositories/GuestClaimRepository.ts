@@ -260,6 +260,39 @@ export class GuestClaimRepository {
   }
 
   /**
+   * 対象ゲストが GUEST 枠として参加している全 ACTIVE 対局セッション ID 一覧を取得する。
+   *
+   * @param ownerUserId ゲスト所有ユーザー ID
+   * @param guestPlayerId ゲストプレイヤー ID
+   * @returns 対象 ACTIVE 対局セッション ID 一覧
+   */
+  async listTargetActiveSessionIds(
+    ownerUserId: string,
+    guestPlayerId: string,
+  ): Promise<readonly string[]> {
+    const rows = await this.gateway.queryAll<{ readonly GAME_SESSION_ID: string }>(
+      `SELECT DISTINCT s.GAME_SESSION_ID
+         FROM T_GAME_SESSION s
+        INNER JOIN T_GAME_PARTICIPANT p
+           ON p.GAME_SESSION_ID = s.GAME_SESSION_ID
+          AND p.PARTICIPANT_TYPE = 'GUEST'
+          AND p.OWNER_USER_ID = ?
+          AND p.GUEST_PLAYER_ID = ?
+        WHERE s.SESSION_STATUS = 'ACTIVE'
+        ORDER BY s.GAME_SESSION_ID ASC`,
+      [ownerUserId, guestPlayerId],
+    );
+    const sessionIds: string[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (row !== undefined) {
+        sessionIds.push(row.GAME_SESSION_ID);
+      }
+    }
+    return sessionIds;
+  }
+
+  /**
    * 過去ゲスト一括引き継ぎ承認を単一 D1 バッチトランザクションで原子実行する（STATE-T_GUEST_CLAIM_REQUEST-002）。
    * 付随 OPEN 招待の REVOKED 化・対象 ACTIVE 対局の SHARED 化＆LOCK_VERSION + 1・全対象スロット USER 化・
    * 同一ゲストの他 PENDING 申請 CANCELLED 化・M_GUEST_PLAYER 連携記録・本申請 APPROVED 化を一括実行する。

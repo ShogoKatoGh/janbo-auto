@@ -4,6 +4,8 @@ import { WorkerRouter } from './router/WorkerRouter.js';
 import { InMemoryIdempotencyStore } from './security/InMemoryIdempotencyStore.js';
 import { InMemoryRateLimiter } from './security/InMemoryRateLimiter.js';
 
+export { GameSessionRoom } from './durable/GameSessionRoom.js';
+
 const sharedRateLimiter = new InMemoryRateLimiter();
 const sharedIdempotencyStore = new InMemoryIdempotencyStore();
 

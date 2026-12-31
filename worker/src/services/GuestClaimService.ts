@@ -1,4 +1,5 @@
 import type { Clock } from '../clock/Clock.js';
+import type { GameSessionRoomGateway } from '../durable/GameSessionRoomGateway.js';
 import { ApiError } from '../errors/ApiError.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
 import type { FriendRelationRepository } from '../repositories/FriendRelationRepository.js';
@@ -53,11 +54,12 @@ export class GuestClaimService {
   private readonly userRepository: UserRepository;
   private readonly idempotencyStore: IdempotencyStore;
   private readonly clock: Clock;
+  private readonly roomGateway: GameSessionRoomGateway;
 
   /**
-   * 引き継ぎ処理に必要なリポジトリ・冪等ストア・時計を保持するサービスを生成する。
+   * 引き継ぎ処理に必要なリポジトリ・冪等ストア・時計・DO ルームゲートウェイを保持するサービスを生成する。
    *
-   * @param dependencies 依存リポジトリ・冪等ストア・時計
+   * @param dependencies 依存リポジトリ・冪等ストア・時計・DO ルームゲートウェイ
    */
   constructor(dependencies: {
     readonly guestClaimRepository: GuestClaimRepository;
@@ -66,6 +68,7 @@ export class GuestClaimService {
     readonly userRepository: UserRepository;
     readonly idempotencyStore: IdempotencyStore;
     readonly clock: Clock;
+    readonly roomGateway: GameSessionRoomGateway;
   }) {
     this.guestClaimRepository = dependencies.guestClaimRepository;
     this.guestPlayerRepository = dependencies.guestPlayerRepository;
@@ -73,6 +76,7 @@ export class GuestClaimService {
     this.userRepository = dependencies.userRepository;
     this.idempotencyStore = dependencies.idempotencyStore;
     this.clock = dependencies.clock;
+    this.roomGateway = dependencies.roomGateway;
   }
 
   /**
@@ -284,6 +288,11 @@ export class GuestClaimService {
       throw conflicts.toConflictError();
     }
 
+    const targetSessionIds = await this.guestClaimRepository.listTargetActiveSessionIds(
+      claim.ownerUserId,
+      claim.guestPlayerId,
+    );
+
     const result = await this.guestClaimRepository.approveWithLock({
       claimRequestId: claim.claimRequestId,
       ownerUserId: claim.ownerUserId,
@@ -339,6 +348,12 @@ export class GuestClaimService {
       revokedInviteCount: result.revokedInviteCount,
       cancelledOtherClaimCount: result.cancelledOtherClaimCount,
     };
+    for (let i = 0; i < targetSessionIds.length; i += 1) {
+      const sessionId = targetSessionIds[i];
+      if (sessionId !== undefined) {
+        await this.roomGateway.broadcastRefresh(sessionId);
+      }
+    }
     this.idempotencyStore.set(idempotencyKey, outcome);
     return outcome;
   }

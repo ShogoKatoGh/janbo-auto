@@ -32,6 +32,15 @@ export class JsonRequestBody {
   }
 
   /**
+   * 保持するフィールドの浅いコピーをプレーンオブジェクトとして返す（DO 内部転送シリアライズ用）。
+   *
+   * @returns フィールドコピー
+   */
+  toPlainObject(): Record<string, unknown> {
+    return { ...this.fields };
+  }
+
+  /**
    * 指定キーが undefined 以外の値を持つかを返す。
    *
    * @param fieldName 項目物理名

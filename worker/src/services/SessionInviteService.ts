@@ -1,5 +1,6 @@
 import type { Clock } from '../clock/Clock.js';
 import type { WorkerConfig } from '../config/WorkerConfig.js';
+import type { GameSessionRoomGateway } from '../durable/GameSessionRoomGateway.js';
 import { ApiError } from '../errors/ApiError.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
 import type { FriendRelationRepository } from '../repositories/FriendRelationRepository.js';
@@ -109,9 +110,10 @@ export class SessionInviteService {
   private readonly rateLimiter: RateLimiter;
   private readonly idempotencyStore: IdempotencyStore;
   private readonly clock: Clock;
+  private readonly roomGateway: GameSessionRoomGateway;
 
   /**
-   * 招待処理に必要な設定・リポジトリ・ハッシュ器・レート制限器・冪等ストア・時計を保持するサービスを生成する。
+   * 招待処理に必要な設定・リポジトリ・ハッシュ器・レート制限器・冪等ストア・時計・DO ルームゲートウェイを保持するサービスを生成する。
    *
    * @param dependencies 依存コンポーネント一式
    */
@@ -124,6 +126,7 @@ export class SessionInviteService {
     readonly rateLimiter: RateLimiter;
     readonly idempotencyStore: IdempotencyStore;
     readonly clock: Clock;
+    readonly roomGateway: GameSessionRoomGateway;
   }) {
     this.config = dependencies.config;
     this.gameSessionRepository = dependencies.gameSessionRepository;
@@ -133,6 +136,7 @@ export class SessionInviteService {
     this.rateLimiter = dependencies.rateLimiter;
     this.idempotencyStore = dependencies.idempotencyStore;
     this.clock = dependencies.clock;
+    this.roomGateway = dependencies.roomGateway;
   }
 
   /**
@@ -164,6 +168,7 @@ export class SessionInviteService {
 
   /**
    * 参加ログインメンバーによるゲスト枠招待 URL／QR を発行する（STATE-T_SESSION_INVITE-001 / AUTH-CLD-011）。
+   * 共有対局（SHARED）は DO 内で直列実行＋即時配信し、単独対局（PRIVATE）は D1 へ直接実行する。
    *
    * @param authenticatedUser Bearer 認証済みユーザー
    * @param gameSessionId 対象対局セッション ID
@@ -191,6 +196,31 @@ export class SessionInviteService {
       now,
     );
 
+    const snapshot = await this.gameSessionRepository.findById(gameSessionId);
+    if (snapshot !== null && snapshot.shareScopeType === 'SHARED') {
+      return this.roomGateway.issueInvite(
+        gameSessionId,
+        authenticatedUser.userId,
+        slotNo.toNumber(),
+      );
+    }
+    return this.executeIssueInviteDirect(authenticatedUser, gameSessionId, slotNo);
+  }
+
+  /**
+   * レート制限通過後のゲスト枠招待発行を D1 へ直接実行する（DO runSerialized 内および PRIVATE 対局共用）。
+   *
+   * @param authenticatedUser 認証済みユーザー
+   * @param gameSessionId 対象対局セッション ID
+   * @param slotNo 対象ゲスト枠番号
+   * @returns 発行された招待 URL およびトークン情報
+   */
+  async executeIssueInviteDirect(
+    authenticatedUser: UserRecord,
+    gameSessionId: string,
+    slotNo: ParticipantSlotNo,
+  ): Promise<IssueSessionInviteOutcome> {
+    const now = this.clock.now();
     const snapshot = await this.gameSessionRepository.findById(gameSessionId);
     if (snapshot === null) {
       throw new ApiError(404, 'SESSION_NOT_FOUND', '指定された対局が見つかりません。');
@@ -264,6 +294,7 @@ export class SessionInviteService {
 
   /**
    * 参加ログインメンバーによる指定ゲスト枠の OPEN 招待を取り消す（STATE-T_SESSION_INVITE-003 / AUTH-CLD-011）。
+   * 共有対局（SHARED）は DO 内で直列実行＋即時配信し、単独対局（PRIVATE）は D1 へ直接実行する。
    *
    * @param authenticatedUser Bearer 認証済みユーザー
    * @param gameSessionId 対象対局セッション ID
@@ -272,6 +303,33 @@ export class SessionInviteService {
    * @returns 取消確定結果
    */
   async revokeInvite(
+    authenticatedUser: UserRecord,
+    gameSessionId: string,
+    slotNo: ParticipantSlotNo,
+    baseVersion: number | null,
+  ): Promise<RevokeSessionInviteOutcome> {
+    const snapshot = await this.gameSessionRepository.findById(gameSessionId);
+    if (snapshot !== null && snapshot.shareScopeType === 'SHARED') {
+      return this.roomGateway.revokeInvite(
+        gameSessionId,
+        authenticatedUser.userId,
+        slotNo.toNumber(),
+        baseVersion,
+      );
+    }
+    return this.executeRevokeInviteDirect(authenticatedUser, gameSessionId, slotNo, baseVersion);
+  }
+
+  /**
+   * 指定ゲスト枠の OPEN 招待取消を D1 へ直接実行する（DO runSerialized 内および PRIVATE 対局共用）。
+   *
+   * @param authenticatedUser 認証済みユーザー
+   * @param gameSessionId 対象対局セッション ID
+   * @param slotNo 対象参加枠番号
+   * @param baseVersion 任意の期待楽観ロックバージョン
+   * @returns 取消確定結果
+   */
+  async executeRevokeInviteDirect(
     authenticatedUser: UserRecord,
     gameSessionId: string,
     slotNo: ParticipantSlotNo,
@@ -419,7 +477,7 @@ export class SessionInviteService {
   }
 
   /**
-   * 招待 URL／QR からの参加枠受取を mutationId 冪等・単一 D1 バッチで原子実行する（STATE-T_SESSION_INVITE-002 / 005 / RULE-CLD-011）。
+   * 招待 URL／QR からの参加枠受取を対象対局の GameSessionRoom DO 経由で直列実行・SQLite 冪等・即時配信する（STATE-T_SESSION_INVITE-002 / 005 / RULE-CLD-011）。
    *
    * @param authenticatedUser Bearer 認証済みユーザー（受取者）
    * @param inviteToken 平文招待トークン
@@ -437,11 +495,42 @@ export class SessionInviteService {
     if (invite === null) {
       throw new ApiError(404, 'INVITE_NOT_FOUND', '指定された招待リンクが見つかりません。');
     }
+    return this.roomGateway.claimInvite(
+      invite.gameSessionId,
+      authenticatedUser.userId,
+      inviteToken,
+      { mutationId },
+    );
+  }
+
+  /**
+   * DO runSerialized 内で招待受取を D1 バッチ原子実行する（冪等管理は RoomSqlIdempotencyStore が担う）。
+   *
+   * @param authenticatedUser 認証済み受取ユーザー
+   * @param inviteToken 平文招待トークン
+   * @param body 入力 JsonRequestBody（mutationId 必須）
+   * @param skipIdempotencyStore DO 側 SQLite 冪等を使う場合 true
+   * @returns 受取確定結果
+   */
+  async executeClaimInviteDirect(
+    authenticatedUser: UserRecord,
+    inviteToken: string,
+    body: JsonRequestBody,
+    skipIdempotencyStore: boolean = false,
+  ): Promise<ClaimSessionInviteOutcome> {
+    const mutationId = body.requireString('mutationId');
+    const inviteTokenHash = await this.secretHasher.hashToken(inviteToken);
+    const invite = await this.sessionInviteRepository.findByTokenHash(inviteTokenHash);
+    if (invite === null) {
+      throw new ApiError(404, 'INVITE_NOT_FOUND', '指定された招待リンクが見つかりません。');
+    }
 
     const idempotencyKey = `invite-claim:${authenticatedUser.userId}:${inviteTokenHash}:${mutationId}`;
-    const cached = this.idempotencyStore.get<ClaimSessionInviteOutcome>(idempotencyKey);
-    if (cached !== null) {
-      return cached;
+    if (!skipIdempotencyStore) {
+      const cached = this.idempotencyStore.get<ClaimSessionInviteOutcome>(idempotencyKey);
+      if (cached !== null) {
+        return cached;
+      }
     }
 
     const now = this.clock.now();
@@ -535,7 +624,9 @@ export class SessionInviteService {
       friendStatus,
       unclaimedPastSessionCount,
     };
-    this.idempotencyStore.set(idempotencyKey, outcome);
+    if (!skipIdempotencyStore) {
+      this.idempotencyStore.set(idempotencyKey, outcome);
+    }
     return outcome;
   }
 }

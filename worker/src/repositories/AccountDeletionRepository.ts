@@ -38,6 +38,34 @@ export class AccountDeletionRepository {
   }
 
   /**
+   * 退会処理により招待失効・WITHDRAWN 匿名化変換が発生する全 ACTIVE 共有対局のセッション ID 一覧を取得する。
+   *
+   * @param userId 退会対象ユーザー ID
+   * @returns 影響を受ける ACTIVE 共有対局 ID 一覧
+   */
+  async listAffectedSharedSessionIds(userId: string): Promise<readonly string[]> {
+    const rows = await this.gateway.queryAll<{ readonly GAME_SESSION_ID: string }>(
+      `SELECT DISTINCT s.GAME_SESSION_ID
+         FROM T_GAME_SESSION s
+        INNER JOIN T_GAME_PARTICIPANT p
+           ON p.GAME_SESSION_ID = s.GAME_SESSION_ID
+        WHERE s.SHARE_SCOPE_TYPE = 'SHARED'
+          AND s.SESSION_STATUS = 'ACTIVE'
+          AND (p.USER_ID = ? OR p.OWNER_USER_ID = ?)
+        ORDER BY s.GAME_SESSION_ID ASC`,
+      [userId, userId],
+    );
+    const sessionIds: string[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (row !== undefined) {
+        sessionIds.push(row.GAME_SESSION_ID);
+      }
+    }
+    return sessionIds;
+  }
+
+  /**
    * 5段階アカウント削除手順①〜⑤を単一 D1 バッチトランザクションで原子実行する。
    * 全ステートメントに M_USER(ACTIVE かつ expectedLockVersion 一致) の前提ガードを付与し、競合・既削除時は DB 無変更を担保する。
    *
