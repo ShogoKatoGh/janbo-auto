@@ -1,3 +1,45 @@
+declare module '*src/domain/PointValue.js' {
+  export class PointValue {
+    constructor(value: number | string, options?: { readonly unit?: 'point' | 'tenths' | 'input' });
+    value(): number;
+    tenths(): number;
+    isZero(): boolean;
+    isPositive(): boolean;
+    isNegative(): boolean;
+    format(options?: { readonly signed?: boolean }): string;
+    displayTone(kind?: 'signed' | 'unsigned'): 'positive' | 'zero' | 'negative';
+  }
+}
+
+declare module '*src/domain/PointAmount.js' {
+  export class PointAmount {
+    constructor(
+      amount: number,
+      options?: {
+        readonly nonNegative?: boolean;
+        readonly positive?: boolean;
+        readonly label?: string;
+      },
+    );
+    value(): number;
+    isZero(): boolean;
+    isPositive(): boolean;
+    isNegative(): boolean;
+    format(options?: { readonly signed?: boolean; readonly withUnit?: boolean }): string;
+    displayTone(kind?: 'signed' | 'unsigned'): 'positive' | 'zero' | 'negative';
+  }
+}
+
+declare module '*src/domain/AverageRank.js' {
+  export class AverageRank {
+    constructor(value: number, options?: { readonly unit?: 'rank' | 'hundredths' });
+    value(): number;
+    hundredths(): number;
+    format(): string;
+    displayTone(kind?: 'unsigned'): 'positive';
+  }
+}
+
 declare module '*src/domain/ScoringRule.js' {
   export interface DomainScoringRuleParams {
     readonly id: string;
@@ -26,6 +68,8 @@ declare module '*src/domain/ScoringRule.js' {
 }
 
 declare module '*src/domain/TransferItem.js' {
+  import type { PointAmount } from '*src/domain/PointAmount.js';
+
   export interface DomainTransferItemParams {
     readonly fromPlayerId: string;
     readonly toPlayerId: string;
@@ -38,6 +82,7 @@ declare module '*src/domain/TransferItem.js' {
     fromPlayerId(): string;
     toPlayerId(): string;
     amount(): number;
+    pointAmount(): PointAmount;
     isSettled(): boolean;
     pairKey(): string;
     matches(other: TransferItem): boolean;
@@ -45,15 +90,60 @@ declare module '*src/domain/TransferItem.js' {
 }
 
 declare module '*src/domain/SettlementResult.js' {
+  import type { AverageRank } from '*src/domain/AverageRank.js';
+  import type { PointAmount } from '*src/domain/PointAmount.js';
+  import type { PointValue } from '*src/domain/PointValue.js';
   import type { TransferItem } from '*src/domain/TransferItem.js';
+
+  export interface DomainMemberStat {
+    readonly playerId: string;
+    readonly orderIndex: number;
+    readonly gamesPlayed: number;
+    readonly averageRank: AverageRank | null;
+    readonly averageRankText: string;
+    readonly totalPoints: PointValue;
+    readonly chips: number;
+    readonly pointAmount: number;
+    readonly chipAmount: number;
+    readonly gameBalance: number;
+    readonly feePaid: number;
+    readonly feeShare: number;
+    readonly settlementNet: number;
+    readonly gameBalanceAmount: PointAmount;
+    readonly feePaidAmount: PointAmount;
+    readonly feeShareAmount: PointAmount;
+    readonly settlementNetAmount: PointAmount;
+  }
+
+  export interface DomainHalfGameEntryResult {
+    readonly playerId: string;
+    readonly seatOrder: number;
+    readonly rank: number;
+    readonly totalPoint: PointValue;
+    readonly isBusted: boolean;
+    readonly yakitori: boolean;
+  }
+
+  export interface DomainHalfGameCalculation extends Iterable<DomainHalfGameEntryResult> {
+    readonly gameId: string;
+    readonly gameNumber: number;
+    entryResultFor(playerId: string): DomainHalfGameEntryResult | null;
+    [Symbol.iterator](): Iterator<DomainHalfGameEntryResult>;
+  }
 
   export class SettlementResult implements Iterable<TransferItem> {
     [Symbol.iterator](): Iterator<TransferItem>;
+    totalFee(): number;
+    totalFeeAmount(): PointAmount;
+    feeShareSum(): number;
+    chipSum(): number;
     isTransferSuppressed(): boolean;
     warningMessage(): string | null;
     transferCount(): number;
     findTransfer(fromPlayerId: string, toPlayerId: string): TransferItem | null;
     hasMatchingTransfer(savedTransfer: TransferItem): boolean;
+    memberStat(playerId: string): DomainMemberStat;
+    gameCalculation(gameId: string): DomainHalfGameCalculation;
   }
 }
 

@@ -16,6 +16,7 @@ import { GuestPlayerRepository } from '../repositories/GuestPlayerRepository.js'
 import { RefreshTokenRepository } from '../repositories/RefreshTokenRepository.js';
 import { ScoringRuleRepository } from '../repositories/ScoringRuleRepository.js';
 import { SessionInviteRepository } from '../repositories/SessionInviteRepository.js';
+import { SessionPublicShareRepository } from '../repositories/SessionPublicShareRepository.js';
 import { SyncRepository } from '../repositories/SyncRepository.js';
 import { UserRepository } from '../repositories/UserRepository.js';
 import { AccountRoute } from '../routes/AccountRoute.js';
@@ -26,6 +27,7 @@ import { GuestRoute } from '../routes/GuestRoute.js';
 import { HealthRoute } from '../routes/HealthRoute.js';
 import { RuleRoute } from '../routes/RuleRoute.js';
 import { SessionInviteRoute } from '../routes/SessionInviteRoute.js';
+import { SessionPublicShareRoute } from '../routes/SessionPublicShareRoute.js';
 import { SessionRoute } from '../routes/SessionRoute.js';
 import { SyncRoute } from '../routes/SyncRoute.js';
 import { AesGcmCipher } from '../security/AesGcmCipher.js';
@@ -44,6 +46,7 @@ import { GuestClaimService } from '../services/GuestClaimService.js';
 import { GuestPlayerService } from '../services/GuestPlayerService.js';
 import { ScoringRuleService } from '../services/ScoringRuleService.js';
 import { SessionInviteService } from '../services/SessionInviteService.js';
+import { SessionPublicShareService } from '../services/SessionPublicShareService.js';
 import { SyncService } from '../services/SyncService.js';
 
 const HEALTH_PATH = '/api/v1/health';
@@ -54,6 +57,7 @@ const RULES_PATH = '/api/v1/rules';
 const SESSIONS_PATH = '/api/v1/sessions';
 const INVITES_PATH = '/api/v1/invites';
 const FRIENDS_PATH = '/api/v1/friends';
+const PUBLIC_SHARE_VIEW_PATH = '/s';
 const AUTH_PATHS = new Set<string>([
   '/api/v1/auth/otp/request',
   '/api/v1/auth/otp/verify',
@@ -397,6 +401,33 @@ export class WorkerRouter {
   }
 
   /**
+   * 閲覧共有制御 API および対局閲覧共有画面 00900（/s/:publicToken）処理用の SessionPublicShareRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み SessionPublicShareRoute
+   */
+  createSessionPublicShareRoute(): SessionPublicShareRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const gameSessionRepository = new GameSessionRepository(gateway);
+    const sessionPublicShareRepository = new SessionPublicShareRepository(gateway);
+    const jwtTokenSigner = new JwtTokenSigner(
+      this.config.requireJwtSigningSecret(),
+      this.config.requirePublicBaseUrl(),
+    );
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const rateLimiter = this.dependencies.rateLimiter ?? new InMemoryRateLimiter();
+    const sessionPublicShareService = new SessionPublicShareService({
+      config: this.config,
+      gameSessionRepository,
+      sessionPublicShareRepository,
+      rateLimiter,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new SessionPublicShareRoute(sessionPublicShareService, bearerAuthenticator);
+  }
+
+  /**
    * HTTP リクエストを処理し、正常応答または統一エラー JSON 応答を返す。
    *
    * @param request 受信 HTTP リクエスト
@@ -475,8 +506,26 @@ export class WorkerRouter {
               responseHeaders,
             );
           }
+          if (subPath === '/public-share' || subPath.startsWith('/public-share/')) {
+            return await this.createSessionPublicShareRoute().handle(
+              request,
+              url.pathname,
+              responseHeaders,
+            );
+          }
         }
         return await this.createSessionRoute().handle(request, url.pathname, responseHeaders);
+      }
+
+      if (
+        url.pathname === PUBLIC_SHARE_VIEW_PATH ||
+        url.pathname.startsWith(`${PUBLIC_SHARE_VIEW_PATH}/`)
+      ) {
+        return await this.createSessionPublicShareRoute().handle(
+          request,
+          url.pathname,
+          responseHeaders,
+        );
       }
 
       if (url.pathname.startsWith(`${INVITES_PATH}/`)) {
