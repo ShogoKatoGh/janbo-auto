@@ -4678,10 +4678,15 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
       /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.session-card-actions\s*\{\s*transition:\s*opacity/
     );
 
+    const scoreCardBlock = cssSource.match(/\.score-card\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(scoreCardBlock, /padding:\s*12px\s+10px;/);
+    assert.match(scoreCardBlock, /gap:\s*12px;/);
+
     const scoreToolbarBlock = cssSource.match(/\.score-card-toolbar\s*\{([^}]*)\}/)?.[1] ?? '';
     assert.match(scoreToolbarBlock, /display:\s*grid;/);
     assert.match(scoreToolbarBlock, /grid-template-columns:\s*minmax\(0,\s*1fr\);/);
     assert.equal(Number(scoreToolbarBlock.match(/gap:\s*(\d+)px;/)?.[1]), 8);
+    assert.match(scoreToolbarBlock, /margin-bottom:\s*0;/);
 
     const unitPriceGroupBlock = cssSource.match(/\.unit-price-group\s*\{([^}]*)\}/)?.[1] ?? '';
     assert.match(unitPriceGroupBlock, /display:\s*grid;/);
@@ -4689,12 +4694,15 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     assert.equal(Number(unitPriceGroupBlock.match(/gap:\s*(\d+)px;/)?.[1]), 8);
 
     const unitPriceBoxBlock = cssSource.match(/\.unit-price-box\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(unitPriceBoxBlock, /position:\s*relative;/);
     assert.match(unitPriceBoxBlock, /display:\s*flex;/);
     assert.match(unitPriceBoxBlock, /flex-direction:\s*row;/);
     assert.match(unitPriceBoxBlock, /align-items:\s*center;/);
     assert.ok(Number(unitPriceBoxBlock.match(/min-width:\s*(\d+)px;/)?.[1]) >= 44);
-    assert.ok(Number(unitPriceBoxBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
+    assert.equal(Number(unitPriceBoxBlock.match(/min-height:\s*(\d+)px;/)?.[1]), 34);
+    assert.match(unitPriceBoxBlock, /padding:\s*6px\s+8px;/);
     assert.match(unitPriceBoxBlock, /border-radius:\s*var\(--radius-md\);/);
+    assert.match(cssSource, /\.unit-price-box::after\s*\{[^}]*inset:\s*-6px\s+0;/s);
 
     const unitPriceFocusBlock =
       cssSource.match(/\.unit-price-box\.is-keypad-active,\s*\.unit-price-box:focus-within\s*\{([^}]*)\}/)?.[1] ?? '';
