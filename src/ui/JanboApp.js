@@ -2871,7 +2871,7 @@ export class JanboApp {
 
   /**
    * 現在の画面階層に応じた単一 `<h1>` を含む共通ヘッダーHTMLを組み立てる。
-   * 第1階層（`00500`・`00600`・`00400`）は最上段1行にアプリ名 `雀卓` と `対局一覧`・`通算成績`・`設定` の横並びナビゲーションを共通配置し、対戦相手別成績画面（`00700`）は `← 通算成績` と対象プレイヤー名見出し、1日の対局画面（`00100`・`00200`）は主見出しを対局日として `← 対局一覧`・`対局設定`・半荘数と現在ルール名・2タブを配置する。
+   * 第1階層（`00500`・`00600`・`00400`）は最上段1行にアプリ名 `雀卓` と `対局一覧`・`通算成績`・`設定` の横並びナビゲーションを共通配置し、対戦相手別成績画面（`00700`）は `←` 戻るボタンと対象プレイヤー名見出し、1日の対局画面（`00100`・`00200`）は `←` 戻るボタン・同幅の `スコア帳`/`集計` タブ・`対局設定` ボタンを1行固定ヘッダーへ配置する。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
@@ -2911,7 +2911,7 @@ export class JanboApp {
       return `
         <header class="app-header app-header-fixed">
           <div class="header-top">
-            <button type="button" class="btn" data-action="switch-screen" data-screen="00600">← 通算成績</button>
+            <button type="button" class="btn header-back-btn" data-action="switch-screen" data-screen="00600" aria-label="通算成績へ戻る" title="通算成績へ戻る">←</button>
             <h1 class="app-title detail-header-title" data-detail-player-heading>${this.renderPlayerNameWithSelfHtml(targetPlayer.name(), isSelf)}</h1>
           </div>
         </header>
@@ -2931,7 +2931,7 @@ export class JanboApp {
     return `
       <header class="app-header app-header-first-tier app-header-fixed">
         <div class="header-top header-first-tier-row session-fixed-header-row">
-          <button type="button" class="btn session-header-nav-btn" data-action="switch-screen" data-screen="00500">← 対局一覧</button>
+          <button type="button" class="btn session-header-nav-btn header-back-btn" data-action="switch-screen" data-screen="00500" aria-label="対局一覧へ戻る" title="対局一覧へ戻る">←</button>
           <div class="session-header-controls">
             <nav class="nav-tabs session-header-nav" aria-label="メインナビゲーション">
               ${navItems

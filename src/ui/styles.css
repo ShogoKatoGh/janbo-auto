@@ -311,12 +311,22 @@ button:focus-visible,
 .session-fixed-header-row .session-header-nav-btn {
   min-height: 44px;
   min-width: 44px;
-  padding: 6px 6px;
+  padding: 6px 10px;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
   flex: 0 0 auto;
+}
+
+.app-header-fixed .header-top > .header-back-btn {
+  width: 46px;
+  min-width: 46px;
+  min-height: 44px;
+  padding: 6px 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .nav-tabs.session-header-nav .session-header-nav-btn {
