@@ -2830,67 +2830,79 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.equal(p5AprilRow.querySelector('[data-monthly-avg]').textContent, '—');
     assert.equal(p5AprilRow.querySelector('[data-monthly-avg]').classList.contains('tone-zero'), true);
 
-    // 5. 開閉式の共通絞り込みカード（初期閉 → クリック展開 → 期間・ルール・100人超同卓メンバー検索・期間逆転エラー時の全集計カード描画抑止）
+    // 5. フィルターボタンとフィルターモーダル（期間・ルール・100人超同卓メンバー検索・期間逆転エラー時の適用抑止）
     root.querySelector('[data-action="open-career-user-modal"]').click();
     modalRoot.querySelector('[data-action="select-career-user"][data-player-id="p1"]').click();
 
-    const filterToggleBtn = root.querySelector('[data-action="toggle-stats-filter"]');
-    assert.equal(filterToggleBtn.getAttribute('aria-expanded'), 'false');
-    assert.equal(root.querySelector('[data-stats-filter-body]'), null);
-    assert.equal(root.querySelector('[data-stats-filter-summary]').textContent, '全期間 / 全ルール');
+    const filterOpenBtn = root.querySelector('[data-action="open-stats-filter"]');
+    assert.equal(filterOpenBtn.textContent.trim(), 'フィルター');
+    assert.equal(root.querySelector('[data-stats-filter-meta]'), null);
 
-    filterToggleBtn.click();
-    assert.equal(
-      root.querySelector('[data-action="toggle-stats-filter"]').getAttribute('aria-expanded'),
-      'true'
-    );
-    assert.ok(root.querySelector('[data-stats-filter-body]'));
+    filterOpenBtn.click();
+    assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, 'フィルター');
 
-    const changeSelect = (selector, val) => {
-      const el = root.querySelector(selector);
+    const changeModalSelect = (selector, val) => {
+      const el = modalRoot.querySelector(selector);
       el.value = val;
       el.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     };
 
     // 期間「今年」(2026): 2026-04(+2,350P) と 2026-05(+650P) の計 +3,000P・対局数 2回
-    changeSelect('#stats-filter-period', 'thisYear');
+    changeModalSelect('#stats-filter-period', 'thisYear');
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.equal(fieldText('gamesPlayed'), '2回');
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+3,000P');
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター(1)');
+    assert.equal(root.querySelector('[data-stats-filter-summary]').textContent, '今年 / 全ルール');
 
     // 100人超登録時の同卓メンバー検索（フォーカス維持・部分一致上限12件）とAND抽出
-    const memberSearch = root.querySelector('#stats-member-search');
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    const memberSearch = modalRoot.querySelector('#stats-member-search');
     memberSearch.focus();
     memberSearch.value = '追加会員10';
     memberSearch.dispatchEvent(new FakeEvent('input', { bubbles: true }));
     assert.equal(doc.activeElement, memberSearch);
-    const candidates = root.querySelectorAll('[data-stats-candidate-area] [data-action="toggle-stats-participant"]');
+    const candidates = modalRoot.querySelectorAll('[data-stats-candidate-area] [data-action="toggle-stats-participant"]');
     assert.ok(candidates.length > 0 && candidates.length <= 12);
-    root.querySelector('[data-action="clear-stats-member-search"]').click();
+    modalRoot.querySelector('[data-action="clear-stats-member-search"]').click();
 
     // 同卓メンバーに p4 を指定すると今年のうち s-2026-04 のみ（1回・+2,350P）となる
-    root.querySelector('[data-stats-candidate-area] [data-action="toggle-stats-participant"][data-player-id="p4"]').click();
+    modalRoot.querySelector('[data-stats-candidate-area] [data-action="toggle-stats-participant"][data-player-id="p4"]').click();
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.equal(fieldText('gamesPlayed'), '1回');
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+2,350P');
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター(2)');
 
-    // 条件をリセットで全期間に戻る
+    // フィルター解除で全期間に戻る
     root.querySelector('[data-action="reset-stats-filter"]').click();
     assert.equal(fieldText('gamesPlayed'), '3回');
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+6,250P');
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター');
 
-    // 期間指定で開始日 > 終了日の逆転時はエラーバナーを表示し、4人戦成績・複合グラフ・月別集計一覧すべての描画を抑止する
-    changeSelect('#stats-filter-period', 'custom');
-    root.querySelector('#stats-filter-start-date').value = '2026-05-20';
-    root.querySelector('#stats-filter-start-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    root.querySelector('#stats-filter-end-date').value = '2026-05-01';
-    root.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    // 期間指定で開始日 > 終了日の逆転時はモーダル内エラーバナーを表示して適用を拒否する
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    changeModalSelect('#stats-filter-period', 'custom');
+    modalRoot.querySelector('#stats-filter-start-date').value = '2026-05-20';
+    modalRoot.querySelector('#stats-filter-start-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('#stats-filter-end-date').value = '2026-05-01';
+    modalRoot.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
 
-    const errBanner = root.querySelector('[data-stats-filter-error]');
+    const errBanner = modalRoot.querySelector('[data-stats-filter-error]');
     assert.ok(errBanner);
     assert.match(errBanner.textContent, /開始日が終了日より後/);
-    assert.equal(root.querySelector('[data-four-player-stats-card]'), null);
-    assert.equal(root.querySelector('[data-balance-combo-card]'), null);
-    assert.equal(root.querySelector('[data-monthly-stats-card]'), null);
-    assert.equal(root.querySelector('[data-action="open-opponent-stats"]'), null);
+    assert.ok(modalRoot.querySelector('form[data-modal-form="stats-filter"]'));
+    // モーダル内のリセットボタンでドラフトとエラーが初期化される
+    modalRoot.querySelector('[data-action="reset-stats-filter-modal"]').click();
+    assert.equal(modalRoot.querySelector('[data-stats-filter-error]'), null);
+    assert.equal(modalRoot.querySelector('#stats-filter-period').value, 'all');
+    modalRoot.querySelector('[data-action="close-modal"]').click();
   });
 });
 
@@ -2953,31 +2965,40 @@ describe('UI検証: 対戦相手別成績画面(00700)の条件引き継ぎ・�
       { id: 'p2', name: '佐藤', balance: '-5,000P', score: '-100pt', chips: '0枚', games: '1回' },
     ]);
 
-    // 3. 00700 上で開閉式の共通絞り込みを展開し、期間「先月」(2026-04: p5は抜け番0回) に変更すると同卓相手0人の空状態案内になる
-    root.querySelector('[data-action="toggle-stats-filter"]').click();
-    const periodSelect = root.querySelector('#stats-filter-period');
+    // 3. 00700 上でフィルターモーダルを開き、期間「先月」(2026-04: p5は抜け番0回) に変更すると同卓相手0人の空状態案内になる
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    const periodSelect = modalRoot.querySelector('#stats-filter-period');
     periodSelect.value = 'lastMonth';
     periodSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.ok(root.querySelector('[data-opponent-empty]'));
     assert.equal(root.querySelectorAll('article.card.opponent-card').length, 0);
 
-    // 00700 上で期間逆転エラーにした場合もエラーバナーを表示して相手カード描画を抑止する
-    root.querySelector('#stats-filter-period').value = 'custom';
-    root.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    root.querySelector('#stats-filter-start-date').value = '2026-06-10';
-    root.querySelector('#stats-filter-start-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    root.querySelector('#stats-filter-end-date').value = '2026-06-01';
-    root.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
-    assert.ok(root.querySelector('[data-stats-filter-error]'));
-    assert.equal(root.querySelector('[data-opponent-empty]'), null);
+    // 00700 上で期間逆転エラーにした場合もモーダル内にエラーバナーを表示して適用を拒否する
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    modalRoot.querySelector('#stats-filter-period').value = 'custom';
+    modalRoot.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('#stats-filter-start-date').value = '2026-06-10';
+    modalRoot.querySelector('#stats-filter-start-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('#stats-filter-end-date').value = '2026-06-01';
+    modalRoot.querySelector('#stats-filter-end-date').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.ok(modalRoot.querySelector('[data-stats-filter-error]'));
 
     // 00700 上で期間を「今月」に変更して「← 通算成績」で 00600 へ戻ると、対象プレイヤー（田中）と期間（今月）が維持されている
-    root.querySelector('#stats-filter-period').value = 'thisMonth';
-    root.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('#stats-filter-period').value = 'thisMonth';
+    modalRoot.querySelector('#stats-filter-period').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.equal(root.querySelectorAll('article.card.opponent-card').length, 3);
     root.querySelector('header [data-action="switch-screen"][data-screen="00600"]').click();
     assert.equal(root.querySelector('[data-career-target-name]').textContent.trim(), '田中');
-    assert.equal(root.querySelector('#stats-filter-period').value, 'thisMonth');
+    assert.equal(root.querySelector('[data-stats-filter-summary]').textContent, '今月 / 全ルール');
   });
 
   it('00600・00700のレスポンシブ一覧・タップ領域44x44px・間隔8px以上・入力16px以上・16文字長名の（自分）分離保持を検証する', () => {
@@ -5917,11 +5938,14 @@ describe('UI検証: 対局設定の入力方式切替（素点入力 / ポイン
     modalRoot.querySelector('[data-action="close-modal"]').click();
 
     root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
-    root.querySelector('[data-action="toggle-stats-filter"]').click();
-    const ruleSelect = root.querySelector('[data-action="change-stats-rule"]');
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    const ruleSelect = modalRoot.querySelector('#stats-filter-rule');
     assert.ok(ruleSelect.querySelector('option[value="__point__"]'));
     ruleSelect.value = '__point__';
     ruleSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
     assert.equal(root.querySelector('[data-stats-filter-summary]').textContent, '全期間 / ポイント入力');
     assert.equal(root.querySelector('[data-summary-field="totalPoints"]').textContent, '+20.5pt');
     assert.equal(root.querySelector('[data-summary-field="tobiRate"]').textContent, '0.0%');
@@ -6938,16 +6962,20 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     assert.match(toastRoot.textContent, /開始日/);
     modalRoot.querySelector('[data-action="close-modal"]').click();
 
-    // 7. 対局一覧のフィルタ状態と通算成績画面（00600）のフィルタ状態の双方向独立性
+    // 7. 対局一覧のフィルター状態と通算成績画面（00600）のフィルター状態の双方向独立性
     root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
     assert.equal(root.querySelector('[data-stats-filter-error]'), null);
-    assert.match(root.querySelector('[data-stats-filter-summary]').textContent, /全期間/);
-    root.querySelector('[data-action="toggle-stats-filter"]').click();
-    const statsPeriod = root.querySelector('#stats-filter-period');
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター');
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    const statsPeriod = modalRoot.querySelector('#stats-filter-period');
     statsPeriod.value = 'thisMonth';
     statsPeriod.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター(1)');
     root.querySelector('[data-action="reset-stats-filter"]').click();
-    assert.match(root.querySelector('[data-stats-filter-summary]').textContent, /全期間/);
+    assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター');
 
     root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     assert.equal(root.querySelector('#session-list-self-only').checked, true);
@@ -7142,6 +7170,9 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*gap:\s*8px;/s);
     assert.match(cssSource, /\.session-list-toolbar\s+\.session-toolbar-new-btn\s*\{[^}]*font-size:\s*13px;/s);
     assert.match(cssSource, /\.session-list-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*font-size:\s*13px;/s);
+    assert.match(cssSource, /\.stats-toolbar\s*\{[^}]*gap:\s*8px;/s);
+    assert.match(cssSource, /\.stats-toolbar\s+\.stats-user-btn\s*\{[^}]*min-height:\s*44px;/s);
+    assert.match(cssSource, /\.stats-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
     assert.match(cssSource, /\.session-self-only-toggle\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
     assert.match(cssSource, /\.card\.session-card\s*\{[^}]*padding:\s*0;[^}]*gap:\s*0;/s);
     assert.match(cssSource, /\.modal-panel-sticky\s*\{[^}]*overflow:\s*hidden;/s);
