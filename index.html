@@ -29175,22 +29175,60 @@ class JanboApp {
   }
 
   /**
-   * 縦軸目盛り文字列（10px 等幅数字前提）のおおよそのSVG幅を推定する。
-   * 桁数に応じた最小左余白を算出してプロット領域を最大限確保するために用いる。
+   * 合計P推移グラフの縦軸目盛り値を軸スケール全体の最大絶対値に応じた単位（`万` / `億` / `兆`）で整形する。
+   * 同一軸内の全目盛りで単位を統一し、最大絶対値が `10,000` 未満のときは通常のカンマ区切り表記を返す。
+   * @param {number} value 目盛り値（整数）
+   * @param {number} maxAbs 軸範囲の最大絶対値（`>= 0`）
+   * @returns {string} 整形済み縦軸目盛り文字列
+   */
+  formatComboAxisTick(value, maxAbs) {
+    if (!Number.isFinite(value) || !Number.isFinite(maxAbs) || maxAbs < 0) {
+      throw new Error(`縦軸目盛りの入力値が不正である: value=${String(value)}, maxAbs=${String(maxAbs)}`);
+    }
+    if (value === 0) {
+      return '0';
+    }
+    const sign = value > 0 ? '+' : '-';
+    const absVal = Math.abs(Math.round(value));
+    /** @type {{ divisor: number, suffix: string, pad: number } | null} */
+    let unitDef = null;
+    if (maxAbs >= 1_000_000_000_000) {
+      unitDef = { divisor: 1_000_000_000_000, suffix: '兆', pad: 12 };
+    } else if (maxAbs >= 100_000_000) {
+      unitDef = { divisor: 100_000_000, suffix: '億', pad: 8 };
+    } else if (maxAbs >= 10_000) {
+      unitDef = { divisor: 10_000, suffix: '万', pad: 4 };
+    }
+    if (unitDef === null) {
+      return new PointAmount(value).format({ signed: true, withUnit: false });
+    }
+    const intPart = Math.trunc(absVal / unitDef.divisor);
+    const rem = absVal % unitDef.divisor;
+    const intStr = intPart.toLocaleString('en-US');
+    const fracStr =
+      rem === 0
+        ? ''
+        : `.${String(rem).padStart(unitDef.pad, '0').replace(/0+$/, '')}`;
+    return `${sign}${intStr}${fracStr}${unitDef.suffix}`;
+  }
+
+  /**
+   * 縦軸目盛り文字列（10px・太さ600・等幅数字前提）の実描画に対する安全側SVG幅を推定する。
+   * iOS Safari 等のフォント差でも左端欠けを起こさず、かつ不要な余白を抑えるために用いる。
    * @param {string} text 目盛り表示文字列
    * @returns {number} 推定SVGピクセル幅
    */
   estimateAxisLabelWidth(text) {
     let width = 0;
     for (const ch of String(text)) {
-      if (ch === ',') {
-        width += 3.0;
-      } else if (ch >= '0' && ch <= '9') {
-        width += 5.8;
-      } else if (ch === '+' || ch === '-') {
-        width += 5.8;
+      if (ch === ',' || ch === '.') {
+        width += 3.6;
+      } else if ((ch >= '0' && ch <= '9') || ch === '+' || ch === '-') {
+        width += 6.8;
+      } else if (ch.codePointAt(0) > 0x7f) {
+        width += 10.5;
       } else {
-        width += 6.2;
+        width += 6.8;
       }
     }
     return width;
@@ -29396,7 +29434,8 @@ class JanboApp {
     const scale = this.computeNiceAxisScale(range.axisMin, range.axisMax);
     const axisMin = scale.axisMin;
     const axisMax = scale.axisMax;
-    const formatAxisTick = (val) => (val === 0 ? '0' : new PointAmount(val).format({ signed: true, withUnit: false }));
+    const maxAbsAxis = Math.max(Math.abs(axisMin), Math.abs(axisMax));
+    const formatAxisTick = (val) => this.formatComboAxisTick(val, maxAbsAxis);
     const maxTickLabelWidth = scale.ticks.reduce(
       (maxW, tick) => Math.max(maxW, this.estimateAxisLabelWidth(formatAxisTick(tick))),
       0
@@ -29404,7 +29443,7 @@ class JanboApp {
 
     const viewBoxWidth = 360;
     const viewBoxHeight = 248;
-    const plotLeft = Math.ceil(Math.max(28, Math.min(82, maxTickLabelWidth + 8)));
+    const plotLeft = Math.ceil(Math.max(28, Math.min(82, maxTickLabelWidth + 10)));
     const plotRight = 352;
     const plotTop = 14;
     const plotBottom = 216;
