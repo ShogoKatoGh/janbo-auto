@@ -7119,9 +7119,15 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     // 7. CSS定量基準: 1行ヘッダー・横並びツールバー・固定フッターモーダル・高密度カード・調整ボタンの44px以上タップ領域と8px間隔を確認
     const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
     assert.match(cssSource, /\.header-first-tier-row\s*\{[^}]*flex-wrap:\s*nowrap;/s);
-    assert.match(cssSource, /\.first-tier-nav-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
+    assert.match(
+      cssSource,
+      /\.first-tier-nav\s+\.first-tier-nav-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*font-size:\s*14px;[^}]*flex:\s*0\s+0\s+auto;/s
+    );
     assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*gap:\s*8px;/s);
+    assert.match(cssSource, /\.session-list-toolbar\s+\.session-toolbar-new-btn\s*\{[^}]*font-size:\s*13px;/s);
+    assert.match(cssSource, /\.session-list-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*font-size:\s*13px;/s);
     assert.match(cssSource, /\.session-self-only-toggle\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
+    assert.match(cssSource, /\.card\.session-card\s*\{[^}]*padding:\s*0;[^}]*gap:\s*0;/s);
     assert.match(cssSource, /\.modal-panel-sticky\s*\{[^}]*overflow:\s*hidden;/s);
     assert.match(cssSource, /\.modal-scroll-body\s*\{[^}]*overflow-y:\s*auto;/s);
     assert.match(cssSource, /\.modal-sticky-footer\s*\{[^}]*flex-shrink:\s*0;/s);
