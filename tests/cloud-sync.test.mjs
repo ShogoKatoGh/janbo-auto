@@ -8,6 +8,7 @@ import { JanboStore } from '../src/domain/index.js';
 import { CloudSyncClient } from '../src/ui/CloudSyncClient.js';
 import { PendingMutationQueue } from '../src/ui/PendingMutationQueue.js';
 import { QrCodeSvg } from '../src/ui/QrCodeSvg.js';
+import { SessionRoomConnection } from '../src/ui/SessionRoomConnection.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(currentDir, '..');
@@ -1851,13 +1852,1447 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
   });
 });
 
-describe('単一HTMLビルド統合: QrCodeSvg・PendingMutationQueue・CloudSyncClient のバンドル整合検証', () => {
-  it('SingleFileHtmlBuilder が QrCodeSvg と PendingMutationQueue を含めて構文正常な単一HTMLを生成する', () => {
+describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・URL 構築・メタデータ同期検証 (RULE-CLD-007/012)', () => {
+  it('updatePublicShare・rotatePublicShare・issueWsTicket の全契約と #sessionsMeta 同期・409同期・入力/応答検証を検証する', async () => {
+    const sampleSession = buildSampleCloudSession({ gameSessionId: 'sess-p3', lockVersion: 5 });
+    const requests = [];
+    let rotateConflictMode = false;
+    let updateConflictMode = false;
+    let shareVersion = 1;
+
+    const { client } = await createAuthenticatedClient(async (url, init) => {
+      const parsedBody = init && init.body ? JSON.parse(init.body) : null;
+      requests.push({
+        method: init.method,
+        url,
+        auth: init.headers.Authorization ?? null,
+        body: parsedBody,
+      });
+
+      if (url === '/api/v1/sessions/sess-p3/public-share' && init.method === 'PUT') {
+        if (updateConflictMode) {
+          return createJsonResponse(409, {
+            error: {
+              code: 'VERSION_CONFLICT',
+              message: '閲覧共有設定が更新されています。',
+              details: {
+                currentVersion: 4,
+                publicShare: {
+                  publicToken: 'tok-server-v4-123456789012',
+                  publicEnabled: true,
+                  tokenRotatedDatetime: '2026-07-06T01:00:00.000Z',
+                  expiresDatetime: null,
+                  lockVersion: 4,
+                },
+              },
+            },
+          });
+        }
+        const nextShare = {
+          publicToken: 'tok-initial-1234567890123456',
+          publicEnabled: parsedBody.publicEnabled,
+          tokenRotatedDatetime: '2026-07-06T00:00:00.000Z',
+          expiresDatetime: Object.prototype.hasOwnProperty.call(parsedBody, 'expiresDatetime')
+            ? parsedBody.expiresDatetime
+            : '2026-07-10T00:00:00.000Z',
+          lockVersion: shareVersion,
+        };
+        shareVersion += 1;
+        return createJsonResponse(200, {
+          publicShare: nextShare,
+          shareUrl: `https://janbo.example.com/s/${nextShare.publicToken}`,
+        });
+      }
+
+      if (url === '/api/v1/sessions/sess-p3/public-share/rotate' && init.method === 'POST') {
+        if (rotateConflictMode) {
+          return createJsonResponse(409, {
+            error: {
+              code: 'VERSION_CONFLICT',
+              message: '再発行競合',
+              details: {
+                currentVersion: 6,
+                publicShare: {
+                  publicToken: 'tok-server-v6-123456789012',
+                  publicEnabled: true,
+                  tokenRotatedDatetime: '2026-07-06T03:00:00.000Z',
+                  expiresDatetime: null,
+                  lockVersion: 6,
+                },
+              },
+            },
+          });
+        }
+        const rotatedShare = {
+          publicToken: 'tok-rotated-9876543210987654',
+          publicEnabled: true,
+          tokenRotatedDatetime: '2026-07-06T02:00:00.000Z',
+          expiresDatetime: null,
+          lockVersion: parsedBody.baseVersion + 1,
+        };
+        return createJsonResponse(200, {
+          publicShare: rotatedShare,
+          shareUrl: `https://janbo.example.com/s/${rotatedShare.publicToken}`,
+        });
+      }
+
+      if (url === '/api/v1/sessions/sess-p3/ws-ticket' && init.method === 'POST') {
+        return createJsonResponse(200, {
+          ticket: 'ws-ticket-abc.123',
+          gameSessionId: 'sess-p3',
+          expiresAt: '2026-07-06T00:01:00.000Z',
+          expiresInSeconds: 60,
+        });
+      }
+
+      throw new Error(`未想定API: ${init.method} ${url}`);
+    });
+
+    // 事前に対局メタデータを保持させる
+    client.applyRemoteSessionSnapshot(sampleSession);
+    assert.equal(client.sessionMeta('sess-p3').publicShare, null);
+
+    // 1. updatePublicShare 初回作成（baseVersion 省略=null、expiresDatetime 未指定→JSON に含めない）
+    const created = await client.updatePublicShare('sess-p3', { publicEnabled: true });
+    assert.equal(created.publicShare.publicEnabled, true);
+    assert.equal(created.publicShare.lockVersion, 1);
+    assert.equal(created.shareUrl, 'https://janbo.example.com/s/tok-initial-1234567890123456');
+    assert.deepEqual(requests[0].body, { publicEnabled: true });
+    assert.equal('baseVersion' in requests[0].body, false);
+    assert.equal('expiresDatetime' in requests[0].body, false);
+    assert.equal(client.sessionMeta('sess-p3').publicShare.lockVersion, 1);
+
+    // 2. updatePublicShare 有効期限設定あり＋baseVersion 指定
+    const withExpires = await client.updatePublicShare('sess-p3', {
+      publicEnabled: true,
+      baseVersion: 1,
+      expiresDatetime: '2026-08-01T12:00:00.000Z',
+    });
+    assert.equal(withExpires.publicShare.expiresDatetime, '2026-08-01T12:00:00.000Z');
+    assert.deepEqual(requests[1].body, {
+      publicEnabled: true,
+      baseVersion: 1,
+      expiresDatetime: '2026-08-01T12:00:00.000Z',
+    });
+
+    // 3. updatePublicShare 有効期限解除（expiresDatetime: null を明示送信）＋公開 OFF
+    const clearedExpires = await client.updatePublicShare('sess-p3', {
+      publicEnabled: false,
+      baseVersion: 2,
+      expiresDatetime: null,
+    });
+    assert.equal(clearedExpires.publicShare.publicEnabled, false);
+    assert.equal(clearedExpires.publicShare.expiresDatetime, null);
+    assert.deepEqual(requests[2].body, {
+      publicEnabled: false,
+      baseVersion: 2,
+      expiresDatetime: null,
+    });
+    assert.equal(client.sessionMeta('sess-p3').publicShare.publicEnabled, false);
+
+    // 4. updatePublicShare 409 競合時に #sessionsMeta.publicShare を最新へ同期しつつエラー送出
+    updateConflictMode = true;
+    await assert.rejects(
+      () => client.updatePublicShare('sess-p3', { publicEnabled: true, baseVersion: 2 }),
+      (err) => err.status === 409 && err.code === 'VERSION_CONFLICT'
+    );
+    assert.equal(client.sessionMeta('sess-p3').publicShare.lockVersion, 4);
+    updateConflictMode = false;
+
+    // 5. rotatePublicShare 正常再発行と #sessionsMeta.publicShare 更新
+    const rotated = await client.rotatePublicShare('sess-p3', 4);
+    assert.equal(rotated.publicShare.publicToken, 'tok-rotated-9876543210987654');
+    assert.equal(rotated.publicShare.lockVersion, 5);
+    assert.equal(rotated.shareUrl, 'https://janbo.example.com/s/tok-rotated-9876543210987654');
+    assert.equal(client.sessionMeta('sess-p3').publicShare.publicToken, 'tok-rotated-9876543210987654');
+
+    // 6. rotatePublicShare 409 競合時も #sessionsMeta.publicShare 同期＋エラー送出
+    rotateConflictMode = true;
+    await assert.rejects(
+      () => client.rotatePublicShare('sess-p3', 4),
+      (err) => err.status === 409 && err.code === 'VERSION_CONFLICT'
+    );
+    assert.equal(client.sessionMeta('sess-p3').publicShare.lockVersion, 6);
+    rotateConflictMode = false;
+
+    // 7. issueWsTicket 正常発行（{ ticket, expiresAt, gameSessionId } のみ返却）
+    const ticketRes = await client.issueWsTicket('sess-p3');
+    assert.deepEqual(ticketRes, {
+      ticket: 'ws-ticket-abc.123',
+      expiresAt: '2026-07-06T00:01:00.000Z',
+      gameSessionId: 'sess-p3',
+    });
+
+    // 8. 入力検証エラー（不正引数はいずれも通信前に即拒否）
+    await assert.rejects(() => client.updatePublicShare('', { publicEnabled: true }), /gameSessionId/);
+    await assert.rejects(() => client.updatePublicShare('sess-p3', null), /オブジェクト/);
+    await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: 'yes' }), /真偽値/);
+    await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, baseVersion: 0 }), /baseVersion/);
+    await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, baseVersion: 1.5 }), /baseVersion/);
+    await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, expiresDatetime: 'not-a-date' }), /expiresDatetime/);
+    await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, expiresDatetime: 12345 }), /expiresDatetime/);
+
+    await assert.rejects(() => client.rotatePublicShare('', 1), /gameSessionId/);
+    await assert.rejects(() => client.rotatePublicShare('sess-p3', null), /baseVersion/);
+    await assert.rejects(() => client.rotatePublicShare('sess-p3', 0), /baseVersion/);
+    await assert.rejects(() => client.rotatePublicShare('sess-p3', -2), /baseVersion/);
+    await assert.rejects(() => client.rotatePublicShare('sess-p3', 1.2), /baseVersion/);
+
+    await assert.rejects(() => client.issueWsTicket(''), /gameSessionId/);
+    await assert.rejects(() => client.issueWsTicket('   '), /gameSessionId/);
+
+    // 9. removeSessionMeta による除去と不在時 false
+    assert.equal(client.removeSessionMeta('sess-p3'), true);
+    assert.equal(client.sessionMeta('sess-p3'), null);
+    assert.equal(client.removeSessionMeta('sess-p3'), false);
+    assert.throws(() => client.removeSessionMeta(''), /gameSessionId/);
+    assert.throws(() => client.applyRemoteSessionSnapshot(buildSampleCloudSession({ sessionStatus: 'DELETED' })), /ACTIVE/);
+  });
+
+  it('Phase 3 API の不正応答検証・401 1回リフレッシュ再試行・file: プロトコル遮断・WebSocket URL 構築を検証する', async () => {
+    // 1. 不正応答の厳格拒否
+    let scenario = 'bad-share';
+    const { client: badClient } = await createAuthenticatedClient(async (url) => {
+      if (scenario === 'bad-share') {
+        return createJsonResponse(200, { publicShare: { publicEnabled: true }, shareUrl: 'https://x/s/a' });
+      }
+      if (scenario === 'missing-url') {
+        return createJsonResponse(200, {
+          publicShare: {
+            publicToken: 'tok-valid-123456789012345678',
+            publicEnabled: true,
+            tokenRotatedDatetime: '2026-07-06T00:00:00.000Z',
+            expiresDatetime: null,
+            lockVersion: 1,
+          },
+          shareUrl: '',
+        });
+      }
+      if (scenario === 'bad-ticket-session') {
+        return createJsonResponse(200, {
+          ticket: 't1',
+          expiresAt: '2026-07-06T00:01:00.000Z',
+          gameSessionId: 'other-session',
+        });
+      }
+      if (scenario === 'bad-ticket-expires') {
+        return createJsonResponse(200, {
+          ticket: 't1',
+          expiresAt: 'invalid-date',
+          gameSessionId: 'sess-1',
+        });
+      }
+      throw new Error(`未想定: ${url}`);
+    });
+    await assert.rejects(() => badClient.updatePublicShare('sess-1', { publicEnabled: true }), /publicShare/);
+    scenario = 'missing-url';
+    await assert.rejects(() => badClient.rotatePublicShare('sess-1', 1), /shareUrl/);
+    scenario = 'bad-ticket-session';
+    await assert.rejects(() => badClient.issueWsTicket('sess-1'), /チケット応答/);
+    scenario = 'bad-ticket-expires';
+    await assert.rejects(() => badClient.issueWsTicket('sess-1'), /チケット応答/);
+
+    // 2. issueWsTicket 401 → 1回リフレッシュ再試行成功
+    let ticketCalls = 0;
+    const { client: retryClient } = await createAuthenticatedClient(async (url, init) => {
+      if (url === '/api/v1/sessions/sess-1/ws-ticket') {
+        ticketCalls += 1;
+        if (init.headers.Authorization === 'Bearer at-init') {
+          return createJsonResponse(401, { error: { code: 'TOKEN_EXPIRED', message: '期限切れ' } });
+        }
+        assert.equal(init.headers.Authorization, 'Bearer at-refreshed-p3');
+        return createJsonResponse(200, {
+          ticket: 'ticket-after-refresh',
+          expiresAt: '2026-07-06T00:05:00.000Z',
+          gameSessionId: 'sess-1',
+        });
+      }
+      if (url === '/api/v1/auth/refresh') {
+        return createJsonResponse(200, {
+          accessToken: 'at-refreshed-p3',
+          accessTokenExpiresAt: '2026-08-01T00:30:00.000Z',
+          refreshToken: 'rt-refreshed-p3',
+          refreshTokenExpiresAt: '2026-09-01T00:00:00.000Z',
+          user: { userId: 'u-self', friendCode: 'SELF1234', displayName: '自分太郎', userStatus: 'ACTIVE' },
+        });
+      }
+      throw new Error(`未想定API: ${url}`);
+    });
+    const refreshedTicket = await retryClient.issueWsTicket('sess-1');
+    assert.equal(refreshedTicket.ticket, 'ticket-after-refresh');
+    assert.equal(ticketCalls, 2);
+
+    // 3. buildSessionWebSocketUrl のスキーム変換・エンコード・エラー検証
+    const httpsBaseClient = new CloudSyncClient({
+      apiBaseUrl: 'https://api.janbo.example.com/edge/',
+      location: { protocol: 'https:', origin: 'https://app.janbo.example.com' },
+      fetch: async () => createJsonResponse(200, {}),
+    });
+    assert.equal(
+      httpsBaseClient.buildSessionWebSocketUrl('sess/1+a', 'tk=1&2'),
+      'wss://api.janbo.example.com/edge/api/v1/sessions/sess%2F1%2Ba/ws?ticket=tk%3D1%262'
+    );
+
+    const httpOriginClient = new CloudSyncClient({
+      apiBaseUrl: '',
+      location: { protocol: 'http:', origin: 'http://localhost:8787' },
+      fetch: async () => createJsonResponse(200, {}),
+    });
+    assert.equal(
+      httpOriginClient.buildSessionWebSocketUrl('sess-local', 'tk-local'),
+      'ws://localhost:8787/api/v1/sessions/sess-local/ws?ticket=tk-local'
+    );
+
+    const httpsOriginClient = new CloudSyncClient({
+      apiBaseUrl: '',
+      location: { protocol: 'https:', origin: 'https://janbo.example.com' },
+      fetch: async () => createJsonResponse(200, {}),
+    });
+    assert.equal(
+      httpsOriginClient.buildSessionWebSocketUrl('sess-prod', 'tk-prod'),
+      'wss://janbo.example.com/api/v1/sessions/sess-prod/ws?ticket=tk-prod'
+    );
+
+    // 空引数・不正スキーム・origin null の拒否
+    assert.throws(() => httpsOriginClient.buildSessionWebSocketUrl('', 'tk'), /gameSessionId/);
+    assert.throws(() => httpsOriginClient.buildSessionWebSocketUrl('sess-1', ''), /チケット/);
+    const badSchemeClient = new CloudSyncClient({
+      apiBaseUrl: '',
+      location: { protocol: 'https:', origin: 'ftp://example.com' },
+      fetch: async () => createJsonResponse(200, {}),
+    });
+    assert.throws(() => badSchemeClient.buildSessionWebSocketUrl('sess-1', 'tk'), /対応していない URL スキーム/);
+    const nullOriginClient = new CloudSyncClient({
+      apiBaseUrl: '',
+      location: { protocol: 'https:', origin: 'null' },
+      fetch: async () => createJsonResponse(200, {}),
+    });
+    assert.throws(() => nullOriginClient.buildSessionWebSocketUrl('sess-1', 'tk'), /オリジンを解決できません/);
+
+    // 4. file: プロトコルでは Phase 3 API および WS URL 構築を一切実行せず遮断
+    let fileFetchCount = 0;
+    const fileClient = new CloudSyncClient({
+      location: { protocol: 'file:', origin: 'null' },
+      fetch: async () => {
+        fileFetchCount += 1;
+        return createJsonResponse(200, {});
+      },
+    });
+    await assert.rejects(() => fileClient.updatePublicShare('s1', { publicEnabled: true }), /file: 環境ではオフライン専用/);
+    await assert.rejects(() => fileClient.rotatePublicShare('s1', 1), /file: 環境ではオフライン専用/);
+    await assert.rejects(() => fileClient.issueWsTicket('s1'), /file: 環境ではオフライン専用/);
+    assert.throws(() => fileClient.buildSessionWebSocketUrl('s1', 'tk'), /file: 環境ではオフライン専用/);
+    assert.equal(fileFetchCount, 0);
+  });
+});
+
+/**
+ * `SessionRoomConnection` 単体テスト用の模擬 WebSocket クラスである。
+ */
+class MockRoomWebSocket {
+  /** @type {string} */
+  url;
+  /** @type {number} */
+  readyState;
+  /** @type {Array<string>} */
+  sentMessages;
+  /** @type {Array<{ code?: number, reason?: string }>} */
+  closeCalls;
+  /** @type {Map<string, Array<Function>>} */
+  #listeners;
+
+  /**
+   * 接続 URL を保持する模擬 WebSocket（初期 readyState = 0 CONNECTING）を生成する。
+   * @param {string} url 接続先 WebSocket URL
+   */
+  constructor(url) {
+    this.url = url;
+    this.readyState = 0;
+    this.sentMessages = [];
+    this.closeCalls = [];
+    this.#listeners = new Map();
+  }
+
+  /**
+   * イベントリスナを登録する。
+   * @param {string} type イベント種別
+   * @param {Function} fn リスナ関数
+   */
+  addEventListener(type, fn) {
+    if (!this.#listeners.has(type)) {
+      this.#listeners.set(type, []);
+    }
+    this.#listeners.get(type).push(fn);
+  }
+
+  /**
+   * テキストフレーム送信を記録する。
+   * @param {string} data 送信ペイロード
+   */
+  send(data) {
+    if (this.readyState !== 1) {
+      throw new Error('MockRoomWebSocket is not open');
+    }
+    this.sentMessages.push(String(data));
+  }
+
+  /**
+   * クライアント側クローズ要求を記録して CLOSED 状態へ遷移させる。
+   * @param {number} [code] クローズコード
+   * @param {string} [reason] クローズ理由
+   */
+  close(code = 1000, reason = '') {
+    this.closeCalls.push({ code, reason });
+    this.readyState = 3;
+  }
+
+  /**
+   * テストから `open` イベントを発火する。
+   */
+  emitOpen() {
+    this.readyState = 1;
+    for (const fn of this.#listeners.get('open') ?? []) {
+      fn({});
+    }
+  }
+
+  /**
+   * テストから `message` イベントを発火する。
+   * @param {unknown} payload 送信するオブジェクト（文字列以外は JSON 化）または生文字列
+   */
+  emitMessage(payload) {
+    const data = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    for (const fn of this.#listeners.get('message') ?? []) {
+      fn({ data });
+    }
+  }
+
+  /**
+   * テストから生ペイロードのまま `message` イベントを発火する。
+   * @param {unknown} rawData 生データ
+   */
+  emitRawMessage(rawData) {
+    for (const fn of this.#listeners.get('message') ?? []) {
+      fn({ data: rawData });
+    }
+  }
+
+  /**
+   * テストから `error` イベントを発火する。
+   * @param {unknown} event エラーイベント
+   */
+  emitError(event) {
+    for (const fn of this.#listeners.get('error') ?? []) {
+      fn(event);
+    }
+  }
+
+  /**
+   * テストから `close` イベントを発火する。
+   * @param {number} [code] クローズコード
+   * @param {string} [reason] クローズ理由
+   */
+  emitClose(code = 1006, reason = '') {
+    this.readyState = 3;
+    for (const fn of this.#listeners.get('close') ?? []) {
+      fn({ code, reason });
+    }
+  }
+}
+
+/**
+ * `SessionRoomConnection` テスト用の決定論的仮想タイマースケジューラである。
+ */
+class FakeTimerScheduler {
+  #nextId = 1;
+  /** @type {Map<number, { fn: Function, ms: number, type: 'timeout'|'interval' }>} */
+  #timers = new Map();
+  /** @type {Array<{ id: number, ms: number, type: 'timeout'|'interval' }>} */
+  scheduledHistory = [];
+
+  /**
+   * `setTimeout` 代替関数を返す。
+   * @returns {Function} setTimeout 代替
+   */
+  setTimeoutFn() {
+    return (fn, ms) => {
+      const id = this.#nextId++;
+      this.#timers.set(id, { fn, ms, type: 'timeout' });
+      this.scheduledHistory.push({ id, ms, type: 'timeout' });
+      return id;
+    };
+  }
+
+  /**
+   * `clearTimeout` 代替関数を返す。
+   * @returns {Function} clearTimeout 代替
+   */
+  clearTimeoutFn() {
+    return (id) => {
+      this.#timers.delete(id);
+    };
+  }
+
+  /**
+   * `setInterval` 代替関数を返す。
+   * @returns {Function} setInterval 代替
+   */
+  setIntervalFn() {
+    return (fn, ms) => {
+      const id = this.#nextId++;
+      this.#timers.set(id, { fn, ms, type: 'interval' });
+      this.scheduledHistory.push({ id, ms, type: 'interval' });
+      return id;
+    };
+  }
+
+  /**
+   * `clearInterval` 代替関数を返す。
+   * @returns {Function} clearInterval 代替
+   */
+  clearIntervalFn() {
+    return (id) => {
+      this.#timers.delete(id);
+    };
+  }
+
+  /**
+   * 現在アクティブな指定種別タイマー一覧を返す。
+   * @param {'timeout'|'interval'} [type] フィルタ種別
+   * @returns {Array<{ id: number, ms: number, type: string }>} アクティブタイマー一覧
+   */
+  activeTimers(type) {
+    const list = [];
+    for (const [id, entry] of this.#timers.entries()) {
+      if (!type || entry.type === type) {
+        list.push({ id, ms: entry.ms, type: entry.type });
+      }
+    }
+    return list;
+  }
+
+  /**
+   * 最も古いアクティブな `timeout` タイマーを1件発火する。
+   * @returns {number|null} 発火したタイマーの遅延ミリ秒（不在時 `null`）
+   */
+  runNextTimeout() {
+    for (const [id, entry] of this.#timers.entries()) {
+      if (entry.type === 'timeout') {
+        this.#timers.delete(id);
+        entry.fn();
+        return entry.ms;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * すべてのアクティブな `interval` タイマーを1回発火する。
+   * @returns {number} 発火件数
+   */
+  tickIntervals() {
+    const entries = [...this.#timers.values()].filter((e) => e.type === 'interval');
+    for (const entry of entries) {
+      entry.fn();
+    }
+    return entries.length;
+  }
+}
+
+describe('SessionRoomConnection: WebSocket 接続・全メッセージ・ハートビート・指数バックオフ再接続・再接続抑止検証 (RULE-CLD-007/009)', () => {
+  it('コンストラクタ検証・接続確立・ハートビート(ping/pong)・全受信メッセージ(snapshot/session_updated/presence/ack/conflict/error/session_deleted)を網羅検証する', async () => {
+    // 1. コンストラクタ異常入力検証
+    assert.throws(() => new SessionRoomConnection(null), /オブジェクト/);
+    assert.throws(() => new SessionRoomConnection({}), /cloudClient/);
+    const dummyClient = {
+      issueWsTicket: async () => ({ ticket: 't', expiresAt: '2026-07-06T00:01:00.000Z', gameSessionId: 's1' }),
+      buildSessionWebSocketUrl: () => 'wss://example.com/api/v1/sessions/s1/ws?ticket=t',
+      applyRemoteSessionSnapshot: () => ({}),
+      removeSessionMeta: () => true,
+    };
+    assert.throws(() => new SessionRoomConnection({ cloudClient: dummyClient, heartbeatIntervalMs: 0 }), /heartbeatIntervalMs/);
+    assert.throws(() => new SessionRoomConnection({ cloudClient: dummyClient, reconnectBaseDelayMs: 5000, reconnectMaxDelayMs: 1000 }), /reconnectMaxDelayMs/);
+    assert.throws(() => new SessionRoomConnection({ cloudClient: dummyClient, mutationTimeoutMs: -1 }), /mutationTimeoutMs/);
+    assert.throws(() => new SessionRoomConnection({ cloudClient: dummyClient, handlers: { onSnapshot: 'not-fn' } }), /handlers\.onSnapshot/);
+
+    // 2. 実 CloudSyncClient ＋ 仮想タイマー ＋ 模擬 WebSocket で全メッセージ検証
+    let ticketSeq = 1;
+    const { client } = await createAuthenticatedClient(async (url, init) => {
+      if (url === '/api/v1/sessions/sess-rt/ws-ticket' && init.method === 'POST') {
+        const ticket = `ws-tok-${ticketSeq++}`;
+        return createJsonResponse(200, {
+          ticket,
+          gameSessionId: 'sess-rt',
+          expiresAt: '2026-07-06T00:01:00.000Z',
+        });
+      }
+      throw new Error(`未想定API: ${url}`);
+    });
+
+    const scheduler = new FakeTimerScheduler();
+    const createdSockets = [];
+    const events = {
+      states: [],
+      snapshots: [],
+      updates: [],
+      presences: [],
+      acks: [],
+      conflicts: [],
+      deletions: [],
+      errors: [],
+    };
+
+    const conn = new SessionRoomConnection({
+      cloudClient: client,
+      webSocketFactory: (url) => {
+        const ws = new MockRoomWebSocket(url);
+        createdSockets.push(ws);
+        return ws;
+      },
+      heartbeatIntervalMs: 25000,
+      reconnectBaseDelayMs: 1000,
+      reconnectMaxDelayMs: 8000,
+      mutationTimeoutMs: 5000,
+      setTimeoutFn: scheduler.setTimeoutFn(),
+      clearTimeoutFn: scheduler.clearTimeoutFn(),
+      setIntervalFn: scheduler.setIntervalFn(),
+      clearIntervalFn: scheduler.clearIntervalFn(),
+      handlers: {
+        onStateChange: (e) => events.states.push(e.state),
+        onSnapshot: (e) => events.snapshots.push(e),
+        onSessionUpdated: (e) => events.updates.push(e),
+        onPresence: (e) => events.presences.push(e),
+        onAck: (e) => events.acks.push(e),
+        onConflict: (e) => events.conflicts.push(e),
+        onSessionDeleted: (e) => events.deletions.push(e),
+        onError: (e) => events.errors.push(e),
+      },
+    });
+
+    assert.equal(conn.isConnected(), false);
+    assert.equal(conn.activeSessionId(), null);
+    assert.equal(conn.onlineCount(), 0);
+    assert.equal(conn.connectionState(), 'disconnected');
+
+    // 未接続での sendMutation は即 reject
+    await assert.rejects(
+      () =>
+        conn.sendMutation({
+          mutationId: 'm-before-connect',
+          baseVersion: 1,
+          commandType: 'UPDATE_RATES',
+          payload: { pointRateAmount: 50, chipRateAmount: 0 },
+        }),
+      (err) => err.code === 'WS_NOT_CONNECTED'
+    );
+
+    // connect → チケット取得 → URL 生成 → ソケット OPEN
+    await conn.connect('sess-rt');
+    assert.equal(conn.connectionState(), 'connecting');
+    assert.equal(conn.activeSessionId(), 'sess-rt');
+    assert.equal(createdSockets.length, 1);
+    assert.equal(createdSockets[0].url, 'wss://janbo.example.com/api/v1/sessions/sess-rt/ws?ticket=ws-tok-1');
+
+    const ws1 = createdSockets[0];
+    ws1.emitOpen();
+    assert.equal(conn.isConnected(), true);
+    assert.equal(conn.connectionState(), 'connected');
+    assert.equal(scheduler.activeTimers('interval').length, 1);
+
+    // 同一セッションへの二重 connect はソケットを増やさず維持する
+    await conn.connect('sess-rt');
+    assert.equal(createdSockets.length, 1);
+
+    // ハートビート ping 定期送信 ＋ pong 受信記録
+    assert.equal(scheduler.tickIntervals(), 1);
+    assert.deepEqual(JSON.parse(ws1.sentMessages[0]), { type: 'ping' });
+    ws1.emitMessage({ type: 'pong', timestamp: '2026-07-06T00:00:25.000Z' });
+    assert.equal(conn.lastPongAt(), '2026-07-06T00:00:25.000Z');
+
+    // snapshot 受信: #sessionsMeta 反映 + onlineCount/lockVersion 更新 + onSnapshot
+    const snapV5 = buildSampleCloudSession({ gameSessionId: 'sess-rt', lockVersion: 5 });
+    ws1.emitMessage({
+      type: 'snapshot',
+      lockVersion: 5,
+      onlineCount: 2,
+      session: snapV5,
+    });
+    assert.equal(conn.onlineCount(), 2);
+    assert.equal(conn.lockVersion(), 5);
+    assert.equal(client.sessionMeta('sess-rt').lockVersion, 5);
+    assert.equal(events.snapshots.length, 1);
+
+    // presence 受信
+    ws1.emitMessage({ type: 'presence', onlineCount: 3 });
+    assert.equal(conn.onlineCount(), 3);
+    assert.equal(events.presences.length, 1);
+
+    // session_updated 受信
+    const snapV6 = buildSampleCloudSession({ gameSessionId: 'sess-rt', lockVersion: 6, pointRateAmount: 100 });
+    ws1.emitMessage({
+      type: 'session_updated',
+      lockVersion: 6,
+      session: snapV6,
+    });
+    assert.equal(conn.lockVersion(), 6);
+    assert.equal(client.sessionMeta('sess-rt').lockVersion, 6);
+    assert.equal(events.updates.length, 1);
+
+    // sendMutation → ack 受信（session 同梱で #sessionsMeta 反映 + Promise 解決 + onAck）
+    const mutPromise1 = conn.sendMutation({
+      mutationId: 'm-ws-1',
+      baseVersion: 6,
+      commandType: 'UPDATE_RATES',
+      payload: { pointRateAmount: 200, chipRateAmount: 100 },
+    });
+    assert.deepEqual(JSON.parse(ws1.sentMessages[1]), {
+      type: 'mutate',
+      mutationId: 'm-ws-1',
+      baseVersion: 6,
+      commandType: 'UPDATE_RATES',
+      payload: { pointRateAmount: 200, chipRateAmount: 100 },
+    });
+    // 重複 mutationId 同時送信は拒否
+    await assert.rejects(
+      () =>
+        conn.sendMutation({
+          mutationId: 'm-ws-1',
+          baseVersion: 6,
+          commandType: 'UPDATE_RATES',
+          payload: { pointRateAmount: 200, chipRateAmount: 100 },
+        }),
+      /既に応答待機中/
+    );
+    const snapV7 = buildSampleCloudSession({ gameSessionId: 'sess-rt', lockVersion: 7, pointRateAmount: 200 });
+    ws1.emitMessage({
+      type: 'ack',
+      mutationId: 'm-ws-1',
+      lockVersion: 7,
+      session: snapV7,
+    });
+    const ackRes = await mutPromise1;
+    assert.equal(ackRes.mutationId, 'm-ws-1');
+    assert.equal(ackRes.lockVersion, 7);
+    assert.equal(client.sessionMeta('sess-rt').lockVersion, 7);
+    assert.equal(events.acks.length, 1);
+
+    // sendMutation → conflict 受信（409 VERSION_CONFLICT reject + #sessionsMeta 非上書き + onConflict）
+    const mutPromise2 = conn.sendMutation({
+      mutationId: 'm-ws-conflict',
+      baseVersion: 6,
+      commandType: 'UPDATE_RATES',
+      payload: { pointRateAmount: 300, chipRateAmount: 0 },
+    });
+    const snapV9 = buildSampleCloudSession({ gameSessionId: 'sess-rt', lockVersion: 9, pointRateAmount: 30 });
+    ws1.emitMessage({
+      type: 'conflict',
+      mutationId: 'm-ws-conflict',
+      serverVersion: 9,
+      latestSnapshot: snapV9,
+      error: {
+        code: 'VERSION_CONFLICT',
+        message: '他端末で更新済みです。',
+        details: { currentVersion: 9, session: snapV9 },
+      },
+    });
+    await assert.rejects(
+      () => mutPromise2,
+      (err) =>
+        err.status === 409 &&
+        err.code === 'VERSION_CONFLICT' &&
+        err.details.currentVersion === 9 &&
+        err.details.session.lockVersion === 9
+    );
+    // RULE-CLD-009: 競合時は #sessionsMeta を自動上書きせず v7 を維持
+    assert.equal(client.sessionMeta('sess-rt').lockVersion, 7);
+    assert.equal(events.conflicts.length, 1);
+
+    // sendMutation → error 受信（400 バリデーションエラーで reject + onError、401/403/410 ではないので接続維持）
+    const mutPromise3 = conn.sendMutation({
+      mutationId: 'm-ws-err400',
+      baseVersion: 7,
+      commandType: 'UPDATE_RATES',
+      payload: { pointRateAmount: -1, chipRateAmount: 0 },
+    });
+    ws1.emitMessage({
+      type: 'error',
+      mutationId: 'm-ws-err400',
+      status: 400,
+      code: 'INVALID_RATE',
+      message: '換算値が不正です。',
+      details: null,
+    });
+    await assert.rejects(
+      () => mutPromise3,
+      (err) => err.status === 400 && err.code === 'INVALID_RATE'
+    );
+    assert.equal(events.errors.length, 1);
+    assert.equal(conn.isConnected(), true);
+
+    // タイムアウト検証: 応答が来ずに mutationTimeoutMs 経過で reject
+    const timeoutPromise = conn.sendMutation({
+      mutationId: 'm-ws-timeout',
+      baseVersion: 7,
+      commandType: 'UPDATE_RATES',
+      payload: { pointRateAmount: 50, chipRateAmount: 0 },
+    });
+    assert.equal(scheduler.runNextTimeout(), 5000);
+    await assert.rejects(
+      () => timeoutPromise,
+      (err) => err.code === 'WS_MUTATION_TIMEOUT'
+    );
+
+    // 破損 JSON・非文字列・未知 type は onError へ通知（握り潰さない）
+    ws1.emitMessage('{broken');
+    ws1.emitRawMessage(new Uint8Array([1, 2, 3]));
+    ws1.emitMessage({ type: 'future_unknown' });
+    assert.equal(events.errors.length, 4);
+
+    // session_deleted 受信: removeSessionMeta + クローズ + 残存 mutation reject + 再接続抑止 + onSessionDeleted
+    const pendingBeforeDelete = conn.sendMutation({
+      mutationId: 'm-ws-before-del',
+      baseVersion: 7,
+      commandType: 'UPDATE_RATES',
+      payload: { pointRateAmount: 80, chipRateAmount: 0 },
+    });
+    ws1.emitMessage({
+      type: 'session_deleted',
+      gameSessionId: 'sess-rt',
+      lockVersion: 8,
+      deletedDatetime: '2026-07-06T00:10:00.000Z',
+    });
+    await assert.rejects(
+      () => pendingBeforeDelete,
+      (err) => err.status === 410 && err.code === 'SESSION_DELETED'
+    );
+    assert.equal(client.sessionMeta('sess-rt'), null);
+    assert.equal(conn.isConnected(), false);
+    assert.equal(conn.connectionState(), 'disconnected');
+    assert.equal(conn.activeSessionId(), null);
+    assert.equal(ws1.closeCalls.length, 1);
+    assert.equal(events.deletions.length, 1);
+    assert.equal(scheduler.activeTimers().length, 0);
+
+    // session_deleted 後のクローズイベント発火でも自動再接続されない
+    ws1.emitClose(1000, 'SESSION_DELETED');
+    assert.equal(scheduler.activeTimers('timeout').length, 0);
+    assert.equal(createdSockets.length, 1);
+  });
+
+  it('一時切断時の指数バックオフ再接続（新規ワンタイムチケット再取得・上限キャップ・成功時リセット）と一時チケット障害再試行を検証する', async () => {
+    let ticketSeq = 1;
+    let transientTicketFailure = false;
+    const { client } = await createAuthenticatedClient(async (url, init) => {
+      if (url === '/api/v1/sessions/sess-reconn/ws-ticket' && init.method === 'POST') {
+        if (transientTicketFailure) {
+          transientTicketFailure = false;
+          return createJsonResponse(503, {
+            error: { code: 'SERVICE_UNAVAILABLE', message: '一時障害' },
+          });
+        }
+        return createJsonResponse(200, {
+          ticket: `one-time-tk-${ticketSeq++}`,
+          gameSessionId: 'sess-reconn',
+          expiresAt: '2026-07-06T00:01:00.000Z',
+        });
+      }
+      throw new Error(`未想定API: ${url}`);
+    });
+
+    const scheduler = new FakeTimerScheduler();
+    const sockets = [];
+    const errors = [];
+    const conn = new SessionRoomConnection({
+      cloudClient: client,
+      webSocketFactory: (url) => {
+        const ws = new MockRoomWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      reconnectBaseDelayMs: 1000,
+      reconnectMaxDelayMs: 4000,
+      setTimeoutFn: scheduler.setTimeoutFn(),
+      clearTimeoutFn: scheduler.clearTimeoutFn(),
+      setIntervalFn: scheduler.setIntervalFn(),
+      clearIntervalFn: scheduler.clearIntervalFn(),
+      handlers: {
+        onError: (err) => errors.push(err),
+      },
+    });
+
+    // 初回接続
+    await conn.connect('sess-reconn');
+    assert.equal(sockets[0].url.endsWith('ticket=one-time-tk-1'), true);
+    sockets[0].emitOpen();
+    assert.equal(conn.isConnected(), true);
+
+    // 送信中コマンドが切断で即時 reject され、指数バックオフ 1回目 = 1000ms で再接続予約される
+    const inflight = conn.sendMutation({
+      mutationId: 'm-inflight',
+      baseVersion: 1,
+      commandType: 'UPDATE_RATES',
+      payload: { pointRateAmount: 50, chipRateAmount: 0 },
+    });
+    sockets[0].emitClose(1006, 'ABNORMAL');
+    await assert.rejects(() => inflight, (err) => err.code === 'WS_DISCONNECTED');
+    assert.equal(conn.connectionState(), 'reconnecting');
+
+    // 1回目再接続発火（1000ms）→ 新チケット one-time-tk-2 取得 → 確立前に即切断 → 2回目 2000ms
+    assert.equal(scheduler.runNextTimeout(), 1000);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[1].url.endsWith('ticket=one-time-tk-2'), true);
+    sockets[1].emitClose(1006, 'DROPPED_AGAIN');
+
+    // 2回目再接続発火（2000ms）→ チケット取得が一時 503 障害 → onError 通知＋3回目 4000ms 上限予約
+    transientTicketFailure = true;
+    assert.equal(scheduler.runNextTimeout(), 2000);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sockets.length, 2);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].status, 503);
+
+    // 3回目再接続発火（4000ms）→ 新チケット one-time-tk-3 取得 → 確立前切断 → 4回目も上限 4000ms キャップ
+    assert.equal(scheduler.runNextTimeout(), 4000);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sockets.length, 3);
+    assert.equal(sockets[2].url.endsWith('ticket=one-time-tk-3'), true);
+    sockets[2].emitClose(1006, 'DROPPED_3');
+
+    // 4回目再接続発火（上限キャップ 4000ms）→ 新チケット one-time-tk-4 取得 → OPEN 成功（バックオフリセット）
+    assert.equal(scheduler.runNextTimeout(), 4000);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sockets.length, 4);
+    assert.equal(sockets[3].url.endsWith('ticket=one-time-tk-4'), true);
+    sockets[3].emitOpen();
+    assert.equal(conn.isConnected(), true);
+
+    // 成功後の再切断は初回遅延 1000ms へリセットされている
+    sockets[3].emitClose(1006, 'AFTER_RECOVERY');
+    assert.equal(scheduler.activeTimers('timeout')[0].ms, 1000);
+
+    // 明示 disconnect() で予約中の再接続タイマーも全クリアされ自動再接続しない
+    conn.disconnect();
+    assert.equal(conn.connectionState(), 'disconnected');
+    assert.equal(scheduler.activeTimers().length, 0);
+  });
+
+  it('再接続抑止条件（明示 disconnect・close 4001・error 401/403/404/410 の即時切断・チケット取得 400/401/403/404/409/410）で一切自動再接続しないことを検証する', async () => {
+    // 1. close code 4001 で再接続抑止
+    {
+      const { client } = await createAuthenticatedClient(async () =>
+        createJsonResponse(200, {
+          ticket: 'tk-4001',
+          gameSessionId: 'sess-4001',
+          expiresAt: '2026-07-06T00:01:00.000Z',
+        })
+      );
+      const scheduler = new FakeTimerScheduler();
+      const sockets = [];
+      const conn = new SessionRoomConnection({
+        cloudClient: client,
+        webSocketFactory: (url) => {
+          const ws = new MockRoomWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        setTimeoutFn: scheduler.setTimeoutFn(),
+        clearTimeoutFn: scheduler.clearTimeoutFn(),
+        setIntervalFn: scheduler.setIntervalFn(),
+        clearIntervalFn: scheduler.clearIntervalFn(),
+      });
+      await conn.connect('sess-4001');
+      sockets[0].emitOpen();
+      sockets[0].emitClose(4001, 'ACCOUNT_DELETED');
+      assert.equal(conn.connectionState(), 'disconnected');
+      assert.equal(scheduler.activeTimers('timeout').length, 0);
+      assert.equal(sockets.length, 1);
+    }
+
+    // 2. error メッセージの status === 401 / 403 / 404 / 410 で再接続抑止・ソケット明示切断(1000)・ハートビート停止・disconnected 即遷移
+    for (const fatalStatus of [401, 403, 404, 410]) {
+      const { client } = await createAuthenticatedClient(async () =>
+        createJsonResponse(200, {
+          ticket: `tk-err-${fatalStatus}`,
+          gameSessionId: `sess-err-${fatalStatus}`,
+          expiresAt: '2026-07-06T00:01:00.000Z',
+        })
+      );
+      const scheduler = new FakeTimerScheduler();
+      const sockets = [];
+      const errors = [];
+      const conn = new SessionRoomConnection({
+        cloudClient: client,
+        webSocketFactory: (url) => {
+          const ws = new MockRoomWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        setTimeoutFn: scheduler.setTimeoutFn(),
+        clearTimeoutFn: scheduler.clearTimeoutFn(),
+        setIntervalFn: scheduler.setIntervalFn(),
+        clearIntervalFn: scheduler.clearIntervalFn(),
+        handlers: { onError: (e) => errors.push(e) },
+      });
+      await conn.connect(`sess-err-${fatalStatus}`);
+      sockets[0].emitOpen();
+      assert.equal(scheduler.activeTimers('interval').length, 1);
+
+      const inflight = conn.sendMutation({
+        mutationId: `m-fatal-${fatalStatus}`,
+        baseVersion: 1,
+        commandType: 'UPDATE_RATES',
+        payload: { pointRateAmount: 50, chipRateAmount: 0 },
+      });
+
+      sockets[0].emitMessage({
+        type: 'error',
+        mutationId: `m-fatal-${fatalStatus}`,
+        status: fatalStatus,
+        code: `FATAL_${fatalStatus}`,
+        message: '致命的エラー',
+        details: null,
+      });
+
+      await assert.rejects(() => inflight, (err) => err.status === fatalStatus && err.code === `FATAL_${fatalStatus}`);
+      // サーバー側 close を待たず即座に close(1000)・ハートビート停止・disconnected 遷移していること
+      assert.equal(sockets[0].closeCalls.length, 1);
+      assert.equal(sockets[0].closeCalls[0].code, 1000);
+      assert.equal(conn.isConnected(), false);
+      assert.equal(conn.connectionState(), 'disconnected');
+      assert.equal(scheduler.activeTimers().length, 0);
+      assert.equal(errors.length, 1);
+
+      // 後続で close イベントが到着しても再接続予約されない
+      sockets[0].emitClose(1006, 'CLOSED_AFTER_ERROR');
+      assert.equal(scheduler.activeTimers('timeout').length, 0);
+      assert.equal(sockets.length, 1);
+    }
+
+    // 3. チケット取得の 400 / 401 / 403 / 404 / 409 / 410 で初回・再接続ともに自動再接続抑止
+    for (const ticketStatus of [400, 401, 403, 404, 409, 410]) {
+      const scheduler = new FakeTimerScheduler();
+      const sockets = [];
+      const errors = [];
+      const mockClient = {
+        async issueWsTicket() {
+          const err = new Error(`ticket failed ${ticketStatus}`);
+          err.status = ticketStatus;
+          err.code = `TICKET_${ticketStatus}`;
+          throw err;
+        },
+        buildSessionWebSocketUrl: () => 'wss://janbo.example.com/api/v1/sessions/s/ws?ticket=x',
+        applyRemoteSessionSnapshot: () => ({}),
+        removeSessionMeta: () => true,
+      };
+      const conn = new SessionRoomConnection({
+        cloudClient: mockClient,
+        webSocketFactory: (url) => {
+          const ws = new MockRoomWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        setTimeoutFn: scheduler.setTimeoutFn(),
+        clearTimeoutFn: scheduler.clearTimeoutFn(),
+        setIntervalFn: scheduler.setIntervalFn(),
+        clearIntervalFn: scheduler.clearIntervalFn(),
+        handlers: { onError: (e) => errors.push(e) },
+      });
+      await assert.rejects(() => conn.connect('sess-denied'), (err) => err.status === ticketStatus);
+      assert.equal(conn.connectionState(), 'disconnected');
+      assert.equal(scheduler.activeTimers('timeout').length, 0);
+      assert.equal(sockets.length, 0);
+      assert.equal(errors.length, 1);
+    }
+
+    // 4. 再接続時のチケット取得が 409（PRIVATE 化等）になった場合も再接続抑止して停止
+    {
+      let attempt = 0;
+      const scheduler = new FakeTimerScheduler();
+      const sockets = [];
+      const errors = [];
+      const mockClient = {
+        async issueWsTicket(id) {
+          attempt += 1;
+          if (attempt === 1) {
+            return { ticket: 'tk-ok', expiresAt: '2026-07-06T00:01:00.000Z', gameSessionId: id };
+          }
+          const err = new Error('共有対局ではありません');
+          err.status = 409;
+          err.code = 'SESSION_NOT_SHARED';
+          throw err;
+        },
+        buildSessionWebSocketUrl: (id, tk) => `wss://janbo.example.com/api/v1/sessions/${id}/ws?ticket=${tk}`,
+        applyRemoteSessionSnapshot: () => ({}),
+        removeSessionMeta: () => true,
+      };
+      const conn = new SessionRoomConnection({
+        cloudClient: mockClient,
+        webSocketFactory: (url) => {
+          const ws = new MockRoomWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        reconnectBaseDelayMs: 500,
+        setTimeoutFn: scheduler.setTimeoutFn(),
+        clearTimeoutFn: scheduler.clearTimeoutFn(),
+        setIntervalFn: scheduler.setIntervalFn(),
+        clearIntervalFn: scheduler.clearIntervalFn(),
+        handlers: { onError: (e) => errors.push(e) },
+      });
+      await conn.connect('sess-reconn-409');
+      sockets[0].emitOpen();
+      sockets[0].emitClose(1006, 'TEMP');
+      assert.equal(scheduler.runNextTimeout(), 500);
+      await new Promise((r) => setImmediate(r));
+      assert.equal(conn.connectionState(), 'disconnected');
+      assert.equal(scheduler.activeTimers('timeout').length, 0);
+      assert.equal(errors.length, 1);
+      assert.equal(errors[0].status, 409);
+    }
+
+    // 5. 別セッションへ connect 切替時の旧ソケットクローズ＋待機コマンド中断、および DELETE_SESSION ack 処理
+    {
+      let seq = 1;
+      const { client } = await createAuthenticatedClient(async (url) => {
+        if (url.endsWith('/ws-ticket')) {
+          const id = decodeURIComponent(url.split('/')[4]);
+          return createJsonResponse(200, {
+            ticket: `sw-tk-${seq++}`,
+            gameSessionId: id,
+            expiresAt: '2026-07-06T00:01:00.000Z',
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      });
+      client.applyRemoteSessionSnapshot(buildSampleCloudSession({ gameSessionId: 'sess-A', lockVersion: 1 }));
+      client.applyRemoteSessionSnapshot(buildSampleCloudSession({ gameSessionId: 'sess-B', lockVersion: 2 }));
+
+      const scheduler = new FakeTimerScheduler();
+      const sockets = [];
+      const conn = new SessionRoomConnection({
+        cloudClient: client,
+        webSocketFactory: (url) => {
+          const ws = new MockRoomWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        setTimeoutFn: scheduler.setTimeoutFn(),
+        clearTimeoutFn: scheduler.clearTimeoutFn(),
+        setIntervalFn: scheduler.setIntervalFn(),
+        clearIntervalFn: scheduler.clearIntervalFn(),
+      });
+
+      await conn.connect('sess-A');
+      sockets[0].emitOpen();
+      const pendingOnA = conn.sendMutation({
+        mutationId: 'm-on-a',
+        baseVersion: 1,
+        commandType: 'UPDATE_RATES',
+        payload: { pointRateAmount: 50, chipRateAmount: 0 },
+      });
+
+      // sess-B へ切替 → sess-A のソケットはクローズされ待機コマンドは WS_DISCONNECTED で reject
+      await conn.connect('sess-B');
+      await assert.rejects(() => pendingOnA, (err) => err.code === 'WS_DISCONNECTED');
+      assert.equal(sockets[0].closeCalls.length, 1);
+      assert.equal(conn.activeSessionId(), 'sess-B');
+      sockets[1].emitOpen();
+
+      // DELETE_SESSION の ack で removeSessionMeta 実行＆Promise 解決
+      const delPromise = conn.sendMutation({
+        mutationId: 'm-del-b',
+        baseVersion: 2,
+        commandType: 'DELETE_SESSION',
+        payload: null,
+      });
+      sockets[1].emitMessage({
+        type: 'ack',
+        mutationId: 'm-del-b',
+        deleted: true,
+        gameSessionId: 'sess-B',
+        lockVersion: 3,
+        deletedDatetime: '2026-07-06T01:00:00.000Z',
+      });
+      const delAck = await delPromise;
+      assert.equal(delAck.deleted, true);
+      assert.equal(client.sessionMeta('sess-B'), null);
+
+      conn.disconnect();
+    }
+  });
+
+  it('不正電文(conflict/ack/error/gameSessionId不一致/lockVersion不一致)の厳格拒否と待機コマンド即reject・初回connect 503一時障害のバックグラウンド再接続を検証する', async () => {
+    // 1. 不正電文検証（暗黙補完せず INVALID_*_MESSAGE を onError 通知＋対応待機中 sendMutation を即 reject）
+    {
+      const { client } = await createAuthenticatedClient(async (url) => {
+        if (url === '/api/v1/sessions/sess-strict/ws-ticket') {
+          return createJsonResponse(200, {
+            ticket: 'tk-strict',
+            gameSessionId: 'sess-strict',
+            expiresAt: '2026-07-06T00:01:00.000Z',
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      });
+      const initialSnap = buildSampleCloudSession({ gameSessionId: 'sess-strict', lockVersion: 5 });
+      client.applyRemoteSessionSnapshot(initialSnap);
+
+      const scheduler = new FakeTimerScheduler();
+      const sockets = [];
+      const errors = [];
+      const acks = [];
+      const conflicts = [];
+      const deletions = [];
+
+      const conn = new SessionRoomConnection({
+        cloudClient: client,
+        webSocketFactory: (url) => {
+          const ws = new MockRoomWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        setTimeoutFn: scheduler.setTimeoutFn(),
+        clearTimeoutFn: scheduler.clearTimeoutFn(),
+        setIntervalFn: scheduler.setIntervalFn(),
+        clearIntervalFn: scheduler.clearIntervalFn(),
+        handlers: {
+          onError: (e) => errors.push(e),
+          onAck: (e) => acks.push(e),
+          onConflict: (e) => conflicts.push(e),
+          onSessionDeleted: (e) => deletions.push(e),
+        },
+      });
+
+      await conn.connect('sess-strict');
+      const ws = sockets[0];
+      ws.emitOpen();
+
+      // (a) 不正 conflict（latestSnapshot 欠落 / gameSessionId 不一致 / lockVersion 不一致 / error.message 欠落）
+      const badConflicts = [
+        {
+          mutationId: 'm-bad-c1',
+          msg: { type: 'conflict', mutationId: 'm-bad-c1', serverVersion: 6, latestSnapshot: null, error: { message: '競合' } },
+        },
+        {
+          mutationId: 'm-bad-c2',
+          msg: {
+            type: 'conflict',
+            mutationId: 'm-bad-c2',
+            serverVersion: 6,
+            latestSnapshot: buildSampleCloudSession({ gameSessionId: 'other-sess', lockVersion: 6 }),
+            error: { message: '競合' },
+          },
+        },
+        {
+          mutationId: 'm-bad-c3',
+          msg: {
+            type: 'conflict',
+            mutationId: 'm-bad-c3',
+            serverVersion: 6,
+            latestSnapshot: buildSampleCloudSession({ gameSessionId: 'sess-strict', lockVersion: 9 }),
+            error: { message: '競合' },
+          },
+        },
+        {
+          mutationId: 'm-bad-c4',
+          msg: {
+            type: 'conflict',
+            mutationId: 'm-bad-c4',
+            serverVersion: 6,
+            latestSnapshot: buildSampleCloudSession({ gameSessionId: 'sess-strict', lockVersion: 6 }),
+            error: { message: '' },
+          },
+        },
+      ];
+      for (const tc of badConflicts) {
+        const p = conn.sendMutation({
+          mutationId: tc.mutationId,
+          baseVersion: 5,
+          commandType: 'UPDATE_RATES',
+          payload: { pointRateAmount: 50, chipRateAmount: 0 },
+        });
+        ws.emitMessage(tc.msg);
+        await assert.rejects(() => p, (err) => err.code === 'INVALID_CONFLICT_MESSAGE');
+      }
+      assert.equal(conflicts.length, 0);
+
+      // (b) 不正 ack（session・deleted 双方欠落 / gameSessionId 不一致 / lockVersion 不一致 / 削除 ack の gameSessionId 不一致）
+      const badAcks = [
+        { mutationId: 'm-bad-a1', msg: { type: 'ack', mutationId: 'm-bad-a1', lockVersion: 6 } },
+        {
+          mutationId: 'm-bad-a2',
+          msg: {
+            type: 'ack',
+            mutationId: 'm-bad-a2',
+            lockVersion: 6,
+            session: buildSampleCloudSession({ gameSessionId: 'other-sess', lockVersion: 6 }),
+          },
+        },
+        {
+          mutationId: 'm-bad-a3',
+          msg: {
+            type: 'ack',
+            mutationId: 'm-bad-a3',
+            lockVersion: 6,
+            session: buildSampleCloudSession({ gameSessionId: 'sess-strict', lockVersion: 7 }),
+          },
+        },
+        {
+          mutationId: 'm-bad-a4',
+          msg: {
+            type: 'ack',
+            mutationId: 'm-bad-a4',
+            deleted: true,
+            gameSessionId: 'other-sess',
+          },
+        },
+      ];
+      for (const tc of badAcks) {
+        const p = conn.sendMutation({
+          mutationId: tc.mutationId,
+          baseVersion: 5,
+          commandType: 'UPDATE_RATES',
+          payload: { pointRateAmount: 50, chipRateAmount: 0 },
+        });
+        ws.emitMessage(tc.msg);
+        await assert.rejects(() => p, (err) => err.code === 'INVALID_ACK_MESSAGE');
+      }
+      assert.equal(acks.length, 0);
+
+      // (c) 不正 error（status / code / message 欠落は暗黙補完せず INVALID_ERROR_MESSAGE で拒否）
+      const badErrors = [
+        { mutationId: 'm-bad-e1', msg: { type: 'error', mutationId: 'm-bad-e1', code: 'E', message: 'msg' } },
+        { mutationId: 'm-bad-e2', msg: { type: 'error', mutationId: 'm-bad-e2', status: 400, code: '', message: 'msg' } },
+        { mutationId: 'm-bad-e3', msg: { type: 'error', mutationId: 'm-bad-e3', status: 400, code: 'E', message: '  ' } },
+      ];
+      for (const tc of badErrors) {
+        const p = conn.sendMutation({
+          mutationId: tc.mutationId,
+          baseVersion: 5,
+          commandType: 'UPDATE_RATES',
+          payload: { pointRateAmount: 50, chipRateAmount: 0 },
+        });
+        ws.emitMessage(tc.msg);
+        await assert.rejects(() => p, (err) => err.code === 'INVALID_ERROR_MESSAGE');
+      }
+
+      // (d) snapshot / session_updated / session_deleted の gameSessionId・lockVersion 不一致拒否
+      const beforeErrCount = errors.length;
+      ws.emitMessage({
+        type: 'snapshot',
+        lockVersion: 6,
+        onlineCount: 2,
+        session: buildSampleCloudSession({ gameSessionId: 'other-sess', lockVersion: 6 }),
+      });
+      ws.emitMessage({
+        type: 'snapshot',
+        lockVersion: 6,
+        onlineCount: 2,
+        session: buildSampleCloudSession({ gameSessionId: 'sess-strict', lockVersion: 7 }),
+      });
+      ws.emitMessage({
+        type: 'session_updated',
+        lockVersion: 6,
+        session: buildSampleCloudSession({ gameSessionId: 'other-sess', lockVersion: 6 }),
+      });
+      ws.emitMessage({
+        type: 'session_updated',
+        lockVersion: 6,
+        session: buildSampleCloudSession({ gameSessionId: 'sess-strict', lockVersion: 8 }),
+      });
+      ws.emitMessage({
+        type: 'session_deleted',
+        gameSessionId: 'other-sess',
+        lockVersion: 6,
+      });
+
+      const mismatchCodes = errors.slice(beforeErrCount).map((e) => e.code);
+      assert.deepEqual(mismatchCodes, [
+        'INVALID_SNAPSHOT_MESSAGE',
+        'INVALID_SNAPSHOT_MESSAGE',
+        'INVALID_SESSION_UPDATED_MESSAGE',
+        'INVALID_SESSION_UPDATED_MESSAGE',
+        'INVALID_SESSION_DELETED_MESSAGE',
+      ]);
+      // 不正電文では接続・メタデータともに破壊されていないこと
+      assert.equal(conn.isConnected(), true);
+      assert.equal(client.sessionMeta('sess-strict').lockVersion, 5);
+      assert.equal(deletions.length, 0);
+
+      conn.disconnect();
+    }
+
+    // 2. 初回 connect() の 503 一時障害: reject しつつバックグラウンド再接続を予約し復旧成功する
+    {
+      let attempt = 0;
+      const { client } = await createAuthenticatedClient(async (url) => {
+        if (url === '/api/v1/sessions/sess-init-503/ws-ticket') {
+          attempt += 1;
+          if (attempt === 1) {
+            return createJsonResponse(503, {
+              error: { code: 'SERVICE_UNAVAILABLE', message: '一時障害' },
+            });
+          }
+          return createJsonResponse(200, {
+            ticket: 'tk-recovered',
+            gameSessionId: 'sess-init-503',
+            expiresAt: '2026-07-06T00:02:00.000Z',
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      });
+
+      const scheduler = new FakeTimerScheduler();
+      const sockets = [];
+      const errors = [];
+      const conn = new SessionRoomConnection({
+        cloudClient: client,
+        webSocketFactory: (url) => {
+          const ws = new MockRoomWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        reconnectBaseDelayMs: 1000,
+        setTimeoutFn: scheduler.setTimeoutFn(),
+        clearTimeoutFn: scheduler.clearTimeoutFn(),
+        setIntervalFn: scheduler.setIntervalFn(),
+        clearIntervalFn: scheduler.clearIntervalFn(),
+        handlers: { onError: (e) => errors.push(e) },
+      });
+
+      await assert.rejects(() => conn.connect('sess-init-503'), (err) => err.status === 503);
+      assert.equal(conn.connectionState(), 'reconnecting');
+      assert.equal(errors.length, 1);
+      assert.equal(sockets.length, 0);
+
+      // 予約された再接続タイマー発火でチケット再取得→ソケット生成→OPEN 成功
+      assert.equal(scheduler.runNextTimeout(), 1000);
+      await new Promise((r) => setImmediate(r));
+      assert.equal(sockets.length, 1);
+      assert.equal(sockets[0].url.endsWith('ticket=tk-recovered'), true);
+      sockets[0].emitOpen();
+      assert.equal(conn.isConnected(), true);
+      assert.equal(conn.connectionState(), 'connected');
+
+      conn.disconnect();
+    }
+  });
+});
+
+describe('単一HTMLビルド統合: QrCodeSvg・PendingMutationQueue・CloudSyncClient・SessionRoomConnection のバンドル整合検証', () => {
+  it('SingleFileHtmlBuilder が CloudSyncClient 直後・JanboApp 直前に SessionRoomConnection を含めて構文正常な単一HTMLを生成する', () => {
     const builder = new SingleFileHtmlBuilder(rootDir);
     const bundleScript = builder.buildBundleScript();
+    const cloudIdx = bundleScript.indexOf('// --- src/ui/CloudSyncClient.js ---');
+    const roomIdx = bundleScript.indexOf('// --- src/ui/SessionRoomConnection.js ---');
+    const appIdx = bundleScript.indexOf('// --- src/ui/JanboApp.js ---');
     assert.ok(bundleScript.includes('// --- src/ui/QrCodeSvg.js ---'));
     assert.ok(bundleScript.includes('// --- src/ui/PendingMutationQueue.js ---'));
-    assert.ok(bundleScript.includes('// --- src/ui/CloudSyncClient.js ---'));
+    assert.ok(cloudIdx > 0);
+    assert.ok(roomIdx > cloudIdx);
+    assert.ok(appIdx > roomIdx);
+    assert.match(bundleScript, /class SessionRoomConnection\b/);
     // バンドルが構文エラーなくパース可能であることを vm.Script で検証
     assert.doesNotThrow(() => new vm.Script(bundleScript));
     const html = builder.buildHtmlString();
