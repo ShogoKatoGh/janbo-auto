@@ -26,7 +26,7 @@ export class ResendEmailSender implements EmailSender {
     apiKey: string,
     fromAddress: EmailAddress,
     endpointUrl: string = DEFAULT_RESEND_ENDPOINT,
-    fetcher: typeof fetch = fetch,
+    fetcher: typeof fetch = (input, init) => fetch(input, init),
   ) {
     const trimmedKey = apiKey.trim();
     if (trimmedKey.length === 0) {
@@ -51,8 +51,9 @@ export class ResendEmailSender implements EmailSender {
     expiresInMinutes: number,
   ): Promise<void> {
     let response: Response;
+    const executeFetch = this.fetcher;
     try {
-      response = await this.fetcher(this.endpointUrl, {
+      response = await executeFetch(this.endpointUrl, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.apiKey}`,

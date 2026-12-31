@@ -48,7 +48,7 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
     privateKeyPem: string,
     jwksUrl: string = DEFAULT_APPLE_JWKS_URL,
     tokenUrl: string = DEFAULT_APPLE_TOKEN_URL,
-    fetcher: typeof fetch = fetch,
+    fetcher: typeof fetch = (input, init) => fetch(input, init),
     revokeUrl: string = DEFAULT_APPLE_REVOKE_URL,
   ) {
     if (teamId.trim().length === 0 || keyId.trim().length === 0 || privateKeyPem.trim().length === 0) {
@@ -119,8 +119,9 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
     }
 
     let jwksResponse: Response;
+    const executeFetch = this.fetcher;
     try {
-      jwksResponse = await this.fetcher(this.jwksUrl, {
+      jwksResponse = await executeFetch(this.jwksUrl, {
         method: 'GET',
         headers: { Accept: 'application/json' },
       });
@@ -337,8 +338,9 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
     form.set('grant_type', 'authorization_code');
 
     let response: Response;
+    const executeFetch = this.fetcher;
     try {
-      response = await this.fetcher(this.tokenUrl, {
+      response = await executeFetch(this.tokenUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -413,8 +415,9 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
     form.set('token_type_hint', 'refresh_token');
 
     let response: Response;
+    const executeFetch = this.fetcher;
     try {
-      response = await this.fetcher(this.revokeUrl, {
+      response = await executeFetch(this.revokeUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
