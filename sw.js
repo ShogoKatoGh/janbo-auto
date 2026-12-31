@@ -1,14 +1,14 @@
 /**
- * 点箱のアプリ資産一式を相対パス基準でオフラインキャッシュするService Workerである。
+ * 雀卓のアプリ資産一式を相対パス基準でオフラインキャッシュするService Workerである。
  * サブパス配備に対応する相対資産プリキャッシュ、ページナビゲーションの上限3,000msネットワーク優先取得（オフライン・非正常応答・タイムアウト時のキャッシュフォールバック）、静的資産のキャッシュ優先応答、およびキャッシュ障害時のクライアント明示通知を担う。
  */
-const CACHE_NAME = 'janbo-auto-shell-88291281cf2f';
+const CACHE_NAME = 'janbo-auto-shell-c09ae305a304';
 const NAVIGATION_FETCH_TIMEOUT_MS = 3000;
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './icon.svg',
+  './icon.png',
 ];
 
 /**

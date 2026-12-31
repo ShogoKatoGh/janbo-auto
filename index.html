@@ -9,14 +9,14 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="点箱" />
+  <meta name="apple-mobile-web-app-title" content="雀卓" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>点箱 — 麻雀スコア・集計スコア帳</title>
+  <link rel="icon" href="./icon.png" type="image/png" />
+  <link rel="apple-touch-icon" href="./icon.png" />
+  <title>雀卓 — 麻雀スコア・集計スコア帳</title>
   <style id="janbo-app-styles">
 /* ==========================================================================
-   点箱 帳簿調スタイルシート（外部CDN非依存・ライト/ダーク対応）
+   雀卓 帳簿調スタイルシート（外部CDN非依存・ライト/ダーク対応）
    ========================================================================== */
 
 :root {
@@ -7685,7 +7685,7 @@ class SettlementResult {
     if (this.#transfersSuppressed) {
       throw new Error(`不一致が未解消のため集計テキストを出力できない: ${this.warningMessage()}`);
     }
-    const lines = [`【点箱 集計】${this.#sessionDate}`, '■ ポイント移動リスト'];
+    const lines = [`【雀卓 集計】${this.#sessionDate}`, '■ ポイント移動リスト'];
     if (this.#transfers.length === 0) {
       lines.push('・移動なし');
     } else {
@@ -12313,7 +12313,7 @@ class PlayerCareerDetail {
 
 // --- src/domain/JanboStore.js ---
 /**
- * 点箱の7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
+ * 雀卓の7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
  * ローカルストレージ読込・即時保存、横断参照整合性保護、初回自分登録、JSON一括検証復元、および全データ初期化を担う。
  */
 class JanboStore {
@@ -15698,7 +15698,7 @@ const SWIPE_CARD_CONFIG = Object.freeze({
 });
 
 /**
- * 点箱の2階層画面（対局一覧・通算成績・対戦相手別成績・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
+ * 雀卓の2階層画面（対局一覧・通算成績・対戦相手別成績・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
  * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUI・初回自分登録・外部依存ゼロの単月合計P/累積合計P複合SVGグラフ・固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
  */
 class JanboApp {
@@ -17956,7 +17956,7 @@ class JanboApp {
       <div class="app-shell">
         <header class="app-header">
           <div class="header-top">
-            <h1 class="app-title">点箱</h1>
+            <h1 class="app-title">雀卓</h1>
           </div>
         </header>
         <main class="main-content">
@@ -17994,7 +17994,7 @@ class JanboApp {
       return `
         <header class="app-header">
           <div class="header-top">
-            <h1 class="app-title">点箱</h1>
+            <h1 class="app-title">雀卓</h1>
             <div class="header-actions">
               ${
                 this.#activeScreen === '00500'
@@ -22314,7 +22314,7 @@ class JanboApp {
         return {
           fileName: backup.fileName,
           content: backup.content,
-          title: `点箱 バックアップ (${backup.fileName})`,
+          title: `雀卓 バックアップ (${backup.fileName})`,
         };
       },
       errorPrefix: 'JSONエクスポート失敗',
@@ -22334,7 +22334,7 @@ class JanboApp {
         return {
           fileName: exported.fileName,
           content: exported.content,
-          title: `点箱 対局データ (${exported.fileName})`,
+          title: `雀卓 対局データ (${exported.fileName})`,
         };
       },
       errorPrefix: '対局JSONエクスポート失敗',

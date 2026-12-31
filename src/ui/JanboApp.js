@@ -489,7 +489,7 @@ const SWIPE_CARD_CONFIG = Object.freeze({
 });
 
 /**
- * 点箱の2階層画面（対局一覧・通算成績・対戦相手別成績・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
+ * 雀卓の2階層画面（対局一覧・通算成績・対戦相手別成績・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
  * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUI・初回自分登録・外部依存ゼロの単月合計P/累積合計P複合SVGグラフ・固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
  */
 export class JanboApp {
@@ -2747,7 +2747,7 @@ export class JanboApp {
       <div class="app-shell">
         <header class="app-header">
           <div class="header-top">
-            <h1 class="app-title">点箱</h1>
+            <h1 class="app-title">雀卓</h1>
           </div>
         </header>
         <main class="main-content">
@@ -2785,7 +2785,7 @@ export class JanboApp {
       return `
         <header class="app-header">
           <div class="header-top">
-            <h1 class="app-title">点箱</h1>
+            <h1 class="app-title">雀卓</h1>
             <div class="header-actions">
               ${
                 this.#activeScreen === '00500'
@@ -7105,7 +7105,7 @@ export class JanboApp {
         return {
           fileName: backup.fileName,
           content: backup.content,
-          title: `点箱 バックアップ (${backup.fileName})`,
+          title: `雀卓 バックアップ (${backup.fileName})`,
         };
       },
       errorPrefix: 'JSONエクスポート失敗',
@@ -7125,7 +7125,7 @@ export class JanboApp {
         return {
           fileName: exported.fileName,
           content: exported.content,
-          title: `点箱 対局データ (${exported.fileName})`,
+          title: `雀卓 対局データ (${exported.fileName})`,
         };
       },
       errorPrefix: '対局JSONエクスポート失敗',

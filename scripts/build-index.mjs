@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * 点箱のドメインモデル・UI・スタイルシートを単一の外部依存ゼロHTMLへ結合し、Web/PWA資産およびCapacitor用の `www/` ディレクトリを構築するビルダーである。
+ * 雀卓のドメインモデル・UI・スタイルシートを単一の外部依存ゼロHTMLへ結合し、Web/PWA資産およびCapacitor用の `www/` ディレクトリを構築するビルダーである。
  * GitHub Pages公開、オフライン単一ファイル実行、およびiOSネイティブアプリ同梱のすべてに対応する資産を生成する。
  */
 export class SingleFileHtmlBuilder {
@@ -143,7 +143,7 @@ export class SingleFileHtmlBuilder {
    * @returns {string} 生成された単一HTML文字列
    */
   buildHtmlString() {
-    const requiredAssets = ['manifest.webmanifest', 'icon.svg', 'sw.js', 'privacy.html'];
+    const requiredAssets = ['manifest.webmanifest', 'icon.png', 'sw.js', 'privacy.html'];
     for (const assetName of requiredAssets) {
       const assetPath = resolve(this.#rootDir, assetName);
       if (!existsSync(assetPath)) {
@@ -171,11 +171,11 @@ export class SingleFileHtmlBuilder {
       '  <meta name="mobile-web-app-capable" content="yes" />',
       '  <meta name="apple-mobile-web-app-capable" content="yes" />',
       '  <meta name="apple-mobile-web-app-status-bar-style" content="default" />',
-      '  <meta name="apple-mobile-web-app-title" content="点箱" />',
+      '  <meta name="apple-mobile-web-app-title" content="雀卓" />',
       '  <link rel="manifest" href="./manifest.webmanifest" />',
-      '  <link rel="icon" href="./icon.svg" type="image/svg+xml" />',
-      '  <link rel="apple-touch-icon" href="./icon.svg" />',
-      '  <title>点箱 — 麻雀スコア・集計スコア帳</title>',
+      '  <link rel="icon" href="./icon.png" type="image/png" />',
+      '  <link rel="apple-touch-icon" href="./icon.png" />',
+      '  <title>雀卓 — 麻雀スコア・集計スコア帳</title>',
       `  <style id="janbo-app-styles">\n${cssContent}\n  </style>`,
       '</head>',
       '<body>',
@@ -196,8 +196,8 @@ export class SingleFileHtmlBuilder {
   }
 
   /**
-   * 単一HTML文字列およびプリキャッシュ対象のPWA資産（`manifest.webmanifest`・`icon.svg`）から決定論的なキャッシュ名を算出する。
-   * OSごとの改行コード差異（CRLF / LF）をLFへ正規化した上でハッシュ化し、資産内容の変化時にService Worker更新を確実に発火させる。
+   * 単一HTML文字列およびプリキャッシュ対象のPWA資産（`manifest.webmanifest`・`icon.png`）から決定論的なキャッシュ名を算出する。
+   * テキスト資産は改行コード差異（CRLF / LF）をLFへ正規化し、バイナリ画像資産はバイト列そのままをハッシュ化して資産内容の変化時にService Worker更新を確実に発火させる。
    * @param {string} htmlContent 生成された `index.html` 文字列
    * @returns {string} `janbo-auto-shell-<12桁SHA-256ハッシュ>` 形式のキャッシュ名
    */
@@ -208,14 +208,21 @@ export class SingleFileHtmlBuilder {
     const hash = createHash('sha256');
     hash.update('index.html\0', 'utf8');
     hash.update(htmlContent.replace(/\r\n/g, '\n'), 'utf8');
-    for (const assetName of ['manifest.webmanifest', 'icon.svg']) {
-      const assetPath = resolve(this.#rootDir, assetName);
+    for (const asset of [
+      { name: 'manifest.webmanifest', binary: false },
+      { name: 'icon.png', binary: true },
+    ]) {
+      const assetPath = resolve(this.#rootDir, asset.name);
       if (!existsSync(assetPath)) {
-        throw new Error(`キャッシュ名算出に必要なPWA資産が存在しない: ${assetName}`);
+        throw new Error(`キャッシュ名算出に必要なPWA資産が存在しない: ${asset.name}`);
       }
-      const normalizedAsset = readFileSync(assetPath, 'utf8').replace(/\r\n/g, '\n');
-      hash.update(`\0${assetName}\0`, 'utf8');
-      hash.update(normalizedAsset, 'utf8');
+      hash.update(`\0${asset.name}\0`, 'utf8');
+      if (asset.binary) {
+        hash.update(readFileSync(assetPath));
+      } else {
+        const normalizedAsset = readFileSync(assetPath, 'utf8').replace(/\r\n/g, '\n');
+        hash.update(normalizedAsset, 'utf8');
+      }
     }
     const digest = hash.digest('hex').slice(0, 12);
     return `janbo-auto-shell-${digest}`;
@@ -253,7 +260,7 @@ export class SingleFileHtmlBuilder {
   }
 
   /**
-   * 結合済みの単一HTMLを `index.html` として書き出し、`sw.js` の `CACHE_NAME` を更新するとともに、Capacitor同梱用の `www/` ディレクトリへ公開資産4件（`index.html`・`manifest.webmanifest`・`icon.svg`・`privacy.html`）を出力する。
+   * 結合済みの単一HTMLを `index.html` として書き出し、`sw.js` の `CACHE_NAME` を更新するとともに、Capacitor同梱用の `www/` ディレクトリへ公開資産4件（`index.html`・`manifest.webmanifest`・`icon.png`・`privacy.html`）を出力する。
    * @returns {{ outputPath: string, byteLength: number, swPath: string, cacheName: string, wwwDir: string, wwwAssets: string[] }} 出力結果
    */
   build() {
@@ -269,7 +276,7 @@ export class SingleFileHtmlBuilder {
     rmSync(wwwDir, { recursive: true, force: true });
     mkdirSync(wwwDir, { recursive: true });
     writeFileSync(resolve(wwwDir, 'index.html'), html, 'utf8');
-    const copiedAssets = ['manifest.webmanifest', 'icon.svg', 'privacy.html'];
+    const copiedAssets = ['manifest.webmanifest', 'icon.png', 'privacy.html'];
     for (const assetName of copiedAssets) {
       copyFileSync(resolve(this.#rootDir, assetName), resolve(wwwDir, assetName));
     }
