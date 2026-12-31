@@ -7186,8 +7186,8 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     assert.match(cssSource, /\.session-self-unit\s*\{[^}]*font-size:\s*11px;[^}]*font-weight:\s*400;/s);
     assert.match(cssSource, /\.session-self-ranks\s*\{[^}]*column-gap:\s*5px;[^}]*row-gap:\s*3px;/s);
     assert.match(cssSource, /\.session-card-date\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
-    assert.match(cssSource, /\.session-card-members\s*\{[^}]*font-size:\s*14px;[^}]*font-weight:\s*600;/s);
-    assert.match(cssSource, /\.session-self-value\s*\{[^}]*font-size:\s*17px;[^}]*font-weight:\s*500;/s);
+    assert.match(cssSource, /\.session-card-members\s*\{[^}]*font-size:\s*14px;[^}]*font-weight:\s*500;/s);
+    assert.match(cssSource, /\.session-self-value\s*\{[^}]*font-size:\s*17px;[^}]*font-weight:\s*600;/s);
     assert.match(cssSource, /\.session-self-value-balance\s*\{[^}]*font-size:\s*19px;[^}]*font-weight:\s*700;/s);
     assert.match(cssSource, /\.session-rank-count\s*\{[^}]*font-size:\s*14px;[^}]*font-weight:\s*400;/s);
   });
