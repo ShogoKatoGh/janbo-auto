@@ -224,6 +224,10 @@ button:focus-visible,
   gap: 10px;
 }
 
+.app-shell.has-fixed-header {
+  padding-top: calc(71px + env(safe-area-inset-top, 0px));
+}
+
 @media (min-width: 768px) {
   .app-shell {
     padding-top: calc(18px + env(safe-area-inset-top, 0px));
@@ -232,32 +236,51 @@ button:focus-visible,
     padding-left: calc(20px + env(safe-area-inset-left, 0px));
     gap: 16px;
   }
+
+  .app-shell.has-fixed-header {
+    padding-top: calc(77px + env(safe-area-inset-top, 0px));
+  }
 }
 
 .app-header {
-  position: sticky;
-  top: calc(6px + env(safe-area-inset-top, 0px));
-  z-index: 30;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 10px 12px;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.app-header::before {
-  content: "";
-  position: absolute;
-  left: -13px;
-  right: -13px;
-  top: calc(-20px - env(safe-area-inset-top, 0px));
-  bottom: calc(100% + 1px);
-  background: var(--bg);
-  z-index: -1;
-  pointer-events: none;
+.app-header-fixed {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  border-radius: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  padding-right: calc(12px + env(safe-area-inset-right, 0px));
+  padding-bottom: 8px;
+  padding-left: calc(12px + env(safe-area-inset-left, 0px));
+  box-shadow: var(--shadow-sm);
+}
+
+.app-header-fixed .header-top {
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+}
+
+@media (min-width: 768px) {
+  .app-header-fixed {
+    padding-right: calc(20px + env(safe-area-inset-right, 0px));
+    padding-left: calc(20px + env(safe-area-inset-left, 0px));
+  }
 }
 
 .header-top {
@@ -362,7 +385,6 @@ button:focus-visible,
 
 /* 第1階層1行ヘッダー（雀卓 + 対局一覧・通算成績・設定の横並び） */
 .app-header-first-tier {
-  padding: 8px 10px;
   gap: 0;
 }
 
@@ -18825,8 +18847,14 @@ class JanboApp {
         ? this.renderNumericKeypadHtml({ allowSign: true, isFeePaidDock: true })
         : '';
     const showSessionFab = this.#activeScreen === '00500';
+    const hasFixedHeader =
+      this.#activeScreen === '00500' ||
+      this.#activeScreen === '00600' ||
+      this.#activeScreen === '00400' ||
+      this.#activeScreen === '00700';
     const appShellClass = [
       'app-shell',
+      hasFixedHeader ? 'has-fixed-header' : '',
       showUnitPriceKeypad ? 'has-unit-price-keypad' : '',
       showFeePaidKeypad ? 'has-fee-paid-keypad' : '',
       showSessionFab ? 'has-session-fab' : '',
@@ -18910,7 +18938,7 @@ class JanboApp {
         { id: '00400', label: '設定' },
       ];
       return `
-        <header class="app-header app-header-first-tier">
+        <header class="app-header app-header-first-tier app-header-fixed">
           <div class="header-top header-first-tier-row">
             <h1 class="app-title">雀卓</h1>
             <nav class="nav-tabs first-tier-nav" aria-label="第1階層ナビゲーション">
@@ -18933,7 +18961,7 @@ class JanboApp {
       }
       const isSelf = this.#store.players().isSelf(targetPlayer.id());
       return `
-        <header class="app-header">
+        <header class="app-header app-header-fixed">
           <div class="header-top">
             <button type="button" class="btn" data-action="switch-screen" data-screen="00600">← 通算成績</button>
             <h1 class="app-title detail-header-title" data-detail-player-heading>${this.renderPlayerNameWithSelfHtml(targetPlayer.name(), isSelf)}</h1>

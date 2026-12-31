@@ -2756,8 +2756,14 @@ export class JanboApp {
         ? this.renderNumericKeypadHtml({ allowSign: true, isFeePaidDock: true })
         : '';
     const showSessionFab = this.#activeScreen === '00500';
+    const hasFixedHeader =
+      this.#activeScreen === '00500' ||
+      this.#activeScreen === '00600' ||
+      this.#activeScreen === '00400' ||
+      this.#activeScreen === '00700';
     const appShellClass = [
       'app-shell',
+      hasFixedHeader ? 'has-fixed-header' : '',
       showUnitPriceKeypad ? 'has-unit-price-keypad' : '',
       showFeePaidKeypad ? 'has-fee-paid-keypad' : '',
       showSessionFab ? 'has-session-fab' : '',
@@ -2841,7 +2847,7 @@ export class JanboApp {
         { id: '00400', label: '設定' },
       ];
       return `
-        <header class="app-header app-header-first-tier">
+        <header class="app-header app-header-first-tier app-header-fixed">
           <div class="header-top header-first-tier-row">
             <h1 class="app-title">雀卓</h1>
             <nav class="nav-tabs first-tier-nav" aria-label="第1階層ナビゲーション">
@@ -2864,7 +2870,7 @@ export class JanboApp {
       }
       const isSelf = this.#store.players().isSelf(targetPlayer.id());
       return `
-        <header class="app-header">
+        <header class="app-header app-header-fixed">
           <div class="header-top">
             <button type="button" class="btn" data-action="switch-screen" data-screen="00600">← 通算成績</button>
             <h1 class="app-title detail-header-title" data-detail-player-heading>${this.renderPlayerNameWithSelfHtml(targetPlayer.name(), isSelf)}</h1>
