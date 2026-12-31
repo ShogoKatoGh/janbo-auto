@@ -1273,19 +1273,25 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     // 1. 00100 スコア帳画面の構成: 上部に対局スコア帳（ツールバー内にレート枠・チップ枠・＋半荘追加を横1列配置）、下部に符計算・役一覧
     root.querySelector('[data-action="open-session"][data-session-id="s-settle"]').click();
     const mainChildren00100 = root.querySelector('#main-content').children;
-    assert.equal(mainChildren00100.length, 2);
-    assert.equal(mainChildren00100[0].classList.contains('score-card'), true);
-    assert.equal(mainChildren00100[1].hasAttribute('data-score-guide-actions'), true);
-    assert.equal(mainChildren00100[0].querySelectorAll('.card').length, 0);
+    assert.equal(mainChildren00100.length, 3);
+    assert.equal(mainChildren00100[0].classList.contains('session-header-info'), true);
+    assert.equal(mainChildren00100[1].classList.contains('score-card'), true);
+    assert.equal(mainChildren00100[2].hasAttribute('data-score-guide-actions'), true);
+    assert.equal(mainChildren00100[1].querySelectorAll('.card').length, 0);
     assert.equal(root.querySelectorAll('.btn-primary').length, 1);
 
-    // ツールバー操作ボタンは「＋ 半荘追加」の1箇所に限定され、レート・チップ単価設定枠が同じツールバー行に集約されていること
+    // 1日の対局画面（00100・00200）も他画面と同一の1行固定ヘッダーと1行対局情報バー構成であること
+    assert.ok(root.querySelector('.app-shell.has-fixed-header.has-session-fab'));
+    assert.ok(root.querySelector('header.app-header.app-header-fixed .session-fixed-header-row'));
+    const fabAddGameBtn = root.querySelector('.session-fab-btn[data-action="open-new-game-modal"]');
+    assert.ok(fabAddGameBtn);
+    assert.equal(fabAddGameBtn.textContent.trim(), '＋');
+    assert.equal(fabAddGameBtn.getAttribute('aria-label'), '半荘を追加');
+
+    // スコア帳カード上部ツールバーにはレート・チップ単価設定枠の2要素のみを集約し、操作ボタンは置かないこと
     const toolbar = root.querySelector('[data-score-toolbar]');
     assert.ok(toolbar);
-    const toolbarBtns = toolbar.querySelectorAll('button');
-    assert.equal(toolbarBtns.length, 1);
-    assert.equal(toolbarBtns[0].dataset.action, 'open-new-game-modal');
-    assert.equal(toolbarBtns[0].textContent.trim(), '＋ 半荘追加');
+    assert.equal(toolbar.querySelectorAll('button').length, 0);
     const allChipTriggers = root.querySelectorAll('[data-action="open-chip-modal"]');
     assert.ok(allChipTriggers.length > 0);
     for (const trigger of allChipTriggers) {
@@ -2203,9 +2209,10 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
 
-    // 00100 単価設定とツールバー1ボタン・役一覧SVG図解・00200 単一最終精算送金リスト・00600 4人戦成績が単一HTMLバンドルで動作する
+    // 00100 単価設定と右下丸型＋ボタン・役一覧SVG図解・00200 単一最終精算送金リスト・00600 4人戦成績が単一HTMLバンドルで動作する
     assert.ok(appEl.querySelector('[data-unit-price-card] #rate-input'));
-    assert.equal(appEl.querySelectorAll('[data-score-toolbar] button').length, 1);
+    assert.equal(appEl.querySelectorAll('[data-score-toolbar] button').length, 0);
+    assert.equal(appEl.querySelectorAll('.session-fab-btn[data-action="open-new-game-modal"]').length, 1);
     appEl.querySelector('[data-action="open-yaku-guide"]').click();
     assert.equal(modalEl.querySelectorAll('[data-mj-sprite]').length, 1);
     assert.equal(modalEl.querySelectorAll('[data-mj-diagram]').length, 28);
@@ -2248,13 +2255,14 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     root.querySelector('header [data-action="switch-screen"][data-screen="00600"]').click();
     root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00500"]').click();
 
-    // 対局を開き、00100でスコア表(.score-card、ツールバー内に単価設定を収容)とその直下の符計算/役一覧ボタンが配置され、00200（精算）では非表示であること
+    // 対局を開き、00100で1行対局情報バー・スコア表(.score-card、ツールバー内に単価設定を収容)・その直下の符計算/役一覧ボタンが配置され、00200（精算）では非表示であること
     root.querySelector('[data-action="open-session"][data-session-id="sess-guide-1"]').click();
     const mainChildren = root.querySelector('#main-content').children;
-    assert.equal(mainChildren.length, 2);
-    assert.equal(mainChildren[0].classList.contains('score-card'), true);
-    assert.ok(mainChildren[0].querySelector('[data-score-toolbar] [data-unit-price-card]'));
-    assert.equal(mainChildren[1].hasAttribute('data-score-guide-actions'), true);
+    assert.equal(mainChildren.length, 3);
+    assert.equal(mainChildren[0].classList.contains('session-header-info'), true);
+    assert.equal(mainChildren[1].classList.contains('score-card'), true);
+    assert.ok(mainChildren[1].querySelector('[data-score-toolbar] [data-unit-price-card]'));
+    assert.equal(mainChildren[2].hasAttribute('data-score-guide-actions'), true);
     assert.equal(root.querySelectorAll('.btn-primary').length, 1);
 
     root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
@@ -4638,7 +4646,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
 
     const scoreToolbarBlock = cssSource.match(/\.score-card-toolbar\s*\{([^}]*)\}/)?.[1] ?? '';
     assert.match(scoreToolbarBlock, /display:\s*grid;/);
-    assert.match(scoreToolbarBlock, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/);
+    assert.match(scoreToolbarBlock, /grid-template-columns:\s*minmax\(0,\s*1fr\);/);
     assert.equal(Number(scoreToolbarBlock.match(/gap:\s*(\d+)px;/)?.[1]), 8);
 
     const unitPriceGroupBlock = cssSource.match(/\.unit-price-group\s*\{([^}]*)\}/)?.[1] ?? '';
@@ -4672,9 +4680,14 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     assert.match(unitPriceUnitBlock, /font-size:\s*10px;/);
     assert.match(unitPriceUnitBlock, /white-space:\s*nowrap;/);
 
-    const scoreAddBtnBlock = cssSource.match(/\.score-add-game-btn\s*\{([^}]*)\}/)?.[1] ?? '';
-    assert.ok(Number(scoreAddBtnBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
-    assert.match(scoreAddBtnBlock, /white-space:\s*nowrap;/);
+    const sessionHeaderNavBtnBlock =
+      cssSource.match(/\.session-fixed-header-row\s+\.session-header-nav-btn\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.ok(Number(sessionHeaderNavBtnBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
+    assert.ok(Number(sessionHeaderNavBtnBlock.match(/min-width:\s*(\d+)px;/)?.[1]) >= 44);
+    assert.match(sessionHeaderNavBtnBlock, /font-size:\s*14px;/);
+    assert.match(sessionHeaderNavBtnBlock, /white-space:\s*nowrap;/);
+    assert.match(cssSource, /\.app-shell\.has-unit-price-keypad\s+\.session-fab-btn/);
+    assert.match(cssSource, /\.app-shell\.has-fee-paid-keypad\s+\.session-fab-btn/);
 
     const hasUnitKeypadBlock =
       cssSource.match(/\.app-shell\.has-unit-price-keypad\s*\{([^}]*)\}/)?.[1] ?? '';
@@ -6368,15 +6381,18 @@ describe('UI検証: 00200 場代立替アプリ内数値キーパッド・場代
     assert.equal(root.querySelector('[data-fee-paid-keypad]'), null);
     assert.equal(root.querySelector('#fee-paid-p1').value, '10000');
 
-    // 00100 換算キーパッド表示中に Tab 相当で対象外要素（＋ 半荘追加ボタン）へフォーカス移動すると未確定値が破棄されて閉じること
+    // 00100 換算キーパッド表示中に Tab 相当で対象外要素（右下の半荘追加ボタン）へフォーカス移動すると未確定値が破棄されて閉じること
     root.querySelector('[data-action="switch-screen"][data-screen="00100"]').click();
     root.querySelector('[data-unit-price-box="rate"]').click();
     root.querySelector('[data-unit-price-keypad] [data-keypad-key="9"]').click();
     assert.equal(root.querySelector('#rate-input').value, '9');
-    root.querySelector('.score-add-game-btn').focus();
+    root.querySelector('[data-action="open-new-game-modal"]').focus();
     assert.equal(root.querySelector('[data-unit-price-keypad]'), null);
     assert.equal(root.querySelector('#rate-input').value, '50');
     root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    assert.ok(root.querySelector('.app-shell.has-fixed-header'));
+    assert.equal(root.querySelector('.session-fab-btn'), null);
+    assert.ok(root.querySelector('#main-content .session-header-info'));
 
     // 00200 場代立替キーパッド表示中に Tab 相当で #fee-split-select へフォーカス移動すると未確定値が破棄されて閉じること
     root.querySelector('[data-fee-paid-row="p1"]').click();
