@@ -3129,10 +3129,11 @@ export class JanboApp {
           <span class="session-self-metric-row">
             <span class="session-self-label muted">平均着順</span>
             <strong class="session-self-value num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(selfStat.averageRankText)}</strong>
+            <span class="session-self-unit" aria-hidden="true"></span>
           </span>
           <span class="session-self-metric-row">
             <span class="session-self-label muted">合計P</span>
-            <strong class="session-self-value session-self-value-balance num ${balanceTone}" data-session-self-balance>${this.escapeHtml(balanceAmount.format({ signed: true, withUnit: true }))}</strong>
+            <span class="session-self-balance-group ${balanceTone}" data-session-self-balance><strong class="session-self-value session-self-value-balance num ${balanceTone}">${this.escapeHtml(balanceAmount.format({ signed: true, withUnit: false }))}</strong><span class="session-self-unit muted">P</span></span>
           </span>
         </span>
       `;
