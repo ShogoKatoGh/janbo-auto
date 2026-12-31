@@ -9,6 +9,7 @@ import { SingleFileHtmlBuilder } from '../scripts/build-index.mjs';
 import { IosAssetGenerator } from '../scripts/generate-ios-assets.mjs';
 import { JanboStore } from '../src/domain/index.js';
 import { BackupFileExporter } from '../src/ui/BackupFileExporter.js';
+import { CloudSyncClient } from '../src/ui/CloudSyncClient.js';
 import { JanboApp } from '../src/ui/JanboApp.js';
 import { MahjongHandDiagram } from '../src/ui/MahjongHandDiagram.js';
 import { MahjongTile } from '../src/ui/MahjongTile.js';
@@ -5485,16 +5486,16 @@ describe('UI検証: 設定・台帳管理画面 (00400) の3タブ構成・一�
       });
     });
 
-    // 1. 通常遷移で 00400 を開くと 3タブが描画され「プレイヤー」タブが初期選択、他タブのセクションは非表示
+    // 1. 通常遷移で 00400 を開くと 4タブが描画され「プレイヤー」タブが初期選択、他タブのセクションは非表示
     root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
     const tabListEl = root.querySelector('[role="tablist"]');
     assert.ok(tabListEl);
     assert.equal(tabListEl.tagName, 'DIV');
     const tabBtns = root.querySelectorAll('[data-action="switch-ledger-tab"]');
-    assert.equal(tabBtns.length, 3);
+    assert.equal(tabBtns.length, 4);
     assert.deepEqual(
       tabBtns.map((b) => b.textContent.trim()),
-      ['プレイヤー', '計算ルール', 'データ・案内']
+      ['プレイヤー', '計算ルール', 'データ・案内', 'アカウント']
     );
     assert.equal(tabBtns[0].getAttribute('role'), 'tab');
     assert.equal(tabBtns[0].getAttribute('id'), 'ledger-tab-players');
@@ -5502,12 +5503,16 @@ describe('UI検証: 設定・台帳管理画面 (00400) の3タブ構成・一�
     assert.equal(tabBtns[0].getAttribute('aria-selected'), 'true');
     assert.equal(tabBtns[1].getAttribute('aria-selected'), 'false');
     assert.equal(tabBtns[2].getAttribute('aria-selected'), 'false');
+    assert.equal(tabBtns[3].getAttribute('aria-selected'), 'false');
+    assert.equal(tabBtns[3].getAttribute('id'), 'ledger-tab-account');
+    assert.equal(tabBtns[3].getAttribute('aria-controls'), 'ledger-panel-account');
     const playersPanel = root.querySelector('[role="tabpanel"][data-ledger-panel="players"]');
     assert.ok(playersPanel);
     assert.equal(playersPanel.getAttribute('id'), 'ledger-panel-players');
     assert.equal(playersPanel.getAttribute('aria-labelledby'), 'ledger-tab-players');
     assert.equal(root.querySelector('[data-ledger-panel="rules"]'), null);
     assert.equal(root.querySelector('[data-ledger-panel="data"]'), null);
+    assert.equal(root.querySelector('[data-ledger-panel="account"]'), null);
     assert.equal(root.querySelector('[data-action="open-new-rule"]'), null);
     assert.equal(root.querySelector('[data-action="export-json"]'), null);
 
@@ -5677,16 +5682,26 @@ describe('UI検証: 設定・台帳管理画面 (00400) の3タブ構成・一�
     assert.equal(lastRuleEnv.modalRoot.querySelector('[data-action="confirm-delete-rule"]'), null);
     lastRuleEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
 
-    // 6. 「データ・案内」タブへ切り替えるとバックアップと案内のみ表示される
+    // 6. 「データ・案内」および「アカウント」タブへ切り替えると各タブのパネルのみ表示される
     root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     assert.equal(root.querySelector('[data-ledger-panel="players"]'), null);
     assert.equal(root.querySelector('[data-ledger-panel="rules"]'), null);
+    assert.equal(root.querySelector('[data-ledger-panel="account"]'), null);
     const dataPanel = root.querySelector('[role="tabpanel"][data-ledger-panel="data"]');
     assert.ok(dataPanel);
     assert.equal(dataPanel.getAttribute('id'), 'ledger-panel-data');
     assert.equal(dataPanel.getAttribute('aria-labelledby'), 'ledger-tab-data');
     assert.ok(root.querySelector('[data-action="export-json"]'));
     assert.ok(root.querySelector('[data-action="open-privacy-support"]'));
+
+    root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    assert.equal(root.querySelector('[data-ledger-panel="players"]'), null);
+    assert.equal(root.querySelector('[data-ledger-panel="rules"]'), null);
+    assert.equal(root.querySelector('[data-ledger-panel="data"]'), null);
+    const accountPanel = root.querySelector('[role="tabpanel"][data-ledger-panel="account"]');
+    assert.ok(accountPanel);
+    assert.equal(accountPanel.getAttribute('id'), 'ledger-panel-account');
+    assert.equal(accountPanel.getAttribute('aria-labelledby'), 'ledger-tab-account');
 
     // 7. 未定義・null・undefined の設定タブ区分明示指定時は既定タブへ補完せず例外停止する (RULE-00400-009)
     assert.throws(() => app.setActiveLedgerTab('unknown-tab'), /未定義の設定タブ/);
@@ -5695,9 +5710,9 @@ describe('UI検証: 設定・台帳管理画面 (00400) の3タブ構成・一�
     assert.throws(() => app.setActiveScreen('00400', { ledgerTab: undefined }), /未定義の設定タブ/);
     assert.equal(toastRoot.querySelector('.toast-box.is-error'), null);
 
-    // 8. CSS 定量基準確認（3列タブ・選択中aria-selected・2列均等幅・削除左寄せ）
+    // 8. CSS 定量基準確認（4列タブ・選択中aria-selected・2列均等幅・削除左寄せ）
     const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
-    assert.match(cssSource, /\.nav-tabs\.nav-tabs-3\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+    assert.match(cssSource, /\.nav-tabs\.nav-tabs-4\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
     assert.match(cssSource, /\.tab-btn\[aria-selected="true"\]/);
     assert.match(cssSource, /\.btn\.flat-row-btn\s*\{[^}]*min-width:\s*52px/);
     assert.match(cssSource, /\.modal-footer-danger\s*\{[^}]*margin-right:\s*auto/);
@@ -7062,5 +7077,1553 @@ describe('UI検証: 対局一覧のタブ・新規対局位置入替・常時絞
     assert.match(cssSource, /\.adjust-choice-btn\s*\{[^}]*min-height:\s*44px;[^}]*padding:\s*8px\s+4px;/s);
     assert.match(cssSource, /\.adjust-choice-row\s+\.adjust-choice-btn\s*\{[^}]*width:\s*100%;[^}]*overflow:\s*hidden;/s);
     assert.match(cssSource, /\.session-card-list\s*\{[^}]*gap:\s*8px;/s);
+  });
+});
+
+
+describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカウントタブ・初回統合選択・5段階削除・承認待ちバッジ・プライバシー案内 (RULE-00400-008/009 / RULE-CLD-001〜005 / SCN-MJA-017)', () => {
+  /**
+   * テスト用の HTTP JSON 応答オブジェクトを生成する。
+   * @param {number} status HTTP ステータスコード
+   * @param {object} body JSON ボディ
+   * @returns {{ ok: boolean, status: number, text: () => Promise<string> }} 擬似 Response
+   */
+  function createJsonResponse(status, body) {
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      async text() {
+        return JSON.stringify(body);
+      },
+    };
+  }
+
+  it('CloudSyncClient の file: 環境通信遮断・トークン保管分離・401時1回リフレッシュ・initial-upload/bootstrap相互変換を検証する', async () => {
+    // 1. file: プロトコル実行時は一切の外部 fetch を呼ばず明示エラーで停止する (RULE-CLD-001)
+    let fileFetchCount = 0;
+    const fileTokenStorage = new MemoryStorage();
+    fileTokenStorage.setItem('janbo_auto_cloud_refresh_token_v1', 'rt-should-not-be-used');
+    const fileClient = new CloudSyncClient({
+      location: { protocol: 'file:' },
+      tokenStorage: fileTokenStorage,
+      fetch: async () => {
+        fileFetchCount += 1;
+        return createJsonResponse(200, {});
+      },
+    });
+    assert.equal(fileClient.isFileProtocol(), true);
+    assert.equal(fileClient.isCloudAvailable(), false);
+    assert.equal(fileClient.hasStoredRefreshToken(), false);
+    assert.deepEqual(await fileClient.restoreSession(), {
+      restored: false,
+      reason: 'file-protocol',
+    });
+    await assert.rejects(() => fileClient.healthCheck(), /file: 環境/);
+    await assert.rejects(() => fileClient.requestOtp('user@example.com'), /file: 環境/);
+    await assert.rejects(
+      () => fileClient.verifyOtp({ challengeId: 'ch1', code: '123456' }),
+      /file: 環境/
+    );
+    await assert.rejects(() => fileClient.obtainAppleCredentials(), /file: 環境/);
+    await assert.rejects(() => fileClient.getAccount(), /file: 環境/);
+    await assert.rejects(() => fileClient.getBootstrap(), /file: 環境/);
+    assert.equal(fileFetchCount, 0);
+
+    // 2. Access Token はメモリ保持のみ・Refresh Token のみストレージ保管・401時1回リフレッシュ試行（getAccount と logout の新トークン送信含む）
+    const tokenStorage = new MemoryStorage();
+    const calls = [];
+    let accountCallCount = 0;
+    let logoutCallCount = 0;
+    const mockFetch = async (url, init) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      const authHeader = init.headers?.Authorization ?? null;
+      calls.push({ url, method: init.method, authHeader, body });
+
+      if (url === 'https://api.janbo.test/api/v1/auth/otp/verify') {
+        return createJsonResponse(200, {
+          accessToken: 'at-1',
+          accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+          refreshToken: 'rt-1',
+          refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+          isNewUser: false,
+          user: {
+            userId: 'u-1',
+            friendCode: 'ABCD1234',
+            displayName: '山田',
+            userStatus: 'ACTIVE',
+          },
+        });
+      }
+      if (url === 'https://api.janbo.test/api/v1/account' && init.method === 'GET') {
+        accountCallCount += 1;
+        if (accountCallCount === 1) {
+          assert.equal(authHeader, 'Bearer at-1');
+          return createJsonResponse(401, {
+            error: { code: 'TOKEN_EXPIRED', message: 'トークンの有効期限が切れています。' },
+          });
+        }
+        assert.equal(authHeader, 'Bearer at-2');
+        return createJsonResponse(200, {
+          user: {
+            userId: 'u-1',
+            friendCode: 'ABCD1234',
+            displayName: '山田',
+            userStatus: 'ACTIVE',
+            registeredDatetime: '2026-06-01T00:00:00.000Z',
+            lockVersion: 2,
+          },
+          authProviders: [
+            {
+              authProviderType: 'EMAIL_OTP',
+              emailAddress: 'yamada@example.com',
+              linkedDatetime: '2026-06-01T00:00:00.000Z',
+            },
+          ],
+        });
+      }
+      if (url === 'https://api.janbo.test/api/v1/auth/refresh') {
+        if (body.refreshToken === 'rt-1') {
+          return createJsonResponse(200, {
+            accessToken: 'at-2',
+            accessTokenExpiresAt: '2026-07-01T00:30:00.000Z',
+            refreshToken: 'rt-2',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: {
+              userId: 'u-1',
+              friendCode: 'ABCD1234',
+              displayName: '山田',
+              userStatus: 'ACTIVE',
+            },
+          });
+        }
+        if (body.refreshToken === 'rt-2') {
+          return createJsonResponse(200, {
+            accessToken: 'at-3',
+            accessTokenExpiresAt: '2026-07-01T00:45:00.000Z',
+            refreshToken: 'rt-3',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: {
+              userId: 'u-1',
+              friendCode: 'ABCD1234',
+              displayName: '山田',
+              userStatus: 'ACTIVE',
+            },
+          });
+        }
+        return createJsonResponse(401, {
+          error: { code: 'REFRESH_TOKEN_REUSED', message: 'トークン再利用を検知しました。' },
+        });
+      }
+      if (url === 'https://api.janbo.test/api/v1/auth/logout') {
+        logoutCallCount += 1;
+        if (logoutCallCount === 1) {
+          assert.equal(authHeader, 'Bearer at-2');
+          assert.equal(body.refreshToken, 'rt-2');
+          return createJsonResponse(401, {
+            error: { code: 'TOKEN_EXPIRED', message: '期限切れ' },
+          });
+        }
+        // リフレッシュ後はローテーションされた新 refreshToken（rt-3）で再送されること
+        assert.equal(authHeader, 'Bearer at-3');
+        assert.equal(body.refreshToken, 'rt-3');
+        return createJsonResponse(200, { loggedOut: true });
+      }
+      throw new Error(`未想定のAPI呼出: ${init.method} ${url}`);
+    };
+
+    const client = new CloudSyncClient({
+      apiBaseUrl: 'https://api.janbo.test/',
+      location: { protocol: 'https:' },
+      tokenStorage,
+      fetch: mockFetch,
+      deviceName: 'Test Browser',
+    });
+
+    await client.verifyOtp({ challengeId: 'ch-login', code: '123456' });
+    assert.equal(client.accessToken(), 'at-1');
+    assert.equal(tokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-1');
+    // Access Token がストレージへ一切保存されていないこと
+    assert.equal(JSON.stringify(tokenStorage.getItem('janbo_auto_cloud_refresh_token_v1')).includes('at-1'), false);
+
+    // 401 → 1回リフレッシュ(rt-1→rt-2) → 新 Access Token(at-2) で getAccount 再試行成功
+    const account = await client.getAccount();
+    assert.equal(account.user.lockVersion, 2);
+    assert.equal(client.accessToken(), 'at-2');
+    assert.equal(tokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-2');
+
+    // logout 時も 401 → 1回リフレッシュ(rt-2→rt-3) → 新 refreshToken(rt-3) で再試行し、完了後ストレージから削除
+    const logoutOutcome = await client.logout();
+    assert.deepEqual(logoutOutcome, { loggedOut: true });
+    assert.equal(client.isAuthenticated(), false);
+    assert.equal(client.accessToken(), null);
+    assert.equal(tokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), null);
+
+    // 3. ローカルストア ⇔ initial-upload / bootstrap 変換（raw + ruleAdjustment + point + tenth単位 + WITHDRAWN枠 + 空クラウド）
+    const localStore = new JanboStore({ storage: new MemoryStorage() });
+    seedFivePlayersWithSelf(localStore);
+    const rawSession = localStore.createSession({
+      id: 'sess-raw-1',
+      date: '2026-06-20',
+      memo: 'セット対局',
+      inputMode: 'raw',
+      ruleId: 'rule-one-three',
+      ruleAdjustment: { tieRule: 'seat' },
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    localStore.addHalfGame(rawSession.id(), {
+      id: 'g-raw-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 40000, bustedBy: null, yakitori: false },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000, bustedBy: null, yakitori: false },
+        { playerId: 'p3', seatOrder: 2, rawScore: 20000, bustedBy: null, yakitori: false },
+        { playerId: 'p4', seatOrder: 3, rawScore: 10000, bustedBy: null, yakitori: false },
+      ],
+    });
+    const ptSession = localStore.createSession({
+      id: 'sess-pt-1',
+      date: '2026-06-21',
+      memo: 'ポイント戦',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 100,
+      chipPrice: 0,
+    });
+    localStore.addHalfGame(ptSession.id(), {
+      id: 'g-pt-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: null, directPoint: 25.5, bustedBy: null, yakitori: false },
+        { playerId: 'p2', seatOrder: 1, rawScore: null, directPoint: 5.5, bustedBy: null, yakitori: false },
+        { playerId: 'p3', seatOrder: 2, rawScore: null, directPoint: -10.5, bustedBy: null, yakitori: false },
+        { playerId: 'p4', seatOrder: 3, rawScore: null, directPoint: -20.5, bustedBy: null, yakitori: false },
+      ],
+    });
+
+    assert.equal(client.hasLocalUserData(localStore), true);
+    const emptyStore = new JanboStore({ storage: new MemoryStorage() });
+    emptyStore.initializeEmpty({ confirmed: true });
+    assert.equal(client.hasLocalUserData(emptyStore), false);
+
+    const uploadPayload = client.buildInitialUploadPayload(localStore, 'mut-fixed-1');
+    assert.equal(uploadPayload.mutationId, 'mut-fixed-1');
+    assert.equal(uploadPayload.selfPlayerId, 'p1');
+    assert.equal(uploadPayload.players.length, 5);
+    assert.equal(uploadPayload.rules.length, 5);
+    assert.equal(uploadPayload.sessions.length, 2);
+    const uploadedRaw = uploadPayload.sessions.find((s) => s.id === 'sess-raw-1');
+    const uploadedPt = uploadPayload.sessions.find((s) => s.id === 'sess-pt-1');
+    assert.deepEqual(uploadedRaw.ruleAdjustment, { tieRule: 'seat' });
+    assert.equal('directPoint' in uploadedRaw.games[0].entries[0], false);
+    assert.equal(uploadedPt.ruleId, null);
+    assert.equal(uploadedPt.ruleAdjustment, null);
+    assert.equal('rawScore' in uploadedPt.games[0].entries[0], false);
+    assert.equal(uploadedPt.games[0].entries[0].directPoint, 25.5);
+
+    // bootstrap → JanboStore 復元（tenth単位・凍結ルール差分・WITHDRAWN枠を含む）
+    const bootstrapPayload = {
+      account: {
+        user: {
+          userId: 'u-1',
+          friendCode: 'ABCD1234',
+          displayName: 'クラウド山田',
+          userStatus: 'ACTIVE',
+          registeredDatetime: '2026-06-01T00:00:00.000Z',
+          lockVersion: 1,
+        },
+        authProviders: [],
+      },
+      guests: [
+        { guestPlayerId: 'g-2', playerName: 'クラウド佐藤', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+        { guestPlayerId: 'g-3', playerName: 'クラウド鈴木', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+      ],
+      rules: [
+        {
+          scoringRuleId: 'r-cloud-1',
+          ruleName: 'クラウドルール',
+          gameFormatType: 'FOUR_PLAYER',
+          isPreset: false,
+          startScoreAmount: 25000,
+          returnScoreAmount: 30000,
+          uma1stTenth: 300,
+          uma2ndTenth: 100,
+          uma3rdTenth: -100,
+          uma4thTenth: -300,
+          roundingUnitAmount: 1000,
+          roundingMethodType: 'goshya',
+          tieRuleType: 'split',
+          tobiEnabled: true,
+          tobiBonusTenth: 100,
+          hakoshita: true,
+          yakitoriEnabled: false,
+          yakitoriPenaltyTenth: 0,
+          yakitoriModeType: 'top',
+          displayOrder: 0,
+          lockVersion: 1,
+        },
+      ],
+      sessions: [
+        {
+          gameSessionId: 'cs-1',
+          gameDate: '2026-06-22',
+          gameFormatType: 'FOUR_PLAYER',
+          venueName: null,
+          inputModeType: 'raw',
+          scoringRuleId: 'r-cloud-1',
+          appliedRule: {
+            ruleName: 'クラウドルール',
+            startScoreAmount: 25000,
+            returnScoreAmount: 30000,
+            uma1stTenth: 300,
+            uma2ndTenth: 100,
+            uma3rdTenth: -100,
+            uma4thTenth: -300,
+            roundingUnitAmount: 1000,
+            roundingMethodType: 'goshya',
+            tieRuleType: 'seat',
+            tobiEnabled: true,
+            tobiBonusTenth: 100,
+            hakoshita: true,
+            yakitoriEnabled: false,
+            yakitoriPenaltyTenth: 0,
+            yakitoriModeType: 'top',
+          },
+          pointRateAmount: 50,
+          chipRateAmount: 100,
+          tableFeeSplitType: 'equal',
+          memoText: '共有対局',
+          shareScopeType: 'SHARED',
+          sessionStatus: 'ACTIVE',
+          createdUserId: 'u-1',
+          lockVersion: 1,
+          participants: [
+            { slotNo: 1, participantType: 'USER', userId: 'u-1', ownerUserId: null, guestPlayerId: null, displayName: 'クラウド山田', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 2, participantType: 'GUEST', userId: null, ownerUserId: 'u-1', guestPlayerId: 'g-2', displayName: 'クラウド佐藤', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 3, participantType: 'GUEST', userId: null, ownerUserId: 'u-1', guestPlayerId: 'g-3', displayName: 'クラウド鈴木', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 4, participantType: 'WITHDRAWN', userId: null, ownerUserId: null, guestPlayerId: null, displayName: '退会済高橋', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          ],
+          halfGames: [
+            {
+              halfGameNo: 1,
+              halfGameId: 'chg-1',
+              lockVersion: 1,
+              entries: [
+                { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 35000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+                { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 25000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+                { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 20000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+                { slotNo: 4, tiePriorityOrder: 3, rawScoreAmount: 20000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+              ],
+            },
+          ],
+          settledTransfers: [],
+          publicShare: null,
+          openInvites: [],
+        },
+      ],
+      friends: [],
+      guestClaims: [],
+      pendingApprovalCount: 0,
+    };
+
+    const restoredJson = client.buildLocalStoreJsonFromBootstrap(bootstrapPayload);
+    const restoredStore = new JanboStore({ storage: new MemoryStorage() });
+    restoredStore.importJson(restoredJson, { confirmed: true });
+    assert.equal(restoredStore.selfPlayerId(), 'u-1');
+    assert.equal(restoredStore.players().count(), 4);
+    assert.equal(restoredStore.sessions().count(), 1);
+    assert.equal(restoredStore.sessions().getById('cs-1').hasRuleAdjustment(), true);
+  });
+
+  it('00400アカウントタブのfile:遮断・メールOTPログイン・初回ローカルデータ統合2択（アップロード失敗保護/成功/クラウド上書き確認）・ローカル空時自動bootstrapを検証する', async () => {
+    // 1. file: 環境の「アカウント」タブはオフライン専用案内のみを表示し、ログインフォームを配置しない (RULE-CLD-001)
+    const fileEnv = mountTestApp(seedFivePlayersWithSelf, {
+      location: { protocol: 'file:' },
+      fetch: async () => {
+        throw new Error('file: 環境で外部通信が呼ばれてはならない');
+      },
+    });
+    fileEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    fileEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    assert.ok(fileEnv.root.querySelector('[data-account-file-offline]'));
+    assert.equal(fileEnv.root.querySelector('form[data-form="account-otp-request"]'), null);
+    assert.equal(fileEnv.root.querySelector('[data-action="account-apple-login"]'), null);
+
+    // 2. ローカルデータありの状態でメール OTP ログイン → 初回統合選択モーダル表示 → アップロード失敗時保護 → 成功統合
+    let failInitialUploadOnce = true;
+    let uploadedPayloadCaptured = null;
+    const authFetch = async (url, init) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      if (url === '/api/v1/auth/otp/request') {
+        assert.equal(body.email, 'yamada@example.com');
+        return createJsonResponse(202, {
+          challengeId: 'ch-100',
+          expiresAt: '2026-07-01T00:10:00.000Z',
+        });
+      }
+      if (url === '/api/v1/auth/otp/verify') {
+        assert.equal(body.challengeId, 'ch-100');
+        assert.equal(body.code, '654321');
+        return createJsonResponse(200, {
+          accessToken: 'at-otp-1',
+          accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+          refreshToken: 'rt-otp-1',
+          refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+          isNewUser: true,
+          user: {
+            userId: 'u-otp-1',
+            friendCode: 'JANBO123',
+            displayName: '山田',
+            userStatus: 'ACTIVE',
+          },
+        });
+      }
+      if (url === '/api/v1/account' && init.method === 'GET') {
+        return createJsonResponse(200, {
+          user: {
+            userId: 'u-otp-1',
+            friendCode: 'JANBO123',
+            displayName: '山田',
+            userStatus: 'ACTIVE',
+            registeredDatetime: '2026-06-01T00:00:00.000Z',
+            lockVersion: 1,
+          },
+          authProviders: [
+            {
+              authProviderType: 'EMAIL_OTP',
+              emailAddress: 'yamada@example.com',
+              linkedDatetime: '2026-06-01T00:00:00.000Z',
+            },
+          ],
+        });
+      }
+      if (url === '/api/v1/sync/initial-upload') {
+        if (failInitialUploadOnce) {
+          failInitialUploadOnce = false;
+          return createJsonResponse(503, {
+            error: { code: 'SERVICE_UNAVAILABLE', message: 'クラウドが一時的に利用できません。' },
+          });
+        }
+        uploadedPayloadCaptured = body;
+        return createJsonResponse(200, {
+          mutationId: body.mutationId,
+          uploaded: {
+            guestCount: 4,
+            ruleCount: 5,
+            sessionCount: 1,
+            halfGameCount: 0,
+          },
+        });
+      }
+      if (url === '/api/v1/sync/bootstrap') {
+        return createJsonResponse(200, {
+          account: {
+            user: {
+              userId: 'u-otp-1',
+              friendCode: 'JANBO123',
+              displayName: '山田',
+              userStatus: 'ACTIVE',
+              registeredDatetime: '2026-06-01T00:00:00.000Z',
+              lockVersion: 1,
+            },
+            authProviders: [
+              {
+                authProviderType: 'EMAIL_OTP',
+                emailAddress: 'yamada@example.com',
+                linkedDatetime: '2026-06-01T00:00:00.000Z',
+              },
+            ],
+          },
+          guests: [
+            { guestPlayerId: 'p2', playerName: '佐藤', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+            { guestPlayerId: 'p3', playerName: '鈴木', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+            { guestPlayerId: 'p4', playerName: '高橋', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+            { guestPlayerId: 'p5', playerName: '田中', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+          ],
+          rules: [],
+          sessions: [],
+          friends: [],
+          guestClaims: [],
+          pendingApprovalCount: 0,
+        });
+      }
+      throw new Error(`未想定API: ${init.method} ${url}`);
+    };
+
+    const uploadEnv = mountTestApp(
+      (store) => {
+        seedFivePlayersWithSelf(store);
+        store.createSession({
+          id: 'local-s1',
+          date: '2026-06-25',
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 100,
+        });
+      },
+      { location: { protocol: 'https:' }, fetch: authFetch }
+    );
+    uploadEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    uploadEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+
+    uploadEnv.root.querySelector('#account-otp-email').value = 'yamada@example.com';
+    uploadEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await uploadEnv.app.lastCloudActionResult();
+    assert.ok(uploadEnv.root.querySelector('[data-account-otp-sent]'));
+
+    uploadEnv.root.querySelector('#account-otp-code').value = '654321';
+    uploadEnv.root.querySelector('form[data-form="account-otp-verify"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await uploadEnv.app.lastCloudActionResult();
+
+    // ローカルデータ存在時は自動上書きせず初回統合選択モーダルが表示される (RULE-CLD-003)
+    assert.equal(uploadEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '初回クラウド同期の選択');
+    assert.ok(uploadEnv.modalRoot.querySelector('[data-action="cloud-initial-upload"]'));
+    assert.ok(uploadEnv.modalRoot.querySelector('[data-action="cloud-initial-download-confirm"]'));
+
+    // アップロード通信失敗時は既存ローカルデータを破棄せずモーダル内エラーで停止する
+    uploadEnv.modalRoot.querySelector('[data-action="cloud-initial-upload"]').click();
+    await uploadEnv.app.lastCloudActionResult();
+    assert.match(
+      uploadEnv.modalRoot.querySelector('[data-cloud-sync-modal-error]').textContent,
+      /クラウドが一時的に利用できません/
+    );
+    const preservedState = JSON.parse(uploadEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(preservedState.sessions.length, 1);
+
+    // 再試行でアップロード成功しモーダルが閉じる
+    uploadEnv.modalRoot.querySelector('[data-action="cloud-initial-upload"]').click();
+    await uploadEnv.app.lastCloudActionResult();
+    assert.equal(uploadEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(uploadedPayloadCaptured.sessions.length, 1);
+    assert.equal(uploadedPayloadCaptured.selfPlayerId, 'p1');
+    assert.equal(uploadEnv.root.querySelector('[data-account-friend-code]').textContent, 'JANBO123');
+
+    // 3. 2択の「クラウド側のデータのみ読み込む」は上書き確認ステップを経てローカルを上書きする
+    const downloadEnv = mountTestApp(
+      (store) => {
+        seedFivePlayersWithSelf(store);
+      },
+      {
+        location: { protocol: 'https:' },
+        fetch: async (url, init) => {
+          if (url === '/api/v1/auth/otp/request') {
+            return createJsonResponse(202, { challengeId: 'ch-dl', expiresAt: '2026-07-01T00:10:00.000Z' });
+          }
+          if (url === '/api/v1/auth/otp/verify') {
+            return createJsonResponse(200, {
+              accessToken: 'at-dl',
+              accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+              refreshToken: 'rt-dl',
+              refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+              user: { userId: 'u-dl', friendCode: 'DLCD5678', displayName: '別端末本人', userStatus: 'ACTIVE' },
+            });
+          }
+          if (url === '/api/v1/account') {
+            return createJsonResponse(200, {
+              user: {
+                userId: 'u-dl',
+                friendCode: 'DLCD5678',
+                displayName: '別端末本人',
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-06-01T00:00:00.000Z',
+                lockVersion: 1,
+              },
+              authProviders: [
+                { authProviderType: 'EMAIL_OTP', emailAddress: 'dl@example.com', linkedDatetime: '2026-06-01T00:00:00.000Z' },
+              ],
+            });
+          }
+          if (url === '/api/v1/sync/bootstrap') {
+            return createJsonResponse(200, {
+              account: {
+                user: {
+                  userId: 'u-dl',
+                  friendCode: 'DLCD5678',
+                  displayName: '別端末本人',
+                  userStatus: 'ACTIVE',
+                  registeredDatetime: '2026-06-01T00:00:00.000Z',
+                  lockVersion: 1,
+                },
+                authProviders: [
+                  { authProviderType: 'EMAIL_OTP', emailAddress: 'dl@example.com', linkedDatetime: '2026-06-01T00:00:00.000Z' },
+                ],
+              },
+              guests: [
+                { guestPlayerId: 'cg-1', playerName: 'クラウド相手', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+              ],
+              rules: [],
+              sessions: [],
+              friends: [],
+              guestClaims: [],
+              pendingApprovalCount: 0,
+            });
+          }
+          throw new Error(`未想定API: ${init.method} ${url}`);
+        },
+      }
+    );
+    downloadEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    downloadEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    downloadEnv.root.querySelector('#account-otp-email').value = 'dl@example.com';
+    downloadEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await downloadEnv.app.lastCloudActionResult();
+    downloadEnv.root.querySelector('#account-otp-code').value = '111222';
+    downloadEnv.root.querySelector('form[data-form="account-otp-verify"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await downloadEnv.app.lastCloudActionResult();
+
+    downloadEnv.modalRoot.querySelector('[data-action="cloud-initial-download-confirm"]').click();
+    assert.equal(downloadEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'クラウドデータで上書き確認');
+    downloadEnv.modalRoot.querySelector('[data-action="cloud-initial-download-execute"]').click();
+    await downloadEnv.app.lastCloudActionResult();
+    assert.equal(downloadEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    const overwrittenState = JSON.parse(downloadEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(overwrittenState.selfPlayerId, 'u-dl');
+    assert.deepEqual(
+      overwrittenState.players.map((p) => p.name),
+      ['別端末本人', 'クラウド相手']
+    );
+
+    // 4. ローカルデータが空（初期状態）のログイン時は確認モーダルを省略して自動で bootstrap を読み込む (RULE-CLD-003)
+    let emptyBootstrapCalled = false;
+    const emptyLoginEnv = mountTestApp(undefined, {
+      location: { protocol: 'https:' },
+      fetch: async (url) => {
+        if (url === '/api/v1/auth/otp/request') {
+          return createJsonResponse(202, { challengeId: 'ch-empty', expiresAt: '2026-07-01T00:10:00.000Z' });
+        }
+        if (url === '/api/v1/auth/otp/verify') {
+          return createJsonResponse(200, {
+            accessToken: 'at-empty',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-empty',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: { userId: 'u-empty', friendCode: 'EMPT9999', displayName: '空端末', userStatus: 'ACTIVE' },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap') {
+          emptyBootstrapCalled = true;
+          return createJsonResponse(200, {
+            account: {
+              user: {
+                userId: 'u-empty',
+                friendCode: 'EMPT9999',
+                displayName: '空端末',
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-06-01T00:00:00.000Z',
+                lockVersion: 1,
+              },
+              authProviders: [
+                { authProviderType: 'EMAIL_OTP', emailAddress: 'empty@example.com', linkedDatetime: '2026-06-01T00:00:00.000Z' },
+              ],
+            },
+            guests: [
+              { guestPlayerId: 'eg-1', playerName: '同期ゲスト', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+            ],
+            rules: [],
+            sessions: [],
+            friends: [],
+            guestClaims: [],
+            pendingApprovalCount: 0,
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      },
+    });
+    // 初回自分登録モーダルを閉じて 00400 アカウントタブへ移動
+    emptyLoginEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+    emptyLoginEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    emptyLoginEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    emptyLoginEnv.root.querySelector('#account-otp-email').value = 'empty@example.com';
+    emptyLoginEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await emptyLoginEnv.app.lastCloudActionResult();
+    emptyLoginEnv.root.querySelector('#account-otp-code').value = '999888';
+    emptyLoginEnv.root.querySelector('form[data-form="account-otp-verify"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await emptyLoginEnv.app.lastCloudActionResult();
+    assert.equal(emptyBootstrapCalled, true);
+    assert.equal(emptyLoginEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    const autoSynced = JSON.parse(emptyLoginEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(autoSynced.selfPlayerId, 'u-empty');
+  });
+
+  it('Sign in with Apple（未提供エラー・注入成功）・追加認証連携（成功/409）・表示名更新（成功/409）・ログアウト・5段階アカウント削除（同意制御/503停止/確定）を検証する', async () => {
+    // 1. appleAuthProvider 未提供環境では暗黙補完せず明示エラーを通知する
+    const noAppleEnv = mountTestApp(seedFivePlayersWithSelf, {
+      location: { protocol: 'https:' },
+      fetch: async () => createJsonResponse(200, {}),
+    });
+    noAppleEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    noAppleEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    noAppleEnv.root.querySelector('[data-action="account-apple-login"]').click();
+    await noAppleEnv.app.lastCloudActionResult();
+    assert.match(
+      noAppleEnv.root.querySelector('.banner-error[role="alert"]').textContent,
+      /認証プロバイダ未設定/
+    );
+
+    // 2. Apple ログイン → 追加メール連携(409→成功) → 表示名更新(409競合同期→成功) → 5段階削除(503停止→成功)
+    let authProviders = [
+      { authProviderType: 'APPLE', emailAddress: 'relay@privaterelay.appleid.com', linkedDatetime: '2026-06-01T00:00:00.000Z' },
+    ];
+    let currentDisplayName = 'アップル太郎';
+    let currentLockVersion = 1;
+    let emailLinkConflictOnce = true;
+    let displayNameConflictOnce = true;
+    let deleteFail503Once = true;
+    let deletedCalled = false;
+
+    const fullEnv = mountTestApp(undefined, {
+      location: { protocol: 'https:' },
+      appleAuthProvider: async () => ({
+        idToken: 'apple-id-token-1',
+        authorizationCode: 'apple-auth-code-1',
+        displayName: 'アップル太郎',
+      }),
+      fetch: async (url, init) => {
+        const body = init.body ? JSON.parse(init.body) : null;
+        const auth = init.headers?.Authorization ?? null;
+
+        if (url === '/api/v1/auth/apple' && !auth) {
+          assert.equal(body.idToken, 'apple-id-token-1');
+          assert.equal(body.authorizationCode, 'apple-auth-code-1');
+          return createJsonResponse(200, {
+            accessToken: 'at-apple-1',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-apple-1',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: {
+              userId: 'u-apple-1',
+              friendCode: 'APPL1234',
+              displayName: currentDisplayName,
+              userStatus: 'ACTIVE',
+            },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap') {
+          return createJsonResponse(200, {
+            account: {
+              user: {
+                userId: 'u-apple-1',
+                friendCode: 'APPL1234',
+                displayName: currentDisplayName,
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-06-01T00:00:00.000Z',
+                lockVersion: currentLockVersion,
+              },
+              authProviders,
+            },
+            guests: [],
+            rules: [],
+            sessions: [],
+            friends: [],
+            guestClaims: [],
+            pendingApprovalCount: 0,
+          });
+        }
+        if (url === '/api/v1/auth/otp/request') {
+          return createJsonResponse(202, { challengeId: 'ch-link-1', expiresAt: '2026-07-01T00:10:00.000Z' });
+        }
+        if (url === '/api/v1/auth/otp/verify') {
+          assert.equal(auth, 'Bearer at-apple-1');
+          if (emailLinkConflictOnce) {
+            emailLinkConflictOnce = false;
+            return createJsonResponse(409, {
+              error: {
+                code: 'AUTH_PROVIDER_ALREADY_LINKED',
+                message: 'このメールアドレスは既にアカウントへ連携されています。',
+              },
+            });
+          }
+          authProviders = [
+            ...authProviders,
+            { authProviderType: 'EMAIL_OTP', emailAddress: 'link@example.com', linkedDatetime: '2026-06-02T00:00:00.000Z' },
+          ];
+          return createJsonResponse(200, {
+            linked: true,
+            provider: 'EMAIL_OTP',
+            user: {
+              userId: 'u-apple-1',
+              friendCode: 'APPL1234',
+              displayName: currentDisplayName,
+              userStatus: 'ACTIVE',
+            },
+          });
+        }
+        if (url === '/api/v1/account' && init.method === 'GET') {
+          return createJsonResponse(200, {
+            user: {
+              userId: 'u-apple-1',
+              friendCode: 'APPL1234',
+              displayName: currentDisplayName,
+              userStatus: 'ACTIVE',
+              registeredDatetime: '2026-06-01T00:00:00.000Z',
+              lockVersion: currentLockVersion,
+            },
+            authProviders,
+          });
+        }
+        if (url === '/api/v1/account' && init.method === 'PATCH') {
+          assert.equal(auth, 'Bearer at-apple-1');
+          if (displayNameConflictOnce) {
+            displayNameConflictOnce = false;
+            currentDisplayName = '他端末更新名';
+            currentLockVersion = 2;
+            return createJsonResponse(409, {
+              error: {
+                code: 'VERSION_CONFLICT',
+                message: 'プロフィールが他の端末で更新されています。最新状態を確認してください。',
+                details: {
+                  currentVersion: 2,
+                  user: {
+                    userId: 'u-apple-1',
+                    friendCode: 'APPL1234',
+                    displayName: currentDisplayName,
+                    userStatus: 'ACTIVE',
+                    registeredDatetime: '2026-06-01T00:00:00.000Z',
+                    lockVersion: 2,
+                  },
+                },
+              },
+            });
+          }
+          assert.equal(body.baseVersion, 2);
+          currentDisplayName = body.displayName;
+          currentLockVersion = 3;
+          return createJsonResponse(200, {
+            user: {
+              userId: 'u-apple-1',
+              friendCode: 'APPL1234',
+              displayName: currentDisplayName,
+              userStatus: 'ACTIVE',
+              registeredDatetime: '2026-06-01T00:00:00.000Z',
+              lockVersion: 3,
+            },
+          });
+        }
+        if (url === '/api/v1/account' && init.method === 'DELETE') {
+          assert.equal(auth, 'Bearer at-apple-1');
+          assert.equal(body.baseVersion, 3);
+          if (deleteFail503Once) {
+            deleteFail503Once = false;
+            return createJsonResponse(503, {
+              error: {
+                code: 'APPLE_REVOKE_FAILED',
+                message: 'Apple トークンの失効に失敗しました。時間をおいて再度お試しください。',
+              },
+            });
+          }
+          deletedCalled = true;
+          return createJsonResponse(200, {
+            deleted: true,
+            deletedAt: '2026-07-01T00:05:00.000Z',
+          });
+        }
+        throw new Error(`未想定API: ${init.method} ${url}`);
+      },
+    });
+
+    fullEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+    fullEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    fullEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+
+    // Apple ログイン成功（ローカル空なので自動 bootstrap 完了）
+    fullEnv.root.querySelector('[data-action="account-apple-login"]').click();
+    await fullEnv.app.lastCloudActionResult();
+    assert.equal(fullEnv.root.querySelector('[data-account-friend-code]').textContent, 'APPL1234');
+    assert.ok(fullEnv.root.querySelector('[data-auth-provider-row="APPLE"]'));
+    assert.ok(fullEnv.root.querySelector('[data-account-link-email]'));
+
+    // メール追加連携: 1回目は 409 Conflict を明示通知、2回目で連携完了
+    fullEnv.root.querySelector('#account-link-email-input').value = 'link@example.com';
+    fullEnv.root.querySelector('form[data-form="account-link-otp-request"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await fullEnv.app.lastCloudActionResult();
+    fullEnv.root.querySelector('#account-link-otp-code').value = '123456';
+    fullEnv.root.querySelector('form[data-form="account-link-otp-verify"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await fullEnv.app.lastCloudActionResult();
+    assert.match(
+      fullEnv.root.querySelector('.banner-error[role="alert"]').textContent,
+      /既にアカウントへ連携/
+    );
+
+    fullEnv.root.querySelector('#account-link-otp-code').value = '123456';
+    fullEnv.root.querySelector('form[data-form="account-link-otp-verify"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await fullEnv.app.lastCloudActionResult();
+    assert.ok(fullEnv.root.querySelector('[data-auth-provider-row="EMAIL_OTP"]'));
+    assert.equal(fullEnv.root.querySelector('[data-account-link-email]'), null);
+
+    // 表示名更新: 1回目は 409 Conflict で最新名・lockVersion=2 を同期しつつ明示エラー表示
+    fullEnv.root.querySelector('#account-display-name').value = '新表示名';
+    fullEnv.root.querySelector('form[data-form="account-update-display-name"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await fullEnv.app.lastCloudActionResult();
+    assert.match(
+      fullEnv.root.querySelector('.banner-error[role="alert"]').textContent,
+      /他の端末で更新されています/
+    );
+    assert.equal(fullEnv.root.querySelector('#account-display-name').value, '他端末更新名');
+    assert.equal(fullEnv.app.cloudClient().currentUser().lockVersion, 2);
+
+    // 最新 lockVersion=2 で再送すると更新成功
+    fullEnv.root.querySelector('#account-display-name').value = '確定表示名';
+    fullEnv.root.querySelector('form[data-form="account-update-display-name"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await fullEnv.app.lastCloudActionResult();
+    assert.equal(fullEnv.root.querySelector('#account-display-name').value, '確定表示名');
+    assert.equal(fullEnv.app.cloudClient().currentUser().lockVersion, 3);
+
+    // 5段階アカウント削除確認モーダル: 同意前非活性・キャンセル時無変更・503失敗時停止・確定後未ログイン復帰
+    fullEnv.root.querySelector('[data-action="open-delete-account-modal"]').click();
+    assert.equal(fullEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'アカウントを削除');
+    assert.equal(fullEnv.modalRoot.querySelectorAll('[data-delete-account-steps] li').length, 5);
+    assert.equal(fullEnv.modalRoot.querySelector('[data-action="execute-delete-account"]').disabled, true);
+    fullEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+    assert.equal(fullEnv.app.cloudClient().isAuthenticated(), true);
+
+    fullEnv.root.querySelector('[data-action="open-delete-account-modal"]').click();
+    const agreeCheck = fullEnv.modalRoot.querySelector('#delete-account-confirm-check');
+    agreeCheck.checked = true;
+    agreeCheck.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    assert.equal(fullEnv.modalRoot.querySelector('[data-action="execute-delete-account"]').disabled, false);
+
+    // 1回目は Apple /auth/revoke 503 失敗 → 認証状態を握り潰さずエラー表示して停止
+    fullEnv.modalRoot.querySelector('[data-action="execute-delete-account"]').click();
+    await fullEnv.app.lastCloudActionResult();
+    assert.match(
+      fullEnv.modalRoot.querySelector('[data-delete-account-error]').textContent,
+      /Apple トークンの失効に失敗/
+    );
+    assert.equal(fullEnv.app.cloudClient().isAuthenticated(), true);
+
+    // 2回目で削除完了 → ローカル認証即時破棄＆未ログイン UI へ復帰
+    fullEnv.modalRoot.querySelector('[data-action="execute-delete-account"]').click();
+    await fullEnv.app.lastCloudActionResult();
+    assert.equal(deletedCalled, true);
+    assert.equal(fullEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(fullEnv.app.cloudClient().isAuthenticated(), false);
+    assert.equal(fullEnv.storage.getItem('janbo_auto_cloud_refresh_token_v1'), null);
+    assert.ok(fullEnv.root.querySelector('form[data-form="account-otp-request"]'));
+  });
+
+  it('第1階層ヘッダー(00500/00600)の承認待ち件数バッジ・ログアウト時非表示・プライバシー案内更新(RULE-00400-008)・単一HTMLビルドおよびCSS定量基準を検証する', async () => {
+    let pendingCountFromServer = 3;
+    const badgeEnv = mountTestApp(undefined, {
+      location: { protocol: 'https:' },
+      fetch: async (url, init) => {
+        if (url === '/api/v1/auth/otp/request') {
+          return createJsonResponse(202, { challengeId: 'ch-badge', expiresAt: '2026-07-01T00:10:00.000Z' });
+        }
+        if (url === '/api/v1/auth/otp/verify') {
+          return createJsonResponse(200, {
+            accessToken: 'at-badge',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-badge',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: { userId: 'u-badge', friendCode: 'BADG1234', displayName: 'バッジ確認', userStatus: 'ACTIVE' },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap') {
+          return createJsonResponse(200, {
+            account: {
+              user: {
+                userId: 'u-badge',
+                friendCode: 'BADG1234',
+                displayName: 'バッジ確認',
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-06-01T00:00:00.000Z',
+                lockVersion: 1,
+              },
+              authProviders: [
+                { authProviderType: 'EMAIL_OTP', emailAddress: 'badge@example.com', linkedDatetime: '2026-06-01T00:00:00.000Z' },
+              ],
+            },
+            guests: [],
+            rules: [],
+            sessions: [],
+            friends: [],
+            guestClaims: [],
+            pendingApprovalCount: pendingCountFromServer,
+          });
+        }
+        if (url === '/api/v1/auth/logout') {
+          return createJsonResponse(200, { loggedOut: true });
+        }
+        throw new Error(`未想定API: ${init.method} ${url}`);
+      },
+    });
+
+    // 1. 未ログイン時は 00500 / 00600 とも承認待ちバッジ非表示
+    badgeEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+    assert.equal(badgeEnv.root.querySelector('[data-pending-approval-badge]'), null);
+    badgeEnv.root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
+    assert.equal(badgeEnv.root.querySelector('[data-pending-approval-badge]'), null);
+
+    // 2. ログインして pendingApprovalCount = 3 になると 00500・00600 双方の「設定」ボタンにバッジ表示
+    badgeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    badgeEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    badgeEnv.root.querySelector('#account-otp-email').value = 'badge@example.com';
+    badgeEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await badgeEnv.app.lastCloudActionResult();
+    badgeEnv.root.querySelector('#account-otp-code').value = '123456';
+    badgeEnv.root.querySelector('form[data-form="account-otp-verify"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await badgeEnv.app.lastCloudActionResult();
+
+    // 00600 へ戻ると承認待ちバッジ "3" が表示される
+    badgeEnv.root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
+    assert.equal(badgeEnv.root.querySelector('[data-pending-approval-badge]').textContent, '3');
+    // 00500 へ切り替えても承認待ちバッジ "3" が表示される
+    badgeEnv.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    assert.equal(badgeEnv.root.querySelector('[data-pending-approval-badge]').textContent, '3');
+
+    // 3. サーバー側 pendingApprovalCount が 0 に更新されたらバッジ非表示
+    pendingCountFromServer = 0;
+    badgeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    badgeEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    badgeEnv.root.querySelector('[data-action="account-refresh-bootstrap"]').click();
+    await badgeEnv.app.lastCloudActionResult();
+    badgeEnv.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    assert.equal(badgeEnv.root.querySelector('[data-pending-approval-badge]'), null);
+
+    // 4. pendingApprovalCount = 2 へ戻してログアウトするとバッジが非表示になり未ログイン状態へ戻る
+    pendingCountFromServer = 2;
+    badgeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    badgeEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    badgeEnv.root.querySelector('[data-action="account-refresh-bootstrap"]').click();
+    await badgeEnv.app.lastCloudActionResult();
+    assert.equal(badgeEnv.app.cloudClient().pendingApprovalCount(), 2);
+    badgeEnv.root.querySelector('[data-action="account-logout"]').click();
+    await badgeEnv.app.lastCloudActionResult();
+    assert.equal(badgeEnv.app.cloudClient().isAuthenticated(), false);
+    assert.equal(badgeEnv.app.cloudClient().pendingApprovalCount(), 0);
+    badgeEnv.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    assert.equal(badgeEnv.root.querySelector('[data-pending-approval-badge]'), null);
+
+    // 5. 「データ・案内」プライバシー案内更新 (RULE-00400-008): 未ログイン端末内保存方針とログイン時収集データ（メールアドレス・ユーザーID・対局データ）・アカウント削除案内を含む
+    badgeEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    badgeEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
+    badgeEnv.root.querySelector('[data-action="open-privacy-support"]').click();
+    const policyText = badgeEnv.modalRoot.querySelector('[data-privacy-policy-body]').textContent;
+    assert.match(policyText, /外部サーバーへ送信せず/);
+    assert.match(policyText, /メールアドレス/);
+    assert.match(policyText, /ユーザーID/);
+    assert.match(policyText, /対局データ/);
+    assert.match(policyText, /アカウント削除/);
+    badgeEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 6. 単一 HTML ビルドに CloudSyncClient が含まれ、CSS に4タブ(8px間隔)・バッジコントラストトークン・アカウントUI基準が定義されていること
+    const builder = new SingleFileHtmlBuilder(rootDir);
+    const bundled = builder.buildBundleScript();
+    assert.match(bundled, /class CloudSyncClient/);
+    const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+    assert.match(
+      cssSource,
+      /\.nav-tabs\.nav-tabs-4\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*8px;/s
+    );
+    assert.match(cssSource, /--badge-bg:\s*#b91c1c;/);
+    assert.match(cssSource, /--badge-bg:\s*#dc2626;/);
+    assert.match(cssSource, /\.pending-badge\s*\{[^}]*background:\s*var\(--badge-bg\);[^}]*color:\s*var\(--badge-fg\);/s);
+    assert.match(cssSource, /\.account-section-stack\s*\{/);
+    assert.match(cssSource, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  });
+
+  it('監査強化: ゲスト複合主キー衝突回避・bootstrap異常データ拒否・refreshSession一時障害時Refresh Token保持と401破棄を検証する', async () => {
+    // 1. 同一 guestPlayerId を持つ本人所有ゲストと他者所有ゲストを含む SHARED 対局の変換分離
+    const tokenStorage = new MemoryStorage();
+    const client = new CloudSyncClient({
+      location: { protocol: 'https:' },
+      tokenStorage,
+      fetch: async () => createJsonResponse(200, {}),
+    });
+
+    const sharedCollisionBootstrap = {
+      account: {
+        user: {
+          userId: 'u-self',
+          friendCode: 'SELF1234',
+          displayName: '自分太郎',
+          userStatus: 'ACTIVE',
+          registeredDatetime: '2026-06-01T00:00:00.000Z',
+          lockVersion: 1,
+        },
+        authProviders: [],
+      },
+      guests: [
+        { guestPlayerId: 'p2', playerName: '本人側佐藤', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+      ],
+      rules: [],
+      sessions: [
+        {
+          gameSessionId: 'shared-collision-1',
+          gameDate: '2026-06-28',
+          gameFormatType: 'FOUR_PLAYER',
+          venueName: null,
+          inputModeType: 'point',
+          scoringRuleId: null,
+          appliedRule: null,
+          pointRateAmount: 50,
+          chipRateAmount: 0,
+          tableFeeSplitType: 'equal',
+          memoText: '他者ゲストID重複テスト',
+          shareScopeType: 'SHARED',
+          sessionStatus: 'ACTIVE',
+          createdUserId: 'u-other',
+          lockVersion: 1,
+          participants: [
+            { slotNo: 1, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '自分太郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 2, participantType: 'USER', userId: 'u-other', ownerUserId: null, guestPlayerId: null, displayName: '相手次郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 3, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'p2', displayName: '本人側佐藤', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 4, participantType: 'GUEST', userId: null, ownerUserId: 'u-other', guestPlayerId: 'p2', displayName: '他者側佐藤', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          ],
+          halfGames: [
+            {
+              halfGameNo: 1,
+              halfGameId: 'hg-col-1',
+              lockVersion: 1,
+              entries: [
+                { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: null, directPointTenth: 200, tobiTargetSlotNo: null, yakitori: false },
+                { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: null, directPointTenth: 100, tobiTargetSlotNo: null, yakitori: false },
+                { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: null, directPointTenth: -100, tobiTargetSlotNo: null, yakitori: false },
+                { slotNo: 4, tiePriorityOrder: 3, rawScoreAmount: null, directPointTenth: -200, tobiTargetSlotNo: null, yakitori: false },
+              ],
+            },
+          ],
+          settledTransfers: [],
+          publicShare: null,
+          openInvites: [],
+        },
+      ],
+      friends: [],
+      guestClaims: [],
+      pendingApprovalCount: 0,
+    };
+
+    const convertedJson = client.buildLocalStoreJsonFromBootstrap(sharedCollisionBootstrap);
+    const parsedConverted = JSON.parse(convertedJson);
+    const convertedStore = new JanboStore({ storage: new MemoryStorage() });
+    convertedStore.importJson(convertedJson, { confirmed: true });
+    assert.equal(convertedStore.players().count(), 4);
+    assert.equal(convertedStore.players().getById('p2').name(), '本人側佐藤');
+    assert.equal(convertedStore.players().getById('guest_u-other_p2').name(), '他者側佐藤');
+    assert.deepEqual(
+      parsedConverted.sessionParticipants.map((p) => p.playerId),
+      ['u-self', 'u-other', 'p2', 'guest_u-other_p2']
+    );
+
+    // 2. 異常データ拒否: 空表示名・非文字列表示名・uma4thTenth null・未知 inputModeType は暗黙補完せず例外停止する
+    assert.throws(
+      () =>
+        client.buildLocalStoreJsonFromBootstrap({
+          ...sharedCollisionBootstrap,
+          guests: [{ guestPlayerId: 'g-empty', playerName: '   ', linkedUserId: null, linkedDatetime: null, lockVersion: 1 }],
+          sessions: [],
+        }),
+      /プレイヤー表示名が未設定または不正/
+    );
+    assert.throws(
+      () =>
+        client.buildLocalStoreJsonFromBootstrap({
+          ...sharedCollisionBootstrap,
+          guests: [{ guestPlayerId: 'g-non-str', playerName: null, linkedUserId: null, linkedDatetime: null, lockVersion: 1 }],
+          sessions: [],
+        }),
+      /プレイヤー表示名が未設定または不正/
+    );
+    assert.throws(
+      () =>
+        client.buildLocalStoreJsonFromBootstrap({
+          ...sharedCollisionBootstrap,
+          rules: [
+            {
+              scoringRuleId: 'r-bad-uma',
+              ruleName: '欠損ウマルール',
+              gameFormatType: 'FOUR_PLAYER',
+              isPreset: false,
+              startScoreAmount: 25000,
+              returnScoreAmount: 30000,
+              uma1stTenth: 300,
+              uma2ndTenth: 100,
+              uma3rdTenth: -100,
+              uma4thTenth: null,
+              roundingUnitAmount: 1000,
+              roundingMethodType: 'goshya',
+              tieRuleType: 'split',
+              tobiEnabled: true,
+              tobiBonusTenth: 100,
+              hakoshita: true,
+              yakitoriEnabled: false,
+              yakitoriPenaltyTenth: 0,
+              yakitoriModeType: 'top',
+              displayOrder: 0,
+              lockVersion: 1,
+            },
+          ],
+          sessions: [],
+        }),
+      /ウマ4位.*未定義または不正/
+    );
+    assert.throws(
+      () =>
+        client.buildLocalStoreJsonFromBootstrap({
+          ...sharedCollisionBootstrap,
+          sessions: [
+            {
+              ...sharedCollisionBootstrap.sessions[0],
+              inputModeType: 'unknown_mode',
+            },
+          ],
+        }),
+      /未定義の入力方式/
+    );
+
+    // 3. refreshSession(): NETWORK_ERROR および 503 一時障害時は Refresh Token を保持し、401 確定時のみ破棄する
+    let refreshBehavior = 'network';
+    const resilientStorage = new MemoryStorage();
+    resilientStorage.setItem('janbo_auto_cloud_refresh_token_v1', 'rt-keep-me');
+    const resilientClient = new CloudSyncClient({
+      location: { protocol: 'https:' },
+      tokenStorage: resilientStorage,
+      fetch: async (url) => {
+        if (url === '/api/v1/auth/otp/verify') {
+          return createJsonResponse(200, {
+            accessToken: 'at-initial',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-keep-me',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: { userId: 'u-res', friendCode: 'RES12345', displayName: '耐障害', userStatus: 'ACTIVE' },
+          });
+        }
+        if (url === '/api/v1/auth/refresh') {
+          if (refreshBehavior === 'network') {
+            throw new TypeError('Failed to fetch');
+          }
+          if (refreshBehavior === '503') {
+            return createJsonResponse(503, {
+              error: { code: 'SERVICE_UNAVAILABLE', message: '一時的に利用できません。' },
+            });
+          }
+          return createJsonResponse(401, {
+            error: { code: 'REFRESH_TOKEN_REUSED', message: 'トークンが無効です。' },
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      },
+    });
+
+    await resilientClient.verifyOtp({ challengeId: 'ch-res', code: '123456' });
+    assert.equal(resilientClient.accessToken(), 'at-initial');
+
+    // NETWORK_ERROR: Refresh Token はストレージへ保持され、古い Access Token のみ無効化
+    refreshBehavior = 'network';
+    await assert.rejects(() => resilientClient.refreshSession(), /接続できませんでした/);
+    assert.equal(resilientStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-keep-me');
+    assert.equal(resilientClient.hasStoredRefreshToken(), true);
+    assert.equal(resilientClient.accessToken(), null);
+
+    // 503 一時障害: Refresh Token はストレージへ保持されたまま
+    refreshBehavior = '503';
+    await assert.rejects(() => resilientClient.refreshSession(), /一時的に利用できません/);
+    assert.equal(resilientStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-keep-me');
+    assert.equal(resilientClient.hasStoredRefreshToken(), true);
+
+    // 401 認証無効確定: Refresh Token をストレージから完全破棄
+    refreshBehavior = '401';
+    await assert.rejects(() => resilientClient.refreshSession(), /トークンが無効/);
+    assert.equal(resilientStorage.getItem('janbo_auto_cloud_refresh_token_v1'), null);
+    assert.equal(resilientClient.hasStoredRefreshToken(), false);
+  });
+
+  it('監査強化: mount()起動時復元（正常/401破棄/503保持）・初回統合未選択キャンセル保護＆再実行導線・通信中二重送信およびモーダル閉鎖抑止を検証する', async () => {
+    // 1. mount() 時の restoreCloudSessionOnBoot: ①正常復元（承認待ちバッジ反映）
+    const okTokenStorage = new MemoryStorage();
+    okTokenStorage.setItem('janbo_auto_cloud_refresh_token_v1', 'rt-boot-ok');
+    const bootOkEnv = mountTestApp(seedFivePlayersWithSelf, {
+      location: { protocol: 'https:' },
+      cloudTokenStorage: okTokenStorage,
+      fetch: async (url) => {
+        if (url === '/api/v1/auth/refresh') {
+          return createJsonResponse(200, {
+            accessToken: 'at-boot-ok',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-boot-ok-2',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: { userId: 'u-boot', friendCode: 'BOOT1234', displayName: '起動復元', userStatus: 'ACTIVE' },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap') {
+          return createJsonResponse(200, {
+            account: {
+              user: {
+                userId: 'u-boot',
+                friendCode: 'BOOT1234',
+                displayName: '起動復元',
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-06-01T00:00:00.000Z',
+                lockVersion: 1,
+              },
+              authProviders: [],
+            },
+            guests: [],
+            rules: [],
+            sessions: [],
+            friends: [],
+            guestClaims: [],
+            pendingApprovalCount: 4,
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      },
+    });
+    const okRes = await bootOkEnv.app.cloudRestoreResult();
+    assert.equal(okRes.restored, true);
+    assert.equal(okTokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-boot-ok-2');
+    assert.equal(bootOkEnv.root.querySelector('[data-pending-approval-badge]').textContent, '4');
+
+    // 2. mount() 時の restoreCloudSessionOnBoot: ②401 失効時はストレージの Refresh Token を破棄しエラー通知
+    const expiredTokenStorage = new MemoryStorage();
+    expiredTokenStorage.setItem('janbo_auto_cloud_refresh_token_v1', 'rt-boot-expired');
+    const boot401Env = mountTestApp(seedFivePlayersWithSelf, {
+      location: { protocol: 'https:' },
+      cloudTokenStorage: expiredTokenStorage,
+      fetch: async (url) => {
+        if (url === '/api/v1/auth/refresh') {
+          return createJsonResponse(401, {
+            error: { code: 'REFRESH_TOKEN_EXPIRED', message: '有効期限切れです。' },
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      },
+    });
+    const expiredRes = await boot401Env.app.cloudRestoreResult();
+    assert.equal(expiredRes.restored, false);
+    assert.equal(expiredTokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), null);
+    assert.match(boot401Env.root.querySelector('.banner-error[role="alert"]').textContent, /復元に失敗/);
+
+    // 3. mount() 時の restoreCloudSessionOnBoot: ③503/通信断時は Refresh Token を保持したままエラー通知
+    const offlineTokenStorage = new MemoryStorage();
+    offlineTokenStorage.setItem('janbo_auto_cloud_refresh_token_v1', 'rt-boot-503');
+    const boot503Env = mountTestApp(seedFivePlayersWithSelf, {
+      location: { protocol: 'https:' },
+      cloudTokenStorage: offlineTokenStorage,
+      fetch: async (url) => {
+        if (url === '/api/v1/auth/refresh') {
+          return createJsonResponse(503, {
+            error: { code: 'SERVICE_UNAVAILABLE', message: 'サーバーメンテナンス中' },
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      },
+    });
+    const res503 = await boot503Env.app.cloudRestoreResult();
+    assert.equal(res503.restored, false);
+    assert.equal(offlineTokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-boot-503');
+    assert.match(boot503Env.root.querySelector('.banner-error[role="alert"]').textContent, /復元に失敗/);
+
+    // 4. 通信中 disabled/aria-busy・二重送信抑止・初回統合未選択キャンセル保護＆再実行・通信中モーダル閉鎖抑止
+    let resolveOtpReq = null;
+    let otpReqCallCount = 0;
+    let resolveUploadReq = null;
+    let resolveDeleteReq = null;
+
+    const busyEnv = mountTestApp(
+      (store) => {
+        seedFivePlayersWithSelf(store);
+        store.createSession({
+          id: 'busy-s1',
+          date: '2026-06-29',
+          ruleId: 'rule-one-three',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 100,
+        });
+      },
+      {
+        location: { protocol: 'https:' },
+        fetch: async (url, init) => {
+          const body = init.body ? JSON.parse(init.body) : null;
+          if (url === '/api/v1/auth/otp/request') {
+            otpReqCallCount += 1;
+            return await new Promise((resolve) => {
+              resolveOtpReq = () =>
+                resolve(
+                  createJsonResponse(202, {
+                    challengeId: 'ch-busy',
+                    expiresAt: '2026-07-01T00:10:00.000Z',
+                  })
+                );
+            });
+          }
+          if (url === '/api/v1/auth/otp/verify') {
+            return createJsonResponse(200, {
+              accessToken: 'at-busy',
+              accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+              refreshToken: 'rt-busy',
+              refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+              user: { userId: 'u-busy', friendCode: 'BUSY1234', displayName: '処理中', userStatus: 'ACTIVE' },
+            });
+          }
+          if (url === '/api/v1/account' && init.method === 'GET') {
+            return createJsonResponse(200, {
+              user: {
+                userId: 'u-busy',
+                friendCode: 'BUSY1234',
+                displayName: '処理中',
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-06-01T00:00:00.000Z',
+                lockVersion: 1,
+              },
+              authProviders: [
+                { authProviderType: 'EMAIL_OTP', emailAddress: 'busy@example.com', linkedDatetime: '2026-06-01T00:00:00.000Z' },
+              ],
+            });
+          }
+          if (url === '/api/v1/sync/initial-upload') {
+            return await new Promise((resolve) => {
+              resolveUploadReq = () =>
+                resolve(
+                  createJsonResponse(200, {
+                    mutationId: body.mutationId,
+                    uploaded: { guestCount: 4, ruleCount: 5, sessionCount: 1, halfGameCount: 0 },
+                  })
+                );
+            });
+          }
+          if (url === '/api/v1/sync/bootstrap') {
+            return createJsonResponse(200, {
+              account: {
+                user: {
+                  userId: 'u-busy',
+                  friendCode: 'BUSY1234',
+                  displayName: '処理中',
+                  userStatus: 'ACTIVE',
+                  registeredDatetime: '2026-06-01T00:00:00.000Z',
+                  lockVersion: 1,
+                },
+                authProviders: [
+                  { authProviderType: 'EMAIL_OTP', emailAddress: 'busy@example.com', linkedDatetime: '2026-06-01T00:00:00.000Z' },
+                ],
+              },
+              guests: [],
+              rules: [],
+              sessions: [],
+              friends: [],
+              guestClaims: [],
+              pendingApprovalCount: 0,
+            });
+          }
+          if (url === '/api/v1/account' && init.method === 'DELETE') {
+            return await new Promise((resolve) => {
+              resolveDeleteReq = () =>
+                resolve(
+                  createJsonResponse(200, {
+                    deleted: true,
+                    deletedAt: '2026-07-01T00:10:00.000Z',
+                  })
+                );
+            });
+          }
+          throw new Error(`未想定API: ${init.method} ${url}`);
+        },
+      }
+    );
+
+    busyEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    busyEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+
+    // (a-1) OTP 送信中の disabled / aria-busy="true" と二重送信抑止
+    busyEnv.root.querySelector('#account-otp-email').value = 'busy@example.com';
+    busyEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    const otpSendBtn = busyEnv.root.querySelector('form[data-form="account-otp-request"] button[type="submit"]');
+    assert.equal(otpSendBtn.disabled, true);
+    assert.equal(otpSendBtn.getAttribute('aria-busy'), 'true');
+    // 2回目を連打しても fetch は 1 回のみ
+    busyEnv.root.querySelector('form[data-form="account-otp-request"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(otpReqCallCount, 1);
+    resolveOtpReq();
+    await busyEnv.app.lastCloudActionResult();
+
+    // ログインして初回統合選択モーダルを表示
+    busyEnv.root.querySelector('#account-otp-code').value = '123456';
+    busyEnv.root.querySelector('form[data-form="account-otp-verify"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await busyEnv.app.lastCloudActionResult();
+    assert.equal(busyEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '初回クラウド同期の選択');
+
+    // (c) 未選択のまま閉じると既存ローカルデータ保持＋同期中断エラー明示通知＋再選択導線表示 (RULE-CLD-003)
+    busyEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+    assert.equal(busyEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.match(
+      busyEnv.root.querySelector('.banner-error[role="alert"]').textContent,
+      /初回クラウド同期の選択が未完了のため同期を中断しました/
+    );
+    assert.equal(JSON.parse(busyEnv.storage.getItem('janbo_auto_state_v1')).sessions.length, 1);
+    assert.ok(busyEnv.root.querySelector('[data-account-pending-initial-sync]'));
+    assert.ok(busyEnv.root.querySelector('[data-action="reopen-cloud-initial-sync"]'));
+
+    // 再選択ボタンからモーダルを再表示し、アップロード通信中のモーダル閉鎖抑止を確認 (a-2)
+    busyEnv.root.querySelector('[data-action="reopen-cloud-initial-sync"]').click();
+    assert.equal(busyEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '初回クラウド同期の選択');
+    busyEnv.modalRoot.querySelector('[data-action="cloud-initial-upload"]').click();
+    const uploadCloseBtn = busyEnv.modalRoot.querySelector('.modal-header [data-action="close-modal"]');
+    assert.equal(uploadCloseBtn.disabled, true);
+    assert.equal(uploadCloseBtn.getAttribute('aria-busy'), 'true');
+    // 背景クリック・close-modal・Escape のいずれも通信中はモーダルを閉じない
+    busyEnv.modalRoot.querySelector('[data-action="modal-backdrop"]').click();
+    uploadCloseBtn.click();
+    busyEnv.doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.ok(busyEnv.modalRoot.querySelector('[role="dialog"]'));
+
+    resolveUploadReq();
+    await busyEnv.app.lastCloudActionResult();
+    assert.equal(busyEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(busyEnv.root.querySelector('[data-account-pending-initial-sync]'), null);
+
+    // (a-3) アカウント削除モーダル通信中のヘッダー✕・背景クリック・Escape 閉鎖抑止
+    busyEnv.root.querySelector('[data-action="open-delete-account-modal"]').click();
+    const delAgree = busyEnv.modalRoot.querySelector('#delete-account-confirm-check');
+    delAgree.checked = true;
+    delAgree.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    busyEnv.modalRoot.querySelector('[data-action="execute-delete-account"]').click();
+    const delHeaderClose = busyEnv.modalRoot.querySelector('.modal-header [data-action="close-modal"]');
+    const delExecBtn = busyEnv.modalRoot.querySelector('[data-action="execute-delete-account"]');
+    assert.equal(delHeaderClose.disabled, true);
+    assert.equal(delExecBtn.disabled, true);
+    assert.equal(delExecBtn.getAttribute('aria-busy'), 'true');
+    busyEnv.modalRoot.querySelector('[data-action="modal-backdrop"]').click();
+    delHeaderClose.click();
+    busyEnv.doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.ok(busyEnv.modalRoot.querySelector('[role="dialog"]'));
+
+    resolveDeleteReq();
+    await busyEnv.app.lastCloudActionResult();
+    assert.equal(busyEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(busyEnv.app.cloudClient().isAuthenticated(), false);
   });
 });
