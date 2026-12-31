@@ -162,6 +162,44 @@ export class UserRepository {
   }
 
   /**
+   * 指定された認証プロバイダ種別および検証済みメールアドレスに一致する有効ユーザー（ACTIVE）を検索する。
+   * 検証済み同一メールアドレスによる認証手段の自動統合判定に用いる。
+   *
+   * @param providerType 検索対象の既存認証プロバイダ種別
+   * @param email 正規化済みメールアドレス
+   * @returns 一致した有効ユーザーレコード（不在時は null）
+   */
+  async findActiveUserByProviderEmail(
+    providerType: AuthProviderType,
+    email: EmailAddress,
+  ): Promise<UserRecord | null> {
+    const row = await this.gateway.queryFirst<RawUserRow>(
+      `SELECT u.USER_ID, u.FRIEND_CODE, u.DISPLAY_NAME, u.USER_STATUS,
+              u.REGISTERED_DATETIME, u.DELETED_DATETIME, u.LOCK_VERSION
+         FROM M_USER_AUTH a
+         JOIN M_USER u ON u.USER_ID = a.USER_ID
+        WHERE a.AUTH_PROVIDER_TYPE = ?
+          AND a.EMAIL_ADDRESS = ?
+          AND u.USER_STATUS = 'ACTIVE'
+        ORDER BY a.LINKED_DATETIME ASC
+        LIMIT 1`,
+      [providerType, email.toString()],
+    );
+    if (row === null) {
+      return null;
+    }
+    return {
+      userId: row.USER_ID,
+      friendCode: row.FRIEND_CODE,
+      displayName: row.DISPLAY_NAME,
+      userStatus: row.USER_STATUS,
+      registeredDatetime: row.REGISTERED_DATETIME,
+      deletedDatetime: row.DELETED_DATETIME,
+      lockVersion: row.LOCK_VERSION,
+    };
+  }
+
+  /**
    * 一意なフレンドコードを採番し、M_USER と M_USER_AUTH を単一トランザクションで原子作成する。
    *
    * @param input 新規ユーザーおよび初回認証手段の登録情報

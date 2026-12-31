@@ -237,6 +237,10 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
       }
     }
 
+    const rawEmailVerified = payloadObj.email_verified;
+    const emailVerified =
+      email !== null && (rawEmailVerified === true || rawEmailVerified === 'true');
+
     const rawPrivateEmail = payloadObj.is_private_email;
     const isPrivateEmail =
       rawPrivateEmail === true ||
@@ -247,6 +251,7 @@ export class LiveAppleIdentityClient implements AppleIdentityClient {
       subjectId: sub.trim(),
       audience: aud,
       email,
+      emailVerified,
       isPrivateEmail,
     };
   }

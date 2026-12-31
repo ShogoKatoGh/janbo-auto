@@ -8,6 +8,7 @@ export interface VerifiedAppleIdentity {
   readonly subjectId: string;
   readonly audience: string;
   readonly email: EmailAddress | null;
+  readonly emailVerified: boolean;
   readonly isPrivateEmail: boolean;
 }
 

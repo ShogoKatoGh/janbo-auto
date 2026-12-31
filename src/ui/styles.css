@@ -4023,6 +4023,42 @@ button:focus-visible,
   gap: 8px;
 }
 
+.initial-sync-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.initial-sync-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.initial-sync-summary-label {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.initial-sync-summary-val {
+  text-align: right;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.initial-sync-summary-val strong {
+  color: var(--fg);
+}
+
 .initial-sync-actions {
   display: flex;
   flex-direction: column;

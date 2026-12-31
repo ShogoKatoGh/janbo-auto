@@ -564,6 +564,8 @@ export class JanboApp {
   #accountDisplayNameDraft;
   /** @type {boolean} */
   #pendingCloudInitialSync;
+  /** @type {{ guestCount: number, ruleCount: number, sessionCount: number }|null} */
+  #pendingCloudSyncSummary;
   /** @type {string} */
   #friendSearchQuery;
   /** @type {object|null} */
@@ -856,6 +858,7 @@ export class JanboApp {
     this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
     this.#accountDisplayNameDraft = null;
     this.#pendingCloudInitialSync = false;
+    this.#pendingCloudSyncSummary = null;
     this.#friendSearchQuery = '';
     this.#friendSearchResult = null;
     this.#guestClaimConflictState = null;
@@ -8094,6 +8097,42 @@ export class JanboApp {
       ? `<div class="banner banner-error" role="alert" data-cloud-sync-modal-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
       : '';
 
+    const playerCount = this.#store.players().count();
+    const ruleCount = this.#store.rules().count();
+    const sessionCount = this.#store.sessions().count();
+    const cloudSummary = this.#pendingCloudSyncSummary;
+    const cloudSessionCount = cloudSummary ? cloudSummary.sessionCount : null;
+    const cloudGuestCount = cloudSummary ? cloudSummary.guestCount : null;
+    const cloudRuleCount = cloudSummary ? cloudSummary.ruleCount : null;
+
+    const summaryHtml = `
+      <div class="initial-sync-summary" data-initial-sync-summary>
+        <div class="initial-sync-summary-row" data-initial-sync-local-summary>
+          <span class="initial-sync-summary-label">端末内</span>
+          <span class="initial-sync-summary-val num">対局 <strong>${sessionCount}</strong>件・プレイヤー ${playerCount}人・計算ルール ${ruleCount}件</span>
+        </div>
+        ${
+          cloudSummary !== null
+            ? `
+              <div class="initial-sync-summary-row" data-initial-sync-cloud-summary>
+                <span class="initial-sync-summary-label">クラウド</span>
+                <span class="initial-sync-summary-val num">対局 <strong>${cloudSessionCount}</strong>件・ゲスト ${cloudGuestCount}人・計算ルール ${cloudRuleCount}件</span>
+              </div>
+            `
+            : ''
+        }
+      </div>
+    `;
+
+    const isCloudEmptyRisk = cloudSummary !== null && cloudSessionCount === 0 && sessionCount > 0;
+    const emptyCloudWarningHtml = isCloudEmptyRisk
+      ? `
+        <div class="banner banner-error" role="alert" data-initial-sync-cloud-empty-warning>
+          <span>クラウド側の対局データは 0件 です。クラウド側のデータで上書きすると、端末内の対局 ${sessionCount}件 が消去されます。</span>
+        </div>
+      `
+      : '';
+
     if (modal.step === 'confirmOverwrite') {
       return `
         <div class="modal-header">
@@ -8101,6 +8140,8 @@ export class JanboApp {
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
         </div>
         ${errorHtml}
+        ${summaryHtml}
+        ${emptyCloudWarningHtml}
         <p class="modal-message">現在の端末内ローカルデータ（プレイヤー・計算ルール・対局記録）はクラウドへアップロードされず、クラウド側の最新データで上書きされます。よろしいですか？</p>
         <div class="modal-footer">
           <button type="button" class="btn" data-action="cloud-initial-sync-back" ${busyAttr}>戻る</button>
@@ -8109,17 +8150,15 @@ export class JanboApp {
       `;
     }
 
-    const playerCount = this.#store.players().count();
-    const ruleCount = this.#store.rules().count();
-    const sessionCount = this.#store.sessions().count();
-
     return `
       <div class="modal-header">
         <h2 id="janbo-modal-title" class="modal-title">初回クラウド同期の選択</h2>
         <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
       </div>
       ${errorHtml}
-      <p class="modal-message">端末内にローカルデータ（プレイヤー <span class="num">${playerCount}</span>人・計算ルール <span class="num">${ruleCount}</span>件・対局 <span class="num">${sessionCount}</span>件）が存在します。同期方式を選択してください。</p>
+      <p class="modal-message">端末内にローカルデータが存在します。件数を確認のうえ同期方式を選択してください。</p>
+      ${summaryHtml}
+      ${emptyCloudWarningHtml}
       <div class="initial-sync-actions">
         <button type="button" class="btn btn-primary" data-action="cloud-initial-upload" ${busyAttr}>現在の端末データをクラウドへアップロードして統合する</button>
         <button type="button" class="btn" data-action="cloud-initial-download-confirm" ${busyAttr}>クラウド側のデータのみ読み込む</button>
@@ -12130,9 +12169,15 @@ export class JanboApp {
     this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
 
     if (this.#cloudClient.hasLocalUserData(this.#store)) {
-      await this.#cloudClient.getAccount();
+      const bootstrap = await this.#cloudClient.getBootstrap();
       const user = this.#cloudClient.currentUser();
       this.#accountDisplayNameDraft = user ? user.displayName : null;
+      const activeCloudSessions = bootstrap.sessions.filter((s) => s.sessionStatus !== 'DELETED');
+      this.#pendingCloudSyncSummary = {
+        guestCount: bootstrap.guests.length,
+        ruleCount: bootstrap.rules.length,
+        sessionCount: activeCloudSessions.length,
+      };
       this.#pendingCloudInitialSync = true;
       this.showToast('ログインしました。ローカルデータの同期方式を選択してください。');
       this.openModal({
@@ -12144,6 +12189,7 @@ export class JanboApp {
     }
 
     this.#pendingCloudInitialSync = false;
+    this.#pendingCloudSyncSummary = null;
     const bootstrap = await this.#cloudClient.getBootstrap();
     this.applyBootstrapToLocalStore(bootstrap);
     this.showToast('ログインし、クラウドデータを読み込みました。');
@@ -12415,6 +12461,7 @@ export class JanboApp {
       this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
       this.#accountDisplayNameDraft = null;
       this.#pendingCloudInitialSync = false;
+      this.#pendingCloudSyncSummary = null;
       this.resetPhase2CloudUiState();
       this.showToast('ログアウトしました。');
       return result;
@@ -12433,6 +12480,7 @@ export class JanboApp {
         const bootstrap = await this.#cloudClient.getBootstrap();
         this.applyBootstrapToLocalStore(bootstrap);
         this.#pendingCloudInitialSync = false;
+        this.#pendingCloudSyncSummary = null;
         this.closeModal({ deferPwaReload: true, force: true });
         this.showToast(
           `ローカルデータをクラウドへ統合しました（対局 ${uploaded.uploaded.sessionCount}件・ゲスト ${uploaded.uploaded.guestCount}人）。`
@@ -12456,6 +12504,7 @@ export class JanboApp {
         const bootstrap = await this.#cloudClient.getBootstrap();
         this.applyBootstrapToLocalStore(bootstrap);
         this.#pendingCloudInitialSync = false;
+        this.#pendingCloudSyncSummary = null;
         this.closeModal({ deferPwaReload: true, force: true });
         this.showToast('クラウド側のデータを読み込みました。');
         if (this.#pendingInviteToken !== null) {
@@ -12488,6 +12537,7 @@ export class JanboApp {
         this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
         this.#accountDisplayNameDraft = null;
         this.#pendingCloudInitialSync = false;
+        this.#pendingCloudSyncSummary = null;
         this.resetPhase2CloudUiState();
         this.closeModal({ deferPwaReload: true, force: true });
         this.showToast('アカウントを削除しました。未ログイン状態へ復帰しました。');
