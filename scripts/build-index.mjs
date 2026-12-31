@@ -78,12 +78,16 @@ export class SingleFileHtmlBuilder {
     }
 
     const bootstrap = [
-      'const DEFAULT_NATIVE_CLOUD_API_BASE_URL = "https://jantaku.app";',
+      'const DEFAULT_CLOUD_API_BASE_URL = "https://jantaku.app";',
       'function resolveDefaultCloudApiBaseUrl(isNative, loc) {',
       '  const protocol = loc && typeof loc.protocol === "string" ? loc.protocol : "";',
+      '  const hostname = loc && typeof loc.hostname === "string" ? loc.hostname.toLowerCase() : "";',
       '  if (protocol === "file:") return "";',
       '  if (isNative || protocol === "capacitor:" || protocol === "ionic:") {',
-      '    return DEFAULT_NATIVE_CLOUD_API_BASE_URL;',
+      '    return DEFAULT_CLOUD_API_BASE_URL;',
+      '  }',
+      '  if (protocol === "https:" && hostname !== "localhost" && hostname !== "127.0.0.1") {',
+      '    return DEFAULT_CLOUD_API_BASE_URL;',
       '  }',
       '  return "";',
       '}',

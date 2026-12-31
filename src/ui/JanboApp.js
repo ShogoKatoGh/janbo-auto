@@ -6547,11 +6547,12 @@ export class JanboApp {
 
   /**
    * 設定・台帳管理画面（`00400`）の `アカウント` タブ HTML を組み立てる。
-   * `file:` 環境ではオフライン専用案内のみを表示し、未ログイン時はメール OTP および Sign in with Apple によるログイン導線、ログイン時はフレンドコード・表示名更新・連携認証手段（明示的追加連携）・ログアウト・アカウント削除導線を描画する。
+   * `file:` 環境ではオフライン専用案内のみを表示し、未ログイン時はメール OTP（および利用可能環境のみ Sign in with Apple）によるログイン導線、ログイン時はフレンドコード・表示名更新・連携認証手段（明示的追加連携）・ログアウト・アカウント削除導線を描画する。
    * @returns {string} `アカウント` タブパネル HTML
    */
   renderAccountTabPanel() {
     const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const canUseAppleAuth = this.#cloudClient.hasAppleAuthProvider();
 
     if (this.#cloudClient.isFileProtocol()) {
       return `
@@ -6596,6 +6597,17 @@ export class JanboApp {
         `
         : '';
 
+      const appleLoginCardHtml = canUseAppleAuth
+        ? `
+          <section class="card" data-account-apple-card>
+            <h2 class="card-title">Sign in with Apple</h2>
+            <div class="account-action-row">
+              <button type="button" class="btn" data-action="account-apple-login" ${busyAttr}>Sign in with Apple でログイン</button>
+            </div>
+          </section>
+        `
+        : '';
+
       return `
         <div role="tabpanel" id="ledger-panel-account" aria-labelledby="ledger-tab-account" data-ledger-panel="account" class="account-section-stack">
           <section class="card" data-account-otp-card>
@@ -6619,13 +6631,7 @@ export class JanboApp {
             </form>
             ${verifyFormHtml}
           </section>
-
-          <section class="card" data-account-apple-card>
-            <h2 class="card-title">Sign in with Apple</h2>
-            <div class="account-action-row">
-              <button type="button" class="btn" data-action="account-apple-login" ${busyAttr}>Sign in with Apple でログイン</button>
-            </div>
-          </section>
+          ${appleLoginCardHtml}
         </div>
       `;
     }
@@ -6710,9 +6716,10 @@ export class JanboApp {
         </div>
       `;
 
-    const linkAppleSectionHtml = hasAppleProvider
-      ? ''
-      : `
+    const linkAppleSectionHtml =
+      hasAppleProvider || !canUseAppleAuth
+        ? ''
+        : `
         <div class="account-link-block" data-account-link-apple>
           <button type="button" class="btn" data-action="account-apple-link" ${busyAttr}>Sign in with Apple を追加連携</button>
         </div>

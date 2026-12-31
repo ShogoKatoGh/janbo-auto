@@ -8,7 +8,7 @@ routes = [
 
 [vars]
 APP_PUBLIC_BASE_URL = "https://jantaku.app"
-ALLOWED_CORS_ORIGINS = "https://jantaku.app,http://localhost:8080,capacitor://localhost,ionic://localhost"
+ALLOWED_CORS_ORIGINS = "https://jantaku.app,https://shogokatogh.github.io,http://localhost:8080,capacitor://localhost,ionic://localhost"
 APPLE_BUNDLE_ID = "io.github.shogokatogh.tenbako"
 APPLE_SERVICE_ID = "io.github.shogokatogh.tenbako.web"
 RESEND_FROM_ADDRESS = "noreply@mail.jantaku.app"
