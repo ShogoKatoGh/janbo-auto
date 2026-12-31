@@ -1950,36 +1950,62 @@ button:focus-visible,
 }
 
 /* 00600・00700: 通算成績・複合SVGグラフ・月別集計・対戦相手別直接差カード */
-.career-user-bar {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
-}
-
-.career-user-current {
+.stats-toolbar {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
+  max-width: 100%;
 }
 
-.career-user-caption {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--muted);
-  line-height: 1.2;
+.stats-toolbar .stats-user-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: var(--surface);
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.career-user-name {
-  font-size: 16px;
+.stats-user-name {
+  font-size: 15px;
   font-weight: 800;
-  line-height: 1.3;
+  line-height: 1.25;
   min-width: 0;
   display: flex;
   align-items: baseline;
+  overflow: hidden;
+}
+
+.stats-user-action {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stats-toolbar-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.stats-toolbar .session-toolbar-filter-btn {
+  flex-shrink: 0;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stats-toolbar .session-toolbar-filter-btn.is-filter-active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--surface);
 }
 
 .collapsible-header-row {

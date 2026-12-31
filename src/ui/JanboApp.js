@@ -567,8 +567,6 @@ export class JanboApp {
   /** @type {string|null} */
   #careerPlayerId;
   /** @type {boolean} */
-  #statsFilterOpen;
-  /** @type {boolean} */
   #fourPlayerStatsOpen;
   /** @type {number|null} */
   #lockedScrollY;
@@ -699,7 +697,6 @@ export class JanboApp {
     this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
-    this.#statsFilterOpen = false;
     this.#fourPlayerStatsOpen = true;
     this.#lockedScrollY = null;
     this.#bootError = null;
@@ -1424,11 +1421,6 @@ export class JanboApp {
       this.#playerLedgerQuery = String(target.value ?? '');
       this.#playerLedgerLimit = 20;
       this.syncLedgerPlayerListDom();
-      return;
-    }
-    if (target?.dataset?.action === 'search-stats-members') {
-      this.#statsFilter.memberQuery = String(target.value ?? '');
-      this.syncStatsMemberPickerDom();
       return;
     }
     const mode = target?.dataset?.numericMode;
@@ -2594,7 +2586,6 @@ export class JanboApp {
     this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
-    this.#statsFilterOpen = false;
     this.#fourPlayerStatsOpen = true;
     this.resetSwipeState();
   }
@@ -3030,7 +3021,7 @@ export class JanboApp {
         ${unsetGuideHtml}
         <div class="banner banner-error" role="alert" data-session-list-filter-error>
           <span>${this.escapeHtml(msg)}</span>
-          <button type="button" class="btn flat-row-btn" data-action="reset-session-list-filter">絞り込み解除</button>
+          <button type="button" class="btn flat-row-btn" data-action="reset-session-list-filter">フィルター解除</button>
         </div>
       `;
     }
@@ -3038,8 +3029,8 @@ export class JanboApp {
     const filterMetaHtml = hasFilter
       ? `
         <div class="session-filter-meta" data-session-list-filter-meta>
-          <span class="muted num">絞り込み結果: ${sortedSessions.count()} / ${totalCount}件</span>
-          <button type="button" class="btn flat-row-btn" data-action="reset-session-list-filter">絞り込み解除</button>
+          <span class="muted num">フィルター結果: ${sortedSessions.count()} / ${totalCount}件</span>
+          <button type="button" class="btn flat-row-btn" data-action="reset-session-list-filter">フィルター解除</button>
         </div>
       `
       : '';
@@ -3050,7 +3041,7 @@ export class JanboApp {
         ${filterMetaHtml}
         <section class="empty-state" data-session-list-empty-filtered>
           <h2 class="card-title">条件に一致する対局がありません</h2>
-          <button type="button" class="btn" data-action="reset-session-list-filter">絞り込みを解除</button>
+          <button type="button" class="btn" data-action="reset-session-list-filter">フィルター解除</button>
         </section>
       `;
     }
@@ -3223,22 +3214,31 @@ export class JanboApp {
   }
 
   /**
-   * 共通絞り込み条件が初期値から変更されているかを判定する。
-   * 条件リセットボタンの表示判定に用いる。
-   * @returns {boolean} 初期値から変更されていれば `true`
+   * 共通フィルターで適用中の条件件数（0〜3）を返す。
+   * ツールバーの `フィルター` ボタン強調および件数バッジ表示に用いる。
+   * @returns {number} 適用中の共通フィルター条件数
    */
-  hasActiveStatsFilter() {
-    return (
-      this.#statsFilter.period !== 'all' ||
-      this.#statsFilter.ruleId !== '' ||
-      this.#statsFilter.participantIds.length > 0
-    );
+  activeStatsFilterCount() {
+    let count = 0;
+    if (this.#statsFilter.period !== 'all') count += 1;
+    if (this.#statsFilter.ruleId !== '') count += 1;
+    if (this.#statsFilter.participantIds.length > 0) count += 1;
+    return count;
   }
 
   /**
-   * 開閉式の共通絞り込みカードヘッダーに表示する現在条件の要約文字列を生成する。
-   * 閉じている状態でも現在適用中の期間・計算ルール・同卓メンバー指定数を把握できるようにする。
-   * @returns {string} 絞り込み条件の要約文字列
+   * 共通フィルター条件が初期値から変更されているかを判定する。
+   * フィルター解除ボタンの表示判定に用いる。
+   * @returns {boolean} 初期値から変更されていれば `true`
+   */
+  hasActiveStatsFilter() {
+    return this.activeStatsFilterCount() > 0;
+  }
+
+  /**
+   * 通算成績画面および対戦相手別成績画面に表示する現在のフィルター条件要約文字列を生成する。
+   * 適用中の期間・計算ルール・同卓メンバー指定数を1行で把握できるようにする。
+   * @returns {string} フィルター条件の要約文字列
    */
   formatStatsFilterSummary() {
     const periodMap = {
@@ -3269,8 +3269,9 @@ export class JanboApp {
   }
 
   /**
-   * 現在の画面絞り込み状態から `JanboStore` の共通絞り込み条件オブジェクトを組み立てて返す。
+   * 共通フィルター状態から `JanboStore` の絞り込み条件オブジェクトを組み立てて返す。
    * `期間指定` の日付入力欄にブラウザの不正入力状態がある場合は暗黙空欄化せず入力検証エラーを送出する。
+   * @param {object} [filterState] 検証対象の状態（省略時は現在の `#statsFilter`）
    * @returns {{
    *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
    *   startDate: string|null,
@@ -3278,43 +3279,44 @@ export class JanboApp {
    *   ruleId: string|null,
    *   participantIds: string[],
    *   referenceDate: Date|string
-   * }} 共通絞り込み条件オブジェクト
+   * }} 共通フィルター条件オブジェクト
    */
-  buildStatsFilterCriteria() {
+  buildStatsFilterCriteria(filterState = this.#statsFilter) {
     if (
-      this.#statsFilter.period === 'custom' &&
-      (this.#statsFilter.startDateBadInput || this.#statsFilter.endDateBadInput)
+      filterState.period === 'custom' &&
+      (filterState.startDateBadInput || filterState.endDateBadInput)
     ) {
       throw new Error('期間指定の日付入力が不正です。実在する日付を指定してください。');
     }
     return {
-      period: this.#statsFilter.period,
+      period: filterState.period,
       startDate:
-        this.#statsFilter.period === 'custom' && this.#statsFilter.startDate !== ''
-          ? this.#statsFilter.startDate
+        filterState.period === 'custom' && filterState.startDate !== ''
+          ? filterState.startDate
           : null,
       endDate:
-        this.#statsFilter.period === 'custom' && this.#statsFilter.endDate !== ''
-          ? this.#statsFilter.endDate
+        filterState.period === 'custom' && filterState.endDate !== ''
+          ? filterState.endDate
           : null,
-      ruleId: this.#statsFilter.ruleId !== '' ? this.#statsFilter.ruleId : null,
-      participantIds: [...this.#statsFilter.participantIds],
+      ruleId: filterState.ruleId !== '' ? filterState.ruleId : null,
+      participantIds: [...filterState.participantIds],
       referenceDate: this.#referenceDateResolver(),
     };
   }
 
   /**
-   * 共通絞り込み条件で選択済みの同卓参加メンバー固定表示エリアHTMLを生成する。
+   * 共通フィルターモーダルで選択済みの同卓参加メンバー固定表示エリアHTMLを生成する。
    * 選択中のメンバーを上部に固定表示し、タップで選択解除できるようにする。
+   * @param {string[]} participantIds 選択中のプレイヤーID一覧
    * @returns {string} 選択済み同卓参加メンバーHTML
    */
-  renderStatsSelectedMembersHtml() {
-    if (this.#statsFilter.participantIds.length === 0) {
+  renderStatsSelectedMembersHtml(participantIds = this.#statsFilter.participantIds) {
+    if (participantIds.length === 0) {
       return '<p class="muted member-picker-empty">指定なし（全対局）</p>';
     }
     return `
       <div class="preset-row">
-        ${this.#statsFilter.participantIds
+        ${participantIds
           .map((pid) => {
             const label = this.#store.players().has(pid)
               ? this.#store.players().getById(pid).name()
@@ -3326,7 +3328,7 @@ export class JanboApp {
                 data-action="toggle-stats-participant"
                 data-player-id="${this.escapeHtml(pid)}"
                 aria-pressed="true"
-                title="${this.escapeHtml(label)}を絞り込みから解除"
+                title="${this.escapeHtml(label)}をフィルターから解除"
               >
                 <span class="ellipsis-text">${this.escapeHtml(label)}</span>
                 <span aria-hidden="true">×</span>
@@ -3339,14 +3341,15 @@ export class JanboApp {
   }
 
   /**
-   * 共通絞り込み条件の同卓参加メンバー候補エリアHTMLを検索語・直近参加履歴に基づき生成する。
+   * 共通フィルターモーダルの同卓参加メンバー候補エリアHTMLを検索語・直近参加履歴に基づき生成する。
    * 空欄時は直近対局メンバー優先で上限8人、検索語入力時は部分一致で上限12件を `JanboStore` へ委譲して表示する。
+   * @param {{ memberQuery: string, participantIds: string[] }} [draft] モーダル内のドラフト状態
    * @returns {string} 同卓参加メンバー候補HTML
    */
-  renderStatsCandidateAreaHtml() {
-    const result = this.#store.searchPlayerCandidates({ query: this.#statsFilter.memberQuery });
+  renderStatsCandidateAreaHtml(draft = this.#statsFilter) {
+    const result = this.#store.searchPlayerCandidates({ query: draft.memberQuery });
     const hasRecentHistory = this.#store.sessions().recentParticipantIds().length > 0;
-    const selectedSet = new Set(this.#statsFilter.participantIds);
+    const selectedSet = new Set(draft.participantIds);
 
     let hintText = '';
     if (result.isQueryEmpty) {
@@ -3393,150 +3396,83 @@ export class JanboApp {
   }
 
   /**
-   * 共通絞り込み条件の同卓メンバー検索時に候補領域とクリアボタンのみをDOM差分更新する。
-   * 画面全体の再描画を避け、検索入力欄のフォーカスおよびIME入力状態を維持する。
+   * 共通フィルターモーダル内の同卓メンバー検索時に候補領域とクリアボタンのみをDOM差分更新する。
+   * モーダル全体の再描画を避け、検索入力欄のフォーカスおよびIME入力状態を維持する。
    */
   syncStatsMemberPickerDom() {
-    const candidateEl = this.#root.querySelector('[data-stats-candidate-area]');
+    if (this.#activeModal?.type !== 'statsFilter') return;
+    const draft = this.#activeModal.draft;
+    const candidateEl = this.#modalRoot.querySelector('[data-stats-candidate-area]');
     if (candidateEl) {
-      candidateEl.innerHTML = this.renderStatsCandidateAreaHtml();
+      candidateEl.innerHTML = this.renderStatsCandidateAreaHtml(draft);
     }
-    const clearBtn = this.#root.querySelector('[data-action="clear-stats-member-search"]');
+    const clearBtn = this.#modalRoot.querySelector('[data-action="clear-stats-member-search"]');
     if (clearBtn) {
-      clearBtn.disabled = this.#statsFilter.memberQuery.trim().length === 0;
+      clearBtn.disabled = draft.memberQuery.trim().length === 0;
     }
   }
 
   /**
-   * 通算成績画面（`00600`）および対戦相手別成績画面（`00700`）で共有する開閉式の対局セッション絞り込みカードHTMLを組み立てる。
-   * 期間5区分（`期間指定` 時は開始日・終了日を展開）、計算ルール、および100人以上対応の同卓参加メンバー検索選択を提供する。
-   * @param {{ forceOpen?: boolean }} [options] エラー修正時の強制展開オプション
-   * @returns {string} 開閉式の共通絞り込み条件カードHTML
+   * 通算成績画面（`00600`）の上部1行ツールバー（表示対象プレイヤー切替 + `フィルター` ボタン）と条件適用時の要約バーHTMLを組み立てる。
+   * 対局一覧画面（`00500`）と同じ `フィルター` ボタン構成に統一し、未絞り込み時は1行のみで表示する。
+   * @param {import('../domain/Player.js').Player} targetPlayer 表示対象プレイヤー
+   * @param {boolean} isSelf 自分プレイヤーであれば `true`
+   * @returns {string} 通算成績ツールバーHTML
    */
-  renderStatsFilterCard(options = {}) {
-    const isOpen = Boolean(this.#statsFilterOpen || options?.forceOpen);
-    const periods = [
-      { id: 'all', label: '全期間' },
-      { id: 'thisMonth', label: '今月' },
-      { id: 'lastMonth', label: '先月' },
-      { id: 'thisYear', label: '今年' },
-      { id: 'custom', label: '期間指定' },
-    ];
-    const hasFilter = this.hasActiveStatsFilter();
-
-    const ruleOptionsHtml = [
-      `<option value="" ${this.#statsFilter.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
-      ...[...this.#store.rules()].map(
-        (r) =>
-          `<option value="${this.escapeHtml(r.id())}" ${this.#statsFilter.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
-      ),
-      `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${this.#statsFilter.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
-    ].join('');
-
-    const customDateFieldsHtml =
-      this.#statsFilter.period === 'custom'
+  renderCareerToolbar(targetPlayer, isSelf) {
+    const filterCount = this.activeStatsFilterCount();
+    const filterMetaHtml =
+      filterCount > 0
         ? `
-          <div class="form-grid form-grid-2" data-stats-custom-dates>
-            <div class="field">
-              <label for="stats-filter-start-date" class="field-label">開始日</label>
-              <input
-                id="stats-filter-start-date"
-                type="date"
-                data-action="change-stats-start-date"
-                value="${this.escapeHtml(this.#statsFilter.startDate)}"
-              />
-            </div>
-            <div class="field">
-              <label for="stats-filter-end-date" class="field-label">終了日</label>
-              <input
-                id="stats-filter-end-date"
-                type="date"
-                data-action="change-stats-end-date"
-                value="${this.escapeHtml(this.#statsFilter.endDate)}"
-              />
-            </div>
+          <div class="session-filter-meta" data-stats-filter-meta>
+            <span class="muted num ellipsis-text" data-stats-filter-summary>${this.escapeHtml(this.formatStatsFilterSummary())}</span>
+            <button type="button" class="btn flat-row-btn" data-action="reset-stats-filter">フィルター解除</button>
           </div>
         `
         : '';
-
-    const selectedCountLabel =
-      this.#statsFilter.participantIds.length > 0
-        ? `同卓参加メンバー（${this.#statsFilter.participantIds.length}人指定）`
-        : '同卓参加メンバー';
-
-    const bodyHtml = isOpen
-      ? `
-        <div id="stats-filter-body" class="collapsible-body" data-stats-filter-body>
-          <div class="form-grid form-grid-2">
-            <div class="field">
-              <label for="stats-filter-period" class="field-label">期間</label>
-              <select id="stats-filter-period" data-action="change-stats-period">
-                ${periods
-                  .map(
-                    (p) =>
-                      `<option value="${p.id}" ${this.#statsFilter.period === p.id ? 'selected' : ''}>${p.label}</option>`
-                  )
-                  .join('')}
-              </select>
-            </div>
-            <div class="field">
-              <label for="stats-filter-rule" class="field-label">計算ルール</label>
-              <select id="stats-filter-rule" data-action="change-stats-rule">${ruleOptionsHtml}</select>
-            </div>
-          </div>
-          ${customDateFieldsHtml}
-          <div class="stats-filter-member-box">
-            <span class="field-label" data-stats-selected-count>${this.escapeHtml(selectedCountLabel)}</span>
-            <div data-stats-selected-list>${this.renderStatsSelectedMembersHtml()}</div>
-            <div class="field">
-              <label for="stats-member-search" class="field-label">同卓メンバー検索</label>
-              <div class="member-picker-search-row">
-                <input
-                  id="stats-member-search"
-                  type="search"
-                  data-action="search-stats-members"
-                  value="${this.escapeHtml(this.#statsFilter.memberQuery)}"
-                  placeholder="名前で検索"
-                  autocomplete="off"
-                />
-                <button
-                  type="button"
-                  class="btn"
-                  data-action="clear-stats-member-search"
-                  ${this.#statsFilter.memberQuery.trim().length === 0 ? 'disabled' : ''}
-                >クリア</button>
-              </div>
-            </div>
-            <div data-stats-candidate-area>${this.renderStatsCandidateAreaHtml()}</div>
-          </div>
-        </div>
-      `
-      : '';
-
     return `
-      <section class="card" aria-label="絞り込み条件" data-stats-filter-card>
-        <div class="collapsible-header-row">
-          <button
-            type="button"
-            class="collapsible-header-btn"
-            data-action="toggle-stats-filter"
-            aria-expanded="${isOpen ? 'true' : 'false'}"
-            aria-controls="stats-filter-body"
-          >
-            <span class="collapsible-header-main">
-              <h2 class="card-title">絞り込み条件</h2>
-              <span class="collapsible-summary muted num" data-stats-filter-summary>${this.escapeHtml(this.formatStatsFilterSummary())}</span>
-            </span>
-            <span class="collapsible-chevron" aria-hidden="true">${isOpen ? '▴' : '▾'}</span>
-          </button>
-          ${
-            hasFilter
-              ? '<button type="button" class="btn flat-row-btn" data-action="reset-stats-filter">条件をリセット</button>'
-              : ''
-          }
-        </div>
-        ${bodyHtml}
-      </section>
+      <div class="stats-toolbar" data-career-user-bar>
+        <button
+          type="button"
+          class="btn stats-user-btn"
+          data-action="open-career-user-modal"
+          aria-label="表示対象ユーザを変更"
+        >
+          <span class="stats-user-name" data-career-target-name>${this.renderPlayerNameWithSelfHtml(targetPlayer.name(), isSelf)}</span>
+          <span class="stats-user-action muted">ユーザ変更</span>
+        </button>
+        <button
+          type="button"
+          class="btn session-toolbar-filter-btn${filterCount > 0 ? ' is-filter-active' : ''}"
+          data-action="open-stats-filter"
+          aria-pressed="${filterCount > 0 ? 'true' : 'false'}"
+        >フィルター${filterCount > 0 ? `(${filterCount})` : ''}</button>
+      </div>
+      ${filterMetaHtml}
+    `;
+  }
+
+  /**
+   * 対戦相手別成績画面（`00700`）のヘッダー直下に表示する共通フィルター1行ツールバーHTMLを組み立てる。
+   * @returns {string} 対戦相手別成績フィルターツールバーHTML
+   */
+  renderOpponentFilterToolbar() {
+    const filterCount = this.activeStatsFilterCount();
+    return `
+      <div class="stats-toolbar stats-toolbar-opponent" data-stats-filter-toolbar>
+        <span class="stats-toolbar-summary muted num ellipsis-text" data-stats-filter-summary>${this.escapeHtml(this.formatStatsFilterSummary())}</span>
+        ${
+          filterCount > 0
+            ? '<button type="button" class="btn flat-row-btn" data-action="reset-stats-filter">フィルター解除</button>'
+            : ''
+        }
+        <button
+          type="button"
+          class="btn session-toolbar-filter-btn${filterCount > 0 ? ' is-filter-active' : ''}"
+          data-action="open-stats-filter"
+          aria-pressed="${filterCount > 0 ? 'true' : 'false'}"
+        >フィルター${filterCount > 0 ? `(${filterCount})` : ''}</button>
+      </div>
     `;
   }
 
@@ -3740,15 +3676,7 @@ export class JanboApp {
     }
     const isSelf = this.#store.players().isSelf(targetPlayer.id());
 
-    const userBarHtml = `
-      <section class="card career-user-bar" aria-label="表示対象プレイヤー" data-career-user-bar>
-        <div class="career-user-current">
-          <span class="career-user-caption">表示対象</span>
-          <span class="career-user-name" data-career-target-name>${this.renderPlayerNameWithSelfHtml(targetPlayer.name(), isSelf)}</span>
-        </div>
-        <button type="button" class="btn flat-row-btn" data-action="open-career-user-modal">ユーザ変更</button>
-      </section>
-    `;
+    const toolbarHtml = this.renderCareerToolbar(targetPlayer, isSelf);
 
     let criteria;
     try {
@@ -3757,15 +3685,13 @@ export class JanboApp {
     } catch (filterErr) {
       const msg = filterErr instanceof Error ? filterErr.message : String(filterErr);
       return `
-        ${userBarHtml}
-        ${this.renderStatsFilterCard({ forceOpen: true })}
+        ${toolbarHtml}
         <div class="banner banner-error" role="alert" data-stats-filter-error>
           <span>${this.escapeHtml(msg)}</span>
         </div>
       `;
     }
 
-    const filterCardHtml = this.renderStatsFilterCard();
     const detail = this.#store.playerCareerDetail({
       ...criteria,
       playerId: targetPlayer.id(),
@@ -3924,8 +3850,7 @@ export class JanboApp {
     `;
 
     return `
-      ${userBarHtml}
-      ${filterCardHtml}
+      ${toolbarHtml}
       ${fourPlayerCardHtml}
       ${opponentNavBtnHtml}
       ${comboChartCardHtml}
@@ -3944,6 +3869,8 @@ export class JanboApp {
       throw new Error('表示対象のプレイヤーが存在しない');
     }
 
+    const filterToolbarHtml = this.renderOpponentFilterToolbar();
+
     let criteria;
     try {
       criteria = this.buildStatsFilterCriteria();
@@ -3951,14 +3878,13 @@ export class JanboApp {
     } catch (filterErr) {
       const msg = filterErr instanceof Error ? filterErr.message : String(filterErr);
       return `
-        ${this.renderStatsFilterCard({ forceOpen: true })}
+        ${filterToolbarHtml}
         <div class="banner banner-error" role="alert" data-stats-filter-error>
           <span>${this.escapeHtml(msg)}</span>
         </div>
       `;
     }
 
-    const filterCardHtml = this.renderStatsFilterCard();
     const detail = this.#store.playerCareerDetail({
       ...criteria,
       playerId: targetPlayer.id(),
@@ -3967,7 +3893,7 @@ export class JanboApp {
 
     if (opponentStats.isEmpty()) {
       return `
-        ${filterCardHtml}
+        ${filterToolbarHtml}
         <section class="empty-state" data-opponent-empty>
           <p>同卓した対戦相手のデータがありません。</p>
         </section>
@@ -4005,7 +3931,7 @@ export class JanboApp {
       })
       .join('');
 
-    return `${filterCardHtml}${cardsHtml}`;
+    return `${filterToolbarHtml}${cardsHtml}`;
   }
 
   /**
@@ -5560,6 +5486,8 @@ export class JanboApp {
       innerHtml = this.renderSessionMemberPickerModalContent(modal);
     } else if (modal.type === 'sessionListFilter') {
       innerHtml = this.renderSessionListFilterModalContent(modal);
+    } else if (modal.type === 'statsFilter') {
+      innerHtml = this.renderStatsFilterModalContent(modal);
     } else if (modal.type === 'rule') {
       innerHtml = this.renderRuleModalContent(modal);
     } else if (modal.type === 'halfGame') {
@@ -5579,7 +5507,8 @@ export class JanboApp {
       modal.type === 'session' ||
       modal.type === 'sessionRuleAdjust' ||
       modal.type === 'sessionMemberPicker' ||
-      modal.type === 'sessionListFilter';
+      modal.type === 'sessionListFilter' ||
+      modal.type === 'statsFilter';
     const panelClass = [
       'modal-panel',
       isInputModal ? 'modal-panel-input' : '',
@@ -7013,6 +6942,124 @@ export class JanboApp {
   }
 
   /**
+   * 通算成績画面（`00600`）および対戦相手別成績画面（`00700`）共通の `フィルター` モーダル内部HTMLを組み立てる。
+   * 期間5区分・計算ルール・同卓参加メンバー検索選択をヘッダーおよび下部 `適用` ボタン固定のモーダルで提供する。
+   * @param {{ draft: object, errorMessage: string|null }} modal 共通フィルターモーダル状態
+   * @returns {string} 共通フィルターモーダル内部HTML
+   */
+  renderStatsFilterModalContent(modal) {
+    const d = modal.draft;
+    const periods = [
+      { id: 'all', label: '全期間' },
+      { id: 'thisMonth', label: '今月' },
+      { id: 'lastMonth', label: '先月' },
+      { id: 'thisYear', label: '今年' },
+      { id: 'custom', label: '期間指定' },
+    ];
+    const ruleOptionsHtml = [
+      `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
+      ...[...this.#store.rules()].map(
+        (r) =>
+          `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+      ),
+      `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${d.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
+    ].join('');
+
+    const customDatesHtml =
+      d.period === 'custom'
+        ? `
+          <div class="form-grid form-grid-2" data-stats-custom-dates>
+            <div class="field">
+              <label for="stats-filter-start-date" class="field-label">開始日</label>
+              <input
+                id="stats-filter-start-date"
+                name="startDate"
+                type="date"
+                value="${this.escapeHtml(d.startDate)}"
+              />
+            </div>
+            <div class="field">
+              <label for="stats-filter-end-date" class="field-label">終了日</label>
+              <input
+                id="stats-filter-end-date"
+                name="endDate"
+                type="date"
+                value="${this.escapeHtml(d.endDate)}"
+              />
+            </div>
+          </div>
+        `
+        : '';
+
+    const selectedCountLabel =
+      d.participantIds.length > 0
+        ? `同卓参加メンバー（${d.participantIds.length}人指定）`
+        : '同卓参加メンバー';
+
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-stats-filter-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+
+    return `
+      <form data-modal-form="stats-filter" class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">フィルター</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          ${errorHtml}
+          <div class="field">
+            <label for="stats-filter-period" class="field-label">期間</label>
+            <select id="stats-filter-period" name="period">
+              ${periods
+                .map(
+                  (p) =>
+                    `<option value="${p.id}" ${d.period === p.id ? 'selected' : ''}>${p.label}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          ${customDatesHtml}
+          <div class="field">
+            <label for="stats-filter-rule" class="field-label">計算ルール</label>
+            <select id="stats-filter-rule" name="ruleId">${ruleOptionsHtml}</select>
+          </div>
+          <div class="stats-filter-member-box">
+            <span class="field-label" data-stats-selected-count>${this.escapeHtml(selectedCountLabel)}</span>
+            <div data-stats-selected-list>${this.renderStatsSelectedMembersHtml(d.participantIds)}</div>
+            <div class="field">
+              <label for="stats-member-search" class="field-label">同卓メンバー検索</label>
+              <div class="member-picker-search-row">
+                <input
+                  id="stats-member-search"
+                  name="memberQuery"
+                  type="search"
+                  data-stats-member-search
+                  value="${this.escapeHtml(d.memberQuery)}"
+                  placeholder="名前で検索"
+                  autocomplete="off"
+                />
+                <button
+                  type="button"
+                  class="btn"
+                  data-action="clear-stats-member-search"
+                  ${d.memberQuery.trim().length === 0 ? 'disabled' : ''}
+                >クリア</button>
+              </div>
+            </div>
+            <div data-stats-candidate-area>${this.renderStatsCandidateAreaHtml(d)}</div>
+          </div>
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          <button type="button" class="btn modal-footer-danger" data-action="reset-stats-filter-modal">リセット</button>
+          <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+          <button type="submit" class="btn btn-primary">適用</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
    * 対局JSONインポートの確認モーダル内部HTMLを組み立てる。
    * 対象対局の概要・既存プレイヤー紐付け一覧・新規追加プレイヤー一覧・計算ルール解決内訳を表示し、同一対局ID重複時は上書きまたは別対局追加の選択ボタンを提供する。
    * @param {{ fileName: string, jsonText: string, plan: import('../domain/SessionImportPlan.js').SessionImportPlan }} modal 対局インポート確認モーダル状態
@@ -7713,9 +7760,21 @@ export class JanboApp {
         this.render();
       } else if (action === 'open-initial-self-modal') {
         this.openInitialSelfModal();
-      } else if (action === 'toggle-stats-filter') {
-        this.#statsFilterOpen = !this.#statsFilterOpen;
-        this.render();
+      } else if (action === 'open-stats-filter') {
+        this.openModal({
+          type: 'statsFilter',
+          errorMessage: null,
+          draft: {
+            period: this.#statsFilter.period,
+            startDate: this.#statsFilter.startDate,
+            endDate: this.#statsFilter.endDate,
+            ruleId: this.#statsFilter.ruleId,
+            participantIds: [...this.#statsFilter.participantIds],
+            memberQuery: '',
+            startDateBadInput: this.#statsFilter.startDateBadInput,
+            endDateBadInput: this.#statsFilter.endDateBadInput,
+          },
+        });
       } else if (action === 'toggle-four-player-stats') {
         this.#fourPlayerStatsOpen = !this.#fourPlayerStatsOpen;
         this.render();
@@ -7737,25 +7796,6 @@ export class JanboApp {
         this.render();
       } else if (action === 'reset-stats-filter') {
         this.#statsFilter = this.createInitialStatsFilter();
-        this.render();
-      } else if (action === 'clear-stats-member-search') {
-        this.#statsFilter.memberQuery = '';
-        const searchInput = this.#root.querySelector('#stats-member-search');
-        if (searchInput) {
-          searchInput.value = '';
-          searchInput.focus();
-        }
-        this.syncStatsMemberPickerDom();
-      } else if (action === 'toggle-stats-participant') {
-        const pid = String(target.dataset.playerId ?? '').trim();
-        if (!pid) return;
-        const idx = this.#statsFilter.participantIds.indexOf(pid);
-        if (idx !== -1) {
-          this.#statsFilter.participantIds.splice(idx, 1);
-        } else {
-          this.#store.players().getById(pid);
-          this.#statsFilter.participantIds.push(pid);
-        }
         this.render();
       } else if (action === 'open-session') {
         const sessionId = target.dataset.sessionId;
@@ -7973,32 +8013,6 @@ export class JanboApp {
         } else {
           this.#sessionListFilter.selfOnly = Boolean(target.checked);
         }
-        this.render();
-      } else if (action === 'change-stats-period') {
-        const nextPeriod = String(target.value ?? '');
-        if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(nextPeriod)) {
-          throw new Error(`未定義の期間区分である: ${nextPeriod}`);
-        }
-        this.#statsFilter.period = nextPeriod;
-        if (nextPeriod !== 'custom') {
-          this.#statsFilter.startDateBadInput = false;
-          this.#statsFilter.endDateBadInput = false;
-        }
-        this.render();
-      } else if (action === 'change-stats-start-date') {
-        this.#statsFilter.startDateBadInput = Boolean(target.validity && target.validity.badInput);
-        this.#statsFilter.startDate = String(target.value ?? '').trim();
-        this.render();
-      } else if (action === 'change-stats-end-date') {
-        this.#statsFilter.endDateBadInput = Boolean(target.validity && target.validity.badInput);
-        this.#statsFilter.endDate = String(target.value ?? '').trim();
-        this.render();
-      } else if (action === 'change-stats-rule') {
-        const nextRuleId = String(target.value ?? '').trim();
-        if (nextRuleId !== '' && nextRuleId !== GameSession.POINT_INPUT_FILTER_ID) {
-          this.#store.rules().getById(nextRuleId);
-        }
-        this.#statsFilter.ruleId = nextRuleId;
         this.render();
       } else if (action === 'change-fee-split-mode') {
         if (this.#feePaidKeypad !== null) {
@@ -8785,6 +8799,39 @@ export class JanboApp {
         };
         this.renderModal();
       } else if (
+        action === 'reset-stats-filter-modal' &&
+        this.#activeModal.type === 'statsFilter'
+      ) {
+        this.#activeModal.errorMessage = null;
+        this.#activeModal.draft = this.createInitialStatsFilter();
+        this.renderModal();
+      } else if (
+        action === 'clear-stats-member-search' &&
+        this.#activeModal.type === 'statsFilter'
+      ) {
+        this.#activeModal.draft.memberQuery = '';
+        const searchInput = this.#modalRoot.querySelector('#stats-member-search');
+        if (searchInput) {
+          searchInput.value = '';
+          searchInput.focus();
+        }
+        this.syncStatsMemberPickerDom();
+      } else if (
+        action === 'toggle-stats-participant' &&
+        this.#activeModal.type === 'statsFilter'
+      ) {
+        const pid = String(target.dataset.playerId ?? '').trim();
+        if (!pid) return;
+        const ids = this.#activeModal.draft.participantIds;
+        const idx = ids.indexOf(pid);
+        if (idx !== -1) {
+          ids.splice(idx, 1);
+        } else {
+          this.#store.players().getById(pid);
+          ids.push(pid);
+        }
+        this.renderModal();
+      } else if (
         action === 'export-session-json' &&
         this.#activeModal.type === 'session' &&
         this.#activeModal.mode === 'edit'
@@ -8922,6 +8969,36 @@ export class JanboApp {
     if (this.#activeModal?.type === 'sessionMemberPicker' && target?.hasAttribute?.('data-session-member-search')) {
       this.#activeModal.memberQuery = String(target.value ?? '');
       this.syncSessionMemberPickerDom();
+      return;
+    }
+    if (this.#activeModal?.type === 'statsFilter') {
+      if (target?.hasAttribute?.('data-stats-member-search') || target?.name === 'memberQuery') {
+        this.#activeModal.draft.memberQuery = String(target.value ?? '');
+        this.syncStatsMemberPickerDom();
+      } else if (target?.name === 'period') {
+        const nextPeriod = String(target.value ?? '');
+        if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(nextPeriod)) {
+          return;
+        }
+        this.#activeModal.draft.period = nextPeriod;
+        this.#activeModal.errorMessage = null;
+        if (nextPeriod !== 'custom') {
+          this.#activeModal.draft.startDateBadInput = false;
+          this.#activeModal.draft.endDateBadInput = false;
+        }
+        this.renderModal();
+      } else if (target?.name === 'startDate') {
+        this.#activeModal.draft.startDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#activeModal.draft.startDate = String(target.value ?? '').trim();
+        this.#activeModal.errorMessage = null;
+      } else if (target?.name === 'endDate') {
+        this.#activeModal.draft.endDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#activeModal.draft.endDate = String(target.value ?? '').trim();
+        this.#activeModal.errorMessage = null;
+      } else if (target?.name === 'ruleId') {
+        this.#activeModal.draft.ruleId = String(target.value ?? '').trim();
+        this.#activeModal.errorMessage = null;
+      }
       return;
     }
     if (this.#activeModal?.type === 'sessionListFilter') {
@@ -9073,6 +9150,50 @@ export class JanboApp {
         const criteria = this.buildSessionListFilterCriteria(nextFilter);
         this.#store.filterSessions(criteria);
         this.#sessionListFilter = nextFilter;
+        this.#isSubmitting = false;
+        this.closeModal({ deferPwaReload: true });
+        this.render();
+      } else if (formType === 'stats-filter' && this.#activeModal.type === 'statsFilter') {
+        const fd = new FormData(form);
+        const period = String(fd.get('period') ?? '').trim();
+        if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(period)) {
+          throw new Error(`未定義の期間区分である: ${period}`);
+        }
+        const startEl = form.elements.namedItem('startDate');
+        const endEl = form.elements.namedItem('endDate');
+        const startDateBadInput =
+          period === 'custom' && Boolean(startEl?.validity?.badInput || this.#activeModal.draft.startDateBadInput);
+        const endDateBadInput =
+          period === 'custom' && Boolean(endEl?.validity?.badInput || this.#activeModal.draft.endDateBadInput);
+        const ruleId = String(fd.get('ruleId') ?? '').trim();
+        if (ruleId !== '' && ruleId !== GameSession.POINT_INPUT_FILTER_ID) {
+          this.#store.rules().getById(ruleId);
+        }
+        const nextFilter = {
+          period,
+          startDate: period === 'custom' ? String(fd.get('startDate') ?? '').trim() : '',
+          endDate: period === 'custom' ? String(fd.get('endDate') ?? '').trim() : '',
+          ruleId,
+          participantIds: [...this.#activeModal.draft.participantIds],
+          memberQuery: '',
+          startDateBadInput,
+          endDateBadInput,
+        };
+        try {
+          const criteria = this.buildStatsFilterCriteria(nextFilter);
+          this.#store.filterSessions(criteria);
+        } catch (filterErr) {
+          const msg = filterErr instanceof Error ? filterErr.message : String(filterErr);
+          this.#activeModal.draft = {
+            ...nextFilter,
+            memberQuery: this.#activeModal.draft.memberQuery,
+          };
+          this.#activeModal.errorMessage = msg;
+          this.#isSubmitting = false;
+          this.renderModal();
+          return;
+        }
+        this.#statsFilter = nextFilter;
         this.#isSubmitting = false;
         this.closeModal({ deferPwaReload: true });
         this.render();
