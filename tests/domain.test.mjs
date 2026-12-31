@@ -396,6 +396,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       memo: '',
       inputMode: 'raw',
       ruleId: 'rule-one-three',
+      ruleAdjustment: null,
       playerIds: [],
       rate: 50,
       chipPrice: 100,
@@ -428,6 +429,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       memo: '',
       inputMode: 'raw',
       ruleId: 'rule-one-three',
+      ruleAdjustment: null,
       playerIds: ['p1', 'p2', 'p3', 'p4'],
       rate: 50,
       chipPrice: 100,
@@ -7084,6 +7086,12 @@ describe('対局別ルール調整 (RuleAdjustment) と対局一覧メンバー�
     });
     assert.equal(store.rules().count(), initialRuleCount, '対局別ルール調整で計算ルール台帳は増えない');
     assert.equal(session.hasRuleAdjustment(), true);
+
+    // 直近の素点入力対局のルール調整が次の新規対局ドラフトへ引き継がれる
+    const nextDraft = store.createDefaultSessionDraft('2026-12-31');
+    assert.equal(nextDraft.ruleId, 'rule-one-three');
+    assert.ok(nextDraft.ruleAdjustment instanceof RuleAdjustment);
+    assert.deepEqual(nextDraft.ruleAdjustment.toRecord(), adjustment.toRecord());
 
     const effective = session.resolveRule(store.rules());
     assert.equal(effective.roundingUnit(), 100);
