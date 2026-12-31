@@ -844,7 +844,11 @@ describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人�
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
     assert.equal(root.querySelector('.banner-error'), null, 'モーダル閉鎖後に背面エラーバナーが残留しないこと');
     root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
-    assert.equal(root.querySelector('h1').textContent, '設定・台帳管理');
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
+    assert.equal(
+      root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').getAttribute('aria-current'),
+      'page'
+    );
     assert.equal(
       root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').getAttribute('aria-selected'),
       'true'
@@ -2533,29 +2537,38 @@ function seedMultiSessionStatsData(store) {
   });
 }
 
-describe('UI検証: 第1階層共通ヘッダー切替・単一h1・設定画面(00400)戻り先連動・導線集約 (SCN-MJA-008)', () => {
-  it('00500と00600の共通ヘッダー切替、00400の直前第1階層画面への戻り連動、第2階層(00700)での設定・ユーザ変更非配置、および全画面単一h1を検証する', () => {
+describe('UI検証: 第1階層共通ヘッダー切替・単一h1・設定画面(00400)同一ヘッダー維持・導線集約 (SCN-MJA-008)', () => {
+  it('00500・00600・00400の共通1行ヘッダー切替、第2階層(00700)での設定・ユーザ変更非配置、および全画面単一h1を検証する', () => {
     const { root } = mountTestApp(seedMultiSessionStatsData, { referenceDate: '2026-05-15' });
 
-    // 1. 00500（対局一覧）初期表示: 単一h1、第1階層タブ、＋新規対局(.btn-primary 1個)、設定ボタン
+    // 1. 00500（対局一覧）初期表示: 単一h1、第1階層3ボタン（対局一覧・通算成績・設定）、＋新規対局(.btn-primary 1個)
     assert.equal(root.querySelectorAll('h1').length, 1);
     assert.equal(root.querySelectorAll('.btn-primary').length, 1);
     const tab00500 = root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00500"]');
     const tab00600 = root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]');
+    const tab00400 = root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00400"]');
     assert.equal(tab00500.getAttribute('aria-current'), 'page');
     assert.equal(tab00600.getAttribute('aria-current'), null);
+    assert.equal(tab00400.getAttribute('aria-current'), null);
 
-    // 2. 00500 から 00400（設定）を開くと戻りボタンが「← 対局一覧」(00500) になる
+    // 2. 00500 から 00400（設定）を開いても同じ1行ヘッダー（雀卓 + 3ボタン）を維持し「設定」が選択状態になる
     root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(root.querySelectorAll('h1').length, 1);
-    assert.equal(root.querySelector('h1').textContent, '設定・台帳管理');
-    const backTo00500 = root.querySelector('header [data-action="switch-screen"]');
-    assert.equal(backTo00500.dataset.screen, '00500');
-    assert.equal(backTo00500.textContent.trim(), '← 対局一覧');
-    backTo00500.click();
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
+    assert.ok(root.querySelector('header.app-header-first-tier'));
+    assert.equal(
+      root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').getAttribute('aria-current'),
+      'page'
+    );
+    assert.equal(
+      root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00500"]').getAttribute('aria-current'),
+      null
+    );
+    assert.ok(root.querySelector('.ledger-subtabs[role="tablist"]'));
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00500"]').click();
     assert.ok(root.querySelector('[data-action="open-new-session"]'));
 
-    // 3. 第1階層タブで 00600（通算成績）へ切替: 単一h1、＋新規対局なし、設定ボタンあり
+    // 3. 第1階層タブで 00600（通算成績）へ切替: 単一h1、＋新規対局なし、同一1行ヘッダー維持
     root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
     assert.equal(root.querySelectorAll('h1').length, 1);
     assert.equal(root.querySelectorAll('.btn-primary').length, 0);
@@ -2566,13 +2579,15 @@ describe('UI検証: 第1階層共通ヘッダー切替・単一h1・設定画面
     );
     assert.ok(root.querySelector('[data-four-player-stats-card]'));
 
-    // 4. 00600 から 00400（設定）を開くと戻りボタンが「← 通算成績」(00600) に連動し、クリックで 00600 に復帰する
+    // 4. 00600 から 00400（設定）を開いても同一1行ヘッダーを維持し、ヘッダーの「通算成績」で直接 00600 へ切り替えられる
     root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(root.querySelectorAll('h1').length, 1);
-    const backTo00600 = root.querySelector('header [data-action="switch-screen"]');
-    assert.equal(backTo00600.dataset.screen, '00600');
-    assert.equal(backTo00600.textContent.trim(), '← 通算成績');
-    backTo00600.click();
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
+    assert.equal(
+      root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').getAttribute('aria-current'),
+      'page'
+    );
+    root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00600"]').click();
     assert.ok(root.querySelector('[data-four-player-stats-card]'));
 
     // 5. 00600 の「相手毎成績を表示」から 00700（対戦相手別成績）へ遷移: 単一h1、設定・ユーザ変更ボタン非配置、「← 通算成績」で 00600 へ戻る
@@ -3402,7 +3417,8 @@ describe('UI/PWA検証: 相対パスPWA対応・オフラインキャッシュ�
     assert.equal(root.querySelectorAll('article.card.opponent-card').length, 3);
     root.querySelector('header [data-action="switch-screen"][data-screen="00600"]').click();
     root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
-    assert.equal(root.querySelector('h1').textContent, '設定・台帳管理');
+    assert.equal(root.querySelector('h1').textContent, '雀卓');
+    assert.ok(root.querySelector('[data-ledger-panel="players"]'));
 
     const savedPayload = JSON.parse(storage.getItem('janbo_auto_state_v1'));
     assert.equal(
