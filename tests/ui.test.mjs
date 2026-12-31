@@ -4664,7 +4664,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
 
     const unitPriceInputBlock = cssSource.match(/\.unit-price-input\s*\{([^}]*)\}/)?.[1] ?? '';
     assert.match(unitPriceInputBlock, /border:\s*none;/);
-    assert.match(unitPriceInputBlock, /font-weight:\s*800;/);
+    assert.match(unitPriceInputBlock, /font-weight:\s*700;/);
     const inputFontSize = Number(unitPriceInputBlock.match(/font-size:\s*(\d+)px;/)?.[1]);
     assert.ok(inputFontSize >= 16);
 
@@ -5358,6 +5358,10 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
     checkAllFourSafeAreas(
       cssSource.match(/\.scroll-top-btn\s*\{([^}]*)\}/)?.[1] ?? '',
       '.scroll-top-btn'
+    );
+    checkAllFourSafeAreas(
+      cssSource.match(/\.session-fab-btn\s*\{([^}]*)\}/)?.[1] ?? '',
+      '.session-fab-btn'
     );
     const keypadBackdropAndDock =
       (cssSource.match(/\.modal-backdrop-keypad\s*\{([^}]*)\}/)?.[1] ?? '') +
@@ -6906,11 +6910,21 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     assert.ok(firstRow.querySelector('.nav-tabs.first-tier-nav [data-screen="00400"]'));
     assert.equal(header.querySelector('[data-action="open-new-session"]'), null);
 
-    // 2. ヘッダー直下の横並びツールバーに「＋ 新規対局」「フィルター」「自分のみ」が並ぶ
+    // 2. ヘッダー直下の横並びツールバーに「全3対局」「フィルター」「自分のみ」が並び、右下に丸い「＋」FAB・左下に「↑」ボタンが配置される
     const toolbar = root.querySelector('[data-session-list-toolbar]');
     assert.ok(toolbar);
-    assert.equal(toolbar.querySelector('[data-action="open-new-session"]').textContent.trim(), '＋ 新規対局');
+    assert.equal(toolbar.querySelector('[data-session-list-count]').textContent.trim(), '全3対局');
+    assert.equal(toolbar.querySelector('[data-action="open-new-session"]'), null);
     assert.equal(toolbar.querySelector('[data-action="open-session-list-filter"]').textContent.trim(), 'フィルター');
+    const fabBtn = root.querySelector('.session-fab-btn[data-action="open-new-session"]');
+    assert.ok(fabBtn);
+    assert.equal(fabBtn.textContent.trim(), '＋');
+    assert.equal(fabBtn.getAttribute('aria-label'), '新規対局を作成');
+    const scrollTopBtn = root.querySelector('.scroll-top-btn[data-action="scroll-to-top"]');
+    assert.ok(scrollTopBtn);
+    assert.equal(scrollTopBtn.textContent.trim(), '↑');
+    assert.equal(scrollTopBtn.getAttribute('aria-label'), 'ページのトップへ戻る');
+    assert.ok(root.querySelector('.app-shell.has-session-fab'));
     const selfOnlyCheckbox = toolbar.querySelector('#session-list-self-only');
     assert.ok(selfOnlyCheckbox);
     assert.equal(selfOnlyCheckbox.disabled, false);
@@ -6987,7 +7001,7 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     assert.equal(root.querySelector('[data-action="open-session-list-filter"]').textContent.trim(), 'フィルター');
     assert.equal(root.querySelectorAll('[data-session-card]').length, 3);
 
-    // 9. 自分未設定時は「自分のみ」チェックボックスが非活性になる
+    // 9. 自分未設定時は「自分のみ」チェックボックスが非活性になり、0件空状態に旧ボタン表記が残らない
     const { root: unsetRoot } = mountTestApp(
       (store) => {
         store.initializeEmpty({ confirmed: true });
@@ -6996,6 +7010,9 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
       { referenceDate: '2026-12-31' }
     );
     assert.equal(unsetRoot.querySelector('#session-list-self-only').disabled, true);
+    assert.equal(unsetRoot.querySelector('#session-list-self-only').checked, false);
+    assert.equal(unsetRoot.textContent.includes('＋ 新規対局'), false);
+    assert.match(unsetRoot.textContent, /右下の「＋」ボタンから対局を作成してください/);
   });
 
   it('新規対局モーダルの下部固定フッター、ルール調整別モーダル（4項目調整・適用・初期値復帰・ベース変更リセット）、およびメンバー選択別モーダルを検証する', () => {
@@ -7162,14 +7179,23 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
 
     // 7. CSS定量基準: 1行ヘッダー・横並びツールバー・固定フッターモーダル・高密度カード・調整ボタンの44px以上タップ領域と8px間隔を確認
     const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+    assert.match(cssSource, /html,\s*body\s*\{[^}]*overflow-x:\s*clip;/s);
+    assert.match(cssSource, /\.app-shell\s*\{[^}]*padding-bottom:\s*calc\(80px\s*\+/s);
+    assert.match(cssSource, /\.app-header\s*\{[^}]*position:\s*sticky;/s);
+    assert.match(cssSource, /\.app-header::before\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*1px\);/s);
+    const definedCssVars = new Set([...cssSource.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+    const usedCssVars = [...cssSource.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]);
+    const missingCssVars = [...new Set(usedCssVars.filter((v) => !definedCssVars.has(v)))];
+    assert.deepEqual(missingCssVars, [], 'styles.css 内で参照する全CSSカスタムプロパティが定義済みであること');
     assert.match(cssSource, /\.header-first-tier-row\s*\{[^}]*flex-wrap:\s*nowrap;/s);
     assert.match(
       cssSource,
       /\.first-tier-nav\s+\.first-tier-nav-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*font-size:\s*14px;[^}]*flex:\s*0\s+0\s+auto;/s
     );
     assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*gap:\s*8px;/s);
-    assert.match(cssSource, /\.session-list-toolbar\s+\.session-toolbar-new-btn\s*\{[^}]*font-size:\s*13px;/s);
     assert.match(cssSource, /\.session-list-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*font-size:\s*13px;/s);
+    assert.match(cssSource, /\.session-fab-btn\s*\{[^}]*position:\s*fixed;[^}]*width:\s*52px;[^}]*height:\s*52px;[^}]*border-radius:\s*50%;/s);
+    assert.match(cssSource, /\.app-shell\.has-session-fab\s+\.scroll-top-btn\s*\{[^}]*left:\s*calc\(16px/s);
     assert.match(cssSource, /\.stats-toolbar\s*\{[^}]*gap:\s*8px;/s);
     assert.match(cssSource, /\.stats-toolbar\s+\.stats-user-btn\s*\{[^}]*min-height:\s*44px;/s);
     assert.match(cssSource, /\.stats-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
