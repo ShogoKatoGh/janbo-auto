@@ -300,6 +300,57 @@ describe('外部連携クライアント（Resend / Apple JWKS RS256・ES256）�
       await expect(
         serverErrClient.exchangeAuthorizationCode('code', 'io.github.shogokatogh.tenbako', now),
       ).rejects.toMatchObject({ status: 503, code: 'APPLE_IDENTITY_UNAVAILABLE' });
+
+      // /auth/revoke 正常呼び出し（ES256 client_secret 署名検証・フォーム項目検証）および 500 障害時 503
+      let revokeUrlCalled = '';
+      let revokeForm = new URLSearchParams();
+      const revokeOkClient = new LiveAppleIdentityClient(
+        'TEAM123456',
+        'KEY9876543',
+        pem,
+        'https://appleid.apple.com/auth/keys',
+        'https://appleid.apple.com/auth/token',
+        async (input, init) => {
+          revokeUrlCalled = typeof input === 'string' ? input : input.toString();
+          revokeForm = new URLSearchParams(String(init?.body ?? ''));
+          return new Response('', { status: 200 });
+        },
+        'https://appleid.apple.com/auth/revoke',
+      );
+      await revokeOkClient.revokeRefreshToken(
+        'apple_rt_to_revoke',
+        'io.github.shogokatogh.tenbako',
+        now,
+      );
+      expect(revokeUrlCalled).toBe('https://appleid.apple.com/auth/revoke');
+      expect(revokeForm.get('client_id')).toBe('io.github.shogokatogh.tenbako');
+      expect(revokeForm.get('token')).toBe('apple_rt_to_revoke');
+      expect(revokeForm.get('token_type_hint')).toBe('refresh_token');
+      const [rh, rp, rs] = (revokeForm.get('client_secret') ?? '').split('.');
+      const revokeSecretVerified = await crypto.subtle.verify(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        ecPair.publicKey,
+        new Base64UrlBytes(rs ?? '').toArrayBuffer(),
+        new Base64UrlBytes(new TextEncoder().encode(`${rh}.${rp}`)).toArrayBuffer(),
+      );
+      expect(revokeSecretVerified).toBe(true);
+
+      const revokeFailClient = new LiveAppleIdentityClient(
+        'TEAM123456',
+        'KEY9876543',
+        pem,
+        'https://appleid.apple.com/auth/keys',
+        'https://appleid.apple.com/auth/token',
+        async () => new Response('revoke error', { status: 500 }),
+        'https://appleid.apple.com/auth/revoke',
+      );
+      await expect(
+        revokeFailClient.revokeRefreshToken(
+          'apple_rt_to_revoke',
+          'io.github.shogokatogh.tenbako',
+          now,
+        ),
+      ).rejects.toMatchObject({ status: 503, code: 'APPLE_REVOKE_FAILED' });
     });
   });
 

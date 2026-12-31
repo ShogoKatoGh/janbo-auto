@@ -9,6 +9,7 @@ import { LiveAppleIdentityClient } from '../../src/external/LiveAppleIdentityCli
 import { WorkerRouter } from '../../src/router/WorkerRouter.js';
 import { AesGcmCipher } from '../../src/security/AesGcmCipher.js';
 import { InMemoryRateLimiter } from '../../src/security/InMemoryRateLimiter.js';
+import { AppleRefreshCredential } from '../../src/values/AppleRefreshCredential.js';
 import { Base64UrlBytes } from '../../src/values/Base64UrlBytes.js';
 import { FixedClock } from '../fakes/FixedClock.js';
 import { RecordingEmailSender } from '../fakes/RecordingEmailSender.js';
@@ -422,7 +423,9 @@ describe('認証 API 5エンドポイント実 SQLite 結合テスト', () => {
     const decrypted = await new AesGcmCipher(TEST_ENCRYPTION_KEY).decrypt(
       storedAppleAuth?.APPLE_REFRESH_TOKEN_ENC ?? '',
     );
-    expect(decrypted).toBe('apple_rt_secret_plain_001');
+    const credential = new AppleRefreshCredential(decrypted);
+    expect(credential.clientId).toBe('io.github.shogokatogh.tenbako');
+    expect(credential.refreshToken).toBe('apple_rt_secret_plain_001');
 
     // 3. ユーザーA（Bearer 付）が既にユーザーBへ紐づく apple-sub-001 を追加連携しようとすると 409 Conflict
     const conflictLink = await postJson(

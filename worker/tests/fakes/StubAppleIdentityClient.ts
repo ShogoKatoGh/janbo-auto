@@ -23,12 +23,32 @@ export interface StubAppleAccount {
  */
 export class StubAppleIdentityClient implements AppleIdentityClient {
   private readonly accountsByToken: Map<string, StubAppleAccount>;
+  private readonly revokedTokens: Array<{ readonly refreshToken: string; readonly clientId: string }> = [];
+  private shouldFailRevoke: boolean = false;
 
   /**
    * 空の登録マップでスタブクライアントを生成する。
    */
   constructor() {
     this.accountsByToken = new Map<string, StubAppleAccount>();
+  }
+
+  /**
+   * revokeRefreshToken 失敗シミュレーションを設定する。
+   *
+   * @param fail true で 503 APPLE_REVOKE_FAILED を送出
+   */
+  setFailRevoke(fail: boolean): void {
+    this.shouldFailRevoke = fail;
+  }
+
+  /**
+   * 失効要求されたトークン履歴を返す。
+   *
+   * @returns 失効呼び出し履歴のコピー
+   */
+  revokedHistory(): readonly { readonly refreshToken: string; readonly clientId: string }[] {
+    return [...this.revokedTokens];
   }
 
   /**
@@ -74,5 +94,19 @@ export class StubAppleIdentityClient implements AppleIdentityClient {
       }
     }
     throw new ApiError(401, 'INVALID_APPLE_AUTH_CODE', 'Apple 認可コードが無効です。');
+  }
+
+  /**
+   * テスト用に Apple リフレッシュトークン失効呼び出しを記録する（障害設定時は 503 を送出）。
+   */
+  async revokeRefreshToken(
+    refreshToken: string,
+    clientId: string,
+    _now: UtcTimestamp,
+  ): Promise<void> {
+    if (this.shouldFailRevoke) {
+      throw new ApiError(503, 'APPLE_REVOKE_FAILED', 'Apple 連携の失効処理に失敗しました。');
+    }
+    this.revokedTokens.push({ refreshToken, clientId });
   }
 }
