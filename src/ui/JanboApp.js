@@ -1073,6 +1073,8 @@ export class JanboApp {
     if ((field === 'rate' || field === 'chip-price') && this.#activeScreen === '00100') {
       if (this.#unitPriceKeypad === null || this.#unitPriceKeypad.activeField !== field) {
         this.openUnitPriceKeypad(field, { focusDom: false });
+      } else {
+        this.moveCaretToEnd(event.target);
       }
       return;
     }
@@ -1080,6 +1082,8 @@ export class JanboApp {
     if (feePaidPid && this.#activeScreen === '00200') {
       if (this.#feePaidKeypad === null || this.#feePaidKeypad.activePlayerId !== feePaidPid) {
         this.openFeePaidKeypad(feePaidPid, { focusDom: false });
+      } else {
+        this.moveCaretToEnd(event.target);
       }
       return;
     }
@@ -1467,6 +1471,27 @@ export class JanboApp {
   }
 
   /**
+   * 数値入力欄のキャレット（カーソル）を値末尾へ移動する。
+   * 枠タップ・フォーカス遷移・キーパッド操作直後に右寄せ数値の先頭側へキャレットが残る現象を防ぎ、常に末尾へ揃える。
+   * @param {HTMLInputElement|null} inputEl 対象入力要素
+   */
+  moveCaretToEnd(inputEl) {
+    if (!inputEl || typeof inputEl.setSelectionRange !== 'function') return;
+    const applyEnd = () => {
+      const len = String(inputEl.value ?? '').length;
+      inputEl.setSelectionRange(len, len);
+    };
+    applyEnd();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (document.activeElement === inputEl) {
+          applyEnd();
+        }
+      });
+    }
+  }
+
+  /**
    * 対局スコア帳画面ツールバーの換算・チップ入力欄向けに、モーダルなしの画面下部固定アプリ内数値キーパッドを起動または欄切替する。
    * 既存の `.app-shell` へ差分DOM挿入することで入力欄のフォーカスとイベント連続性を維持する（RULE-00100-016・017）。
    * @param {'rate'|'chip-price'} fieldName 選択対象の換算欄識別子
@@ -1509,14 +1534,13 @@ export class JanboApp {
       this.syncUnitPriceKeypadDom();
     }
 
-    if (focusDom) {
-      const inputEl = this.#root.querySelector(
-        fieldName === 'rate' ? '#rate-input' : '#chip-price-input'
-      );
-      if (inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
-        inputEl.focus({ preventScroll: true });
-      }
+    const inputEl = this.#root.querySelector(
+      fieldName === 'rate' ? '#rate-input' : '#chip-price-input'
+    );
+    if (focusDom && inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
+      inputEl.focus({ preventScroll: true });
     }
+    this.moveCaretToEnd(inputEl);
   }
 
   /**
@@ -1589,6 +1613,10 @@ export class JanboApp {
       this.#unitPriceKeypad.draftChipPrice = sanitized;
     }
     this.syncUnitPriceKeypadDom();
+    const inputEl = this.#root.querySelector(
+      fieldName === 'rate' ? '#rate-input' : '#chip-price-input'
+    );
+    this.moveCaretToEnd(inputEl);
   }
 
   /**
@@ -1750,12 +1778,11 @@ export class JanboApp {
       this.syncFeePaidKeypadDom();
     }
 
-    if (focusDom) {
-      const inputEl = this.#root.querySelector(`#fee-paid-${CSS.escape(playerId)}`);
-      if (inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
-        inputEl.focus({ preventScroll: true });
-      }
+    const inputEl = this.#root.querySelector(`#fee-paid-${CSS.escape(playerId)}`);
+    if (focusDom && inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
+      inputEl.focus({ preventScroll: true });
     }
+    this.moveCaretToEnd(inputEl);
   }
 
   /**
@@ -1829,6 +1856,8 @@ export class JanboApp {
     const sanitized = this.sanitizeIntegerInput(rawNextValue, 'signed-int');
     this.#feePaidKeypad.draftByPlayerId[playerId] = sanitized;
     this.syncFeePaidKeypadDom();
+    const inputEl = this.#root.querySelector(`#fee-paid-${CSS.escape(playerId)}`);
+    this.moveCaretToEnd(inputEl);
   }
 
   /**
@@ -2128,16 +2157,15 @@ export class JanboApp {
       }
     }
 
-    if (focusDom) {
-      const selector =
-        this.#activeModal?.type === 'halfGame'
-          ? `[data-inline-score="${CSS.escape(playerId)}"]`
-          : `#modal-chip-${CSS.escape(playerId)}`;
-      const inputEl = this.#modalRoot.querySelector(selector);
-      if (inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
-        inputEl.focus({ preventScroll: true });
-      }
+    const selector =
+      this.#activeModal?.type === 'halfGame'
+        ? `[data-inline-score="${CSS.escape(playerId)}"]`
+        : `#modal-chip-${CSS.escape(playerId)}`;
+    const inputEl = this.#modalRoot.querySelector(selector);
+    if (focusDom && inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
+      inputEl.focus({ preventScroll: true });
     }
+    this.moveCaretToEnd(inputEl);
   }
 
   /**
@@ -2173,6 +2201,7 @@ export class JanboApp {
         this.#inlineDraft.activelyClearedPlayerId = null;
       }
       this.syncInlineDraftDom();
+      this.moveCaretToEnd(inputEl);
       return;
     }
 
@@ -2184,6 +2213,7 @@ export class JanboApp {
       this.#activeModal.draftChips[playerId] = sanitized;
       this.#activeModal.lastEditedPlayerId = playerId;
       this.syncChipModalDom();
+      this.moveCaretToEnd(inputEl);
     }
   }
 
@@ -2293,6 +2323,8 @@ export class JanboApp {
     if (this.#activeModal?.type !== 'halfGame' && this.#activeModal?.type !== 'chip') return;
     if (this.#keypadActivePlayerId !== pid) {
       this.activateKeypadField(pid, { triggerAutoFill: true, focusDom: false });
+    } else {
+      this.moveCaretToEnd(target);
     }
   }
 
@@ -4084,10 +4116,7 @@ export class JanboApp {
         <div class="score-card-toolbar" data-score-toolbar>
           <div class="unit-price-group" role="group" aria-label="換算・チップ設定" data-unit-price-card>
             <div class="unit-price-box${rateActiveClass}" data-unit-price-box="rate">
-              <div class="unit-price-head">
-                <label for="rate-input" class="unit-price-label">換算</label>
-                <span id="rate-unit" class="unit-price-unit">P/pt</span>
-              </div>
+              <label for="rate-input" class="unit-price-label">換算</label>
               <input
                 id="rate-input"
                 type="text"
@@ -4101,12 +4130,10 @@ export class JanboApp {
                 aria-describedby="rate-unit"
                 value="${this.escapeHtml(rateDisplayValue)}"
               />
+              <span id="rate-unit" class="unit-price-unit">P/pt</span>
             </div>
             <div class="unit-price-box${chipActiveClass}" data-unit-price-box="chip-price">
-              <div class="unit-price-head">
-                <label for="chip-price-input" class="unit-price-label">チップ</label>
-                <span id="chip-price-unit" class="unit-price-unit">P/枚</span>
-              </div>
+              <label for="chip-price-input" class="unit-price-label">チップ</label>
               <input
                 id="chip-price-input"
                 type="text"
@@ -4120,6 +4147,7 @@ export class JanboApp {
                 aria-describedby="chip-price-unit"
                 value="${this.escapeHtml(chipPriceDisplayValue)}"
               />
+              <span id="chip-price-unit" class="unit-price-unit">P/枚</span>
             </div>
           </div>
         </div>
@@ -8617,6 +8645,16 @@ export class JanboApp {
         const pid = target.dataset.playerId;
         if (pid && this.#keypadActivePlayerId !== pid) {
           this.activateKeypadField(pid, { triggerAutoFill: true, focusDom: true });
+        } else if (pid) {
+          const selector =
+            this.#activeModal.type === 'halfGame'
+              ? `[data-inline-score="${CSS.escape(pid)}"]`
+              : `#modal-chip-${CSS.escape(pid)}`;
+          const inputEl = this.#modalRoot.querySelector(selector);
+          if (inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
+            inputEl.focus({ preventScroll: true });
+          }
+          this.moveCaretToEnd(inputEl);
         }
       } else if (
         action === 'keypad-press' &&
