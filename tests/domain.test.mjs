@@ -29,6 +29,8 @@ import {
   SessionImportPlan,
   SettlementResult,
   TransferItem,
+  YearlyPlayerStat,
+  YearlyPlayerStatList,
 } from '../src/domain/index.js';
 
 /**
@@ -4780,6 +4782,202 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
         ]),
       /累積合計Pが先頭対象月からの単月合計P累計と一致しない/
     );
+
+    // 年別集計（YearlyPlayerStat / YearlyPlayerStatList）・月別年別抽出（forYear）・PlayerCareerDetail年別整合検証 (RULE-00600-004)
+    const y2025 = new YearlyPlayerStat({
+      year: '2025',
+      sessionsPlayed: 2,
+      gamesPlayed: 4,
+      averageRank: 2.25,
+      totalPoints: 40,
+      balance: 2000,
+      cumulativeBalance: 2000,
+    });
+    const y2026 = new YearlyPlayerStat({
+      year: '2026',
+      sessionsPlayed: 1,
+      gamesPlayed: 0,
+      averageRank: null,
+      totalPoints: 0,
+      balance: -500,
+      cumulativeBalance: 1500,
+    });
+    assert.equal(y2025.year(), '2025');
+    assert.equal(y2025.sessionsPlayedTone('unsigned'), 'positive');
+    assert.equal(y2025.formatGamesPlayed({ withUnit: true }), '4回');
+    assert.equal(y2025.gamesPlayedTone('unsigned'), 'positive');
+    assert.equal(y2025.averageRankText(), '2.25');
+    assert.equal(y2025.averageRankTone('unsigned'), 'positive');
+    assert.equal(y2026.gamesPlayedTone('unsigned'), 'zero');
+    assert.equal(y2026.averageRankText(), '—');
+    assert.equal(y2026.averageRankTone('unsigned'), 'zero');
+    assert.ok(y2025.compareByYearAsc(y2026) < 0);
+    assert.ok(y2026.compareByYearDesc(y2025) < 0);
+
+    const yearlyList = new YearlyPlayerStatList([y2026, y2025], { expectedTotalBalance: 1500 });
+    assert.equal(yearlyList.count(), 2);
+    assert.equal(yearlyList.isEmpty(), false);
+    assert.equal(yearlyList.at(0).year(), '2026');
+    assert.equal(yearlyList.atAscending(0).year(), '2025');
+    assert.equal(yearlyList.latestYear(), '2026');
+    assert.equal(yearlyList.hasYear('2025'), true);
+    assert.equal(yearlyList.hasYear('2024'), false);
+    assert.equal(yearlyList.previousYearOf('2026'), '2025');
+    assert.equal(yearlyList.previousYearOf('2025'), null);
+    assert.equal(yearlyList.nextYearOf('2025'), '2026');
+    assert.equal(yearlyList.nextYearOf('2026'), null);
+    assert.equal(yearlyList.defaultGranularity(), 'yearly');
+    assert.deepEqual(yearlyList.balanceRange(), { min: -500, max: 2000, axisMin: -500, axisMax: 2000 });
+    assert.equal(new YearlyPlayerStatList([y2025]).defaultGranularity(), 'monthly');
+    assert.equal(new YearlyPlayerStatList().defaultGranularity(), 'monthly');
+    assert.equal(new YearlyPlayerStatList().latestYear(), null);
+    assert.equal(new YearlyPlayerStatList().balanceRange(), null);
+
+    // MonthlyPlayerStatList.forYear の選択年先頭月0起点累積再計算と異常系検証
+    const multiYearMonths = new MonthlyPlayerStatList([
+      new MonthlyPlayerStat({
+        yearMonth: '2025-11',
+        sessionsPlayed: 1,
+        gamesPlayed: 2,
+        averageRank: 2.0,
+        totalPoints: 20,
+        balance: 1000,
+        cumulativeBalance: 1000,
+      }),
+      new MonthlyPlayerStat({
+        yearMonth: '2025-12',
+        sessionsPlayed: 1,
+        gamesPlayed: 2,
+        averageRank: 2.5,
+        totalPoints: 20,
+        balance: 1000,
+        cumulativeBalance: 2000,
+      }),
+      new MonthlyPlayerStat({
+        yearMonth: '2026-01',
+        sessionsPlayed: 1,
+        gamesPlayed: 0,
+        averageRank: null,
+        totalPoints: 0,
+        balance: -500,
+        cumulativeBalance: 1500,
+      }),
+    ]);
+    assert.equal(multiYearMonths.at(0).year(), '2026');
+    const y2026Months = multiYearMonths.forYear('2026', { expectedYearBalance: -500 });
+    assert.equal(y2026Months.count(), 1);
+    assert.equal(y2026Months.at(0).cumulativeBalance().value(), -500, '選択年先頭月から0起点で累積再計算される');
+    assert.equal(y2026Months.totalBalance().value(), -500);
+    assert.doesNotThrow(() => multiYearMonths.validateMatchesYearlyStats(yearlyList));
+
+    // 年別・月別集計の異常系検証
+    assert.throws(
+      () => new YearlyPlayerStat({ year: '2025-01', sessionsPlayed: 1, gamesPlayed: 0, totalPoints: 0, balance: 0, cumulativeBalance: 0 }),
+      /対局年は YYYY 形式である必要がある/
+    );
+    assert.throws(
+      () => new YearlyPlayerStat({ year: '2025', sessionsPlayed: 1, gamesPlayed: 0, averageRank: 2.0, totalPoints: 0, balance: 0, cumulativeBalance: 0 }),
+      /年内の対局数が0回のとき平均着順は指定できない/
+    );
+    assert.throws(
+      () => new YearlyPlayerStat({ year: '2025', sessionsPlayed: 1, gamesPlayed: 1, averageRank: null, totalPoints: 10, balance: 0, cumulativeBalance: 0 }),
+      /年内の対局数が1回以上のとき平均着順が必須である/
+    );
+    assert.throws(
+      () => new YearlyPlayerStatList([y2025, y2025]),
+      /年別集計の対局年が重複している/
+    );
+    assert.throws(
+      () =>
+        new YearlyPlayerStatList([
+          y2025,
+          new YearlyPlayerStat({
+            year: '2026',
+            sessionsPlayed: 1,
+            gamesPlayed: 0,
+            totalPoints: 0,
+            balance: -500,
+            cumulativeBalance: 9999,
+          }),
+        ]),
+      /年別集計の累積合計Pが先頭対象年からの単年合計P累計と一致しない/
+    );
+    assert.throws(() => yearlyList.previousYearOf('2024'), /対象データに存在しない年が指定されている/);
+    assert.throws(() => yearlyList.nextYearOf('2024'), /対象データに存在しない年が指定されている/);
+    assert.throws(() => multiYearMonths.forYear('2026-01'), /対局年は YYYY 形式である必要がある/);
+    assert.throws(
+      () => multiYearMonths.forYear('2026', { expectedYearBalance: 9999 }),
+      /各月の単月合計Pの合計が期間内合計Pと一致しない/
+    );
+    assert.throws(
+      () =>
+        multiYearMonths.validateMatchesYearlyStats(
+          new YearlyPlayerStatList([
+            new YearlyPlayerStat({
+              year: '2025',
+              sessionsPlayed: 2,
+              gamesPlayed: 4,
+              averageRank: 2.25,
+              totalPoints: 40,
+              balance: 2000,
+              cumulativeBalance: 2000,
+            }),
+          ])
+        ),
+      /月別集計の対象年が年別集計に存在しない/
+    );
+
+    // 10年分（120か月分）データでの PlayerCareerDetail 年別・月別集計および年内0起点累積整合性
+    const tenYearStore = new JanboStore({ storage: new MemoryStorage() });
+    tenYearStore.initializeEmpty({ confirmed: true });
+    const tp1 = tenYearStore.registerInitialSelfPlayer({ id: 'tp1', name: '十年選手A' });
+    const tp2 = tenYearStore.addPlayer({ id: 'tp2', name: '十年選手B' });
+    const tp3 = tenYearStore.addPlayer({ id: 'tp3', name: '十年選手C' });
+    const tp4 = tenYearStore.addPlayer({ id: 'tp4', name: '十年選手D' });
+    const tenYearRuleId = tenYearStore.rules().first().id();
+    for (let y = 2017; y <= 2026; y += 1) {
+      for (let m = 1; m <= 12; m += 1) {
+        const ymStr = `${y}-${String(m).padStart(2, '0')}`;
+        const sess = tenYearStore.createSession({
+          id: `s-${ymStr}`,
+          date: `${ymStr}-15`,
+          ruleId: tenYearRuleId,
+          playerIds: [tp1.id(), tp2.id(), tp3.id(), tp4.id()],
+          rate: 50,
+          chipPrice: 100,
+        });
+        const winScore = m % 2 === 0 ? 45000 : 15000;
+        const secondScore = m % 2 === 0 ? 15000 : 45000;
+        tenYearStore.addHalfGame(sess.id(), {
+          id: `g-${ymStr}-1`,
+          entries: [
+            { playerId: tp1.id(), seatOrder: 0, rawScore: winScore },
+            { playerId: tp2.id(), seatOrder: 1, rawScore: secondScore },
+            { playerId: tp3.id(), seatOrder: 2, rawScore: 20000 },
+            { playerId: tp4.id(), seatOrder: 3, rawScore: 20000 },
+          ],
+        });
+      }
+    }
+    const tenYearDetail = tenYearStore.playerCareerDetail({ playerId: tp1.id(), period: 'all' });
+    assert.equal(tenYearDetail.yearlyStats().count(), 10);
+    assert.equal(tenYearDetail.defaultTrendGranularity(), 'yearly');
+    assert.equal(tenYearDetail.yearlyStats().latestYear(), '2026');
+    assert.equal(tenYearDetail.yearlyStats().atAscending(0).year(), '2017');
+    assert.equal(tenYearDetail.yearlyStats().atAscending(9).year(), '2026');
+    assert.equal(tenYearDetail.monthlyStats().count(), 120);
+    const tenYear2021Months = tenYearDetail.monthlyStatsForYear('2021');
+    assert.equal(tenYear2021Months.count(), 12);
+    assert.equal(
+      tenYear2021Months.totalBalance().equals(tenYearDetail.yearlyStats().findByYear('2021').balance()),
+      true
+    );
+    assert.equal(
+      tenYear2021Months.atAscending(0).cumulativeBalance().equals(tenYear2021Months.atAscending(0).balance()),
+      true,
+      '選択年先頭月の累積合計Pは0起点（単月合計Pと一致）になる'
+    );
+    assert.throws(() => tenYearDetail.monthlyStatsForYear('2016'), /対象データに存在しない年が指定されている/);
 
     // 1着〜4着獲得回数合計と対局数の不一致エラー（RULE-00600-003 例外時挙動）
     assert.throws(

@@ -2788,39 +2788,100 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     root.querySelector('[data-action="toggle-four-player-stats"]').click();
     assert.ok(root.querySelector('[data-four-player-stats-body]'));
 
-    // 2. 外部依存ゼロの複合SVGグラフ（対象年月昇順: 2025-12 -> 2026-04 -> 2026-05、場代を含まない期間内合計P +6,250P、凡例表示）
+    // 2. 外部依存ゼロの複合SVGグラフ（2025年・2026年の2年分があるため初期表示は「年別」、場代を含まない期間内合計P +6,250P、凡例表示）
+    assert.equal(
+      root.querySelector('[data-action="set-career-trend-granularity"][data-granularity="yearly"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    assert.equal(
+      root.querySelector('[data-action="set-career-trend-granularity"][data-granularity="monthly"]').getAttribute('aria-pressed'),
+      'false'
+    );
+    assert.equal(root.querySelector('[data-career-year-nav]'), null, '年別表示時は対象年切替バーを表示しない');
+    assert.equal(root.querySelector('[data-career-total-balance-label]').textContent, '期間内合計P');
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+6,250P');
     assert.equal(root.querySelector('[data-career-total-balance]').classList.contains('tone-positive'), true);
-    const legendText = root.querySelector('[data-combo-chart-legend]').textContent;
-    assert.ok(legendText.includes('単月合計P'));
-    assert.ok(legendText.includes('累積合計P'));
+    const yearlyLegendText = root.querySelector('[data-combo-chart-legend]').textContent;
+    assert.ok(yearlyLegendText.includes('単年合計P'));
+    assert.ok(yearlyLegendText.includes('累積合計P'));
 
-    const comboSvg = root.querySelector('svg[data-balance-combo-svg]');
-    assert.ok(comboSvg);
-    const bars = comboSvg.querySelectorAll('rect[data-combo-bar]');
-    const dots = comboSvg.querySelectorAll('circle[data-combo-dot]');
+    const yearlyComboSvg = root.querySelector('svg[data-balance-combo-svg]');
+    assert.ok(yearlyComboSvg);
+    assert.equal(yearlyComboSvg.dataset.trendGranularity, 'yearly');
     assert.deepEqual(
-      bars.map((el) => ({ ym: el.dataset.comboBar, dir: el.dataset.barDirection })),
+      yearlyComboSvg.querySelectorAll('rect[data-combo-bar]').map((el) => ({
+        key: el.dataset.comboBar,
+        dir: el.dataset.barDirection,
+      })),
       [
-        { ym: '2025-12', dir: 'up' },
+        { key: '2025', dir: 'up' },
+        { key: '2026', dir: 'up' },
+      ]
+    );
+    assert.deepEqual(
+      yearlyComboSvg.querySelectorAll('circle[data-combo-dot]').map((el) => el.dataset.comboDot),
+      ['2025', '2026']
+    );
+    assert.ok(yearlyComboSvg.querySelector('polyline[data-combo-line]'));
+
+    // 3. 年別集計一覧（新しい年順: 2026 -> 2025）と各年行選択による該当年の月別切替
+    assert.equal(root.querySelector('[data-period-stats-title]').textContent, '年別集計');
+    const yearlyHeaders = root
+      .querySelectorAll('[data-yearly-desktop-table] thead th')
+      .map((th) => th.textContent.trim());
+    assert.deepEqual(yearlyHeaders, ['対局年', '参加対局数', '対局数', '平均着順', '総スコア', '合計P']);
+    const yearlyRows = root.querySelectorAll('[data-yearly-desktop-table] tbody tr');
+    assert.deepEqual(
+      yearlyRows.map((tr) => ({
+        year: tr.dataset.yearlyRow,
+        sessions: tr.querySelector('[data-yearly-sessions]').textContent,
+        games: tr.querySelector('[data-yearly-games]').textContent,
+        avg: tr.querySelector('[data-yearly-avg]').textContent,
+        points: tr.querySelector('[data-yearly-points]').textContent,
+        balance: tr.querySelector('[data-yearly-balance]').textContent,
+      })),
+      [
+        { year: '2026', sessions: '2対局', games: '2回', avg: '1.75', points: '+48pt', balance: '+3,000P' },
+        { year: '2025', sessions: '1対局', games: '1回', avg: '1.00', points: '+65pt', balance: '+3,250P' },
+      ]
+    );
+
+    // 年別集計の「2026年」行ボタンをタップすると2026年の月別表示（年内0起点累積・2026年合計P +3,000P）へ切り替わる
+    root.querySelector('[data-yearly-row="2026"] button[data-action="select-career-trend-year-from-list"]').click();
+    assert.equal(
+      root.querySelector('[data-action="set-career-trend-granularity"][data-granularity="monthly"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    assert.equal(root.querySelector('[data-career-total-balance-label]').textContent, '2026年 合計P');
+    assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+3,000P');
+    const monthlyLegendText = root.querySelector('[data-combo-chart-legend]').textContent;
+    assert.ok(monthlyLegendText.includes('単月合計P'));
+    assert.ok(monthlyLegendText.includes('累積合計P'));
+    const comboSvg2026 = root.querySelector('svg[data-balance-combo-svg]');
+    assert.equal(comboSvg2026.dataset.trendGranularity, 'monthly');
+    assert.equal(comboSvg2026.dataset.trendYear, '2026');
+    assert.deepEqual(
+      comboSvg2026.querySelectorAll('rect[data-combo-bar]').map((el) => ({
+        ym: el.dataset.comboBar,
+        dir: el.dataset.barDirection,
+      })),
+      [
         { ym: '2026-04', dir: 'up' },
         { ym: '2026-05', dir: 'up' },
       ]
     );
     assert.deepEqual(
-      dots.map((el) => el.dataset.comboDot),
-      ['2025-12', '2026-04', '2026-05']
+      comboSvg2026.querySelectorAll('circle[data-combo-dot]').map((el) => el.dataset.comboDot),
+      ['2026-04', '2026-05']
     );
-    assert.ok(comboSvg.querySelector('polyline[data-combo-line]'));
-
-    // 3. 月別集計一覧（新しい年月順: 2026-05 -> 2026-04 -> 2025-12、場代を含まない単月収支）
+    assert.equal(root.querySelector('[data-period-stats-title]').textContent, '月別集計');
+    assert.equal(root.querySelector('[data-monthly-target-year]').textContent, '2026年');
     const monthlyHeaders = root
       .querySelectorAll('[data-monthly-desktop-table] thead th')
       .map((th) => th.textContent.trim());
     assert.deepEqual(monthlyHeaders, ['対局年月', '参加対局数', '対局数', '平均着順', '総スコア', '合計P']);
-    const monthlyRows = root.querySelectorAll('[data-monthly-desktop-table] tbody tr');
     assert.deepEqual(
-      monthlyRows.map((tr) => ({
+      root.querySelectorAll('[data-monthly-desktop-table] tbody tr').map((tr) => ({
         ym: tr.dataset.monthlyRow,
         sessions: tr.querySelector('[data-monthly-sessions]').textContent,
         games: tr.querySelector('[data-monthly-games]').textContent,
@@ -2831,23 +2892,55 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
       [
         { ym: '2026-05', sessions: '1対局', games: '1回', avg: '2.00', points: '+13pt', balance: '+650P' },
         { ym: '2026-04', sessions: '1対局', games: '1回', avg: '1.50', points: '+35pt', balance: '+2,350P' },
+      ]
+    );
+
+    // 対象年切替「◀」で2025年の月別表示（2025-12のみ・+3,250P）へ切替し、前年ボタン非活性・次年ボタン活性を確認
+    const prevYearBtn = root.querySelector('[data-career-year-nav] button[aria-label="前の年を表示"]');
+    const nextYearBtn = root.querySelector('[data-career-year-nav] button[aria-label="次の年を表示"]');
+    assert.equal(prevYearBtn.disabled, false);
+    assert.equal(nextYearBtn.disabled, true);
+    prevYearBtn.click();
+    assert.equal(root.querySelector('[data-career-total-balance-label]').textContent, '2025年 合計P');
+    assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+3,250P');
+    assert.equal(root.querySelector('[data-career-year-nav] button[aria-label="前の年を表示"]').disabled, true);
+    assert.equal(root.querySelector('[data-career-year-nav] button[aria-label="次の年を表示"]').disabled, false);
+    assert.deepEqual(
+      root.querySelectorAll('[data-monthly-desktop-table] tbody tr').map((tr) => ({
+        ym: tr.dataset.monthlyRow,
+        sessions: tr.querySelector('[data-monthly-sessions]').textContent,
+        games: tr.querySelector('[data-monthly-games]').textContent,
+        avg: tr.querySelector('[data-monthly-avg]').textContent,
+        points: tr.querySelector('[data-monthly-points]').textContent,
+        balance: tr.querySelector('[data-monthly-balance]').textContent,
+      })),
+      [
         { ym: '2025-12', sessions: '1対局', games: '1回', avg: '1.00', points: '+65pt', balance: '+3,250P' },
       ]
     );
 
-    // 4. ユーザ変更で高橋(p4: トビOFFのマイナス素点は飛び率0.0%、下向き棒グラフ) → 田中(p5: 抜け番0回月「—」、トビONの飛び率100.0%、0円棒＋下向き棒) を検証
+    // 対象年ドロップダウンで2026年へ戻し、さらに「年別」ボタンで年別へ戻せる
+    const yearSelect = root.querySelector('select[data-action="change-career-trend-year"]');
+    yearSelect.value = '2026';
+    yearSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    assert.equal(root.querySelector('[data-career-total-balance-label]').textContent, '2026年 合計P');
+    root.querySelector('[data-action="set-career-trend-granularity"][data-granularity="yearly"]').click();
+    assert.equal(root.querySelector('[data-period-stats-title]').textContent, '年別集計');
+
+    // 4. ユーザ変更で高橋(p4: 2025・2026の2年分のため自動で年別初期表示、下向き棒グラフ) → 田中(p5: 2026の1年分のみのため自動で月別初期表示、抜け番0回月「—」、0円棒＋下向き棒) を検証
     root.querySelector('[data-action="open-career-user-modal"]').click();
     modalRoot.querySelector('[data-action="select-career-user"][data-player-id="p4"]').click();
     assert.equal(root.querySelector('[data-career-target-name]').textContent.trim(), '高橋');
     assert.equal(fieldText('tobiRate'), '0.0%');
+    assert.equal(root.querySelector('svg[data-balance-combo-svg]').dataset.trendGranularity, 'yearly');
     assert.deepEqual(
       root.querySelectorAll('svg[data-balance-combo-svg] rect[data-combo-bar]').map((el) => ({
-        ym: el.dataset.comboBar,
+        key: el.dataset.comboBar,
         dir: el.dataset.barDirection,
       })),
       [
-        { ym: '2025-12', dir: 'down' },
-        { ym: '2026-04', dir: 'down' },
+        { key: '2025', dir: 'down' },
+        { key: '2026', dir: 'down' },
       ]
     );
 
@@ -2856,6 +2949,7 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.equal(root.querySelector('[data-career-target-name]').textContent.trim(), '田中');
     assert.equal(fieldText('gamesPlayed'), '1回');
     assert.equal(fieldText('tobiRate'), '100.0%');
+    assert.equal(root.querySelector('svg[data-balance-combo-svg]').dataset.trendGranularity, 'monthly');
     assert.deepEqual(
       root.querySelectorAll('svg[data-balance-combo-svg] rect[data-combo-bar]').map((el) => ({
         ym: el.dataset.comboBar,
@@ -2890,12 +2984,14 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
       el.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     };
 
-    // 期間「今年」(2026): 2026-04(+2,350P) と 2026-05(+650P) の計 +3,000P・対局数 2回
+    // 期間「今年」(2026): 1年分のみになるため自動で「月別」へ再判定され、2026-04(+2,350P) と 2026-05(+650P) の計 +3,000P・対局数 2回
     changeModalSelect('#stats-filter-period', 'thisYear');
     modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
     assert.equal(fieldText('gamesPlayed'), '2回');
+    assert.equal(root.querySelector('svg[data-balance-combo-svg]').dataset.trendGranularity, 'monthly');
+    assert.equal(root.querySelector('[data-career-total-balance-label]').textContent, '2026年 合計P');
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+3,000P');
     assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター(1)');
     assert.equal(root.querySelector('[data-stats-filter-summary]').textContent, '今年 / 全ルール');
@@ -2920,9 +3016,11 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+2,350P');
     assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター(2)');
 
-    // フィルター解除で全期間に戻る
+    // フィルター解除で全期間（2年分）に戻ると自動で「年別」へ再判定される
     root.querySelector('[data-action="reset-stats-filter"]').click();
     assert.equal(fieldText('gamesPlayed'), '3回');
+    assert.equal(root.querySelector('svg[data-balance-combo-svg]').dataset.trendGranularity, 'yearly');
+    assert.equal(root.querySelector('[data-career-total-balance-label]').textContent, '期間内合計P');
     assert.equal(root.querySelector('[data-career-total-balance]').textContent, '+6,250P');
     assert.equal(root.querySelector('[data-action="open-stats-filter"]').textContent.trim(), 'フィルター');
 
@@ -2946,6 +3044,103 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.equal(modalRoot.querySelector('[data-stats-filter-error]'), null);
     assert.equal(modalRoot.querySelector('#stats-filter-period').value, 'all');
     modalRoot.querySelector('[data-action="close-modal"]').click();
+  });
+
+  it('10年分・30年分長期データでの年別/月別切替・モバイル年カードタップ・棒幅と点径の重なり防止動的調整・異常系拒否を検証する', () => {
+    const { root } = mountTestApp(
+      (store) => {
+        store.initializeEmpty({ confirmed: true });
+        const p1 = store.registerInitialSelfPlayer({ id: 'p1', name: '長期記録者' });
+        const p2 = store.addPlayer({ id: 'p2', name: '対局相手B' });
+        const p3 = store.addPlayer({ id: 'p3', name: '対局相手C' });
+        const p4 = store.addPlayer({ id: 'p4', name: '対局相手D' });
+        const ruleId = store.rules().first().id();
+
+        // 30年分（1997〜2026）を作成し、2021年は12か月分すべて登録して長期年別と12か月月別を両方検証する
+        for (let year = 1997; year <= 2026; year += 1) {
+          const months = year === 2021 ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [6];
+          for (const month of months) {
+            const ym = `${year}-${String(month).padStart(2, '0')}`;
+            const sess = store.createSession({
+              id: `s-${ym}`,
+              date: `${ym}-10`,
+              ruleId,
+              playerIds: [p1.id(), p2.id(), p3.id(), p4.id()],
+              rate: 50,
+              chipPrice: 100,
+            });
+            store.addHalfGame(sess.id(), {
+              id: `g-${ym}-1`,
+              entries: [
+                { playerId: p1.id(), seatOrder: 0, rawScore: month % 2 === 0 ? 40000 : 15000 },
+                { playerId: p2.id(), seatOrder: 1, rawScore: month % 2 === 0 ? 15000 : 40000 },
+                { playerId: p3.id(), seatOrder: 2, rawScore: 22500 },
+                { playerId: p4.id(), seatOrder: 3, rawScore: 22500 },
+              ],
+            });
+          }
+        }
+      },
+      { referenceDate: '2026-12-31' }
+    );
+
+    root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+
+    // 30年分では初期表示「年別」・30本の棒と30個のドットがスロット幅(260/30≒8.67)内に収まり重ならないこと
+    const svgYearly = root.querySelector('svg[data-balance-combo-svg]');
+    assert.equal(svgYearly.dataset.trendGranularity, 'yearly');
+    const yearlyBars = svgYearly.querySelectorAll('rect[data-combo-bar]');
+    const yearlyDots = svgYearly.querySelectorAll('circle[data-combo-dot]');
+    assert.equal(yearlyBars.length, 30);
+    assert.equal(yearlyDots.length, 30);
+    const slotWidth30 = 260 / 30;
+    const barWidth30 = Number(yearlyBars[0].getAttribute('width'));
+    const dotRadius30 = Number(yearlyDots[0].getAttribute('r'));
+    const dotStroke30 = Number(yearlyDots[0].getAttribute('stroke-width'));
+    assert.ok(barWidth30 < slotWidth30, `棒幅(${barWidth30})がスロット幅(${slotWidth30})未満であること`);
+    assert.ok(
+      dotRadius30 * 2 + dotStroke30 < slotWidth30,
+      `ドット外径(${dotRadius30 * 2 + dotStroke30})がスロット幅(${slotWidth30})未満で重ならないこと`
+    );
+
+    // モバイル用年別カード（2021年）のボタン内に div を入れ子せず、タップで2021年の月別12か月表示へ切り替わる
+    const mobileYearlyTrigger2021 = root.querySelector(
+      '[data-yearly-card="2021"] button[data-action="select-career-trend-year-from-list"]'
+    );
+    assert.equal(
+      mobileYearlyTrigger2021.querySelectorAll('div').length,
+      0,
+      'モバイル年別カードの button 内にフロー要素 div を入れ子しないこと'
+    );
+    mobileYearlyTrigger2021.click();
+    const svg2021 = root.querySelector('svg[data-balance-combo-svg]');
+    assert.equal(svg2021.dataset.trendGranularity, 'monthly');
+    assert.equal(svg2021.dataset.trendYear, '2021');
+    assert.equal(svg2021.querySelectorAll('rect[data-combo-bar]').length, 12);
+    assert.equal(root.querySelectorAll('[data-monthly-desktop-table] tbody tr').length, 12);
+    assert.equal(root.querySelector('[data-career-total-balance-label]').textContent, '2021年 合計P');
+
+    // 新設コントロールのCSS定量基準（タップ領域44px以上・隣接間隔8px以上・select 16px以上・active状態定義）を検証する
+    const stylesCss = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+    assert.match(stylesCss, /\.trend-granularity-switch\s*\{[\s\S]*?gap:\s*8px;/);
+    assert.match(stylesCss, /\.trend-granularity-btn\s*\{[\s\S]*?min-height:\s*44px;[\s\S]*?min-width:\s*56px;/);
+    assert.match(stylesCss, /\.trend-granularity-btn:active:not\(:disabled\)\s*\{/);
+    assert.match(stylesCss, /\.trend-year-step-btn\s*\{[\s\S]*?min-width:\s*44px;[\s\S]*?min-height:\s*44px;/);
+    assert.match(stylesCss, /\.trend-year-select\s*\{[\s\S]*?min-height:\s*44px;[\s\S]*?font-size:\s*16px;/);
+    assert.match(stylesCss, /\.flat-breakdown-trigger\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;[\s\S]*?gap:\s*5px;/);
+    assert.match(stylesCss, /\.flat-breakdown-trigger:active\s*\{/);
+    assert.match(stylesCss, /\.yearly-row-trigger:active\s*\{/);
+
+    // 不正粒度・対象外年指定時はエラーを通知して描画を拒否する
+    const granularityBtn = root.querySelector('[data-action="set-career-trend-granularity"][data-granularity="yearly"]');
+    granularityBtn.dataset.granularity = 'weekly';
+    granularityBtn.click();
+    assert.match(root.querySelector('[role="alert"]').textContent, /未定義の推移粒度区分/);
+
+    const yearSelect = root.querySelector('select[data-action="change-career-trend-year"]');
+    yearSelect.value = '1990';
+    yearSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    assert.match(root.querySelector('[role="alert"]').textContent, /対象データに存在しない年/);
   });
 });
 
