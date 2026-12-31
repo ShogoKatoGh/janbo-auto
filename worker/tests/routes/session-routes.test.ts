@@ -100,6 +100,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
 
   const createRuleInput = (overrides: Record<string, unknown> = {}) => ({
     name: '定番ワンスリー (10-30)',
+    gameFormatType: 'FOUR_PLAYER',
     isPreset: false,
     startPoints: 25000,
     returnPoints: 30000,
@@ -246,7 +247,30 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
       ).status,
     ).toBe(404);
 
-    // 3. 新規対局作成バリデーション（人数不足・重複・非フレンド 403・未承認フレンド 403・他者ゲスト・point時ルール指定禁止）
+    // 3. 新規対局作成バリデーション（gameFormatType省略・人数不足・重複・非フレンド 403・未承認フレンド 403・他者ゲスト・point時ルール指定禁止）
+    const missingFormatRes = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'm-bad-missing-format',
+        gameDate: '2026-04-03',
+        inputModeType: 'point',
+        pointRateAmount: 50,
+        chipRateAmount: 100,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'GUEST', guestPlayerId: 'g-1' },
+          { participantType: 'GUEST', guestPlayerId: 'g-2' },
+          { participantType: 'GUEST', guestPlayerId: 'g-3' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(missingFormatRes.status).toBe(400);
+    expect(((await missingFormatRes.json()) as { error: { code: string } }).error.code).toBe(
+      'UNSUPPORTED_GAME_FORMAT',
+    );
+
     expect(
       (
         await callApi(
@@ -255,6 +279,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
           {
             mutationId: 'm-bad-count',
             gameDate: '2026-04-03',
+            gameFormatType: 'FOUR_PLAYER',
             inputModeType: 'point',
             pointRateAmount: 50,
             chipRateAmount: 100,
@@ -277,6 +302,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
           {
             mutationId: 'm-bad-dup',
             gameDate: '2026-04-03',
+            gameFormatType: 'FOUR_PLAYER',
             inputModeType: 'point',
             pointRateAmount: 50,
             chipRateAmount: 100,
@@ -301,6 +327,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
           {
             mutationId: 'm-bad-pending-friend',
             gameDate: '2026-04-03',
+            gameFormatType: 'FOUR_PLAYER',
             inputModeType: 'point',
             pointRateAmount: 50,
             chipRateAmount: 100,
@@ -324,6 +351,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
           {
             mutationId: 'm-bad-stranger',
             gameDate: '2026-04-03',
+            gameFormatType: 'FOUR_PLAYER',
             inputModeType: 'point',
             pointRateAmount: 50,
             chipRateAmount: 100,
@@ -346,6 +374,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
       {
         mutationId: 'm-bad-no-creator',
         gameDate: '2026-04-03',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 100,
@@ -370,6 +399,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
       {
         mutationId: 'm-bad-foreign-guest',
         gameDate: '2026-04-03',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 100,
@@ -396,6 +426,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
           {
             mutationId: 'm-bad-point-rule',
             gameDate: '2026-04-03',
+            gameFormatType: 'FOUR_PLAYER',
             inputModeType: 'point',
             scoringRuleId: 'rule-a1',
             pointRateAmount: 50,
@@ -420,6 +451,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
         mutationId: 'mut-create-priv-1',
         gameSessionId: 'sess-priv-raw',
         gameDate: '2026-04-03',
+        gameFormatType: 'FOUR_PLAYER',
         memoText: '個人対局',
         inputModeType: 'raw',
         scoringRuleId: 'rule-a1',
@@ -460,6 +492,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
         mutationId: 'mut-create-priv-1',
         gameSessionId: 'sess-priv-raw',
         gameDate: '2026-04-03',
+        gameFormatType: 'FOUR_PLAYER',
         memoText: '個人対局',
         inputModeType: 'raw',
         scoringRuleId: 'rule-a1',
@@ -519,6 +552,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
         mutationId: 'mut-create-shared-1',
         gameSessionId: 'sess-shared-inline',
         gameDate: '2026-04-04',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'raw',
         baseRule: createRuleInput({ name: '独自凍結ルール', uma: [20, 10, -10, -20] }),
         ruleAdjustment: { tieRule: 'seat' },
@@ -550,6 +584,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
         mutationId: 'mut-create-point-1',
         gameSessionId: 'sess-point-1',
         gameDate: '2026-04-05',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 0,
@@ -603,6 +638,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
         mutationId: 'm-create-hg',
         gameSessionId: 'sess-hg',
         gameDate: '2026-04-03',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'raw',
         scoringRuleId: 'rule-1030',
         pointRateAmount: 50,
@@ -846,6 +882,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
         mutationId: 'm-settle-create',
         gameSessionId: 'sess-settle',
         gameDate: '2026-04-03',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 100,
         chipRateAmount: 100,
@@ -1158,6 +1195,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
         mutationId: 'm-set-create',
         gameSessionId: 'sess-settings',
         gameDate: '2026-04-03',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'raw',
         scoringRuleId: 'rule-25k',
         pointRateAmount: 50,
@@ -1493,6 +1531,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
         mutationId: 'm-reg-create',
         gameSessionId: 'sess-reg',
         gameDate: '2026-04-03',
+        gameFormatType: 'FOUR_PLAYER',
         memoText: '保持すべきメモ',
         inputModeType: 'raw',
         scoringRuleId: 'rule-reg',
@@ -1674,6 +1713,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
         mutationId: 'm-reg-shared-create',
         gameSessionId: 'sess-reg-shared',
         gameDate: '2026-04-04',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 0,
@@ -1823,5 +1863,912 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
       ((await keepWithdrawnRes.json()) as { session: BootstrapSessionItem }).session
         .shareScopeType,
     ).toBe('SHARED');
+  });
+
+  it('3人麻雀セット（THREE_PLAYER）対局の作成・場代初期方式・半荘3人/席順0〜2・APPLIED_UMA_4TH_TENTH NULL・ルール形式一致・0半荘形式変更可/半荘後禁止を制御する', async () => {
+    const userA = await registerUser('sanma-a', '三麻太郎');
+    const userB = await registerUser('sanma-b', '三麻花子');
+    await insertFriendRelation(userA.userId, userB.userId, 'ACCEPTED');
+    await createGuest(userA.accessToken, 'g-s1', 'ゲスト一');
+    await createGuest(userA.accessToken, 'g-s2', 'ゲスト二');
+    await createGuest(userA.accessToken, 'g-s3', 'ゲスト三');
+    await createGuest(userA.accessToken, 'g-s4', 'ゲスト四');
+    await createGuest(userA.accessToken, 'g-s5', 'ゲスト五');
+
+    await createRule(userA.accessToken, 'rule-four-std');
+    await createRule(userA.accessToken, 'rule-sanma-020', {
+      name: '三麻定番 (0-20)',
+      gameFormatType: 'THREE_PLAYER',
+      startPoints: 35000,
+      returnPoints: 40000,
+      uma: [20, 0, -20, null],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+    });
+
+    // 1. 予約区分 FREE_SOLO・未知区分・null は 400 UNSUPPORTED_GAME_FORMAT で拒否
+    for (const badFormat of ['FREE_SOLO', 'UNKNOWN', null]) {
+      const badFmtRes = await callApi(
+        'POST',
+        '/api/v1/sessions',
+        {
+          mutationId: `m-sanma-badfmt-${String(badFormat)}`,
+          gameDate: '2026-04-06',
+          gameFormatType: badFormat,
+          inputModeType: 'point',
+          pointRateAmount: 100,
+          chipRateAmount: 0,
+          participants: [
+            { participantType: 'USER', userId: userA.userId },
+            { participantType: 'GUEST', guestPlayerId: 'g-s1' },
+            { participantType: 'GUEST', guestPlayerId: 'g-s2' },
+          ],
+        },
+        userA.accessToken,
+      );
+      expect(badFmtRes.status).toBe(400);
+      expect(((await badFmtRes.json()) as { error: { code: string } }).error.code).toBe(
+        'UNSUPPORTED_GAME_FORMAT',
+      );
+    }
+
+    // 2. THREE_PLAYER の参加人数範囲外（2人・6人）は 400 INVALID_PARTICIPANTS で拒否
+    for (const invalidParticipants of [
+      [
+        { participantType: 'USER', userId: userA.userId },
+        { participantType: 'GUEST', guestPlayerId: 'g-s1' },
+      ],
+      [
+        { participantType: 'USER', userId: userA.userId },
+        { participantType: 'GUEST', guestPlayerId: 'g-s1' },
+        { participantType: 'GUEST', guestPlayerId: 'g-s2' },
+        { participantType: 'GUEST', guestPlayerId: 'g-s3' },
+        { participantType: 'GUEST', guestPlayerId: 'g-s4' },
+        { participantType: 'GUEST', guestPlayerId: 'g-s5' },
+      ],
+    ]) {
+      const badCountRes = await callApi(
+        'POST',
+        '/api/v1/sessions',
+        {
+          mutationId: `m-sanma-cnt-${invalidParticipants.length}`,
+          gameDate: '2026-04-06',
+          gameFormatType: 'THREE_PLAYER',
+          inputModeType: 'point',
+          pointRateAmount: 100,
+          chipRateAmount: 0,
+          participants: invalidParticipants,
+        },
+        userA.accessToken,
+      );
+      expect(badCountRes.status).toBe(400);
+      expect(((await badCountRes.json()) as { error: { code: string } }).error.code).toBe(
+        'INVALID_PARTICIPANTS',
+      );
+    }
+
+    // 3. ルール形式不一致（THREE_PLAYER 対局に FOUR_PLAYER ルール、および FOUR_PLAYER 対局に THREE_PLAYER ルール）は 400 RULE_GAME_FORMAT_MISMATCH で拒否
+    const mismatchSanmaToFour = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'm-sanma-mismatch-1',
+        gameDate: '2026-04-06',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'raw',
+        scoringRuleId: 'rule-four-std',
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'GUEST', guestPlayerId: 'g-s1' },
+          { participantType: 'GUEST', guestPlayerId: 'g-s2' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(mismatchSanmaToFour.status).toBe(400);
+    expect(((await mismatchSanmaToFour.json()) as { error: { code: string } }).error.code).toBe(
+      'RULE_GAME_FORMAT_MISMATCH',
+    );
+
+    const mismatchFourToSanma = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'm-sanma-mismatch-2',
+        gameDate: '2026-04-06',
+        gameFormatType: 'FOUR_PLAYER',
+        inputModeType: 'raw',
+        scoringRuleId: 'rule-sanma-020',
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'GUEST', guestPlayerId: 'g-s1' },
+          { participantType: 'GUEST', guestPlayerId: 'g-s2' },
+          { participantType: 'GUEST', guestPlayerId: 'g-s3' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(mismatchFourToSanma.status).toBe(400);
+    expect(((await mismatchFourToSanma.json()) as { error: { code: string } }).error.code).toBe(
+      'RULE_GAME_FORMAT_MISMATCH',
+    );
+
+    // 4. THREE_PLAYER 3人固定対局（場代割り勘方式省略 -> equal）作成と APPLIED_UMA_4TH_TENTH IS NULL 確認
+    const createFixed3 = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'm-sanma-create-3',
+        gameSessionId: 'sess-sanma-3',
+        gameDate: '2026-04-06',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'raw',
+        scoringRuleId: 'rule-sanma-020',
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'GUEST', guestPlayerId: 'g-s1' },
+          { participantType: 'GUEST', guestPlayerId: 'g-s2' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(createFixed3.status).toBe(201);
+    const fixed3 = ((await createFixed3.json()) as { session: BootstrapSessionItem }).session;
+    expect(fixed3.gameFormatType).toBe('THREE_PLAYER');
+    expect(fixed3.tableFeeSplitType).toBe('equal');
+    expect(fixed3.appliedRule?.uma1stTenth).toBe(200);
+    expect(fixed3.appliedRule?.uma2ndTenth).toBe(0);
+    expect(fixed3.appliedRule?.uma3rdTenth).toBe(-200);
+    expect(fixed3.appliedRule?.uma4thTenth).toBeNull();
+    const dbUma4 = await gateway.queryFirst<{ APPLIED_UMA_4TH_TENTH: number | null }>(
+      `SELECT APPLIED_UMA_4TH_TENTH FROM T_GAME_SESSION WHERE GAME_SESSION_ID = 'sess-sanma-3'`,
+    );
+    expect(dbUma4?.APPLIED_UMA_4TH_TENTH).toBeNull();
+
+    // 5. THREE_PLAYER 4人回し（場代割り勘方式省略 -> games）作成
+    const createRotate4 = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'm-sanma-create-4',
+        gameSessionId: 'sess-sanma-4',
+        gameDate: '2026-04-06',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'raw',
+        scoringRuleId: 'rule-sanma-020',
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'USER', userId: userB.userId },
+          { participantType: 'GUEST', guestPlayerId: 'g-s1' },
+          { participantType: 'GUEST', guestPlayerId: 'g-s2' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(createRotate4.status).toBe(201);
+    const rotate4 = ((await createRotate4.json()) as { session: BootstrapSessionItem }).session;
+    expect(rotate4.gameFormatType).toBe('THREE_PLAYER');
+    expect(rotate4.tableFeeSplitType).toBe('games');
+    expect(rotate4.shareScopeType).toBe('SHARED');
+
+    // 6. 0半荘時 UPDATE_SETTINGS: THREE_PLAYER(4人) -> FOUR_PLAYER(4人) -> THREE_PLAYER(4人) の形式変更がルール整合付きで成功し、不整合は拒否
+    // 6a. 0半荘でルールを変えず形式だけ FOUR_PLAYER へ変更しようとすると RULE_GAME_FORMAT_MISMATCH
+    const badSwitchRuleMismatch = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-switch-bad-rule',
+        baseVersion: 1,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          gameFormatType: 'FOUR_PLAYER',
+        },
+      },
+      userA.accessToken,
+    );
+    expect(badSwitchRuleMismatch.status).toBe(400);
+    expect(((await badSwitchRuleMismatch.json()) as { error: { code: string } }).error.code).toBe(
+      'RULE_GAME_FORMAT_MISMATCH',
+    );
+
+    // 6b. 0半荘の3人固定対局を参加者変更なしで FOUR_PLAYER へ変更しようとすると 3人 < 4人 で INVALID_PARTICIPANTS
+    const badSwitchParticipantCount = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-3/mutations',
+      {
+        mutationId: 'm-sanma-switch-bad-cnt',
+        baseVersion: 1,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          gameFormatType: 'FOUR_PLAYER',
+          scoringRuleId: 'rule-four-std',
+        },
+      },
+      userA.accessToken,
+    );
+    expect(badSwitchParticipantCount.status).toBe(400);
+    expect(
+      ((await badSwitchParticipantCount.json()) as { error: { code: string } }).error.code,
+    ).toBe('INVALID_PARTICIPANTS');
+
+    // 6c. 0半荘の4人回し対局を FOUR_PLAYER + 4人用ルールへ変更成功 -> 再び THREE_PLAYER + 3人用ルールへ戻す
+    const switchToFour = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-to-four',
+        baseVersion: 1,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          gameFormatType: 'FOUR_PLAYER',
+          scoringRuleId: 'rule-four-std',
+        },
+      },
+      userA.accessToken,
+    );
+    expect(switchToFour.status).toBe(200);
+    const switchedFour = ((await switchToFour.json()) as { session: BootstrapSessionItem }).session;
+    expect(switchedFour.gameFormatType).toBe('FOUR_PLAYER');
+    expect(switchedFour.appliedRule?.uma4thTenth).toBe(-300);
+
+    const switchBackThree = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-four-back-sanma',
+        baseVersion: 2,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          gameFormatType: 'THREE_PLAYER',
+          scoringRuleId: 'rule-sanma-020',
+        },
+      },
+      userA.accessToken,
+    );
+    expect(switchBackThree.status).toBe(200);
+    const backThree = ((await switchBackThree.json()) as { session: BootstrapSessionItem }).session;
+    expect(backThree.gameFormatType).toBe('THREE_PLAYER');
+    expect(backThree.appliedRule?.uma4thTenth).toBeNull();
+
+    // 7. 半荘登録制約検証（4人明細拒否・席順3拒否・素点合計 != 35000*3 拒否・正常3人明細登録）
+    const badEntries4 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-hg-bad4',
+        baseVersion: 3,
+        commandType: 'ADD_HALF_GAME',
+        payload: {
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 40000 },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 30000 },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 20000 },
+            { slotNo: 4, tiePriorityOrder: 3, rawScoreAmount: 15000 },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(badEntries4.status).toBe(400);
+
+    const badSeatOrder3 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-hg-badseat',
+        baseVersion: 3,
+        commandType: 'ADD_HALF_GAME',
+        payload: {
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 50000 },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 35000 },
+            { slotNo: 3, tiePriorityOrder: 3, rawScoreAmount: 20000 },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(badSeatOrder3.status).toBe(400);
+    expect(((await badSeatOrder3.json()) as { error: { code: string } }).error.code).toBe(
+      'INVALID_TIE_PRIORITY_ORDER',
+    );
+
+    const badRawSum = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-hg-badsum',
+        baseVersion: 3,
+        commandType: 'ADD_HALF_GAME',
+        payload: {
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 50000 },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 35000 },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 15000 },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(badRawSum.status).toBe(400);
+    expect(((await badRawSum.json()) as { error: { code: string } }).error.code).toBe(
+      'RAW_SCORE_SUM_MISMATCH',
+    );
+
+    // 正常半荘登録（slot 1: 50000, slot 2: 35000, slot 3: 20000, slot 4: 抜け番）
+    const addHg1 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-hg-1',
+        baseVersion: 3,
+        commandType: 'ADD_HALF_GAME',
+        payload: {
+          halfGameId: 'hg-sanma-1',
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 50000 },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 35000 },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 20000 },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(addHg1.status).toBe(200);
+    const afterHg1 = ((await addHg1.json()) as { session: BootstrapSessionItem }).session;
+    expect(afterHg1.halfGames).toHaveLength(1);
+    expect(afterHg1.halfGames[0]?.entries).toHaveLength(3);
+
+    // 8. 場代設定 + 最小移動明細の完了トグル（slot 3 -> slot 1: 5000P, slot 2 -> slot 1: 1500P）
+    const setFees = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-fee-1',
+        baseVersion: 4,
+        commandType: 'UPDATE_TABLE_FEES',
+        payload: {
+          participants: [{ slotNo: 1, tableFeePaidAmount: 3000 }],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(setFees.status).toBe(200);
+
+    const toggleTransfer = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-toggle-1',
+        baseVersion: 5,
+        commandType: 'TOGGLE_SETTLED_TRANSFER',
+        payload: { fromSlotNo: 3, toSlotNo: 1 },
+      },
+      userA.accessToken,
+    );
+    expect(toggleTransfer.status).toBe(200);
+    const afterToggle = ((await toggleTransfer.json()) as { session: BootstrapSessionItem }).session;
+    expect(afterToggle.settledTransfers).toHaveLength(1);
+    expect(afterToggle.settledTransfers[0]?.transferAmount).toBe(5000);
+
+    // 9. 1半荘登録後は対局形式変更・入力方式変更とも 400 で禁止
+    const forbidFormatChange = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-forbid-fmt',
+        baseVersion: 6,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          gameFormatType: 'FOUR_PLAYER',
+          scoringRuleId: 'rule-four-std',
+        },
+      },
+      userA.accessToken,
+    );
+    expect(forbidFormatChange.status).toBe(400);
+    expect(((await forbidFormatChange.json()) as { error: { code: string } }).error.code).toBe(
+      'GAME_FORMAT_CHANGE_FORBIDDEN',
+    );
+
+    const forbidModeChange = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-4/mutations',
+      {
+        mutationId: 'm-sanma-forbid-mode',
+        baseVersion: 6,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          inputModeType: 'point',
+        },
+      },
+      userA.accessToken,
+    );
+    expect(forbidModeChange.status).toBe(400);
+    expect(((await forbidModeChange.json()) as { error: { code: string } }).error.code).toBe(
+      'INPUT_MODE_CHANGE_FORBIDDEN',
+    );
+  });
+
+  it('3人麻雀セットの5人上限・baseRule形式不一致拒否・point入力・トビ/箱下なし/焼き鳥/同点処理・半荘編集削除・RULE-00100-015・participants同時形式変更を網羅検証する', async () => {
+    const userA = await registerUser('sanma-ext-a', '三麻詳細太郎');
+    await createGuest(userA.accessToken, 'gs-1', '三麻G1');
+    await createGuest(userA.accessToken, 'gs-2', '三麻G2');
+    await createGuest(userA.accessToken, 'gs-3', '三麻G3');
+    await createGuest(userA.accessToken, 'gs-4', '三麻G4');
+    await createGuest(userA.accessToken, 'gs-5', '三麻G5');
+
+    await createRule(userA.accessToken, 'rule-ext-four');
+    await createRule(userA.accessToken, 'rule-ext-sanma', {
+      name: '三麻盛り盛り',
+      gameFormatType: 'THREE_PLAYER',
+      startPoints: 35000,
+      returnPoints: 40000,
+      uma: [20, 0, -20, null],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'seat',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: false,
+      yakitoriEnabled: true,
+      yakitoriPenalty: 10,
+      yakitoriMode: 'top',
+    });
+
+    // 1. baseRule の gameFormatType 省略は 400 UNSUPPORTED_GAME_FORMAT、異形式指定は 400 RULE_GAME_FORMAT_MISMATCH
+    const baseRuleMissingFormat = createRuleInput({ uma: [20, 0, -20, null] });
+    delete (baseRuleMissingFormat as Record<string, unknown>).gameFormatType;
+    const resBaseMissing = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'm-ext-base-missing',
+        gameDate: '2026-04-06',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'raw',
+        baseRule: baseRuleMissingFormat,
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'GUEST', guestPlayerId: 'gs-1' },
+          { participantType: 'GUEST', guestPlayerId: 'gs-2' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(resBaseMissing.status).toBe(400);
+    expect(((await resBaseMissing.json()) as { error: { code: string } }).error.code).toBe(
+      'UNSUPPORTED_GAME_FORMAT',
+    );
+
+    const resBaseMismatch = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'm-ext-base-mismatch',
+        gameDate: '2026-04-06',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'raw',
+        baseRule: createRuleInput({ gameFormatType: 'FOUR_PLAYER' }),
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'GUEST', guestPlayerId: 'gs-1' },
+          { participantType: 'GUEST', guestPlayerId: 'gs-2' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(resBaseMismatch.status).toBe(400);
+    expect(((await resBaseMismatch.json()) as { error: { code: string } }).error.code).toBe(
+      'RULE_GAME_FORMAT_MISMATCH',
+    );
+
+    // 2. 3人セット5人参加上限境界（成功・場代初期方式 games）と point 入力（3人合計 0.0pt・tobi/yakitori 拒否）
+    const createSanma5Point = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'm-ext-sanma-5p-point',
+        gameSessionId: 'sess-sanma-5p-point',
+        gameDate: '2026-04-06',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'point',
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'GUEST', guestPlayerId: 'gs-1' },
+          { participantType: 'GUEST', guestPlayerId: 'gs-2' },
+          { participantType: 'GUEST', guestPlayerId: 'gs-3' },
+          { participantType: 'GUEST', guestPlayerId: 'gs-4' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(createSanma5Point.status).toBe(201);
+    const sanma5Point = ((await createSanma5Point.json()) as { session: BootstrapSessionItem })
+      .session;
+    expect(sanma5Point.participants).toHaveLength(5);
+    expect(sanma5Point.tableFeeSplitType).toBe('games');
+
+    // point 入力 3人合計非0・tobiTargetSlotNo・yakitori 拒否
+    expect(
+      (
+        await callApi(
+          'POST',
+          '/api/v1/sessions/sess-sanma-5p-point/mutations',
+          {
+            mutationId: 'm-ext-pt-badsum',
+            baseVersion: 1,
+            commandType: 'ADD_HALF_GAME',
+            payload: {
+              entries: [
+                { slotNo: 1, tiePriorityOrder: 0, directPointTenth: 200 },
+                { slotNo: 2, tiePriorityOrder: 1, directPointTenth: -50 },
+                { slotNo: 3, tiePriorityOrder: 2, directPointTenth: -100 },
+              ],
+            },
+          },
+          userA.accessToken,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await callApi(
+          'POST',
+          '/api/v1/sessions/sess-sanma-5p-point/mutations',
+          {
+            mutationId: 'm-ext-pt-tobi',
+            baseVersion: 1,
+            commandType: 'ADD_HALF_GAME',
+            payload: {
+              entries: [
+                { slotNo: 1, tiePriorityOrder: 0, directPointTenth: 200 },
+                { slotNo: 2, tiePriorityOrder: 1, directPointTenth: 0 },
+                { slotNo: 3, tiePriorityOrder: 2, directPointTenth: -200, tobiTargetSlotNo: 1 },
+              ],
+            },
+          },
+          userA.accessToken,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await callApi(
+          'POST',
+          '/api/v1/sessions/sess-sanma-5p-point/mutations',
+          {
+            mutationId: 'm-ext-pt-yaki',
+            baseVersion: 1,
+            commandType: 'ADD_HALF_GAME',
+            payload: {
+              entries: [
+                { slotNo: 1, tiePriorityOrder: 0, directPointTenth: 200 },
+                { slotNo: 2, tiePriorityOrder: 1, directPointTenth: 0 },
+                { slotNo: 3, tiePriorityOrder: 2, directPointTenth: -200, yakitori: true },
+              ],
+            },
+          },
+          userA.accessToken,
+        )
+      ).status,
+    ).toBe(400);
+
+    // point 入力正常登録（slot 1, 2, 5 合計 0.0pt）
+    const okSanmaPoint = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-5p-point/mutations',
+      {
+        mutationId: 'm-ext-pt-ok',
+        baseVersion: 1,
+        commandType: 'ADD_HALF_GAME',
+        payload: {
+          halfGameId: 'hg-sanma-pt-1',
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, directPointTenth: 255 },
+            { slotNo: 2, tiePriorityOrder: 1, directPointTenth: -55 },
+            { slotNo: 5, tiePriorityOrder: 2, directPointTenth: -200 },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(okSanmaPoint.status).toBe(200);
+
+    // 3. 0半荘 UPDATE_SETTINGS での participants 同時変更による 3人<->4人 形式変更と上下限境界検証
+    const createFlex3 = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'm-ext-flex-create',
+        gameSessionId: 'sess-sanma-flex',
+        gameDate: '2026-04-06',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'raw',
+        scoringRuleId: 'rule-ext-sanma',
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'GUEST', guestPlayerId: 'gs-1' },
+          { participantType: 'GUEST', guestPlayerId: 'gs-2' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(createFlex3.status).toBe(201);
+
+    // THREE_PLAYER -> FOUR_PLAYER へ 4人participants・4人ルール同時変更成功
+    const flexTo4 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-flex-to4',
+        baseVersion: 1,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          gameFormatType: 'FOUR_PLAYER',
+          scoringRuleId: 'rule-ext-four',
+          participants: [
+            { participantType: 'USER', userId: userA.userId },
+            { participantType: 'GUEST', guestPlayerId: 'gs-1' },
+            { participantType: 'GUEST', guestPlayerId: 'gs-2' },
+            { participantType: 'GUEST', guestPlayerId: 'gs-3' },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(flexTo4.status).toBe(200);
+    expect(((await flexTo4.json()) as { session: BootstrapSessionItem }).session.gameFormatType).toBe(
+      'FOUR_PLAYER',
+    );
+
+    // FOUR_PLAYER -> THREE_PLAYER へ 6人participants 指定は上限5人超過で 400 INVALID_PARTICIPANTS
+    const flexTo3TooMany = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-flex-to3-6p',
+        baseVersion: 2,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          gameFormatType: 'THREE_PLAYER',
+          scoringRuleId: 'rule-ext-sanma',
+          participants: [
+            { participantType: 'USER', userId: userA.userId },
+            { participantType: 'GUEST', guestPlayerId: 'gs-1' },
+            { participantType: 'GUEST', guestPlayerId: 'gs-2' },
+            { participantType: 'GUEST', guestPlayerId: 'gs-3' },
+            { participantType: 'GUEST', guestPlayerId: 'gs-4' },
+            { participantType: 'GUEST', guestPlayerId: 'gs-5' },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(flexTo3TooMany.status).toBe(400);
+    expect(((await flexTo3TooMany.json()) as { error: { code: string } }).error.code).toBe(
+      'INVALID_PARTICIPANTS',
+    );
+
+    // FOUR_PLAYER -> THREE_PLAYER へ 3人participants・3人ルール同時変更成功
+    const flexBack3 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-flex-back3',
+        baseVersion: 2,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          gameFormatType: 'THREE_PLAYER',
+          scoringRuleId: 'rule-ext-sanma',
+          participants: [
+            { participantType: 'USER', userId: userA.userId },
+            { participantType: 'GUEST', guestPlayerId: 'gs-1' },
+            { participantType: 'GUEST', guestPlayerId: 'gs-2' },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(flexBack3.status).toBe(200);
+    const flex3Session = ((await flexBack3.json()) as { session: BootstrapSessionItem }).session;
+    expect(flex3Session.gameFormatType).toBe('THREE_PLAYER');
+    expect(flex3Session.participants).toHaveLength(3);
+
+    // 4. トビ・箱下なし・焼き鳥(1人有効・3人全員無効)・席順優先/同点折半・UPDATE_HALF_GAME・DELETE_HALF_GAME・RULE-00100-015
+    // 半荘1: slot 1=60000, slot 2=50000, slot 3=-5000(tobi->2, yakitori=true)
+    // 箱下なし+トビ賞+焼鳥1人(top): slot1=+65pt(+6500P), slot2=+15pt(+1500P), slot3=-80pt(-8000P)
+    const addHg1 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-hg1',
+        baseVersion: 3,
+        commandType: 'ADD_HALF_GAME',
+        payload: {
+          halfGameId: 'hg-flex-1',
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 60000, yakitori: false },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 50000, yakitori: false },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: -5000, tobiTargetSlotNo: 2, yakitori: true },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(addHg1.status).toBe(200);
+
+    // (3->1: 6500P) と (3->2: 1500P) の双方を完了チェック
+    const settle3to1 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-settle-3to1',
+        baseVersion: 4,
+        commandType: 'TOGGLE_SETTLED_TRANSFER',
+        payload: { fromSlotNo: 3, toSlotNo: 1 },
+      },
+      userA.accessToken,
+    );
+    expect(settle3to1.status).toBe(200);
+    expect(
+      ((await settle3to1.json()) as { session: BootstrapSessionItem }).session.settledTransfers[0]
+        ?.transferAmount,
+    ).toBe(6500);
+
+    const settle3to2 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-settle-3to2',
+        baseVersion: 5,
+        commandType: 'TOGGLE_SETTLED_TRANSFER',
+        payload: { fromSlotNo: 3, toSlotNo: 2 },
+      },
+      userA.accessToken,
+    );
+    expect(settle3to2.status).toBe(200);
+    expect(
+      ((await settle3to2.json()) as { session: BootstrapSessionItem }).session.settledTransfers,
+    ).toHaveLength(2);
+
+    // 半荘2: 40000(seat0)/40000(seat1)/25000(seat2) 全員焼き鳥(=無効) -> 席順優先で slot1=+35pt, slot2=0pt, slot3=-35pt
+    // 通算: slot1=+10000P, slot2=+1500P, slot3=-11500P -> (3->2: 1500P) 維持、(3->1: 6500P->10000P) クリア（RULE-00100-015）
+    const addHg2 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-hg2',
+        baseVersion: 6,
+        commandType: 'ADD_HALF_GAME',
+        payload: {
+          halfGameId: 'hg-flex-2',
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 40000, yakitori: true },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 40000, yakitori: true },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 25000, yakitori: true },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(addHg2.status).toBe(200);
+    const afterHg2 = ((await addHg2.json()) as { session: BootstrapSessionItem }).session;
+    expect(afterHg2.settledTransfers).toHaveLength(1);
+    expect(afterHg2.settledTransfers[0]).toMatchObject({
+      fromSlotNo: 3,
+      toSlotNo: 2,
+      transferAmount: 1500,
+    });
+
+    // ルール調整で同点処理を split へ変更 -> 半荘2の1位2位が同点折半(+17.5/+17.5/-35)となり (3->2: 3250P) へ変化して完了クリア
+    const adjustSplit = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-adjust-split',
+        baseVersion: 7,
+        commandType: 'UPDATE_SETTINGS',
+        payload: {
+          gameDate: '2026-04-06',
+          ruleAdjustment: { tieRule: 'split' },
+        },
+      },
+      userA.accessToken,
+    );
+    expect(adjustSplit.status).toBe(200);
+    const afterSplit = ((await adjustSplit.json()) as { session: BootstrapSessionItem }).session;
+    expect(afterSplit.appliedRule?.tieRuleType).toBe('split');
+    expect(afterSplit.settledTransfers).toEqual([]);
+
+    // 確認: 同点折半後の (3->2) の移動金額が 3250P であること
+    const verifySplit3to2 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-verify-split',
+        baseVersion: 8,
+        commandType: 'TOGGLE_SETTLED_TRANSFER',
+        payload: { fromSlotNo: 3, toSlotNo: 2 },
+      },
+      userA.accessToken,
+    );
+    expect(verifySplit3to2.status).toBe(200);
+    expect(
+      ((await verifySplit3to2.json()) as { session: BootstrapSessionItem }).session
+        .settledTransfers[0]?.transferAmount,
+    ).toBe(3250);
+
+    // UPDATE_HALF_GAME（半荘2で焼き鳥2人有効: slot 2 & 3 が yakitori -> 1位 slot 1 へ +20pt）
+    const updateHg2 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-upd-hg2',
+        baseVersion: 9,
+        commandType: 'UPDATE_HALF_GAME',
+        payload: {
+          halfGameId: 'hg-flex-2',
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 45000, yakitori: false },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 35000, yakitori: true },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 25000, yakitori: true },
+          ],
+        },
+      },
+      userA.accessToken,
+    );
+    expect(updateHg2.status).toBe(200);
+    expect(
+      ((await updateHg2.json()) as { session: BootstrapSessionItem }).session.halfGames[1]
+        ?.lockVersion,
+    ).toBe(2);
+
+    // DELETE_HALF_GAME（半荘1を削除し半荘2が #1 へ連番再採番されること）
+    const deleteHg1 = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-sanma-flex/mutations',
+      {
+        mutationId: 'm-ext-del-hg1',
+        baseVersion: 10,
+        commandType: 'DELETE_HALF_GAME',
+        payload: { halfGameId: 'hg-flex-1' },
+      },
+      userA.accessToken,
+    );
+    expect(deleteHg1.status).toBe(200);
+    const afterDelHg1 = ((await deleteHg1.json()) as { session: BootstrapSessionItem }).session;
+    expect(afterDelHg1.halfGames).toHaveLength(1);
+    expect(afterDelHg1.halfGames[0]?.halfGameId).toBe('hg-flex-2');
+    expect(afterDelHg1.halfGames[0]?.halfGameNo).toBe(1);
   });
 });

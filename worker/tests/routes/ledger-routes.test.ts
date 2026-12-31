@@ -88,6 +88,7 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
 
   const createRuleInput = (overrides: Record<string, unknown> = {}) => ({
     name: '定番ワンスリー (10-30)',
+    gameFormatType: 'FOUR_PLAYER',
     isPreset: false,
     startPoints: 25000,
     returnPoints: 30000,
@@ -515,14 +516,13 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
         .status,
     ).toBe(400);
 
-    // gameFormatType の明示指定は 'FOUR_PLAYER' のみ許可し、'THREE_PLAYER'・未知文字列・null は 400 UNSUPPORTED_GAME_FORMAT で拒否
-    for (const invalidFormat of ['THREE_PLAYER', 'UNKNOWN_FORMAT', null]) {
-      const badFormatRes = await callApi(
-        'POST',
-        '/api/v1/rules',
-        createRuleInput({ gameFormatType: invalidFormat }),
-        userA.accessToken,
-      );
+    // gameFormatType の省略・予約区分 'FREE_SOLO'・未知文字列・null は 400 UNSUPPORTED_GAME_FORMAT で拒否
+    for (const invalidFormat of [undefined, 'FREE_SOLO', 'UNKNOWN_FORMAT', null]) {
+      const payload = createRuleInput({ gameFormatType: invalidFormat });
+      if (invalidFormat === undefined) {
+        delete (payload as Record<string, unknown>).gameFormatType;
+      }
+      const badFormatRes = await callApi('POST', '/api/v1/rules', payload, userA.accessToken);
       expect(badFormatRes.status).toBe(400);
       expect(((await badFormatRes.json()) as { error: { code: string } }).error.code).toBe(
         'UNSUPPORTED_GAME_FORMAT',
@@ -699,8 +699,8 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
     expect(patchConflictBody.error.details.currentVersion).toBe(2);
     expect(patchConflictBody.error.details.rule).toEqual(patchedRule);
 
-    // PATCH 時の未対応 gameFormatType も 400 UNSUPPORTED_GAME_FORMAT で拒否
-    for (const invalidFormat of ['THREE_PLAYER', 'UNKNOWN_FORMAT', null]) {
+    // PATCH 時の未対応 gameFormatType は 400 UNSUPPORTED_GAME_FORMAT、既存ルールの別形式指定は 400 GAME_FORMAT_CHANGE_FORBIDDEN で拒否
+    for (const invalidFormat of ['FREE_SOLO', 'UNKNOWN_FORMAT', null]) {
       const badPatchFormat = await callApi(
         'PATCH',
         '/api/v1/rules/rule-1',
@@ -712,6 +712,20 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
         'UNSUPPORTED_GAME_FORMAT',
       );
     }
+    const changeFormatRes = await callApi(
+      'PATCH',
+      '/api/v1/rules/rule-1',
+      createRuleInput({
+        gameFormatType: 'THREE_PLAYER',
+        uma: [20, 0, -20, null],
+        baseVersion: 2,
+      }),
+      userA.accessToken,
+    );
+    expect(changeFormatRes.status).toBe(400);
+    expect(((await changeFormatRes.json()) as { error: { code: string } }).error.code).toBe(
+      'GAME_FORMAT_CHANGE_FORBIDDEN',
+    );
 
     // 他者所有ルールへの PATCH / DELETE は 404 かつ無傷
     expect(
@@ -944,6 +958,7 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
       new ScoringRuleSpec({
         scoringRuleId: 'rule-1',
         ruleName: 'TOCTOU直接変更',
+        gameFormatType: 'FOUR_PLAYER',
         isPreset: true,
         startScoreAmount: 25000,
         returnScoreAmount: 30000,
@@ -1026,5 +1041,233 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
     // 退会済みユーザーのアクセスは 401
     expect((await callApi('DELETE', '/api/v1/account', undefined, userB.accessToken)).status).toBe(200);
     expect((await callApi('GET', '/api/v1/rules', undefined, userB.accessToken)).status).toBe(401);
+  });
+
+  it('3人麻雀セット（THREE_PLAYER）計算ルール CRUD は uma4thTenth: null・3順位ウマ制約・形式変更禁止・形式別最後の1件削除不可を厳格制御する', async () => {
+    const userA = await registerAppleUser('sanma-rule-a', '三麻ルール所有者');
+
+    const createSanmaRuleInput = (overrides: Record<string, unknown> = {}) => ({
+      name: '三麻定番 (0-20)',
+      gameFormatType: 'THREE_PLAYER',
+      isPreset: false,
+      startPoints: 35000,
+      returnPoints: 40000,
+      uma: [20, 0, -20, null],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+      ...overrides,
+    });
+
+    // 1. THREE_PLAYER バリデーション拒否: 4位ウマ非null・3要素配列・undefined要素・小数第2位・3順位降順違反・3順位合計非0・roundingUnit=100 かつ roundingMethod!=='none'
+    for (const { overrides, expectedCode } of [
+      { overrides: { uma: [20, 0, -20, 0] }, expectedCode: 'INVALID_RULES' },
+      { overrides: { uma: [20, 0, -20] }, expectedCode: 'INVALID_REQUEST_FIELD' },
+      { overrides: { uma: [20, undefined, -20, null] }, expectedCode: 'INVALID_RULES' },
+      { overrides: { uma: [20.05, 0, -20.05, null] }, expectedCode: 'INVALID_POINT_VALUE' },
+      { overrides: { uma: [0, 20, -20, null] }, expectedCode: 'INVALID_RULES' },
+      { overrides: { uma: [20, 10, -20, null] }, expectedCode: 'INVALID_RULES' },
+      { overrides: { roundingUnit: 100, roundingMethod: 'goshya' }, expectedCode: 'INVALID_RULES' },
+      { overrides: { roundingUnit: 1000, roundingMethod: 'none' }, expectedCode: 'INVALID_RULES' },
+    ]) {
+      const badRes = await callApi(
+        'POST',
+        '/api/v1/rules',
+        createSanmaRuleInput(overrides),
+        userA.accessToken,
+      );
+      expect(badRes.status).toBe(400);
+      expect(((await badRes.json()) as { error: { code: string } }).error.code).toBe(expectedCode);
+    }
+
+    // 2. FOUR_PLAYER 1件 + THREE_PLAYER 2件を作成
+    const fourRes = await callApi(
+      'POST',
+      '/api/v1/rules',
+      createRuleInput({ scoringRuleId: 'r-four-only', name: '四麻唯一のルール' }),
+      userA.accessToken,
+    );
+    expect(fourRes.status).toBe(201);
+
+    const sanma1Res = await callApi(
+      'POST',
+      '/api/v1/rules',
+      createSanmaRuleInput({ scoringRuleId: 'r-sanma-1', name: '三麻定番 (0-20)', isPreset: true }),
+      userA.accessToken,
+    );
+    expect(sanma1Res.status).toBe(201);
+    const sanma1 = ((await sanma1Res.json()) as { rule: ScoringRuleItem }).rule;
+    expect(sanma1).toEqual({
+      scoringRuleId: 'r-sanma-1',
+      ruleName: '三麻定番 (0-20)',
+      gameFormatType: 'THREE_PLAYER',
+      isPreset: true,
+      startScoreAmount: 35000,
+      returnScoreAmount: 40000,
+      uma1stTenth: 200,
+      uma2ndTenth: 0,
+      uma3rdTenth: -200,
+      uma4thTenth: null,
+      roundingUnitAmount: 1000,
+      roundingMethodType: 'goshya',
+      tieRuleType: 'split',
+      tobiEnabled: true,
+      tobiBonusTenth: 100,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenaltyTenth: 0,
+      yakitoriModeType: 'top',
+      displayOrder: 0,
+      lockVersion: 1,
+    });
+
+    const sanma2Res = await callApi(
+      'POST',
+      '/api/v1/rules',
+      createSanmaRuleInput({
+        scoringRuleId: 'r-sanma-2',
+        name: '三麻定番 (0-30)',
+        uma: [30, 0, -30, null],
+      }),
+      userA.accessToken,
+    );
+    expect(sanma2Res.status).toBe(201);
+
+    // 3. PATCH: THREE_PLAYER ルールを gameFormatType 省略で更新可能・FOUR_PLAYER へ形式変更は 400 GAME_FORMAT_CHANGE_FORBIDDEN
+    const patchSanmaOmitFormat = await callApi(
+      'PATCH',
+      '/api/v1/rules/r-sanma-1',
+      {
+        name: '三麻定番改',
+        startPoints: 35000,
+        returnPoints: 40000,
+        uma: [25, 0, -25, null],
+        roundingUnit: 100,
+        roundingMethod: 'none',
+        tieRule: 'seat',
+        tobiEnabled: true,
+        tobiBonus: 10,
+        hakoshita: false,
+        yakitoriEnabled: true,
+        yakitoriPenalty: 10,
+        yakitoriMode: 'split',
+        baseVersion: 1,
+      },
+      userA.accessToken,
+    );
+    expect(patchSanmaOmitFormat.status).toBe(200);
+    const patchedSanma = ((await patchSanmaOmitFormat.json()) as { rule: ScoringRuleItem }).rule;
+    expect(patchedSanma.gameFormatType).toBe('THREE_PLAYER');
+    expect(patchedSanma.uma1stTenth).toBe(250);
+    expect(patchedSanma.uma2ndTenth).toBe(0);
+    expect(patchedSanma.uma3rdTenth).toBe(-250);
+    expect(patchedSanma.uma4thTenth).toBeNull();
+    expect(patchedSanma.isPreset).toBe(true);
+    expect(patchedSanma.lockVersion).toBe(2);
+
+    const changeToFourRes = await callApi(
+      'PATCH',
+      '/api/v1/rules/r-sanma-1',
+      createRuleInput({ gameFormatType: 'FOUR_PLAYER', baseVersion: 2 }),
+      userA.accessToken,
+    );
+    expect(changeToFourRes.status).toBe(400);
+    expect(((await changeToFourRes.json()) as { error: { code: string } }).error.code).toBe(
+      'GAME_FORMAT_CHANGE_FORBIDDEN',
+    );
+
+    // PATCH での THREE_PLAYER 4位ウマ非 null は 400 INVALID_RULES で拒否
+    const patchSanmaNonNullU4 = await callApi(
+      'PATCH',
+      '/api/v1/rules/r-sanma-1',
+      createSanmaRuleInput({ uma: [20, 0, -20, 0], baseVersion: 2 }),
+      userA.accessToken,
+    );
+    expect(patchSanmaNonNullU4.status).toBe(400);
+    expect(((await patchSanmaNonNullU4.json()) as { error: { code: string } }).error.code).toBe(
+      'INVALID_RULES',
+    );
+
+    // THREE_PLAYER 半荘登録済み ACTIVE 対局から参照中の計算ルールの持ち点変更は 409 RULE_START_SCORE_IN_USE で拒否
+    const nowIso = clock.now().toIsoString();
+    await gateway.executeBatch([
+      {
+        sql: `INSERT INTO T_GAME_SESSION (
+                GAME_SESSION_ID, GAME_DATE, GAME_FORMAT_TYPE, VENUE_NAME, INPUT_MODE_TYPE, SCORING_RULE_ID,
+                APPLIED_RULE_NAME, APPLIED_START_SCORE_AMOUNT, APPLIED_RETURN_SCORE_AMOUNT,
+                APPLIED_UMA_1ST_TENTH, APPLIED_UMA_2ND_TENTH, APPLIED_UMA_3RD_TENTH, APPLIED_UMA_4TH_TENTH,
+                APPLIED_ROUNDING_UNIT_AMOUNT, APPLIED_ROUNDING_METHOD_TYPE, APPLIED_TIE_RULE_TYPE,
+                APPLIED_TOBI_ENABLED_FLG, APPLIED_TOBI_BONUS_TENTH, APPLIED_HAKOSHITA_FLG,
+                APPLIED_YAKITORI_ENABLED_FLG, APPLIED_YAKITORI_PENALTY_TENTH, APPLIED_YAKITORI_MODE_TYPE,
+                POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, TABLE_FEE_SPLIT_TYPE, MEMO_TEXT,
+                SHARE_SCOPE_TYPE, SESSION_STATUS, CREATED_USER_ID, DELETED_USER_ID, DELETED_DATETIME,
+                LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
+              ) VALUES (
+                'sess-sanma-in-use', '2026-04-02', 'THREE_PLAYER', NULL, 'raw', 'r-sanma-1',
+                '三麻定番改', 35000, 40000, 250, 0, -250, NULL, 100, 'none', 'seat', 1, 100, 0, 1, 100, 'split',
+                50, 0, 'equal', '', 'PRIVATE', 'ACTIVE', ?, NULL, NULL, 1, ?, ?
+              )`,
+        bindings: [userA.userId, nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_HALF_GAME (GAME_SESSION_ID, HALF_GAME_NO, HALF_GAME_ID, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('sess-sanma-in-use', 1, 'hg-sanma-in-use-1', 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+    ]);
+    const patchSanmaStartBlocked = await callApi(
+      'PATCH',
+      '/api/v1/rules/r-sanma-1',
+      createSanmaRuleInput({ startPoints: 40000, returnPoints: 40000, baseVersion: 2 }),
+      userA.accessToken,
+    );
+    expect(patchSanmaStartBlocked.status).toBe(409);
+    expect(((await patchSanmaStartBlocked.json()) as { error: { code: string } }).error.code).toBe(
+      'RULE_START_SCORE_IN_USE',
+    );
+    // テスト後続の削除検証へ影響させないよう DELETED 化
+    await gateway.execute(
+      `UPDATE T_GAME_SESSION SET SESSION_STATUS = 'DELETED', DELETED_USER_ID = ?, DELETED_DATETIME = ? WHERE GAME_SESSION_ID = 'sess-sanma-in-use'`,
+      [userA.userId, nowIso],
+    );
+
+    // 4. DELETE: 各対局形式の最後の1件は削除不可（THREE_PLAYER が2件あっても FOUR_PLAYER 唯一の1件は削除不可）
+    const delFourLast = await callApi(
+      'DELETE',
+      '/api/v1/rules/r-four-only',
+      undefined,
+      userA.accessToken,
+    );
+    expect(delFourLast.status).toBe(409);
+    expect(((await delFourLast.json()) as { error: { code: string } }).error.code).toBe(
+      'LAST_RULE_CANNOT_BE_DELETED',
+    );
+
+    // THREE_PLAYER は2件あるため1件目削除成功 -> 残1件（最後）の削除は 409 LAST_RULE_CANNOT_BE_DELETED
+    const delSanma2 = await callApi('DELETE', '/api/v1/rules/r-sanma-2', undefined, userA.accessToken);
+    expect(delSanma2.status).toBe(200);
+    expect(await delSanma2.json()).toEqual({ deleted: true, scoringRuleId: 'r-sanma-2' });
+
+    const delSanmaLast = await callApi(
+      'DELETE',
+      '/api/v1/rules/r-sanma-1',
+      undefined,
+      userA.accessToken,
+    );
+    expect(delSanmaLast.status).toBe(409);
+    expect(((await delSanmaLast.json()) as { error: { code: string } }).error.code).toBe(
+      'LAST_RULE_CANNOT_BE_DELETED',
+    );
+
+    // 5. リポジトリ層の原子的 deleteWithGuard でも形式別最後の1件保護が動作する
+    const ruleRepo = new ScoringRuleRepository(gateway);
+    expect(await ruleRepo.deleteWithGuard(userA.userId, 'r-sanma-1', 2)).toBe(false);
+    expect(await ruleRepo.deleteWithGuard(userA.userId, 'r-four-only', 1)).toBe(false);
   });
 });

@@ -209,6 +209,7 @@ describe('閲覧共有制御 API および対局閲覧共有画面 00900 実 SQL
         mutationId: 'mut-ps-priv-1',
         gameSessionId: 'sess-ps-priv',
         gameDate: '2026-04-05',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 100,
@@ -232,6 +233,7 @@ describe('閲覧共有制御 API および対局閲覧共有画面 00900 実 SQL
         mutationId: 'mut-ps-shared-1',
         gameSessionId: 'sess-ps-shared',
         gameDate: '2026-04-05',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 100,
@@ -610,10 +612,12 @@ describe('閲覧共有制御 API および対局閲覧共有画面 00900 実 SQL
         mutationId: 'mut-raw-5p-create',
         gameSessionId: 'sess-raw-5p',
         gameDate: '2026-04-05',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'raw',
         scoringRuleId: 'rule-mleague-xss',
         baseRule: {
           name: ruleName,
+          gameFormatType: 'FOUR_PLAYER',
           startPoints: 25000,
           returnPoints: 30000,
           uma: [30, 10, -10, -30],
@@ -854,6 +858,7 @@ describe('閲覧共有制御 API および対局閲覧共有画面 00900 実 SQL
         mutationId: 'mut-pt-create',
         gameSessionId: 'sess-pt-view',
         gameDate: '2026-04-06',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 100,
@@ -882,10 +887,11 @@ describe('閲覧共有制御 API および対局閲覧共有画面 00900 実 SQL
       publicShare: SessionPublicShareItem;
     };
 
-    // 0半荘時の閲覧画面
+    // 0半荘時の閲覧画面（4人セットでは「三麻」バッジを表示しない）
     const emptyViewRes = await callApi('GET', `/s/${publicShare.publicToken}`);
     expect(emptyViewRes.status).toBe(200);
     const emptyHtml = await emptyViewRes.text();
+    expect(emptyHtml).not.toContain('三麻');
     expect(emptyHtml).toContain('ポイント入力');
     expect(emptyHtml).toContain('半荘の記録はまだありません');
     expect(emptyHtml).toContain('移動はありません（全員の差引が0Pです）。');
@@ -933,6 +939,7 @@ describe('閲覧共有制御 API および対局閲覧共有画面 00900 実 SQL
         mutationId: 'mut-limit-create',
         gameSessionId: 'sess-limit-1',
         gameDate: '2026-04-05',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 0,
@@ -1050,5 +1057,158 @@ describe('閲覧共有制御 API および対局閲覧共有画面 00900 実 SQL
       '198.51.100.100',
     );
     expect(otherIpRes.status).toBe(200);
+  });
+
+  it('GET /s/:publicToken（3人麻雀セット 4人回し素点入力対局）: 三麻バッジ・3人半荘スコア帳・抜け番・場代按分・最小移動リスト・メンバー別集計内訳を正確に描画する', async () => {
+    const host = await registerAppleUser('sanma-pub-host', '三麻太郎');
+    await createGuest(host, 'g-sp2', '三麻花子');
+    await createGuest(host, 'g-sp3', '三麻次郎');
+    await createGuest(host, 'g-sp4', '三麻抜け番');
+
+    const ruleRes = await callApi(
+      'POST',
+      '/api/v1/rules',
+      {
+        scoringRuleId: 'rule-pub-sanma',
+        name: '三麻定番 (0-20)',
+        gameFormatType: 'THREE_PLAYER',
+        isPreset: true,
+        startPoints: 35000,
+        returnPoints: 40000,
+        uma: [20, 0, -20, null],
+        roundingUnit: 1000,
+        roundingMethod: 'goshya',
+        tieRule: 'split',
+        tobiEnabled: true,
+        tobiBonus: 10,
+        hakoshita: true,
+        yakitoriEnabled: false,
+        yakitoriPenalty: 0,
+        yakitoriMode: 'top',
+      },
+      host.accessToken,
+    );
+    expect(ruleRes.status).toBe(201);
+
+    const createRes = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'mut-pub-sanma-create',
+        gameSessionId: 'sess-pub-sanma',
+        gameDate: '2026-04-06',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'raw',
+        scoringRuleId: 'rule-pub-sanma',
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: host.userId },
+          { participantType: 'GUEST', guestPlayerId: 'g-sp2' },
+          { participantType: 'GUEST', guestPlayerId: 'g-sp3' },
+          { participantType: 'GUEST', guestPlayerId: 'g-sp4' },
+        ],
+      },
+      host.accessToken,
+    );
+    expect(createRes.status).toBe(201);
+
+    // 半荘1（slot 1: 50000 -> +45pt, slot 2: 35000 -> -5pt, slot 3: 20000 -> -40pt, slot 4: 抜け番）
+    const addHg = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-pub-sanma/mutations',
+      {
+        mutationId: 'mut-pub-sanma-hg1',
+        baseVersion: 1,
+        commandType: 'ADD_HALF_GAME',
+        payload: {
+          halfGameId: 'hg-pub-sanma-1',
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 50000 },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 35000 },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 20000 },
+          ],
+        },
+      },
+      host.accessToken,
+    );
+    expect(addHg.status).toBe(200);
+
+    // 場代立替 slot 1 = 3000P（games 按分で slot 1..3 が各 1000P、抜け番 slot 4 が 0P）
+    const setFees = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-pub-sanma/mutations',
+      {
+        mutationId: 'mut-pub-sanma-fee',
+        baseVersion: 2,
+        commandType: 'UPDATE_TABLE_FEES',
+        payload: {
+          participants: [{ slotNo: 1, tableFeePaidAmount: 3000 }],
+        },
+      },
+      host.accessToken,
+    );
+    expect(setFees.status).toBe(200);
+
+    // (slot 3 -> slot 1: 5000P) のみ完了チェック
+    const toggleRes = await callApi(
+      'POST',
+      '/api/v1/sessions/sess-pub-sanma/mutations',
+      {
+        mutationId: 'mut-pub-sanma-toggle',
+        baseVersion: 3,
+        commandType: 'TOGGLE_SETTLED_TRANSFER',
+        payload: { fromSlotNo: 3, toSlotNo: 1 },
+      },
+      host.accessToken,
+    );
+    expect(toggleRes.status).toBe(200);
+
+    const shareRes = await callApi(
+      'PUT',
+      '/api/v1/sessions/sess-pub-sanma/public-share',
+      { publicEnabled: true },
+      host.accessToken,
+    );
+    expect(shareRes.status).toBe(200);
+    const { publicShare } = (await shareRes.json()) as { publicShare: SessionPublicShareItem };
+
+    const viewRes = await callApi(
+      'GET',
+      `/s/${publicShare.publicToken}`,
+      undefined,
+      undefined,
+      '198.51.100.200',
+    );
+    expect(viewRes.status).toBe(200);
+    assertHtmlSecurityHeaders(viewRes);
+    const html = await viewRes.text();
+
+    // 三麻バッジ・ルール名・場代総額・スコア帳（+45 / -5 / -40 / 抜け番 —）・最小移動リスト・メンバー別集計内訳（各自場代負担・平均着順）
+    expect(html).toContain('<span class="badge">三麻</span>');
+    expect(html).toContain('ルール: 三麻定番 (0-20)');
+    expect(html).toContain('場代総額: <span class="tone-positive">3,000P</span>');
+    expect(html).toContain('+45pt');
+    expect(html).toContain('-5pt');
+    expect(html).toContain('-40pt');
+    expect(html).toContain('<td class="tone-zero">—</td>');
+    expect(html).toContain('三麻次郎 → 三麻太郎');
+    expect(html).toContain('5,000P');
+    expect(html).toContain('<span class="badge badge-settled">完了</span>');
+    expect(html).toContain('三麻花子 → 三麻太郎');
+    expect(html).toContain('1,500P');
+    expect(html).toContain('<span class="badge badge-pending">未完了</span>');
+    expect(html).toContain(
+      '<tr><td>三麻太郎</td><td class="tone-positive">1戦</td><td class="tone-positive">1.00</td><td class="tone-positive">+45pt</td><td class="tone-positive">+4,500P</td><td class="tone-positive">1,000P</td><td class="tone-positive">3,000P</td><td class="tone-positive">+6,500P</td></tr>',
+    );
+    expect(html).toContain(
+      '<tr><td>三麻花子</td><td class="tone-positive">1戦</td><td class="tone-positive">2.00</td><td class="tone-negative">-5pt</td><td class="tone-negative">-500P</td><td class="tone-positive">1,000P</td><td class="tone-zero">0P</td><td class="tone-negative">-1,500P</td></tr>',
+    );
+    expect(html).toContain(
+      '<tr><td>三麻次郎</td><td class="tone-positive">1戦</td><td class="tone-positive">3.00</td><td class="tone-negative">-40pt</td><td class="tone-negative">-4,000P</td><td class="tone-positive">1,000P</td><td class="tone-zero">0P</td><td class="tone-negative">-5,000P</td></tr>',
+    );
+    expect(html).toContain(
+      '<tr><td>三麻抜け番</td><td class="tone-zero">0戦</td><td class="tone-zero">—</td><td class="tone-zero">0pt</td><td class="tone-zero">0P</td><td class="tone-zero">0P</td><td class="tone-zero">0P</td><td class="tone-zero">0P</td></tr>',
+    );
   });
 });

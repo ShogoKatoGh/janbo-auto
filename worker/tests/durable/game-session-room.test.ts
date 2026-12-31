@@ -183,6 +183,7 @@ describe('GameSessionRoom Durable Object・WebSocket 認証・SQLite 冪等・RE
         mutationId,
         gameSessionId,
         gameDate: '2026-04-04',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 100,
         chipRateAmount: 500,
@@ -218,6 +219,7 @@ describe('GameSessionRoom Durable Object・WebSocket 認証・SQLite 冪等・RE
         mutationId,
         gameSessionId,
         gameDate: '2026-04-04',
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 100,
         chipRateAmount: 500,
@@ -1052,5 +1054,133 @@ describe('GameSessionRoom Durable Object・WebSocket 認証・SQLite 冪等・RE
 
     await wsB1.closeAndWait();
     await wsB2.closeAndWait();
+  });
+
+  it('3人麻雀セット（THREE_PLAYER）共有対局で WebSocket snapshot・3人半荘 mutate・ack・session_updated・競合 409 が正常動作する', async () => {
+    const userA = await registerUser('sanma-ws-a', '三麻WS太郎');
+    const userB = await registerUser('sanma-ws-b', '三麻WS花子');
+    await makeFriends(userA, userB);
+    await createGuest(userA.accessToken, 'g-ws-s1', '三麻ゲスト1');
+
+    const ruleRes = await callApi(
+      'POST',
+      '/api/v1/rules',
+      {
+        scoringRuleId: 'rule-ws-sanma',
+        name: '三麻定番 (0-20)',
+        gameFormatType: 'THREE_PLAYER',
+        isPreset: false,
+        startPoints: 35000,
+        returnPoints: 40000,
+        uma: [20, 0, -20, null],
+        roundingUnit: 1000,
+        roundingMethod: 'goshya',
+        tieRule: 'split',
+        tobiEnabled: true,
+        tobiBonus: 10,
+        hakoshita: true,
+        yakitoriEnabled: false,
+        yakitoriPenalty: 0,
+        yakitoriMode: 'top',
+      },
+      userA.accessToken,
+    );
+    expect(ruleRes.status).toBe(201);
+
+    const createRes = await callApi(
+      'POST',
+      '/api/v1/sessions',
+      {
+        mutationId: 'mut-ws-sanma-create',
+        gameSessionId: 'sess-ws-sanma',
+        gameDate: '2026-04-06',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'raw',
+        scoringRuleId: 'rule-ws-sanma',
+        pointRateAmount: 100,
+        chipRateAmount: 0,
+        participants: [
+          { participantType: 'USER', userId: userA.userId },
+          { participantType: 'USER', userId: userB.userId },
+          { participantType: 'GUEST', guestPlayerId: 'g-ws-s1' },
+        ],
+      },
+      userA.accessToken,
+    );
+    expect(createRes.status).toBe(201);
+
+    const wsA = (
+      await connectWs('/api/v1/sessions/sess-ws-sanma/ws', { bearerToken: userA.accessToken })
+    ).socket!;
+    const wsB = (
+      await connectWs('/api/v1/sessions/sess-ws-sanma/ws', { bearerToken: userB.accessToken })
+    ).socket!;
+
+    const initialA = wsA.drainJsonMessages();
+    expect(initialA[0]).toMatchObject({
+      type: 'snapshot',
+      lockVersion: 1,
+      session: {
+        gameSessionId: 'sess-ws-sanma',
+        gameFormatType: 'THREE_PLAYER',
+        tableFeeSplitType: 'equal',
+        appliedRule: { uma4thTenth: null },
+      },
+    });
+    wsB.drainJsonMessages();
+
+    // 3人半荘を WS mutate で登録 -> 送信元へ ack、相手へ session_updated が即時配信
+    await wsA.sendJson({
+      type: 'mutate',
+      mutationId: 'mut-ws-sanma-hg1',
+      baseVersion: 1,
+      commandType: 'ADD_HALF_GAME',
+      payload: {
+        halfGameId: 'hg-ws-sanma-1',
+        entries: [
+          { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 55000 },
+          { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 35000 },
+          { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 15000 },
+        ],
+      },
+    });
+    const ackA = wsA.drainJsonMessages();
+    expect(ackA).toHaveLength(1);
+    expect(ackA[0]).toMatchObject({
+      type: 'ack',
+      mutationId: 'mut-ws-sanma-hg1',
+      lockVersion: 2,
+      session: {
+        gameFormatType: 'THREE_PLAYER',
+        halfGames: [{ halfGameId: 'hg-ws-sanma-1' }],
+      },
+    });
+    const updateB = wsB.drainJsonMessages();
+    expect(updateB).toHaveLength(1);
+    expect(updateB[0]).toMatchObject({
+      type: 'session_updated',
+      lockVersion: 2,
+      session: { gameFormatType: 'THREE_PLAYER' },
+    });
+
+    // 古い baseVersion=1 での競合 mutate -> conflict 返却
+    await wsB.sendJson({
+      type: 'mutate',
+      mutationId: 'mut-ws-sanma-conflict',
+      baseVersion: 1,
+      commandType: 'UPDATE_RATES',
+      payload: { pointRateAmount: 200, chipRateAmount: 0 },
+    });
+    const conflictB = wsB.drainJsonMessages();
+    expect(conflictB).toHaveLength(1);
+    expect(conflictB[0]).toMatchObject({
+      type: 'conflict',
+      mutationId: 'mut-ws-sanma-conflict',
+      serverVersion: 2,
+      latestSnapshot: { gameFormatType: 'THREE_PLAYER' },
+    });
+
+    await wsA.closeAndWait();
+    await wsB.closeAndWait();
   });
 });

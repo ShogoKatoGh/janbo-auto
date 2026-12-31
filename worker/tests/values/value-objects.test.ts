@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { GameFormat } from '../../../src/domain/GameFormat.js';
 import { ApiError } from '../../src/errors/ApiError.js';
 import { Base64UrlBytes } from '../../src/values/Base64UrlBytes.js';
 import { DisplayName } from '../../src/values/DisplayName.js';
 import { EmailAddress } from '../../src/values/EmailAddress.js';
 import { FriendCode } from '../../src/values/FriendCode.js';
+import { GameFormatType } from '../../src/values/GameFormatType.js';
+import { HalfGameEntryList } from '../../src/values/HalfGameEntryList.js';
 import { UtcTimestamp } from '../../src/values/UtcTimestamp.js';
 
 describe('小粒クラス境界値検証', () => {
@@ -147,6 +150,58 @@ describe('小粒クラス境界値検証', () => {
       expect(() => new Base64UrlBytes('invalid+char')).toThrow(ApiError);
       expect(() => new Base64UrlBytes('abc=')).toThrow(ApiError);
       expect(() => new Base64UrlBytes('a')).toThrow(ApiError);
+    });
+  });
+
+  describe('GameFormatType', () => {
+    it('FOUR_PLAYER / THREE_PLAYER を解決し予約区分 FREE_SOLO や未定義値を 400 UNSUPPORTED_GAME_FORMAT で拒否する', () => {
+      const four = new GameFormatType('FOUR_PLAYER');
+      expect(four.toCode()).toBe('FOUR_PLAYER');
+      expect(four.toDomainFormat()).toBe(GameFormat.FOUR_PLAYER);
+
+      const three = new GameFormatType('THREE_PLAYER');
+      expect(three.toCode()).toBe('THREE_PLAYER');
+      expect(three.toDomainFormat()).toBe(GameFormat.THREE_PLAYER);
+
+      for (const invalid of ['FREE_SOLO', 'UNKNOWN', '', null, undefined, 4]) {
+        let caught: unknown = null;
+        try {
+          new GameFormatType(invalid, 'gameFormatType');
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(ApiError);
+        expect((caught as ApiError).status).toBe(400);
+        expect((caught as ApiError).code).toBe('UNSUPPORTED_GAME_FORMAT');
+      }
+    });
+  });
+
+  describe('HalfGameEntryList', () => {
+    it('raw 入力時に startScoreAmount が不正値（0・負数・非1000点単位・NaN・null相当）であれば暗黙補完せず 500 INTERNAL_SERVER_ERROR を送出する', () => {
+      const validEntries = [
+        { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 50000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+        { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 35000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+        { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 20000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+      ];
+      for (const invalidStart of [0, -35000, 35500, 35000.5, Number.NaN, null as unknown as number]) {
+        let caught: unknown = null;
+        try {
+          new HalfGameEntryList(validEntries, {
+            gameFormat: GameFormat.THREE_PLAYER,
+            inputModeType: 'raw',
+            startScoreAmount: invalidStart,
+            hasParticipantSlot: (slotNo) => slotNo >= 1 && slotNo <= 3,
+            seatOrderErrorCode: 'INVALID_TIE_PRIORITY_ORDER',
+            seatOrderFieldLabel: 'tiePriorityOrder',
+          });
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(ApiError);
+        expect((caught as ApiError).status).toBe(500);
+        expect((caught as ApiError).code).toBe('INTERNAL_SERVER_ERROR');
+      }
     });
   });
 });

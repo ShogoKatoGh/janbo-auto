@@ -462,4 +462,271 @@ describe('初回ローカル統合（initial-upload）および初期取得（bo
     expect(body.guestClaims).toHaveLength(1);
     expect(body.pendingApprovalCount).toBe(2);
   });
+
+  it('initial-upload と bootstrap がローカル形式 gameFormat（FOUR_PLAYER/THREE_PLAYER・3〜5人参加・uma4thTenth: null・3人半荘）を往復保持し不正形式を拒否する', async () => {
+    appleClient.register({
+      idToken: 'apple-sync-sanma',
+      subjectId: 'sub-sync-sanma',
+      audience: 'io.github.shogokatogh.tenbako',
+      email: 'sync-sanma@example.com',
+      isPrivateEmail: false,
+      refreshToken: 'rt-sync-sanma',
+    });
+    const login = (await (
+      await callApi('POST', '/api/v1/auth/apple', {
+        idToken: 'apple-sync-sanma',
+        authorizationCode: 'code:sub-sync-sanma',
+        deviceName: 'iOS App',
+        displayName: '三麻同期太郎',
+      })
+    ).json()) as { accessToken: string; user: { userId: string } };
+
+    const buildSanmaUploadPayload = (mutationId: string) => ({
+      mutationId,
+      selfPlayerId: 'p-self',
+      players: [
+        { id: 'p-self', name: '自分太郎' },
+        { id: 'p-2', name: '三麻花子' },
+        { id: 'p-3', name: '三麻次郎' },
+        { id: 'p-4', name: '三麻三郎' },
+        { id: 'p-5', name: '三麻四郎' },
+        { id: 'p-6', name: '三麻五郎' },
+      ],
+      rules: [
+        {
+          id: 'rule-four-1',
+          name: '定番ワンスリー (10-30)',
+          gameFormat: 'FOUR_PLAYER',
+          isPreset: true,
+          startPoints: 25000,
+          returnPoints: 30000,
+          uma: [30, 10, -10, -30],
+          roundingUnit: 1000,
+          roundingMethod: 'goshya',
+          tieRule: 'split',
+          tobiEnabled: true,
+          tobiBonus: 10,
+          hakoshita: true,
+          yakitoriEnabled: false,
+          yakitoriPenalty: 0,
+          yakitoriMode: 'top',
+        },
+        {
+          id: 'rule-sanma-1',
+          name: '三麻定番 (0-20)',
+          gameFormat: 'THREE_PLAYER',
+          isPreset: true,
+          startPoints: 35000,
+          returnPoints: 40000,
+          uma: [20, 0, -20, null],
+          roundingUnit: 1000,
+          roundingMethod: 'goshya',
+          tieRule: 'split',
+          tobiEnabled: true,
+          tobiBonus: 10,
+          hakoshita: true,
+          yakitoriEnabled: false,
+          yakitoriPenalty: 0,
+          yakitoriMode: 'top',
+        },
+      ],
+      sessions: [
+        {
+          id: 'sess-sanma-raw',
+          date: '2026-04-05',
+          gameFormat: 'THREE_PLAYER',
+          memo: '三麻4人回し',
+          inputMode: 'raw',
+          ruleId: 'rule-sanma-1',
+          ruleAdjustment: null,
+          playerIds: ['p-self', 'p-2', 'p-3', 'p-4'],
+          rate: 100,
+          chipPrice: 0,
+          chips: { 'p-self': 0, 'p-2': 0, 'p-3': 0, 'p-4': 0 },
+          feePayments: { 'p-self': 3000, 'p-2': 0, 'p-3': 0, 'p-4': 0 },
+          feeSplitMode: 'games',
+          manualFeeShares: {},
+          games: [
+            {
+              id: 'hg-sanma-up-1',
+              entries: [
+                { playerId: 'p-self', seatOrder: 0, rawScore: 50000, directPoint: null, bustedBy: null, yakitori: false },
+                { playerId: 'p-2', seatOrder: 1, rawScore: 35000, directPoint: null, bustedBy: null, yakitori: false },
+                { playerId: 'p-3', seatOrder: 2, rawScore: 20000, directPoint: null, bustedBy: null, yakitori: false },
+              ],
+            },
+          ],
+          settledTransfers: [{ fromPlayerId: 'p-3', toPlayerId: 'p-self', amount: 5000 }],
+        },
+        {
+          id: 'sess-sanma-rotate5',
+          date: '2026-04-06',
+          gameFormat: 'THREE_PLAYER',
+          memo: '三麻5人回しポイント入力',
+          inputMode: 'point',
+          ruleId: null,
+          ruleAdjustment: null,
+          playerIds: ['p-self', 'p-2', 'p-3', 'p-4', 'p-5'],
+          rate: 50,
+          chipPrice: 0,
+          chips: {},
+          feePayments: {},
+          feeSplitMode: 'games',
+          manualFeeShares: {},
+          games: [
+            {
+              id: 'hg-sanma-up-2',
+              entries: [
+                { playerId: 'p-self', seatOrder: 0, rawScore: null, directPoint: 32.5, bustedBy: null, yakitori: false },
+                { playerId: 'p-2', seatOrder: 1, rawScore: null, directPoint: -10.0, bustedBy: null, yakitori: false },
+                { playerId: 'p-5', seatOrder: 2, rawScore: null, directPoint: -22.5, bustedBy: null, yakitori: false },
+              ],
+            },
+          ],
+          settledTransfers: [],
+        },
+      ],
+    });
+
+    // 1. 不正検証: FREE_SOLO / null / 誤キー gameFormatType の拒否
+    for (const invalidVal of ['FREE_SOLO', null]) {
+      const badFmt = buildSanmaUploadPayload(`m-up-bad-${String(invalidVal)}`);
+      (badFmt.sessions[0] as Record<string, unknown>).gameFormat = invalidVal;
+      const res = await callApi('POST', '/api/v1/sync/initial-upload', badFmt, login.accessToken);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        'UNSUPPORTED_GAME_FORMAT',
+      );
+    }
+
+    const wrongKeyRule = buildSanmaUploadPayload('m-up-wrongkey-rule');
+    delete (wrongKeyRule.rules[1] as Record<string, unknown>).gameFormat;
+    (wrongKeyRule.rules[1] as Record<string, unknown>).gameFormatType = 'THREE_PLAYER';
+    const resWrongKeyRule = await callApi(
+      'POST',
+      '/api/v1/sync/initial-upload',
+      wrongKeyRule,
+      login.accessToken,
+    );
+    expect(resWrongKeyRule.status).toBe(400);
+    expect(((await resWrongKeyRule.json()) as { error: { code: string } }).error.code).toBe(
+      'UNSUPPORTED_GAME_FORMAT',
+    );
+
+    const wrongKeySession = buildSanmaUploadPayload('m-up-wrongkey-session');
+    delete (wrongKeySession.sessions[0] as Record<string, unknown>).gameFormat;
+    (wrongKeySession.sessions[0] as Record<string, unknown>).gameFormatType = 'THREE_PLAYER';
+    const resWrongKeySession = await callApi(
+      'POST',
+      '/api/v1/sync/initial-upload',
+      wrongKeySession,
+      login.accessToken,
+    );
+    expect(resWrongKeySession.status).toBe(400);
+    expect(((await resWrongKeySession.json()) as { error: { code: string } }).error.code).toBe(
+      'UNSUPPORTED_GAME_FORMAT',
+    );
+
+    // 2. 3人用ルールの uma[3] 非 null・3順位合計非0・降順違反拒否
+    for (const badUma of [
+      [20, 0, -20, 0],
+      [20, 10, -20, null],
+      [0, 20, -20, null],
+    ]) {
+      const badRuleUma = buildSanmaUploadPayload(`m-up-bad-uma-${badUma.join('_')}`);
+      (badRuleUma.rules[1] as Record<string, unknown>).uma = badUma;
+      const res = await callApi('POST', '/api/v1/sync/initial-upload', badRuleUma, login.accessToken);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('INVALID_RULES');
+    }
+
+    // 3. 3人セットの参加人数2人・6人拒否
+    for (const badPlayerIds of [
+      ['p-self', 'p-2'],
+      ['p-self', 'p-2', 'p-3', 'p-4', 'p-5', 'p-6'],
+    ]) {
+      const badCnt = buildSanmaUploadPayload(`m-up-bad-cnt-${badPlayerIds.length}`);
+      badCnt.sessions[1]!.playerIds = badPlayerIds;
+      const res = await callApi('POST', '/api/v1/sync/initial-upload', badCnt, login.accessToken);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        'INVALID_PARTICIPANTS',
+      );
+    }
+
+    // 4. ルール形式不一致・席順3・4人明細拒否
+    const badRuleMismatch = buildSanmaUploadPayload('m-up-bad-rulefmt');
+    badRuleMismatch.sessions[0]!.ruleId = 'rule-four-1';
+    const resRuleMismatch = await callApi(
+      'POST',
+      '/api/v1/sync/initial-upload',
+      badRuleMismatch,
+      login.accessToken,
+    );
+    expect(resRuleMismatch.status).toBe(400);
+    expect(((await resRuleMismatch.json()) as { error: { code: string } }).error.code).toBe(
+      'RULE_GAME_FORMAT_MISMATCH',
+    );
+
+    const badSeat3 = buildSanmaUploadPayload('m-up-bad-seat3');
+    badSeat3.sessions[0]!.games[0]!.entries[2]!.seatOrder = 3;
+    const resSeat3 = await callApi('POST', '/api/v1/sync/initial-upload', badSeat3, login.accessToken);
+    expect(resSeat3.status).toBe(400);
+    expect(((await resSeat3.json()) as { error: { code: string } }).error.code).toBe(
+      'INVALID_SEAT_ORDER',
+    );
+
+    const badEntries4 = buildSanmaUploadPayload('m-up-bad-4entries');
+    (badEntries4.sessions[0]!.games[0]!.entries as Array<Record<string, unknown>>).push({
+      playerId: 'p-4',
+      seatOrder: 2,
+      rawScore: 0,
+      directPoint: null,
+      bustedBy: null,
+      yakitori: false,
+    });
+    expect(
+      (await callApi('POST', '/api/v1/sync/initial-upload', badEntries4, login.accessToken)).status,
+    ).toBe(400);
+
+    // 5. 正常アップロード（3人用4人回し + 5人回し） -> bootstrap 往復検証
+    const uploadRes = await callApi(
+      'POST',
+      '/api/v1/sync/initial-upload',
+      buildSanmaUploadPayload('m-up-sanma-ok'),
+      login.accessToken,
+    );
+    expect(uploadRes.status).toBe(200);
+
+    const bootRes = await callApi('GET', '/api/v1/sync/bootstrap', undefined, login.accessToken);
+    expect(bootRes.status).toBe(200);
+    const bootBody = (await bootRes.json()) as {
+      rules: Array<{ scoringRuleId: string; gameFormatType: string; uma4thTenth: number | null }>;
+      sessions: Array<{
+        gameSessionId: string;
+        gameFormatType: string;
+        appliedRule: { uma4thTenth: number | null } | null;
+        participants: unknown[];
+        halfGames: Array<{ entries: unknown[] }>;
+      }>;
+    };
+
+    const sanmaRule = bootBody.rules.find((r) => r.scoringRuleId === 'rule-sanma-1');
+    expect(sanmaRule?.gameFormatType).toBe('THREE_PLAYER');
+    expect(sanmaRule?.uma4thTenth).toBeNull();
+
+    const sanmaRawSession = bootBody.sessions.find((s) => s.gameSessionId === 'sess-sanma-raw');
+    expect(sanmaRawSession?.gameFormatType).toBe('THREE_PLAYER');
+    expect(sanmaRawSession?.appliedRule?.uma4thTenth).toBeNull();
+    expect(sanmaRawSession?.participants).toHaveLength(4);
+    expect(sanmaRawSession?.halfGames[0]?.entries).toHaveLength(3);
+
+    const sanmaRotate5Session = bootBody.sessions.find(
+      (s) => s.gameSessionId === 'sess-sanma-rotate5',
+    );
+    expect(sanmaRotate5Session?.gameFormatType).toBe('THREE_PLAYER');
+    expect(sanmaRotate5Session?.appliedRule).toBeNull();
+    expect(sanmaRotate5Session?.participants).toHaveLength(5);
+    expect(sanmaRotate5Session?.halfGames[0]?.entries).toHaveLength(3);
+  });
 });

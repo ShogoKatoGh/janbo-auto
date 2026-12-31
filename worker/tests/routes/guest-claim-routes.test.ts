@@ -153,6 +153,7 @@ describe('過去ゲスト一括引き継ぎ API 実 SQLite 結合テスト', () 
         mutationId: input.mutationId,
         gameSessionId: input.gameSessionId,
         gameDate: input.gameDate,
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 100,

@@ -148,6 +148,7 @@ describe('対局招待 URL／QR API 実 SQLite 結合テスト', () => {
         mutationId: input.mutationId,
         gameSessionId: input.gameSessionId,
         gameDate: input.gameDate,
+        gameFormatType: 'FOUR_PLAYER',
         inputModeType: 'point',
         pointRateAmount: 50,
         chipRateAmount: 100,
