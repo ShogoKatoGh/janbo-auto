@@ -11,6 +11,7 @@ import {
 import { MahjongTile } from './MahjongTile.js';
 import { MahjongHandDiagram } from './MahjongHandDiagram.js';
 import { BackupFileExporter } from './BackupFileExporter.js';
+import { CloudSyncClient } from './CloudSyncClient.js';
 
 /** @type {ReadonlyArray<{ fu: string, h1: { ron: string, tsumo: string }|null, h2: { ron: string, tsumo: string }|null, h3: { ron: string, tsumo: string }|null, h4: { ron: string, tsumo: string }|null }>} */
 const CHILD_SCORE_TABLE = Object.freeze([
@@ -458,11 +459,11 @@ const YAKU_LIST_ITEMS = Object.freeze([
 /** @type {Readonly<{ title: string, policyHeading: string, policyItems: ReadonlyArray<string>, supportHeading: string, supportDescription: string, supportUrl: string }>} */
 const PRIVACY_SUPPORT_GUIDE = Object.freeze({
   title: 'プライバシーポリシー・サポート案内',
-  policyHeading: '端末内保存方針（プライバシーポリシー）',
+  policyHeading: 'データ保存方針・クラウド共有時の取り扱い（プライバシーポリシー）',
   policyItems: Object.freeze([
-    'プレイヤー台帳・計算ルール・対局記録・集計記録を含むすべてのデータは、当該端末内の保存領域（Web環境ではブラウザのローカルストレージ、iOSアプリ環境ではアプリ専用永続ファイル領域）のみに保存されます。',
-    '入力されたデータを外部サーバーへ送信・収集することはなく、アカウント登録・広告配信・行動追跡（トラッキング）も行いません。',
-    'JSONバックアップファイルの出力またはOS標準共有シートの起動は、利用者が明示的にエクスポート操作を行ったときにのみ実行されます。',
+    '未ログイン時（単一端末完結モードおよび file: 単一HTML実行時）は、プレイヤー台帳・計算ルール・対局記録・集計記録を含むすべてのデータを外部サーバーへ送信せず、当該端末内の保存領域（Web環境ではブラウザのローカルストレージ、iOSアプリ環境ではアプリ専用永続ファイル領域）のみに保存します。',
+    '任意ログインによるクラウド共有機能を利用する場合は、アカウント認証・複数端末同期・共有対局のため、メールアドレス・ユーザーID・表示名・フレンドコードおよび同期対象の対局データ（プレイヤー・計算ルール・対局・半荘・集計記録）をクラウドサーバーへ送信・保存します。',
+    '広告配信・行動追跡（トラッキング）は行わず、JSONバックアップファイルの出力またはOS標準共有シートの起動は利用者が明示的に操作したときにのみ実行されます。アカウントおよびクラウド保存データは「アカウント」タブのアカウント削除からいつでも削除できます。',
   ]),
   supportHeading: 'サポート・お問い合わせ連絡先',
   supportDescription: '不具合の報告やご質問は、以下のサポート窓口（GitHub Issues）にて受け付けています。',
@@ -536,8 +537,22 @@ export class JanboApp {
   #activeScreen;
   /** @type {'00500'|'00600'} */
   #lastFirstTierScreen;
-  /** @type {'players'|'rules'|'data'} */
+  /** @type {'players'|'rules'|'data'|'account'} */
   #activeLedgerTab;
+  /** @type {CloudSyncClient} */
+  #cloudClient;
+  /** @type {{ email: string, challengeId: string|null, expiresAt: string|null }} */
+  #accountOtpLoginState;
+  /** @type {{ email: string, challengeId: string|null, expiresAt: string|null }} */
+  #accountOtpLinkState;
+  /** @type {string|null} */
+  #accountDisplayNameDraft;
+  /** @type {boolean} */
+  #pendingCloudInitialSync;
+  /** @type {Promise<any>|null} */
+  #lastCloudActionPromise;
+  /** @type {Promise<any>|null} */
+  #cloudRestorePromise;
   /** @type {() => Date|string} */
   #referenceDateResolver;
   /**
@@ -636,6 +651,12 @@ export class JanboApp {
    *   capacitor?: { isNativePlatform?: Function, Plugins?: object, nativePromise?: Function }|null,
    *   backupExporter?: BackupFileExporter|null,
    *   privacySupportGuide?: object|null,
+   *   cloudClient?: CloudSyncClient|null,
+   *   cloudApiBaseUrl?: string,
+   *   cloudTokenStorage?: { getItem: Function, setItem: Function, removeItem?: Function }|null,
+   *   fetch?: Function|null,
+   *   appleAuthProvider?: (() => Promise<{ idToken: string, authorizationCode: string, displayName?: string|null }>)|null,
+   *   deviceName?: string,
    *   location?: { protocol?: string, reload?: Function }|null,
    *   navigator?: { onLine?: boolean, serviceWorker?: { controller?: unknown, register?: Function, addEventListener?: Function } }|null,
    *   referenceDate?: Date|string|(() => Date|string)
@@ -692,6 +713,38 @@ export class JanboApp {
     this.#activeScreen = '00500';
     this.#lastFirstTierScreen = '00500';
     this.#activeLedgerTab = 'players';
+    let resolvedCloudTokenStorage = null;
+    if (options.cloudTokenStorage !== undefined) {
+      resolvedCloudTokenStorage = options.cloudTokenStorage;
+    } else if (
+      this.#storage &&
+      typeof this.#storage.storageKey !== 'function' &&
+      typeof this.#storage.getItem === 'function' &&
+      typeof this.#storage.setItem === 'function'
+    ) {
+      resolvedCloudTokenStorage = this.#storage;
+    } else if (typeof window !== 'undefined' && window.localStorage) {
+      resolvedCloudTokenStorage = window.localStorage;
+    }
+    this.#cloudClient =
+      options.cloudClient instanceof CloudSyncClient
+        ? options.cloudClient
+        : new CloudSyncClient({
+            apiBaseUrl: options.cloudApiBaseUrl ?? '',
+            fetch: options.fetch,
+            tokenStorage: resolvedCloudTokenStorage,
+            location: this.#location,
+            appleAuthProvider: options.appleAuthProvider ?? null,
+            deviceName:
+              options.deviceName ??
+              (this.isNativePlatform() ? 'iOS App' : 'Web Browser'),
+          });
+    this.#accountOtpLoginState = { email: '', challengeId: null, expiresAt: null };
+    this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
+    this.#accountDisplayNameDraft = null;
+    this.#pendingCloudInitialSync = false;
+    this.#lastCloudActionPromise = null;
+    this.#cloudRestorePromise = null;
     this.#referenceDateResolver =
       typeof options.referenceDate === 'function'
         ? options.referenceDate
@@ -741,6 +794,61 @@ export class JanboApp {
     this.prepareInitialSelfModalIfEmpty();
     this.render();
     this.#pwaReadyPromise = this.registerPwaServiceWorker();
+    if (
+      this.#bootError === null &&
+      this.#cloudClient.isCloudAvailable() &&
+      this.#cloudClient.hasStoredRefreshToken()
+    ) {
+      this.#cloudRestorePromise = this.restoreCloudSessionOnBoot();
+    }
+  }
+
+  /**
+   * クラウド同期通信クライアントインスタンスを返す。
+   * 認証状態や承認待ち件数の参照・テスト検証に用いる。
+   * @returns {CloudSyncClient} クラウド同期クライアント
+   */
+  cloudClient() {
+    return this.#cloudClient;
+  }
+
+  /**
+   * 直近の非同期クラウド操作（認証・連携・更新・同期・ログアウト・アカウント削除）の完了 Promise を返す。
+   * @returns {Promise<any>|null} 直近のクラウド操作 Promise
+   */
+  lastCloudActionResult() {
+    return this.#lastCloudActionPromise;
+  }
+
+  /**
+   * 起動時の保管済みリフレッシュトークン復元処理の完了 Promise を返す。
+   * @returns {Promise<any>|null} セッション復元 Promise
+   */
+  cloudRestoreResult() {
+    return this.#cloudRestorePromise;
+  }
+
+  /**
+   * 起動時に保管済み Refresh Token が存在する場合にクラウドセッションを復元し、ヘッダーの承認待ち件数バッジとアカウント情報を最新化する。
+   * 復元失敗時は握り潰さず明示エラーを通知する。
+   * @returns {Promise<{ restored: boolean, error?: Error }>} 復元結果
+   */
+  async restoreCloudSessionOnBoot() {
+    try {
+      const result = await this.#cloudClient.restoreSession();
+      if (result.restored) {
+        const user = this.#cloudClient.currentUser();
+        this.#accountDisplayNameDraft = user ? user.displayName : null;
+        this.render({ skipModal: true });
+      }
+      return { restored: Boolean(result.restored) };
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      this.#inlineBannerError = `クラウドセッション復元に失敗しました: ${error.message}`;
+      this.showToast(this.#inlineBannerError, { isError: true });
+      this.render({ skipModal: true });
+      return { restored: false, error };
+    }
   }
 
   /**
@@ -2377,11 +2485,26 @@ export class JanboApp {
   }
 
   /**
+   * クラウド同期モーダルまたはアカウント削除モーダルが通信処理中で閉鎖を抑止すべき状態かを判定する。
+   * @returns {boolean} 通信中のクラウド確認モーダルであれば `true`
+   */
+  isCloudModalBusy() {
+    return (
+      this.#isSubmitting &&
+      (this.#activeModal?.type === 'cloudInitialSync' ||
+        this.#activeModal?.type === 'deleteAccount')
+    );
+  }
+
+  /**
    * 現在開いている共通モーダルを閉じ、サブモーダル時は親の対局設定モーダルへ復帰する。
-   * ルートモーダル閉鎖時はキーパッド選択状態と背面ページのスクロール固定を解除する。
-   * @param {{ deferPwaReload?: boolean, closeAll?: boolean }} [options] 閉鎖直後の保留中PWA再読み込み抑止および強制全閉鎖オプション
+   * クラウド通信中の確認モーダルは `force: true` が指定されない限り閉鎖を抑止し、初回統合モーダルが未選択のまま閉じられた場合は既存ローカルデータを保持したまま同期中断エラーを明示通知する（`RULE-CLD-003`）。
+   * @param {{ deferPwaReload?: boolean, closeAll?: boolean, force?: boolean }} [options] 閉鎖オプション
    */
   closeModal(options = {}) {
+    if (!options?.force && this.isCloudModalBusy()) {
+      return;
+    }
     if (
       !options?.closeAll &&
       this.#activeModal &&
@@ -2391,6 +2514,10 @@ export class JanboApp {
       this.renderModal();
       return;
     }
+    const wasPendingInitialSyncAborted =
+      !options?.force &&
+      this.#activeModal?.type === 'cloudInitialSync' &&
+      this.#pendingCloudInitialSync;
     this.#activeModal = null;
     this.#keypadActivePlayerId = null;
     this.#keypadOverwriteNext = false;
@@ -2399,6 +2526,13 @@ export class JanboApp {
     this.#modalRoot.innerHTML = '';
     this.#editingGameId = null;
     this.unlockBodyScroll();
+    if (wasPendingInitialSyncAborted) {
+      const abortMsg =
+        '初回クラウド同期の選択が未完了のため同期を中断しました。既存のローカルデータは保持されています。「アカウント」タブから同期方式を再選択できます。';
+      this.#inlineBannerError = abortMsg;
+      this.showToast(abortMsg, { isError: true });
+      this.render({ skipModal: true });
+    }
     if (!options?.deferPwaReload) {
       this.applyPendingPwaReloadIfSafe();
     }
@@ -2641,10 +2775,10 @@ export class JanboApp {
   /**
    * 設定・台帳管理画面（`00400`）の選択中タブを検証して切り替える。
    * 未定義のタブ区分値が指定された場合は既定タブへ補完せず例外を送出して停止する。
-   * @param {'players'|'rules'|'data'} tabId 切替先の設定タブ区分
+   * @param {'players'|'rules'|'data'|'account'} tabId 切替先の設定タブ区分
    */
   setActiveLedgerTab(tabId) {
-    if (!['players', 'rules', 'data'].includes(tabId)) {
+    if (!['players', 'rules', 'data', 'account'].includes(tabId)) {
       throw new Error(`未定義の設定タブである: ${String(tabId)}`);
     }
     this.#activeLedgerTab = tabId;
@@ -2657,7 +2791,7 @@ export class JanboApp {
    * 表示対象の画面IDを切り替え、第1階層戻り先・スワイプ露出状態・設定タブと段階表示上限・0人時モーダル状態を更新する。
    * 第1階層画面（`00500`・`00600`）への遷移時は設定画面（`00400`）からの戻り先として記録し、`00500` 以外へ遷移する際はスワイプ露出状態をリセットし、`00400` へ遷移した際は指定タブ（未指定時は `players`）とプレイヤー台帳表示上限 `20` 件を初期化し、他画面から `00500` へ遷移した際に登録0人であれば初回自分登録モーダルを準備する。
    * @param {'00500'|'00600'|'00700'|'00100'|'00200'|'00400'} screenId 遷移先の画面ID
-   * @param {{ ledgerTab?: 'players'|'rules'|'data' }} [options] 遷移オプション
+   * @param {{ ledgerTab?: 'players'|'rules'|'data'|'account' }} [options] 遷移オプション
    */
   setActiveScreen(screenId, options = {}) {
     if (!['00500', '00600', '00700', '00100', '00200', '00400'].includes(screenId)) {
@@ -2836,7 +2970,7 @@ export class JanboApp {
 
   /**
    * 現在の画面階層に応じた単一 `<h1>` を含む共通ヘッダーHTMLを組み立てる。
-   * 第1階層（`00500`・`00600`）は切替ナビゲーションと `設定`（`00500` は `＋ 新規対局` を併設）、設定画面（`00400`）は直前の第1階層画面への戻りボタンと3タブ（`プレイヤー`・`計算ルール`・`データ・案内`）、対戦相手別成績画面（`00700`）は `← 通算成績` と対象プレイヤー名見出し、1日の対局画面（`00100`・`00200`）は主見出しを対局日として `← 対局一覧`・`対局設定`・半荘数と現在ルール名・2タブを配置する。
+   * 第1階層（`00500`・`00600`）は切替ナビゲーションと承認待ち件数バッジ付き `設定` ボタン、設定画面（`00400`）は直前の第1階層画面への戻りボタンと4タブ（`プレイヤー`・`計算ルール`・`データ・案内`・`アカウント`）、対戦相手別成績画面（`00700`）は `← 通算成績` と対象プレイヤー名見出し、1日の対局画面（`00100`・`00200`）は主見出しを対局日として `← 対局一覧`・`対局設定`・半荘数と現在ルール名・2タブを配置する。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
@@ -2845,12 +2979,21 @@ export class JanboApp {
         { id: '00500', label: '対局一覧' },
         { id: '00600', label: '通算成績' },
       ];
+      const pendingApprovalCount = this.#cloudClient.pendingApprovalCount();
+      const pendingBadgeHtml =
+        pendingApprovalCount > 0
+          ? `<span class="pending-badge num" data-pending-approval-badge aria-hidden="true">${pendingApprovalCount}</span>`
+          : '';
+      const settingsAriaLabel =
+        pendingApprovalCount > 0
+          ? ` aria-label="設定（承認待ち ${pendingApprovalCount}件）"`
+          : '';
       return `
         <header class="app-header">
           <div class="header-top">
             <h1 class="app-title">雀卓</h1>
             <div class="header-actions">
-              <button type="button" class="btn" data-action="switch-screen" data-screen="00400">設定</button>
+              <button type="button" class="btn header-settings-btn" data-action="switch-screen" data-screen="00400"${settingsAriaLabel}><span>設定</span>${pendingBadgeHtml}</button>
             </div>
           </div>
           <nav class="nav-tabs" aria-label="第1階層ナビゲーション">
@@ -2872,6 +3015,7 @@ export class JanboApp {
         { id: 'players', label: 'プレイヤー' },
         { id: 'rules', label: '計算ルール' },
         { id: 'data', label: 'データ・案内' },
+        { id: 'account', label: 'アカウント' },
       ];
       return `
         <header class="app-header">
@@ -2879,7 +3023,7 @@ export class JanboApp {
             <button type="button" class="btn" data-action="switch-screen" data-screen="${backScreen}">${backLabel}</button>
             <h1 class="app-title">設定・台帳管理</h1>
           </div>
-          <div class="nav-tabs nav-tabs-3" role="tablist" aria-label="設定カテゴリ">
+          <div class="nav-tabs nav-tabs-4" role="tablist" aria-label="設定カテゴリ">
             ${ledgerTabs
               .map(
                 (tab) =>
@@ -5382,7 +5526,347 @@ export class JanboApp {
       `;
     }
 
+    if (this.#activeLedgerTab === 'account') {
+      return this.renderAccountTabPanel();
+    }
+
     throw new Error(`未定義の設定タブである: ${String(this.#activeLedgerTab)}`);
+  }
+
+  /**
+   * 設定・台帳管理画面（`00400`）の `アカウント` タブ HTML を組み立てる。
+   * `file:` 環境ではオフライン専用案内のみを表示し、未ログイン時はメール OTP および Sign in with Apple によるログイン導線、ログイン時はフレンドコード・表示名更新・連携認証手段（明示的追加連携）・ログアウト・アカウント削除導線を描画する。
+   * @returns {string} `アカウント` タブパネル HTML
+   */
+  renderAccountTabPanel() {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+
+    if (this.#cloudClient.isFileProtocol()) {
+      return `
+        <div role="tabpanel" id="ledger-panel-account" aria-labelledby="ledger-tab-account" data-ledger-panel="account" class="account-section-stack">
+          <section class="card" data-account-file-offline>
+            <h2 class="card-title">アカウント</h2>
+            <div class="banner banner-warning" role="status">
+              <span>file: 環境（単一HTML直接実行）はオフライン専用モードのため、アカウント認証・クラウド同期は利用できません。単一端末での記録・集計機能はそのまま利用できます。</span>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    if (!this.#cloudClient.isAuthenticated()) {
+      const hasLoginChallenge = this.#accountOtpLoginState.challengeId !== null;
+      const otpSendBtnClass = hasLoginChallenge ? 'btn' : 'btn btn-primary';
+      const verifyFormHtml = hasLoginChallenge
+        ? `
+          <form data-form="account-otp-verify" class="form-grid account-otp-verify-form">
+            <div class="banner banner-success" role="status" data-account-otp-sent>
+              <span>${this.escapeHtml(this.#accountOtpLoginState.email)} 宛てに6桁の認証コードを送信しました（有効期限10分）。</span>
+            </div>
+            <div class="field">
+              <label for="account-otp-code" class="field-label">6桁の認証コード</label>
+              <input
+                id="account-otp-code"
+                name="code"
+                type="text"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="one-time-code"
+                placeholder="000000"
+                required
+              />
+            </div>
+            <div class="account-action-row">
+              <button type="submit" class="btn btn-primary" ${busyAttr}>ログイン</button>
+              <button type="button" class="btn" data-action="cancel-account-otp-login" ${busyAttr}>やり直す</button>
+            </div>
+          </form>
+        `
+        : '';
+
+      return `
+        <div role="tabpanel" id="ledger-panel-account" aria-labelledby="ledger-tab-account" data-ledger-panel="account" class="account-section-stack">
+          <section class="card" data-account-otp-card>
+            <h2 class="card-title">メールでログイン</h2>
+            <form data-form="account-otp-request" class="form-grid">
+              <div class="field">
+                <label for="account-otp-email" class="field-label">メールアドレス</label>
+                <div class="account-inline-form">
+                  <input
+                    id="account-otp-email"
+                    name="email"
+                    type="email"
+                    autocomplete="email"
+                    value="${this.escapeHtml(this.#accountOtpLoginState.email)}"
+                    placeholder="example@example.com"
+                    required
+                  />
+                  <button type="submit" class="${otpSendBtnClass}" ${busyAttr}>${hasLoginChallenge ? '再送信' : '認証コードを送信'}</button>
+                </div>
+              </div>
+            </form>
+            ${verifyFormHtml}
+          </section>
+
+          <section class="card" data-account-apple-card>
+            <h2 class="card-title">Sign in with Apple</h2>
+            <div class="account-action-row">
+              <button type="button" class="btn" data-action="account-apple-login" ${busyAttr}>Sign in with Apple でログイン</button>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    const account = this.#cloudClient.accountDetails();
+    const user = account.user;
+    const authProviders = account.authProviders;
+    const displayNameValue =
+      this.#accountDisplayNameDraft !== null ? this.#accountDisplayNameDraft : user.displayName;
+    const hasEmailProvider = authProviders.some((p) => p.authProviderType === 'EMAIL_OTP');
+    const hasAppleProvider = authProviders.some((p) => p.authProviderType === 'APPLE');
+    const pendingCount = this.#cloudClient.pendingApprovalCount();
+
+    const providerRowsHtml =
+      authProviders.length > 0
+        ? authProviders
+            .map((provider) => {
+              const label =
+                provider.authProviderType === 'EMAIL_OTP'
+                  ? 'メール OTP'
+                  : provider.authProviderType === 'APPLE'
+                    ? 'Sign in with Apple'
+                    : String(provider.authProviderType);
+              const detailText = provider.emailAddress ? provider.emailAddress : '連携済み';
+              return `
+                <div class="flat-row" data-auth-provider-row="${this.escapeHtml(provider.authProviderType)}">
+                  <span class="flat-row-name ellipsis-text">${this.escapeHtml(label)}</span>
+                  <span class="muted ellipsis-text account-provider-detail" title="${this.escapeHtml(detailText)}">${this.escapeHtml(detailText)}</span>
+                </div>
+              `;
+            })
+            .join('')
+        : '<div class="empty-state"><p>連携済みの認証手段はありません。</p></div>';
+
+    const hasLinkChallenge = this.#accountOtpLinkState.challengeId !== null;
+    const linkEmailSectionHtml = hasEmailProvider
+      ? ''
+      : `
+        <div class="account-link-block" data-account-link-email>
+          <form data-form="account-link-otp-request" class="form-grid">
+            <div class="field">
+              <label for="account-link-email-input" class="field-label">メールアドレスを追加連携</label>
+              <div class="account-inline-form">
+                <input
+                  id="account-link-email-input"
+                  name="email"
+                  type="email"
+                  autocomplete="email"
+                  value="${this.escapeHtml(this.#accountOtpLinkState.email)}"
+                  placeholder="example@example.com"
+                  required
+                />
+                <button type="submit" class="btn" ${busyAttr}>${hasLinkChallenge ? '再送信' : 'コードを送信'}</button>
+              </div>
+            </div>
+          </form>
+          ${
+            hasLinkChallenge
+              ? `
+                <form data-form="account-link-otp-verify" class="form-grid account-otp-verify-form">
+                  <div class="field">
+                    <label for="account-link-otp-code" class="field-label">連携用6桁コード</label>
+                    <input
+                      id="account-link-otp-code"
+                      name="code"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="6"
+                      autocomplete="one-time-code"
+                      placeholder="000000"
+                      required
+                    />
+                  </div>
+                  <div class="account-action-row">
+                    <button type="submit" class="btn" ${busyAttr}>メール連携を確定</button>
+                    <button type="button" class="btn" data-action="cancel-account-otp-link" ${busyAttr}>キャンセル</button>
+                  </div>
+                </form>
+              `
+              : ''
+          }
+        </div>
+      `;
+
+    const linkAppleSectionHtml = hasAppleProvider
+      ? ''
+      : `
+        <div class="account-link-block" data-account-link-apple>
+          <button type="button" class="btn" data-action="account-apple-link" ${busyAttr}>Sign in with Apple を追加連携</button>
+        </div>
+      `;
+
+    const pendingNoticeHtml =
+      pendingCount > 0
+        ? `<div class="account-meta-row" data-account-pending-summary><span>承認待ち件数</span><span class="num"><strong>${pendingCount}件</strong></span></div>`
+        : '';
+
+    const pendingInitialSyncHtml = this.#pendingCloudInitialSync
+      ? `
+        <section class="card" data-account-pending-initial-sync>
+          <div class="banner banner-warning" role="status">
+            <span>初回クラウド同期が未完了です。既存のローカルデータは保持されています。同期方式を選択してください。</span>
+          </div>
+          <div class="account-action-row">
+            <button type="button" class="btn" data-action="reopen-cloud-initial-sync" ${busyAttr}>同期方式を選択する</button>
+          </div>
+        </section>
+      `
+      : '';
+
+    return `
+      <div role="tabpanel" id="ledger-panel-account" aria-labelledby="ledger-tab-account" data-ledger-panel="account" class="account-section-stack">
+        ${pendingInitialSyncHtml}
+        <section class="card" data-account-profile-card>
+          <h2 class="card-title">アカウント情報</h2>
+          <div class="account-meta-row">
+            <span>フレンドコード</span>
+            <div class="account-friend-code-group">
+              <span class="friend-code-value num" data-account-friend-code>${this.escapeHtml(user.friendCode)}</span>
+              <button type="button" class="btn" data-action="copy-friend-code">コピー</button>
+            </div>
+          </div>
+          ${pendingNoticeHtml}
+          <form data-form="account-update-display-name" class="form-grid">
+            <div class="field">
+              <label for="account-display-name" class="field-label">表示名</label>
+              <div class="account-inline-form">
+                <input
+                  id="account-display-name"
+                  name="displayName"
+                  type="text"
+                  maxlength="16"
+                  value="${this.escapeHtml(displayNameValue)}"
+                  required
+                />
+                <button type="submit" class="btn btn-primary" ${busyAttr}>保存</button>
+              </div>
+            </div>
+          </form>
+          <div class="account-action-row">
+            <button type="button" class="btn" data-action="account-refresh-bootstrap" ${busyAttr}>最新情報を再取得</button>
+            <button type="button" class="btn" data-action="account-logout" ${busyAttr}>ログアウト</button>
+          </div>
+        </section>
+
+        <section class="card" data-account-auth-providers-card>
+          <h2 class="card-title">連携済みの認証手段</h2>
+          <div class="flat-list">${providerRowsHtml}</div>
+          ${linkEmailSectionHtml}
+          ${linkAppleSectionHtml}
+        </section>
+
+        <section class="card" data-account-danger-card>
+          <h2 class="card-title">アカウント削除</h2>
+          <div class="account-action-row">
+            <button type="button" class="btn btn-danger" data-action="open-delete-account-modal" ${busyAttr}>アカウントを削除</button>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  /**
+   * 初回ログイン時に既存ローカルデータが存在する場合に表示する統合選択モーダル HTML を組み立てる。
+   * 端末データのアップロード統合とクラウド側データのみ読み込み（上書き確認ステップ付き）の2択を提供する（`RULE-CLD-003`）。
+   * @param {{ step: 'choose'|'confirmOverwrite', errorMessage?: string|null }} modal 初回統合モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderCloudInitialSyncModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-cloud-sync-modal-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+
+    if (modal.step === 'confirmOverwrite') {
+      return `
+        <div class="modal-header">
+          <h2 id="janbo-modal-title" class="modal-title">クラウドデータで上書き確認</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        ${errorHtml}
+        <p class="modal-message">現在の端末内ローカルデータ（プレイヤー・計算ルール・対局記録）はクラウドへアップロードされず、クラウド側の最新データで上書きされます。よろしいですか？</p>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-action="cloud-initial-sync-back" ${busyAttr}>戻る</button>
+          <button type="button" class="btn btn-danger" data-action="cloud-initial-download-execute" ${busyAttr}>クラウド側のデータで上書きする</button>
+        </div>
+      `;
+    }
+
+    const playerCount = this.#store.players().count();
+    const ruleCount = this.#store.rules().count();
+    const sessionCount = this.#store.sessions().count();
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">初回クラウド同期の選択</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+      </div>
+      ${errorHtml}
+      <p class="modal-message">端末内にローカルデータ（プレイヤー <span class="num">${playerCount}</span>人・計算ルール <span class="num">${ruleCount}</span>件・対局 <span class="num">${sessionCount}</span>件）が存在します。同期方式を選択してください。</p>
+      <div class="initial-sync-actions">
+        <button type="button" class="btn btn-primary" data-action="cloud-initial-upload" ${busyAttr}>現在の端末データをクラウドへアップロードして統合する</button>
+        <button type="button" class="btn" data-action="cloud-initial-download-confirm" ${busyAttr}>クラウド側のデータのみ読み込む</button>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-action="close-modal" ${busyAttr}>閉じる</button>
+      </div>
+    `;
+  }
+
+  /**
+   * 5段階アカウント削除確認モーダル HTML を組み立てる。
+   * 削除処理5段階の影響を明示し、同意チェックボックスの選択後のみ削除実行ボタンを活性化する（`RULE-CLD-004`）。
+   * @param {{ agreed: boolean, errorMessage?: string|null }} modal アカウント削除モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderDeleteAccountModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const deleteDisabledAttr = !modal.agreed || this.#isSubmitting ? 'disabled' : '';
+    const deleteBusyAttr = this.#isSubmitting ? ' aria-busy="true"' : '';
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-delete-account-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">アカウントを削除</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+      </div>
+      ${errorHtml}
+      <p class="modal-message">アカウントを削除すると、次の5段階の処理が実行され、元に戻すことはできません。</p>
+      <ol class="account-delete-steps" data-delete-account-steps>
+        <li>共有対局に残る未引き継ぎゲスト枠の有効な招待をすべて取り消します。</li>
+        <li>共有対局内の本人枠および所有未引き継ぎゲスト枠は、他参加者の過去成績整合性を維持するため参加時点の表示名のみ残し退会済み（匿名化）へ変換します。</li>
+        <li>単独参加の非共有対局をすべて完全に削除します。</li>
+        <li>過去ゲスト引き継ぎ申請の取消・削除を実行します。</li>
+        <li>所有ゲスト台帳・計算ルール・認証情報（Sign in with Apple 連携の失効を含む）・フレンド関係・ワンタイムコードを即時削除し、アカウントを退会完了状態へ変更します。</li>
+      </ol>
+      <label class="checkbox-confirm-row" for="delete-account-confirm-check">
+        <input
+          id="delete-account-confirm-check"
+          type="checkbox"
+          data-action="toggle-delete-account-agree"
+          ${modal.agreed ? 'checked' : ''}
+          ${busyAttr}
+        />
+        <span>上記5段階の削除内容を確認し、アカウント削除に同意します</span>
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+        <button type="button" class="btn btn-danger" data-action="execute-delete-account" ${deleteDisabledAttr}${deleteBusyAttr}>アカウントを完全に削除する</button>
+      </div>
+    `;
   }
 
   /**
@@ -5637,6 +6121,10 @@ export class JanboApp {
       innerHtml = this.renderYakuGuideModalContent(modal);
     } else if (modal.type === 'privacySupport') {
       innerHtml = this.renderPrivacySupportModalContent();
+    } else if (modal.type === 'cloudInitialSync') {
+      innerHtml = this.renderCloudInitialSyncModalContent(modal);
+    } else if (modal.type === 'deleteAccount') {
+      innerHtml = this.renderDeleteAccountModalContent(modal);
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
@@ -7865,6 +8353,44 @@ export class JanboApp {
       } else if (action === 'open-privacy-support') {
         this.validatePrivacySupportGuide();
         this.openModal({ type: 'privacySupport' });
+      } else if (action === 'cancel-account-otp-login') {
+        this.#accountOtpLoginState = { email: this.#accountOtpLoginState.email, challengeId: null, expiresAt: null };
+        this.render();
+      } else if (action === 'cancel-account-otp-link') {
+        this.#accountOtpLinkState = { email: this.#accountOtpLinkState.email, challengeId: null, expiresAt: null };
+        this.render();
+      } else if (action === 'account-apple-login') {
+        void this.handleAccountAppleAuth({ linkToCurrentUser: false });
+      } else if (action === 'account-apple-link') {
+        void this.handleAccountAppleAuth({ linkToCurrentUser: true });
+      } else if (action === 'copy-friend-code') {
+        const user = this.#cloudClient.currentUser();
+        if (!user || !user.friendCode) {
+          throw new Error('ログイン中のフレンドコードが取得できません。');
+        }
+        this.copyTextWithFallback(user.friendCode, 'フレンドコード');
+      } else if (action === 'account-refresh-bootstrap') {
+        void this.handleAccountRefreshBootstrap();
+      } else if (action === 'account-logout') {
+        void this.handleAccountLogout();
+      } else if (action === 'reopen-cloud-initial-sync') {
+        if (!this.#cloudClient.isAuthenticated()) {
+          throw new Error('初回クラウド同期を選択するにはログインが必要です。');
+        }
+        this.openModal({
+          type: 'cloudInitialSync',
+          step: 'choose',
+          errorMessage: null,
+        });
+      } else if (action === 'open-delete-account-modal') {
+        if (!this.#cloudClient.isAuthenticated()) {
+          throw new Error('アカウント削除を実行するにはログインが必要です。');
+        }
+        this.openModal({
+          type: 'deleteAccount',
+          agreed: false,
+          errorMessage: null,
+        });
       } else if (action === 'copy-broken-storage') {
         const brokenRaw =
           this.#storage && typeof this.#storage.brokenRawData === 'function'
@@ -8133,13 +8659,65 @@ export class JanboApp {
   }
 
   /**
-   * メイン画面領域のフォーム送信イベント（プレイヤー新規追加）を処理する。
-   * 処理中フラグで二重送信を抑止しながらドメインへ登録する。
+   * メイン画面領域のフォーム送信イベント（プレイヤー新規追加・アカウント認証・表示名更新・追加連携）を処理する。
+   * 処理中フラグで二重送信を抑止しながらドメインまたはクラウドクライアントへ委譲する。
    * @param {SubmitEvent} event フォーム送信イベント
    */
   handleRootSubmit(event) {
     const form = event.target;
-    if (form?.dataset?.form !== 'add-player') return;
+    const formName = form?.dataset?.form;
+    if (!formName) return;
+
+    if (formName === 'account-otp-request') {
+      event.preventDefault();
+      const fd = new FormData(form);
+      void this.handleAccountOtpRequest({
+        email: String(fd.get('email') ?? ''),
+        linkToCurrentUser: false,
+      });
+      return;
+    }
+
+    if (formName === 'account-otp-verify') {
+      event.preventDefault();
+      const fd = new FormData(form);
+      void this.handleAccountOtpVerify({
+        code: String(fd.get('code') ?? ''),
+        linkToCurrentUser: false,
+      });
+      return;
+    }
+
+    if (formName === 'account-link-otp-request') {
+      event.preventDefault();
+      const fd = new FormData(form);
+      void this.handleAccountOtpRequest({
+        email: String(fd.get('email') ?? ''),
+        linkToCurrentUser: true,
+      });
+      return;
+    }
+
+    if (formName === 'account-link-otp-verify') {
+      event.preventDefault();
+      const fd = new FormData(form);
+      void this.handleAccountOtpVerify({
+        code: String(fd.get('code') ?? ''),
+        linkToCurrentUser: true,
+      });
+      return;
+    }
+
+    if (formName === 'account-update-display-name') {
+      event.preventDefault();
+      const fd = new FormData(form);
+      void this.handleAccountDisplayNameUpdate(
+        String(fd.get('displayName') ?? '')
+      );
+      return;
+    }
+
+    if (formName !== 'add-player') return;
     event.preventDefault();
     if (this.#isSubmitting) return;
     this.#isSubmitting = true;
@@ -8163,6 +8741,321 @@ export class JanboApp {
       this.#isSubmitting = false;
       this.applyPendingPwaReloadIfSafe();
     }
+  }
+
+  /**
+   * クラウド非同期操作を二重送信抑止（`#isSubmitting`）と統一エラー通知付きで実行する。
+   * 処理中は全送信ボタンを非活性・`aria-busy="true"` とし、二重送信要求時は進行中の `#lastCloudActionPromise` を上書きせず `null` を返す。
+   * 失敗時はエラーを握り潰さずインラインバナーおよびトーストへ明示通知する。
+   * @param {() => Promise<any>} taskFn 実行する非同期処理
+   * @param {{ modalErrorTarget?: 'cloudInitialSync'|'deleteAccount'|null }} [options] モーダル内エラー表示オプション
+   * @returns {Promise<{ ok: boolean, value?: any, error?: Error }>|null} 実行結果 Promise（二重送信抑止時は `null`）
+   */
+  runCloudAction(taskFn, options = {}) {
+    if (this.#isSubmitting) return null;
+    const actionPromise = (async () => {
+      this.#isSubmitting = true;
+      this.#inlineBannerError = null;
+      if (
+        options.modalErrorTarget &&
+        this.#activeModal &&
+        this.#activeModal.type === options.modalErrorTarget
+      ) {
+        this.#activeModal.errorMessage = null;
+      }
+      this.render();
+      try {
+        const value = await taskFn();
+        this.#isSubmitting = false;
+        this.render();
+        return { ok: true, value };
+      } catch (err) {
+        this.#isSubmitting = false;
+        const error = err instanceof Error ? err : new Error(String(err));
+        const msg = error.message;
+        if (
+          options.modalErrorTarget &&
+          this.#activeModal &&
+          this.#activeModal.type === options.modalErrorTarget
+        ) {
+          this.#activeModal.errorMessage = msg;
+        } else {
+          this.#inlineBannerError = msg;
+        }
+        this.showToast(msg, { isError: true });
+        this.render();
+        return { ok: false, error };
+      } finally {
+        this.#isSubmitting = false;
+        this.applyPendingPwaReloadIfSafe();
+      }
+    })();
+    this.#lastCloudActionPromise = actionPromise;
+    return actionPromise;
+  }
+
+  /**
+   * クラウド `bootstrap` 応答をローカルストアへ2段階整合性検証付きで反映し、画面ドラフト・統計状態を同期する。
+   * @param {object} bootstrap `GET /api/v1/sync/bootstrap` 応答
+   */
+  applyBootstrapToLocalStore(bootstrap) {
+    const jsonText = this.#cloudClient.buildLocalStoreJsonFromBootstrap(bootstrap);
+    this.#store.importJson(jsonText, { confirmed: true });
+    this.#bootError = null;
+    this.#playerLedgerQuery = '';
+    this.#playerLedgerLimit = 20;
+    this.resetAllStatsState();
+    this.resetInlineDraftForCurrentSession();
+    const user = this.#cloudClient.currentUser();
+    this.#accountDisplayNameDraft = user ? user.displayName : null;
+  }
+
+  /**
+   * ログイン完了直後の初回同期フロー（`RULE-CLD-003`）を実行する。
+   * 端末内に既存ローカルデータがある場合は自動上書きせず2択の統合確認モーダルを開き、空の場合は確認モーダルを省略して自動で `bootstrap` を読み込む。
+   */
+  async completeCloudLoginFlow() {
+    this.#accountOtpLoginState = { email: '', challengeId: null, expiresAt: null };
+    this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
+
+    if (this.#cloudClient.hasLocalUserData(this.#store)) {
+      await this.#cloudClient.getAccount();
+      const user = this.#cloudClient.currentUser();
+      this.#accountDisplayNameDraft = user ? user.displayName : null;
+      this.#pendingCloudInitialSync = true;
+      this.showToast('ログインしました。ローカルデータの同期方式を選択してください。');
+      this.openModal({
+        type: 'cloudInitialSync',
+        step: 'choose',
+        errorMessage: null,
+      });
+      return;
+    }
+
+    this.#pendingCloudInitialSync = false;
+    const bootstrap = await this.#cloudClient.getBootstrap();
+    this.applyBootstrapToLocalStore(bootstrap);
+    this.showToast('ログインし、クラウドデータを読み込みました。');
+  }
+
+  /**
+   * メールワンタイムコード（OTP）送信リクエストを実行する（未ログイン時ログイン用・ログイン時追加連携用共用）。
+   * @param {{ email: string, linkToCurrentUser: boolean }} params 送信パラメータ
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleAccountOtpRequest(params) {
+    const trimmedEmail = String(params.email ?? '').trim();
+    if (params.linkToCurrentUser) {
+      this.#accountOtpLinkState.email = trimmedEmail;
+    } else {
+      this.#accountOtpLoginState.email = trimmedEmail;
+    }
+    return this.runCloudAction(async () => {
+      const result = await this.#cloudClient.requestOtp(trimmedEmail);
+      if (params.linkToCurrentUser) {
+        this.#accountOtpLinkState = {
+          email: trimmedEmail,
+          challengeId: result.challengeId,
+          expiresAt: result.expiresAt,
+        };
+      } else {
+        this.#accountOtpLoginState = {
+          email: trimmedEmail,
+          challengeId: result.challengeId,
+          expiresAt: result.expiresAt,
+        };
+      }
+      this.showToast('6桁の認証コードを送信しました。');
+      return result;
+    });
+  }
+
+  /**
+   * メールワンタイムコード（OTP）検証を実行し、ログイン完了処理または追加認証連携を確定する。
+   * @param {{ code: string, linkToCurrentUser: boolean }} params 検証パラメータ
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleAccountOtpVerify(params) {
+    return this.runCloudAction(async () => {
+      const state = params.linkToCurrentUser
+        ? this.#accountOtpLinkState
+        : this.#accountOtpLoginState;
+      const selfPlayer = this.#store.selfPlayer();
+      const result = await this.#cloudClient.verifyOtp({
+        challengeId: state.challengeId ?? '',
+        code: params.code,
+        displayName: params.linkToCurrentUser ? null : selfPlayer ? selfPlayer.name() : null,
+        linkToCurrentUser: params.linkToCurrentUser,
+      });
+
+      if (params.linkToCurrentUser) {
+        this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
+        await this.#cloudClient.getAccount();
+        this.showToast('メールアドレスをアカウントへ追加連携しました。');
+        return result;
+      }
+
+      await this.completeCloudLoginFlow();
+      return result;
+    });
+  }
+
+  /**
+   * 注入された `appleAuthProvider` 経由で Sign in with Apple によるログインまたは追加認証連携を実行する。
+   * プロバイダ未提供環境では暗黙補完せず明示エラーを通知する。
+   * @param {{ linkToCurrentUser: boolean }} params 実行モード
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleAccountAppleAuth(params) {
+    return this.runCloudAction(async () => {
+      const credentials = await this.#cloudClient.obtainAppleCredentials();
+      const selfPlayer = this.#store.selfPlayer();
+      const displayName =
+        credentials.displayName ?? (!params.linkToCurrentUser && selfPlayer ? selfPlayer.name() : null);
+      const result = await this.#cloudClient.authenticateWithApple({
+        idToken: credentials.idToken,
+        authorizationCode: credentials.authorizationCode,
+        displayName,
+        linkToCurrentUser: params.linkToCurrentUser,
+      });
+
+      if (params.linkToCurrentUser) {
+        await this.#cloudClient.getAccount();
+        this.showToast('Sign in with Apple をアカウントへ追加連携しました。');
+        return result;
+      }
+
+      await this.completeCloudLoginFlow();
+      return result;
+    });
+  }
+
+  /**
+   * ログイン中アカウントの表示名を楽観ロック付き（`PATCH /api/v1/account`）で更新する。
+   * `409 Conflict` 検知時は最新プロフィールを画面へ反映し、自動上書きせず競合エラーを明示通知する。
+   * @param {string} displayName 更新後の表示名
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleAccountDisplayNameUpdate(displayName) {
+    this.#accountDisplayNameDraft = String(displayName ?? '');
+    return this.runCloudAction(async () => {
+      const currentUser = this.#cloudClient.currentUser();
+      if (!currentUser) {
+        throw new Error('表示名を更新するにはログインが必要です。');
+      }
+      const baseVersion = currentUser.lockVersion;
+      try {
+        const result = await this.#cloudClient.updateDisplayName(displayName, baseVersion);
+        this.#accountDisplayNameDraft = result.user.displayName;
+        this.showToast('表示名を更新しました。');
+        return result;
+      } catch (err) {
+        if (err && err.status === 409) {
+          const latestUser = this.#cloudClient.currentUser();
+          this.#accountDisplayNameDraft = latestUser ? latestUser.displayName : null;
+        }
+        throw err;
+      }
+    });
+  }
+
+  /**
+   * クラウド最新状態（`GET /api/v1/sync/bootstrap`）を再取得してアカウント情報および承認待ち件数バッジを更新する。
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleAccountRefreshBootstrap() {
+    return this.runCloudAction(async () => {
+      const bootstrap = await this.#cloudClient.getBootstrap();
+      const user = this.#cloudClient.currentUser();
+      this.#accountDisplayNameDraft = user ? user.displayName : null;
+      this.showToast('クラウドの最新状態を取得しました。');
+      return bootstrap;
+    });
+  }
+
+  /**
+   * ログアウト（`POST /api/v1/auth/logout`）を実行して認証トークンと同期状態を破棄し、未ログイン状態へ復帰する。
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleAccountLogout() {
+    return this.runCloudAction(async () => {
+      const result = await this.#cloudClient.logout();
+      this.#accountOtpLoginState = { email: '', challengeId: null, expiresAt: null };
+      this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
+      this.#accountDisplayNameDraft = null;
+      this.#pendingCloudInitialSync = false;
+      this.showToast('ログアウトしました。');
+      return result;
+    });
+  }
+
+  /**
+   * 初回ローカルデータ統合選択モーダルで「現在の端末データをクラウドへアップロードして統合する」を実行する（`RULE-CLD-003`）。
+   * 通信失敗時は既存ローカルデータを破棄せずモーダル内エラーとして明示通知し、同期を中断する。
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleCloudInitialUpload() {
+    return this.runCloudAction(
+      async () => {
+        const uploaded = await this.#cloudClient.initialUpload(this.#store);
+        const bootstrap = await this.#cloudClient.getBootstrap();
+        this.applyBootstrapToLocalStore(bootstrap);
+        this.#pendingCloudInitialSync = false;
+        this.closeModal({ deferPwaReload: true, force: true });
+        this.showToast(
+          `ローカルデータをクラウドへ統合しました（対局 ${uploaded.uploaded.sessionCount}件・ゲスト ${uploaded.uploaded.guestCount}人）。`
+        );
+        return uploaded;
+      },
+      { modalErrorTarget: 'cloudInitialSync' }
+    );
+  }
+
+  /**
+   * 初回ローカルデータ統合選択モーダルで「クラウド側のデータのみ読み込む」の上書き確定を実行する（`RULE-CLD-003`）。
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleCloudInitialDownload() {
+    return this.runCloudAction(
+      async () => {
+        const bootstrap = await this.#cloudClient.getBootstrap();
+        this.applyBootstrapToLocalStore(bootstrap);
+        this.#pendingCloudInitialSync = false;
+        this.closeModal({ deferPwaReload: true, force: true });
+        this.showToast('クラウド側のデータを読み込みました。');
+        return bootstrap;
+      },
+      { modalErrorTarget: 'cloudInitialSync' }
+    );
+  }
+
+  /**
+   * 5段階アカウント削除確認モーダルからの削除確定（`DELETE /api/v1/account`）を実行する（`RULE-CLD-004`）。
+   * 同意チェック未選択時は拒否し、削除確定後は認証状態を破棄して未ログイン状態へ復帰する。
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleAccountDeleteExecute() {
+    return this.runCloudAction(
+      async () => {
+        if (!this.#activeModal || this.#activeModal.type !== 'deleteAccount' || !this.#activeModal.agreed) {
+          throw new Error('アカウント削除の確認チェックを選択してください。');
+        }
+        const currentUser = this.#cloudClient.currentUser();
+        const baseVersion =
+          currentUser && Number.isSafeInteger(currentUser.lockVersion)
+            ? currentUser.lockVersion
+            : null;
+        const result = await this.#cloudClient.deleteAccount(baseVersion);
+        this.#accountOtpLoginState = { email: '', challengeId: null, expiresAt: null };
+        this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
+        this.#accountDisplayNameDraft = null;
+        this.#pendingCloudInitialSync = false;
+        this.closeModal({ deferPwaReload: true, force: true });
+        this.showToast('アカウントを削除しました。未ログイン状態へ復帰しました。');
+        return result;
+      },
+      { modalErrorTarget: 'deleteAccount' }
+    );
   }
 
   /**
@@ -8398,6 +9291,9 @@ export class JanboApp {
    */
   handleModalClick(event) {
     if (event.target.dataset?.action === 'modal-backdrop') {
+      if (this.isCloudModalBusy()) {
+        return;
+      }
       this.closeModal();
       return;
     }
@@ -8762,6 +9658,20 @@ export class JanboApp {
         this.openConfirmDeleteRuleModal(target.dataset.ruleId);
       } else if (action === 'confirm-delete-session') {
         this.openConfirmDeleteSessionModal(target.dataset.sessionId);
+      } else if (action === 'cloud-initial-upload' && this.#activeModal.type === 'cloudInitialSync') {
+        void this.handleCloudInitialUpload();
+      } else if (action === 'cloud-initial-download-confirm' && this.#activeModal.type === 'cloudInitialSync') {
+        this.#activeModal.step = 'confirmOverwrite';
+        this.#activeModal.errorMessage = null;
+        this.renderModal();
+      } else if (action === 'cloud-initial-sync-back' && this.#activeModal.type === 'cloudInitialSync') {
+        this.#activeModal.step = 'choose';
+        this.#activeModal.errorMessage = null;
+        this.renderModal();
+      } else if (action === 'cloud-initial-download-execute' && this.#activeModal.type === 'cloudInitialSync') {
+        void this.handleCloudInitialDownload();
+      } else if (action === 'execute-delete-account' && this.#activeModal.type === 'deleteAccount') {
+        void this.handleAccountDeleteExecute();
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -8855,6 +9765,14 @@ export class JanboApp {
     const target = event.target;
     if (event.type === 'change' && target?.dataset?.action === 'import-json-file') {
       this.handleImportJsonFile(target);
+      return;
+    }
+    if (
+      this.#activeModal?.type === 'deleteAccount' &&
+      target?.dataset?.action === 'toggle-delete-account-agree'
+    ) {
+      this.#activeModal.agreed = Boolean(target.checked);
+      this.renderModal();
       return;
     }
     const numericMode = target?.dataset?.numericMode;
