@@ -5,12 +5,13 @@
   "type": "module",
   "description": "麻雀スコア・集計アプリ 雀卓",
   "scripts": {
-    "test": "node --test tests/domain.test.mjs tests/ui.test.mjs",
+    "test": "node --test tests/domain.test.mjs tests/hand.test.mjs tests/ui.test.mjs tests/cloud-sync.test.mjs tests/ui-phase2.test.mjs tests/ui-phase3.test.mjs tests/privacy.test.mjs tests/ios-phase4.test.mjs",
     "build": "node scripts/build-index.mjs",
     "ios:assets": "node scripts/generate-ios-assets.mjs",
     "ios:sync": "npm run build && npm run ios:assets && npx cap sync ios"
   },
   "dependencies": {
+    "@capacitor/app": "^8.1.3",
     "@capacitor/core": "^8.7.2",
     "@capacitor/filesystem": "^8.1.7",
     "@capacitor/ios": "^8.7.2",

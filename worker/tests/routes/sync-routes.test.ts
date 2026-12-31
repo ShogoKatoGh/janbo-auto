@@ -1,0 +1,465 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { WorkerConfig } from '../../src/config/WorkerConfig.js';
+import type { WorkerEnv } from '../../src/config/WorkerEnv.js';
+import { D1DatabaseGateway } from '../../src/db/D1DatabaseGateway.js';
+import { WorkerRouter } from '../../src/router/WorkerRouter.js';
+import { InMemoryIdempotencyStore } from '../../src/security/InMemoryIdempotencyStore.js';
+import { InMemoryRateLimiter } from '../../src/security/InMemoryRateLimiter.js';
+import { FixedClock } from '../fakes/FixedClock.js';
+import { RecordingEmailSender } from '../fakes/RecordingEmailSender.js';
+import { StubAppleIdentityClient } from '../fakes/StubAppleIdentityClient.js';
+import { SqliteD1Database } from '../harness/SqliteD1Database.js';
+import { SqliteDurableObjectNamespace } from '../harness/SqliteDurableObjectNamespace.js';
+
+const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
+const MIGRATION_SQL = readFileSync(
+  resolve(CURRENT_DIR, '../../migrations/0001_initial.sql'),
+  'utf-8',
+);
+
+const TEST_ENCRYPTION_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+
+describe('初回ローカル統合（initial-upload）および初期取得（bootstrap）API 実 SQLite 結合テスト', () => {
+  let db: SqliteD1Database;
+  let gateway: D1DatabaseGateway;
+  let clock: FixedClock;
+  let emailSender: RecordingEmailSender;
+  let appleClient: StubAppleIdentityClient;
+  let rateLimiter: InMemoryRateLimiter;
+  let idempotencyStore: InMemoryIdempotencyStore;
+  let roomNamespace: SqliteDurableObjectNamespace;
+  let env: WorkerEnv;
+  let router: WorkerRouter;
+
+  const callApi = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    bearerToken?: string,
+  ): Promise<Response> => {
+    const headers: Record<string, string> = {
+      'CF-Connecting-IP': '203.0.113.30',
+    };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (bearerToken !== undefined) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
+    return router.handle(
+      new Request(`https://jantaku.app${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+    );
+  };
+
+  const createSampleInitialPayload = (mutationId: string) => ({
+    mutationId,
+    selfPlayerId: 'p-self',
+    players: [
+      { id: 'p-self', name: '自分太郎' },
+      { id: 'p-2', name: 'ゲスト花子' },
+      { id: 'p-3', name: 'ゲスト次郎' },
+      { id: 'p-4', name: 'ゲスト三郎' },
+    ],
+    rules: [
+      {
+        id: 'rule-1030',
+        name: '定番ワンスリー (10-30)',
+        isPreset: true,
+        startPoints: 25000,
+        returnPoints: 30000,
+        uma: [30, 10, -10, -30],
+        roundingUnit: 1000,
+        roundingMethod: 'goshya',
+        tieRule: 'split',
+        tobiEnabled: true,
+        tobiBonus: 10,
+        hakoshita: true,
+        yakitoriEnabled: false,
+        yakitoriPenalty: 0,
+        yakitoriMode: 'top',
+      },
+    ],
+    sessions: [
+      {
+        id: 'sess-raw-1',
+        date: '2026-03-28',
+        memo: '週末セット',
+        inputMode: 'raw',
+        ruleId: 'rule-1030',
+        ruleAdjustment: {
+          yakitoriEnabled: true,
+          yakitoriPenalty: 15.5,
+          yakitoriMode: 'split',
+        },
+        playerIds: ['p-self', 'p-2', 'p-3', 'p-4'],
+        rate: 50,
+        chipPrice: 100,
+        chips: { 'p-self': 2, 'p-2': -2, 'p-3': 0, 'p-4': 0 },
+        feePayments: { 'p-self': 4000, 'p-2': 0, 'p-3': 0, 'p-4': 0 },
+        feeSplitMode: 'equal',
+        manualFeeShares: {},
+        games: [
+          {
+            id: 'hg-raw-1',
+            entries: [
+              { playerId: 'p-self', seatOrder: 0, rawScore: 45000, directPoint: null, bustedBy: null, yakitori: false },
+              { playerId: 'p-2', seatOrder: 1, rawScore: 30000, directPoint: null, bustedBy: null, yakitori: false },
+              { playerId: 'p-3', seatOrder: 2, rawScore: 27000, directPoint: null, bustedBy: null, yakitori: false },
+              { playerId: 'p-4', seatOrder: 3, rawScore: -2000, directPoint: null, bustedBy: 'p-self', yakitori: true },
+            ],
+          },
+        ],
+        settledTransfers: [{ fromPlayerId: 'p-4', toPlayerId: 'p-self', amount: 3500 }],
+      },
+      {
+        id: 'sess-point-1',
+        date: '2026-03-29',
+        memo: 'ポイント直接入力',
+        inputMode: 'point',
+        ruleId: null,
+        ruleAdjustment: null,
+        playerIds: ['p-self', 'p-2', 'p-3', 'p-4'],
+        rate: 100,
+        chipPrice: 0,
+        chips: {},
+        feePayments: {},
+        feeSplitMode: 'equal',
+        manualFeeShares: {},
+        games: [
+          {
+            id: 'hg-point-1',
+            entries: [
+              { playerId: 'p-self', seatOrder: 0, rawScore: null, directPoint: 42.5, bustedBy: null, yakitori: false },
+              { playerId: 'p-2', seatOrder: 1, rawScore: null, directPoint: 10.5, bustedBy: null, yakitori: false },
+              { playerId: 'p-3', seatOrder: 2, rawScore: null, directPoint: -18.0, bustedBy: null, yakitori: false },
+              { playerId: 'p-4', seatOrder: 3, rawScore: null, directPoint: -35.0, bustedBy: null, yakitori: false },
+            ],
+          },
+        ],
+        settledTransfers: [],
+      },
+    ],
+  });
+
+  beforeEach(() => {
+    db = new SqliteD1Database(':memory:');
+    db.applySql(MIGRATION_SQL);
+    gateway = new D1DatabaseGateway(db);
+    clock = new FixedClock('2026-04-01T12:00:00.000Z');
+    emailSender = new RecordingEmailSender();
+    appleClient = new StubAppleIdentityClient();
+    rateLimiter = new InMemoryRateLimiter();
+    idempotencyStore = new InMemoryIdempotencyStore();
+    roomNamespace = new SqliteDurableObjectNamespace(() => env, clock);
+    env = {
+      DB: db,
+      GAME_SESSION_ROOM: roomNamespace,
+      APP_PUBLIC_BASE_URL: 'https://jantaku.app',
+      ALLOWED_CORS_ORIGINS: 'https://jantaku.app,http://localhost:8080',
+      APPLE_BUNDLE_ID: 'io.github.shogokatogh.tenbako',
+      APPLE_SERVICE_ID: 'io.github.shogokatogh.tenbako.web',
+      RESEND_FROM_ADDRESS: 'noreply@mail.jantaku.app',
+      JWT_SIGNING_SECRET: 'jwt-signing-secret-must-be-at-least-32-bytes',
+      TOKEN_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY,
+      RESEND_API_KEY: 're_test_key',
+      APPLE_TEAM_ID: 'TEAM123456',
+      APPLE_KEY_ID: 'KEY1234567',
+      APPLE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----',
+    };
+    router = new WorkerRouter(new WorkerConfig(env), {
+      emailSender,
+      appleIdentityClient: appleClient,
+      rateLimiter,
+      idempotencyStore,
+      clock,
+    });
+  });
+
+  afterEach(() => {
+    roomNamespace.close();
+    db.close();
+  });
+
+  it('POST /api/v1/sync/initial-upload は実効ルール凍結・selfPlayerId 紐付け・mutationId 冪等・バリデーション拒否を厳格実行する', async () => {
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', createSampleInitialPayload('m-0'))).status).toBe(
+      401,
+    );
+
+    appleClient.register({
+      idToken: 'apple-sync-1',
+      subjectId: 'sub-sync-1',
+      audience: 'io.github.shogokatogh.tenbako',
+      email: 'sync@example.com',
+      isPrivateEmail: false,
+      refreshToken: 'rt-sync-1',
+    });
+    const login = (await (
+      await callApi('POST', '/api/v1/auth/apple', {
+        idToken: 'apple-sync-1',
+        authorizationCode: 'code:sub-sync-1',
+        deviceName: 'iOS App',
+        displayName: '同期太郎',
+      })
+    ).json()) as { accessToken: string; user: { userId: string } };
+
+    // バリデーションエラー時は 400 で DB に1行も書かれないこと（素点合計不一致・不正日付・ポイント入力時焼き鳥・ウマ合計非0・ポイント合計非0・未知ルール調整キー・重複移動ペア・mutationId欠落）
+    const badRawPayload = createSampleInitialPayload('m-bad-1');
+    badRawPayload.sessions[0]!.games[0]!.entries[0]!.rawScore = 46000;
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', badRawPayload, login.accessToken)).status).toBe(
+      400,
+    );
+    const badDatePayload = createSampleInitialPayload('m-bad-2');
+    badDatePayload.sessions[0]!.date = '2026-02-30';
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', badDatePayload, login.accessToken)).status).toBe(
+      400,
+    );
+    const badPointPayload = createSampleInitialPayload('m-bad-3');
+    badPointPayload.sessions[1]!.games[0]!.entries[0]!.yakitori = true;
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', badPointPayload, login.accessToken)).status).toBe(
+      400,
+    );
+    const badUmaPayload = createSampleInitialPayload('m-bad-4');
+    badUmaPayload.rules[0]!.uma = [30, 10, -10, -20];
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', badUmaPayload, login.accessToken)).status).toBe(
+      400,
+    );
+    const badPointSumPayload = createSampleInitialPayload('m-bad-5');
+    badPointSumPayload.sessions[1]!.games[0]!.entries[0]!.directPoint = 43.0;
+    expect(
+      (await callApi('POST', '/api/v1/sync/initial-upload', badPointSumPayload, login.accessToken)).status,
+    ).toBe(400);
+    const badAdjPayload = createSampleInitialPayload('m-bad-6');
+    (badAdjPayload.sessions[0]!.ruleAdjustment as Record<string, unknown>).unknownKey = true;
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', badAdjPayload, login.accessToken)).status).toBe(
+      400,
+    );
+    const dupTransferPayload = createSampleInitialPayload('m-bad-7');
+    dupTransferPayload.sessions[0]!.settledTransfers = [
+      { fromPlayerId: 'p-4', toPlayerId: 'p-self', amount: 3500 },
+      { fromPlayerId: 'p-4', toPlayerId: 'p-self', amount: 1000 },
+    ];
+    expect(
+      (await callApi('POST', '/api/v1/sync/initial-upload', dupTransferPayload, login.accessToken)).status,
+    ).toBe(400);
+    const missingMutPayload = createSampleInitialPayload('');
+    expect(
+      (await callApi('POST', '/api/v1/sync/initial-upload', missingMutPayload, login.accessToken)).status,
+    ).toBe(400);
+    expect((await callApi('GET', '/api/v1/sync/initial-upload', undefined, login.accessToken)).status).toBe(
+      405,
+    );
+    expect((await callApi('POST', '/api/v1/sync/bootstrap', {}, login.accessToken)).status).toBe(405);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_GAME_SESSION`))?.cnt,
+    ).toBe(0);
+
+    // 正常アップロード
+    const payload = createSampleInitialPayload('mut-initial-001');
+    const uploadRes = await callApi('POST', '/api/v1/sync/initial-upload', payload, login.accessToken);
+    expect(uploadRes.status).toBe(200);
+    const uploadBody = (await uploadRes.json()) as {
+      mutationId: string;
+      uploaded: { guestCount: number; ruleCount: number; sessionCount: number; halfGameCount: number };
+    };
+    expect(uploadBody).toEqual({
+      mutationId: 'mut-initial-001',
+      uploaded: {
+        guestCount: 3,
+        ruleCount: 1,
+        sessionCount: 2,
+        halfGameCount: 2,
+      },
+    });
+
+    // ruleAdjustment 適用後の実効ルールが T_GAME_SESSION.APPLIED_* へ凍結保存されていること
+    const storedRawSession = await gateway.queryFirst<{
+      APPLIED_YAKITORI_ENABLED_FLG: number;
+      APPLIED_YAKITORI_PENALTY_TENTH: number;
+      APPLIED_YAKITORI_MODE_TYPE: string;
+    }>(
+      `SELECT APPLIED_YAKITORI_ENABLED_FLG, APPLIED_YAKITORI_PENALTY_TENTH, APPLIED_YAKITORI_MODE_TYPE
+         FROM T_GAME_SESSION WHERE GAME_SESSION_ID = 'sess-raw-1'`,
+    );
+    expect(storedRawSession).toEqual({
+      APPLIED_YAKITORI_ENABLED_FLG: 1,
+      APPLIED_YAKITORI_PENALTY_TENTH: 155,
+      APPLIED_YAKITORI_MODE_TYPE: 'split',
+    });
+
+    // selfPlayerId は USER 枠・他3名は GUEST 枠へ紐づけられていること
+    const slots = await gateway.queryAll<{
+      PARTICIPANT_SLOT_NO: number;
+      PARTICIPANT_TYPE: string;
+      USER_ID: string | null;
+      GUEST_PLAYER_ID: string | null;
+    }>(
+      `SELECT PARTICIPANT_SLOT_NO, PARTICIPANT_TYPE, USER_ID, GUEST_PLAYER_ID
+         FROM T_GAME_PARTICIPANT WHERE GAME_SESSION_ID = 'sess-raw-1' ORDER BY PARTICIPANT_SLOT_NO`,
+    );
+    expect(slots).toEqual([
+      { PARTICIPANT_SLOT_NO: 1, PARTICIPANT_TYPE: 'USER', USER_ID: login.user.userId, GUEST_PLAYER_ID: null },
+      { PARTICIPANT_SLOT_NO: 2, PARTICIPANT_TYPE: 'GUEST', USER_ID: null, GUEST_PLAYER_ID: 'p-2' },
+      { PARTICIPANT_SLOT_NO: 3, PARTICIPANT_TYPE: 'GUEST', USER_ID: null, GUEST_PLAYER_ID: 'p-3' },
+      { PARTICIPANT_SLOT_NO: 4, PARTICIPANT_TYPE: 'GUEST', USER_ID: null, GUEST_PLAYER_ID: 'p-4' },
+    ]);
+
+    // 同一 mutationId 再送時は冪等返却（200 かつ二重登録されない）
+    const replayRes = await callApi('POST', '/api/v1/sync/initial-upload', payload, login.accessToken);
+    expect(replayRes.status).toBe(200);
+    expect(await replayRes.json()).toEqual(uploadBody);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_GAME_SESSION`))?.cnt,
+    ).toBe(2);
+
+    // 別 mutationId で重複 ID を送信した場合は 409 Conflict
+    const conflictRes = await callApi(
+      'POST',
+      '/api/v1/sync/initial-upload',
+      createSampleInitialPayload('mut-initial-002'),
+      login.accessToken,
+    );
+    expect(conflictRes.status).toBe(409);
+    expect(((await conflictRes.json()) as { error: { code: string } }).error.code).toBe(
+      'INITIAL_UPLOAD_CONFLICT',
+    );
+  });
+
+  it('GET /api/v1/sync/bootstrap は自己可視 ACTIVE 対局・承認待ち合算件数のみ返し、他者未参加対局・DELETED 対局・暗号化トークンを厳格除外する', async () => {
+    expect((await callApi('GET', '/api/v1/sync/bootstrap')).status).toBe(401);
+
+    const nowIso = clock.now().toIsoString();
+    appleClient.register({
+      idToken: 'apple-boot-1',
+      subjectId: 'sub-boot-1',
+      audience: 'io.github.shogokatogh.tenbako',
+      email: 'boot@example.com',
+      isPrivateEmail: false,
+      refreshToken: 'rt-boot-secret-never-leak',
+    });
+    const login = (await (
+      await callApi('POST', '/api/v1/auth/apple', {
+        idToken: 'apple-boot-1',
+        authorizationCode: 'code:sub-boot-1',
+        deviceName: 'iOS App',
+        displayName: '初期取得太郎',
+      })
+    ).json()) as { accessToken: string; user: { userId: string } };
+    const meId = login.user.userId;
+
+    // 初回統合で2対局（sess-raw-1, sess-point-1）を登録
+    await callApi(
+      'POST',
+      '/api/v1/sync/initial-upload',
+      createSampleInitialPayload('mut-boot-1'),
+      login.accessToken,
+    );
+
+    // 他者ユーザー・他者未参加対局・自己参加 DELETED 対局・自己作成 PRIVATE（本人未参加）対局・フレンド申請・引き継ぎ申請を投入
+    await gateway.executeBatch([
+      {
+        sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-friend-1', 'FRND2345', '申請花子', 'ACTIVE', ?, NULL, 1, ?, ?)`,
+        bindings: [nowIso, nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-friend-2', 'FRND6789', '既友次郎', 'ACTIVE', ?, NULL, 1, ?, ?)`,
+        bindings: [nowIso, nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO M_GUEST_PLAYER (OWNER_USER_ID, GUEST_PLAYER_ID, PLAYER_NAME, LINKED_USER_ID, LINKED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-friend-2', 'g-f2-1', '初期取得太郎ゲスト', NULL, NULL, 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+      // 1) 自分宛て PENDING フレンド申請（承認待ちカウント +1）
+      {
+        sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-friend-1', ?, 'PENDING', NULL, ?, NULL, 1, ?, ?)`,
+        bindings: [meId, nowIso, nowIso, nowIso],
+      },
+      // 2) 自分から送信した PENDING フレンド申請（自分宛てでないためカウント対象外）
+      {
+        sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES (?, 'u-friend-2', 'PENDING', NULL, ?, NULL, 1, ?, ?)`,
+        bindings: [meId, nowIso, nowIso, nowIso],
+      },
+      // 3) 自分宛て PENDING 引き継ぎ申請（承認待ちカウント +1 → 合計 2）
+      {
+        sql: `INSERT INTO T_GUEST_CLAIM_REQUEST (CLAIM_REQUEST_ID, OWNER_USER_ID, GUEST_PLAYER_ID, TARGET_USER_ID, CLAIM_STATUS, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('claim-to-me', 'u-friend-2', 'g-f2-1', ?, 'PENDING', ?, NULL, 1, ?, ?)`,
+        bindings: [meId, nowIso, nowIso, nowIso],
+      },
+      // 他者未参加対局（除外必須）
+      {
+        sql: `INSERT INTO T_GAME_SESSION (GAME_SESSION_ID, GAME_DATE, GAME_FORMAT_TYPE, VENUE_NAME, INPUT_MODE_TYPE, SCORING_RULE_ID, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, TABLE_FEE_SPLIT_TYPE, MEMO_TEXT, SHARE_SCOPE_TYPE, SESSION_STATUS, CREATED_USER_ID, DELETED_USER_ID, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('sess-other-secret', '2026-04-01', 'FOUR_PLAYER', NULL, 'point', NULL, 50, 0, 'equal', '他者秘密対局', 'PRIVATE', 'ACTIVE', 'u-friend-1', NULL, NULL, 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_GAME_PARTICIPANT (GAME_SESSION_ID, PARTICIPANT_SLOT_NO, PARTICIPANT_TYPE, USER_ID, OWNER_USER_ID, GUEST_PLAYER_ID, PARTICIPANT_DISPLAY_NAME, CHIP_DELTA_COUNT, TABLE_FEE_PAID_AMOUNT, MANUAL_TABLE_FEE_AMOUNT, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('sess-other-secret', 1, 'USER', 'u-friend-1', NULL, NULL, '申請花子', 0, 0, 0, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+      // 自己参加だが DELETED 状態の対局（除外必須）
+      {
+        sql: `INSERT INTO T_GAME_SESSION (GAME_SESSION_ID, GAME_DATE, GAME_FORMAT_TYPE, VENUE_NAME, INPUT_MODE_TYPE, SCORING_RULE_ID, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, TABLE_FEE_SPLIT_TYPE, MEMO_TEXT, SHARE_SCOPE_TYPE, SESSION_STATUS, CREATED_USER_ID, DELETED_USER_ID, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('sess-my-deleted', '2026-04-01', 'FOUR_PLAYER', NULL, 'point', NULL, 50, 0, 'equal', '削除済対局', 'PRIVATE', 'DELETED', ?, ?, ?, 2, ?, ?)`,
+        bindings: [meId, meId, nowIso, nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_GAME_PARTICIPANT (GAME_SESSION_ID, PARTICIPANT_SLOT_NO, PARTICIPANT_TYPE, USER_ID, OWNER_USER_ID, GUEST_PLAYER_ID, PARTICIPANT_DISPLAY_NAME, CHIP_DELTA_COUNT, TABLE_FEE_PAID_AMOUNT, MANUAL_TABLE_FEE_AMOUNT, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('sess-my-deleted', 1, 'USER', ?, NULL, NULL, '初期取得太郎', 0, 0, 0, ?, ?)`,
+        bindings: [meId, nowIso, nowIso],
+      },
+      // 自己作成 PRIVATE（self 未参加でも可視対象）
+      {
+        sql: `INSERT INTO T_GAME_SESSION (GAME_SESSION_ID, GAME_DATE, GAME_FORMAT_TYPE, VENUE_NAME, INPUT_MODE_TYPE, SCORING_RULE_ID, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, TABLE_FEE_SPLIT_TYPE, MEMO_TEXT, SHARE_SCOPE_TYPE, SESSION_STATUS, CREATED_USER_ID, DELETED_USER_ID, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('sess-my-priv-no-self', '2026-03-30', 'FOUR_PLAYER', NULL, 'point', NULL, 50, 0, 'equal', '記録専任対局', 'PRIVATE', 'ACTIVE', ?, NULL, NULL, 1, ?, ?)`,
+        bindings: [meId, nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_GAME_PARTICIPANT (GAME_SESSION_ID, PARTICIPANT_SLOT_NO, PARTICIPANT_TYPE, USER_ID, OWNER_USER_ID, GUEST_PLAYER_ID, PARTICIPANT_DISPLAY_NAME, CHIP_DELTA_COUNT, TABLE_FEE_PAID_AMOUNT, MANUAL_TABLE_FEE_AMOUNT, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('sess-my-priv-no-self', 1, 'GUEST', NULL, ?, 'p-2', 'ゲスト花子', 0, 0, 0, ?, ?)`,
+        bindings: [meId, nowIso, nowIso],
+      },
+    ]);
+
+    const res = await callApi('GET', '/api/v1/sync/bootstrap', undefined, login.accessToken);
+    expect(res.status).toBe(200);
+    const rawText = await res.text();
+    expect(rawText).not.toContain('rt-boot-secret-never-leak');
+    expect(rawText).not.toContain('appleRefreshTokenEnc');
+    expect(rawText).not.toContain('sess-other-secret');
+    expect(rawText).not.toContain('sess-my-deleted');
+
+    const body = JSON.parse(rawText) as {
+      account: { user: { userId: string }; authProviders: unknown[] };
+      guests: unknown[];
+      rules: unknown[];
+      sessions: Array<{ gameSessionId: string; halfGames: unknown[] }>;
+      friends: unknown[];
+      guestClaims: unknown[];
+      pendingApprovalCount: number;
+    };
+
+    expect(body.account.user.userId).toBe(meId);
+    expect(body.account.authProviders).toHaveLength(1);
+    expect(body.guests).toHaveLength(3);
+    expect(body.rules).toHaveLength(1);
+    expect(body.sessions.map((s) => s.gameSessionId)).toEqual([
+      'sess-my-priv-no-self',
+      'sess-point-1',
+      'sess-raw-1',
+    ]);
+    expect(body.friends).toHaveLength(2);
+    expect(body.guestClaims).toHaveLength(1);
+    expect(body.pendingApprovalCount).toBe(2);
+  });
+});

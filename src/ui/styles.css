@@ -16,6 +16,8 @@
   --primary-hover: #173f76;
   --primary-fg: #ffffff;
   --negative: #b91c1c;
+  --badge-bg: #b91c1c;
+  --badge-fg: #ffffff;
   --swipe-delete-bg: #b91c1c;
   --swipe-delete-hover-bg: #991b1b;
   --swipe-delete-active-bg: #7f1d1d;
@@ -63,6 +65,8 @@
     --primary-hover: #3b7be5;
     --primary-fg: #0b1220;
     --negative: #f87171;
+    --badge-bg: #dc2626;
+    --badge-fg: #ffffff;
     --swipe-delete-bg: #dc2626;
     --swipe-delete-hover-bg: #b91c1c;
     --swipe-delete-active-bg: #991b1b;
@@ -839,8 +843,43 @@ button:focus-visible,
   padding-top: 10px;
 }
 
-.nav-tabs.nav-tabs-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.nav-tabs.nav-tabs-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.nav-tabs.nav-tabs-4 .tab-btn {
+  padding: 6px 2px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 480px) {
+  .nav-tabs.nav-tabs-4 .tab-btn {
+    padding: 8px 6px;
+    font-size: 13px;
+  }
+}
+
+.header-settings-btn {
+  position: relative;
+}
+
+.pending-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--badge-bg);
+  color: var(--badge-fg);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .nav-tabs.ledger-subtabs {
@@ -3507,6 +3546,488 @@ button:focus-visible,
   .mj-hand {
     gap: 4px 6px;
   }
+}
+
+/* 00400 アカウントタブ・初回同期・アカウント削除確認モーダル */
+.account-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.account-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.account-inline-form input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.account-otp-verify-form {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.account-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.account-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.account-friend-code-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.friend-code-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.account-provider-detail {
+  max-width: 60%;
+  font-size: 13px;
+  text-align: right;
+}
+
+.account-link-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.initial-sync-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  margin-bottom: 8px;
+}
+
+.initial-sync-actions .btn {
+  width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.account-delete-steps {
+  margin: 8px 0 12px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.checkbox-confirm-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.checkbox-confirm-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  min-width: 20px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+/* Phase 2: フレンド・引き継ぎ・共有状態バー・QR・競合解決・対局招待 UI */
+.session-list-top-action.has-secondary-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.session-list-top-action.has-secondary-action .session-list-new-btn {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.session-list-invite-btn {
+  flex: 0 0 auto;
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.cloud-sync-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cloud-sync-bar-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cloud-sync-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cloud-sync-scope {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.sync-status-text,
+.sync-presence-text {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sync-status-warning {
+  color: var(--warning-fg);
+}
+
+.sync-bar-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.account-subsection {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.account-search-result {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.account-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.account-sub-code {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  letter-spacing: 0.06em;
+}
+
+.account-social-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.account-empty-note {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.account-conflict-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.account-conflict-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.account-conflict-body p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.account-conflict-session-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.qr-modal-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.qr-code-frame {
+  background: #ffffff;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+}
+
+.qr-code-frame svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.qr-code-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.conflict-meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  min-width: 0;
+}
+
+.invite-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.invite-slot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.invite-slot-card:last-child {
+  border-bottom: none;
+}
+
+.invite-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.invite-slot-meta {
+  font-size: 13px;
+}
+
+.invite-url-text {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: var(--muted);
+  max-width: 100%;
+}
+
+.invite-reissue-note {
+  margin: 0;
+  font-size: 13px;
+}
+
+.invite-followup-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.member-picker-friends {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Phase 3: 閲覧共有モーダル UI */
+.public-share-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.public-share-status-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.public-share-status-label {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.public-share-state-on {
+  color: var(--success-fg);
+}
+
+.public-share-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.public-share-url-box {
+  width: 100%;
+  max-width: 100%;
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: left;
+  min-width: 0;
+}
+
+.public-share-meta {
+  width: 100%;
+  font-size: 12px;
+  text-align: left;
+}
+
+.public-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.public-share-actions .btn {
+  flex: 1 1 130px;
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.public-share-rotate-confirm {
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius-md);
+  background: var(--error-bg);
+  color: var(--error-fg);
+  min-width: 0;
+}
+
+.public-share-rotate-warning {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .scroll-top-btn {
