@@ -1283,6 +1283,10 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     // 1日の対局画面（00100・00200）も他画面と同一の1行固定ヘッダーと1行対局情報バー構成であること
     assert.ok(root.querySelector('.app-shell.has-fixed-header.has-session-fab'));
     assert.ok(root.querySelector('header.app-header.app-header-fixed .session-fixed-header-row'));
+    const backToSessionsBtn = root.querySelector('header .header-back-btn[data-action="switch-screen"][data-screen="00500"]');
+    assert.ok(backToSessionsBtn);
+    assert.equal(backToSessionsBtn.textContent.trim(), '←');
+    assert.equal(backToSessionsBtn.getAttribute('aria-label'), '対局一覧へ戻る');
     const fabAddGameBtn = root.querySelector('.session-fab-btn[data-action="open-new-game-modal"]');
     assert.ok(fabAddGameBtn);
     assert.equal(fabAddGameBtn.textContent.trim(), '＋');
@@ -2636,7 +2640,8 @@ describe('UI検証: 第1階層共通ヘッダー切替・単一h1・設定画面
     assert.equal(root.querySelector('[data-action="open-career-user-modal"]'), null);
     const backFromOpponents = root.querySelector('header [data-action="switch-screen"][data-screen="00600"]');
     assert.ok(backFromOpponents);
-    assert.equal(backFromOpponents.textContent.trim(), '← 通算成績');
+    assert.equal(backFromOpponents.textContent.trim(), '←');
+    assert.equal(backFromOpponents.getAttribute('aria-label'), '通算成績へ戻る');
     backFromOpponents.click();
     assert.ok(root.querySelector('[data-four-player-stats-card]'));
   });
@@ -4721,6 +4726,10 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     assert.ok(Number(sessionHeaderNavBtnBlock.match(/min-width:\s*(\d+)px;/)?.[1]) >= 44);
     assert.match(sessionHeaderNavBtnBlock, /font-size:\s*14px;/);
     assert.match(sessionHeaderNavBtnBlock, /white-space:\s*nowrap;/);
+    const headerBackBtnBlock =
+      cssSource.match(/\.app-header-fixed\s+\.header-top\s*>\s*\.header-back-btn\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.equal(Number(headerBackBtnBlock.match(/(?:^|\s)width:\s*(\d+)px;/)?.[1]), 46);
+    assert.ok(Number(headerBackBtnBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
     assert.match(cssSource, /\.nav-tabs\.session-header-nav\s+\.session-header-nav-btn\s*\{[^}]*width:\s*100%;/s);
     assert.match(cssSource, /\.app-shell\.has-unit-price-keypad\s+\.session-fab-btn/);
     assert.match(cssSource, /\.app-shell\.has-fee-paid-keypad\s+\.session-fab-btn/);
