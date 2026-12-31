@@ -5392,35 +5392,39 @@ export class JanboApp {
   renderCareerUserModalContent(modal) {
     const query = String(modal.query ?? '');
     return `
-      <div class="modal-header">
-        <h2 id="janbo-modal-title" class="modal-title">ユーザ変更</h2>
-        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
-      </div>
-      <div class="field">
-        <div class="card-header">
-          <label for="career-user-search" class="field-label">プレイヤー検索</label>
-          <span class="muted num" data-career-user-count>${this.escapeHtml(this.formatCareerUserCountText(query))}</span>
+      <div class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">ユーザ変更</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
-        <div class="member-picker-search-row">
-          <input
-            id="career-user-search"
-            type="search"
-            data-career-user-search
-            value="${this.escapeHtml(query)}"
-            placeholder="名前で検索"
-            autocomplete="off"
-          />
-          <button
-            type="button"
-            class="btn"
-            data-action="clear-career-user-search"
-            ${query.trim().length === 0 ? 'disabled' : ''}
-          >クリア</button>
+        <div class="modal-scroll-body">
+          <div class="field">
+            <div class="card-header">
+              <label for="career-user-search" class="field-label">プレイヤー検索</label>
+              <span class="muted num" data-career-user-count>${this.escapeHtml(this.formatCareerUserCountText(query))}</span>
+            </div>
+            <div class="member-picker-search-row">
+              <input
+                id="career-user-search"
+                type="search"
+                data-career-user-search
+                value="${this.escapeHtml(query)}"
+                placeholder="名前で検索"
+                autocomplete="off"
+              />
+              <button
+                type="button"
+                class="btn"
+                data-action="clear-career-user-search"
+                ${query.trim().length === 0 ? 'disabled' : ''}
+              >クリア</button>
+            </div>
+          </div>
+          <div data-career-user-list>${this.renderCareerUserCandidateListHtml(modal)}</div>
         </div>
-      </div>
-      <div data-career-user-list>${this.renderCareerUserCandidateListHtml(modal)}</div>
-      <div class="modal-footer">
-        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <div class="modal-footer modal-sticky-footer">
+          <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        </div>
       </div>
     `;
   }
@@ -5524,7 +5528,11 @@ export class JanboApp {
       modal.type === 'sessionRuleAdjust' ||
       modal.type === 'sessionMemberPicker' ||
       modal.type === 'sessionListFilter' ||
-      modal.type === 'statsFilter';
+      modal.type === 'statsFilter' ||
+      modal.type === 'rule' ||
+      modal.type === 'careerUser' ||
+      modal.type === 'confirmSessionImport' ||
+      modal.type === 'confirmBatchImport';
     const panelClass = [
       'modal-panel',
       isInputModal ? 'modal-panel-input' : '',
@@ -7125,33 +7133,37 @@ export class JanboApp {
       `;
 
     return `
-      <div class="modal-header">
-        <h2 id="janbo-modal-title" class="modal-title">対局JSONをインポート</h2>
-        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
-      </div>
-      <p class="modal-message">ファイル「${this.escapeHtml(modal.fileName)}」の内容を確認のうえ取り込みます。</p>
-      ${conflictBannerHtml}
-      <div class="import-summary-list" data-session-import-summary>
-        <div class="import-summary-row">
-          <span class="import-summary-label">対局日 / 半荘数</span>
-          <span class="import-summary-value num">${this.escapeHtml(plan.date())} / ${plan.gameCount()}半荘</span>
+      <div class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">対局JSONをインポート</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
-        <div class="import-summary-row">
-          <span class="import-summary-label">入力方式・ルール</span>
-          <span class="import-summary-value" data-session-import-rule>${this.escapeHtml(modeLabel)}</span>
+        <div class="modal-scroll-body">
+          <p class="modal-message">ファイル「${this.escapeHtml(modal.fileName)}」の内容を確認のうえ取り込みます。</p>
+          ${conflictBannerHtml}
+          <div class="import-summary-list" data-session-import-summary>
+            <div class="import-summary-row">
+              <span class="import-summary-label">対局日 / 半荘数</span>
+              <span class="import-summary-value num">${this.escapeHtml(plan.date())} / ${plan.gameCount()}半荘</span>
+            </div>
+            <div class="import-summary-row">
+              <span class="import-summary-label">入力方式・ルール</span>
+              <span class="import-summary-value" data-session-import-rule>${this.escapeHtml(modeLabel)}</span>
+            </div>
+            ${memoRowHtml}
+            <div class="import-summary-row">
+              <span class="import-summary-label">既存プレイヤーへ紐付け</span>
+              <span class="import-summary-value" data-session-import-matched-players>${matchedNames.length > 0 ? this.escapeHtml(`${matchedNames.join('、')}（${matchedNames.length}人）`) : 'なし'}</span>
+            </div>
+            <div class="import-summary-row">
+              <span class="import-summary-label">新規追加するプレイヤー</span>
+              <span class="import-summary-value" data-session-import-new-players>${newNames.length > 0 ? this.escapeHtml(`${newNames.join('、')}（${newNames.length}人）`) : 'なし'}</span>
+            </div>
+          </div>
         </div>
-        ${memoRowHtml}
-        <div class="import-summary-row">
-          <span class="import-summary-label">既存プレイヤーへ紐付け</span>
-          <span class="import-summary-value" data-session-import-matched-players>${matchedNames.length > 0 ? this.escapeHtml(`${matchedNames.join('、')}（${matchedNames.length}人）`) : 'なし'}</span>
+        <div class="modal-footer modal-sticky-footer">
+          ${footerButtonsHtml}
         </div>
-        <div class="import-summary-row">
-          <span class="import-summary-label">新規追加するプレイヤー</span>
-          <span class="import-summary-value" data-session-import-new-players>${newNames.length > 0 ? this.escapeHtml(`${newNames.join('、')}（${newNames.length}人）`) : 'なし'}</span>
-        </div>
-      </div>
-      <div class="modal-footer">
-        ${footerButtonsHtml}
       </div>
     `;
   }
@@ -7261,34 +7273,38 @@ export class JanboApp {
       `;
 
     return `
-      <div class="modal-header">
-        <h2 id="janbo-modal-title" class="modal-title">${this.escapeHtml(titleText)}</h2>
-        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
-      </div>
-      <p class="modal-message">${this.escapeHtml(leadMessage)}</p>
-      ${emptySessionsBannerHtml}
-      ${conflictSectionHtml}
-      <div class="import-summary-list" data-batch-import-summary>
-        ${fileCountRowHtml}
-        <div class="import-summary-row">
-          <span class="import-summary-label">マージ対象対局 / 半荘数</span>
-          <span class="import-summary-value num" data-batch-import-counts>${this.escapeHtml(countsText)}</span>
+      <div class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">${this.escapeHtml(titleText)}</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
-        <div class="import-summary-row">
-          <span class="import-summary-label">既存プレイヤーへ紐付け</span>
-          <span class="import-summary-value" data-batch-import-matched-players>${matchedNames.length > 0 ? this.escapeHtml(`${matchedNames.join('、')}（${matchedNames.length}人）`) : 'なし'}</span>
+        <div class="modal-scroll-body">
+          <p class="modal-message">${this.escapeHtml(leadMessage)}</p>
+          ${emptySessionsBannerHtml}
+          ${conflictSectionHtml}
+          <div class="import-summary-list" data-batch-import-summary>
+            ${fileCountRowHtml}
+            <div class="import-summary-row">
+              <span class="import-summary-label">マージ対象対局 / 半荘数</span>
+              <span class="import-summary-value num" data-batch-import-counts>${this.escapeHtml(countsText)}</span>
+            </div>
+            <div class="import-summary-row">
+              <span class="import-summary-label">既存プレイヤーへ紐付け</span>
+              <span class="import-summary-value" data-batch-import-matched-players>${matchedNames.length > 0 ? this.escapeHtml(`${matchedNames.join('、')}（${matchedNames.length}人）`) : 'なし'}</span>
+            </div>
+            <div class="import-summary-row">
+              <span class="import-summary-label">新規追加するプレイヤー</span>
+              <span class="import-summary-value" data-batch-import-new-players>${newPlayerNames.length > 0 ? this.escapeHtml(`${newPlayerNames.join('、')}（${newPlayerNames.length}人）`) : 'なし'}</span>
+            </div>
+            <div class="import-summary-row">
+              <span class="import-summary-label">新規追加する計算ルール</span>
+              <span class="import-summary-value" data-batch-import-new-rules>${newRuleNames.length > 0 ? this.escapeHtml(`${newRuleNames.join('、')}（${newRuleNames.length}件）`) : 'なし'}</span>
+            </div>
+          </div>
         </div>
-        <div class="import-summary-row">
-          <span class="import-summary-label">新規追加するプレイヤー</span>
-          <span class="import-summary-value" data-batch-import-new-players>${newPlayerNames.length > 0 ? this.escapeHtml(`${newPlayerNames.join('、')}（${newPlayerNames.length}人）`) : 'なし'}</span>
+        <div class="modal-footer modal-sticky-footer">
+          ${footerButtonsHtml}
         </div>
-        <div class="import-summary-row">
-          <span class="import-summary-label">新規追加する計算ルール</span>
-          <span class="import-summary-value" data-batch-import-new-rules>${newRuleNames.length > 0 ? this.escapeHtml(`${newRuleNames.join('、')}（${newRuleNames.length}件）`) : 'なし'}</span>
-        </div>
-      </div>
-      <div class="modal-footer">
-        ${footerButtonsHtml}
       </div>
     `;
   }
@@ -7308,105 +7324,107 @@ export class JanboApp {
     };
 
     return `
-      <form data-modal-form="rule" class="form-grid">
-        <div class="modal-header">
+      <form data-modal-form="rule" class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
           <h2 id="janbo-modal-title" class="modal-title">${titleMap[modal.mode]}</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
-        <div class="field">
-          <label for="rule-name-input" class="field-label">ルール名</label>
-          <input id="rule-name-input" name="name" type="text" value="${this.escapeHtml(d.name)}" required />
-        </div>
-        <div class="form-grid form-grid-2">
+        <div class="modal-scroll-body">
           <div class="field">
-            <label for="rule-start-input" class="field-label">持ち点</label>
-            <input id="rule-start-input" name="startPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.startPoints}" required />
+            <label for="rule-name-input" class="field-label">ルール名</label>
+            <input id="rule-name-input" name="name" type="text" value="${this.escapeHtml(d.name)}" required />
           </div>
-          <div class="field">
-            <label for="rule-return-input" class="field-label">返し点</label>
-            <input id="rule-return-input" name="returnPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.returnPoints}" required />
-          </div>
-        </div>
-        <div class="field">
-          <span class="field-label">ウマ（1位〜4位）</span>
           <div class="form-grid form-grid-2">
-            <input name="uma0" type="number" step="0.1" class="num" value="${d.uma[0]}" aria-label="1位ウマ" required />
-            <input name="uma1" type="number" step="0.1" class="num" value="${d.uma[1]}" aria-label="2位ウマ" required />
-            <input name="uma2" type="number" step="0.1" class="num" value="${d.uma[2]}" aria-label="3位ウマ" required />
-            <input name="uma3" type="number" step="0.1" class="num" value="${d.uma[3]}" aria-label="4位ウマ" required />
+            <div class="field">
+              <label for="rule-start-input" class="field-label">持ち点</label>
+              <input id="rule-start-input" name="startPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.startPoints}" required />
+            </div>
+            <div class="field">
+              <label for="rule-return-input" class="field-label">返し点</label>
+              <input id="rule-return-input" name="returnPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.returnPoints}" required />
+            </div>
           </div>
-        </div>
-        <div class="form-grid form-grid-2">
           <div class="field">
-            <label for="rule-unit-select" class="field-label">端数対象位</label>
-            <select id="rule-unit-select" name="roundingUnit">
-              ${[100, 500, 1000, 5000, 10000]
-                .map((u) => `<option value="${u}" ${Number(d.roundingUnit) === u ? 'selected' : ''}>${u.toLocaleString('en-US')}点単位</option>`)
-                .join('')}
+            <span class="field-label">ウマ（1位〜4位）</span>
+            <div class="form-grid form-grid-2">
+              <input name="uma0" type="number" step="0.1" class="num" value="${d.uma[0]}" aria-label="1位ウマ" required />
+              <input name="uma1" type="number" step="0.1" class="num" value="${d.uma[1]}" aria-label="2位ウマ" required />
+              <input name="uma2" type="number" step="0.1" class="num" value="${d.uma[2]}" aria-label="3位ウマ" required />
+              <input name="uma3" type="number" step="0.1" class="num" value="${d.uma[3]}" aria-label="4位ウマ" required />
+            </div>
+          </div>
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="rule-unit-select" class="field-label">端数対象位</label>
+              <select id="rule-unit-select" name="roundingUnit">
+                ${[100, 500, 1000, 5000, 10000]
+                  .map((u) => `<option value="${u}" ${Number(d.roundingUnit) === u ? 'selected' : ''}>${u.toLocaleString('en-US')}点単位</option>`)
+                  .join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label for="rule-method-select" class="field-label">端数丸め方式</label>
+              <select id="rule-method-select" name="roundingMethod">
+                <option value="none" ${d.roundingMethod === 'none' ? 'selected' : ''}>丸めなし</option>
+                <option value="goshya" ${d.roundingMethod === 'goshya' ? 'selected' : ''}>五捨六入</option>
+                <option value="round" ${d.roundingMethod === 'round' ? 'selected' : ''}>四捨五入</option>
+                <option value="floor" ${d.roundingMethod === 'floor' ? 'selected' : ''}>切り捨て</option>
+                <option value="ceil" ${d.roundingMethod === 'ceil' ? 'selected' : ''}>切り上げ</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="rule-tie-select" class="field-label">同点処理</label>
+              <select id="rule-tie-select" name="tieRule">
+                <option value="split" ${d.tieRule === 'split' ? 'selected' : ''}>同点折半</option>
+                <option value="seat" ${d.tieRule === 'seat' ? 'selected' : ''}>席順優先</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="rule-hako-select" class="field-label">箱下清算</label>
+              <select id="rule-hako-select" name="hakoshita">
+                <option value="true" ${d.hakoshita ? 'selected' : ''}>箱下あり</option>
+                <option value="false" ${!d.hakoshita ? 'selected' : ''}>箱下なし（0点止め）</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="rule-tobi-select" class="field-label">トビ設定</label>
+              <select id="rule-tobi-select" name="tobiEnabled">
+                <option value="true" ${d.tobiEnabled ? 'selected' : ''}>ON</option>
+                <option value="false" ${!d.tobiEnabled ? 'selected' : ''}>OFF</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="rule-tobi-bonus" class="field-label">トビ賞pt</label>
+              <input id="rule-tobi-bonus" name="tobiBonus" type="number" min="0" step="0.1" class="num" value="${d.tobiBonus}" required />
+            </div>
+          </div>
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="rule-yaki-select" class="field-label">焼き鳥設定</label>
+              <select id="rule-yaki-select" name="yakitoriEnabled">
+                <option value="true" ${d.yakitoriEnabled ? 'selected' : ''}>ON</option>
+                <option value="false" ${!d.yakitoriEnabled ? 'selected' : ''}>OFF</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="rule-yaki-pen" class="field-label">焼き鳥ペナルティpt</label>
+              <input id="rule-yaki-pen" name="yakitoriPenalty" type="number" min="0" step="0.1" class="num" value="${d.yakitoriPenalty}" required />
+            </div>
+          </div>
+          <div class="field">
+            <label for="rule-yaki-mode" class="field-label">焼き鳥分配方式</label>
+            <select id="rule-yaki-mode" name="yakitoriMode">
+              <option value="top" ${d.yakitoriMode === 'top' ? 'selected' : ''}>トップ総取り</option>
+              <option value="split" ${d.yakitoriMode === 'split' ? 'selected' : ''}>非焼き鳥山分け</option>
             </select>
           </div>
-          <div class="field">
-            <label for="rule-method-select" class="field-label">端数丸め方式</label>
-            <select id="rule-method-select" name="roundingMethod">
-              <option value="none" ${d.roundingMethod === 'none' ? 'selected' : ''}>丸めなし</option>
-              <option value="goshya" ${d.roundingMethod === 'goshya' ? 'selected' : ''}>五捨六入</option>
-              <option value="round" ${d.roundingMethod === 'round' ? 'selected' : ''}>四捨五入</option>
-              <option value="floor" ${d.roundingMethod === 'floor' ? 'selected' : ''}>切り捨て</option>
-              <option value="ceil" ${d.roundingMethod === 'ceil' ? 'selected' : ''}>切り上げ</option>
-            </select>
-          </div>
+          <div class="rule-preview-box" data-rule-preview></div>
         </div>
-        <div class="form-grid form-grid-2">
-          <div class="field">
-            <label for="rule-tie-select" class="field-label">同点処理</label>
-            <select id="rule-tie-select" name="tieRule">
-              <option value="split" ${d.tieRule === 'split' ? 'selected' : ''}>同点折半</option>
-              <option value="seat" ${d.tieRule === 'seat' ? 'selected' : ''}>席順優先</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="rule-hako-select" class="field-label">箱下清算</label>
-            <select id="rule-hako-select" name="hakoshita">
-              <option value="true" ${d.hakoshita ? 'selected' : ''}>箱下あり</option>
-              <option value="false" ${!d.hakoshita ? 'selected' : ''}>箱下なし（0点止め）</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-grid form-grid-2">
-          <div class="field">
-            <label for="rule-tobi-select" class="field-label">トビ設定</label>
-            <select id="rule-tobi-select" name="tobiEnabled">
-              <option value="true" ${d.tobiEnabled ? 'selected' : ''}>ON</option>
-              <option value="false" ${!d.tobiEnabled ? 'selected' : ''}>OFF</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="rule-tobi-bonus" class="field-label">トビ賞pt</label>
-            <input id="rule-tobi-bonus" name="tobiBonus" type="number" min="0" step="0.1" class="num" value="${d.tobiBonus}" required />
-          </div>
-        </div>
-        <div class="form-grid form-grid-2">
-          <div class="field">
-            <label for="rule-yaki-select" class="field-label">焼き鳥設定</label>
-            <select id="rule-yaki-select" name="yakitoriEnabled">
-              <option value="true" ${d.yakitoriEnabled ? 'selected' : ''}>ON</option>
-              <option value="false" ${!d.yakitoriEnabled ? 'selected' : ''}>OFF</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="rule-yaki-pen" class="field-label">焼き鳥ペナルティpt</label>
-            <input id="rule-yaki-pen" name="yakitoriPenalty" type="number" min="0" step="0.1" class="num" value="${d.yakitoriPenalty}" required />
-          </div>
-        </div>
-        <div class="field">
-          <label for="rule-yaki-mode" class="field-label">焼き鳥分配方式</label>
-          <select id="rule-yaki-mode" name="yakitoriMode">
-            <option value="top" ${d.yakitoriMode === 'top' ? 'selected' : ''}>トップ総取り</option>
-            <option value="split" ${d.yakitoriMode === 'split' ? 'selected' : ''}>非焼き鳥山分け</option>
-          </select>
-        </div>
-        <div class="rule-preview-box" data-rule-preview></div>
-        <div class="modal-footer">
+        <div class="modal-footer modal-sticky-footer">
           ${
             modal.mode === 'edit' && this.#store.canRemoveRule(modal.ruleId)
               ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-rule" data-rule-id="${this.escapeHtml(modal.ruleId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>削除</button>`

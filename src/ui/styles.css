@@ -257,6 +257,12 @@ button:focus-visible,
   width: 100%;
   max-width: 1000px;
   margin: 0 auto;
+  flex-wrap: nowrap;
+}
+
+.app-header-fixed .header-top > .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 @media (min-width: 768px) {
@@ -428,6 +434,7 @@ button:focus-visible,
   min-height: 44px;
   min-width: 44px;
   padding: 6px 10px;
+  background: var(--surface);
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -2020,7 +2027,7 @@ button:focus-visible,
 
 .stats-user-name {
   font-size: 15px;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.25;
   min-width: 0;
   display: flex;
@@ -2039,7 +2046,7 @@ button:focus-visible,
   flex: 1 1 auto;
   min-width: 0;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .stats-toolbar .session-toolbar-filter-btn {
@@ -2047,6 +2054,7 @@ button:focus-visible,
   min-height: 44px;
   min-width: 44px;
   padding: 6px 10px;
+  background: var(--surface);
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -2828,7 +2836,6 @@ button:focus-visible,
 .modal-sticky-footer {
   flex-shrink: 0;
   padding: 10px 16px;
-  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
