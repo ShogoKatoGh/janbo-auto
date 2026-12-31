@@ -5187,11 +5187,11 @@ export class JanboApp {
     );
 
     const viewBoxWidth = 360;
-    const viewBoxHeight = 248;
+    const viewBoxHeight = 284;
     const plotLeft = Math.ceil(Math.max(28, Math.min(82, maxTickLabelWidth + 10)));
-    const plotRight = 352;
-    const plotTop = 14;
-    const plotBottom = 216;
+    const plotRight = 356;
+    const plotTop = 12;
+    const plotBottom = 252;
     const plotWidth = plotRight - plotLeft;
     const plotHeight = plotBottom - plotTop;
 

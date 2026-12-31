@@ -2343,7 +2343,6 @@ button:focus-visible,
   justify-content: space-between;
   gap: 8px 12px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
 }
 
 .combo-card-head .card-title {
@@ -2392,7 +2391,6 @@ button:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
 }
 
 .trend-year-step-btn {
@@ -2661,8 +2659,9 @@ button:focus-visible,
 }
 
 .stats-svg-wrap {
-  width: 100%;
-  max-width: 100%;
+  width: calc(100% + 16px);
+  max-width: calc(100% + 16px);
+  margin-inline: -8px;
   overflow: hidden;
 }
 
