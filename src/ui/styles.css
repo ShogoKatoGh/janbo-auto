@@ -742,6 +742,11 @@ button:focus-visible,
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.nav-tabs.ledger-subtabs {
+  border-top: none;
+  padding-top: 0;
+}
+
 .tab-btn {
   min-height: 44px;
   min-width: 44px;
