@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WorkerConfig } from '../../src/config/WorkerConfig.js';
 import type { WorkerEnv } from '../../src/config/WorkerEnv.js';
 import { D1DatabaseGateway } from '../../src/db/D1DatabaseGateway.js';
+import { GameSessionRoomGateway } from '../../src/durable/GameSessionRoomGateway.js';
 import { AccountDeletionRepository } from '../../src/repositories/AccountDeletionRepository.js';
 import { UserRepository } from '../../src/repositories/UserRepository.js';
 import { WorkerRouter } from '../../src/router/WorkerRouter.js';
@@ -15,6 +16,7 @@ import { FixedClock } from '../fakes/FixedClock.js';
 import { RecordingEmailSender } from '../fakes/RecordingEmailSender.js';
 import { StubAppleIdentityClient } from '../fakes/StubAppleIdentityClient.js';
 import { SqliteD1Database } from '../harness/SqliteD1Database.js';
+import { SqliteDurableObjectNamespace } from '../harness/SqliteDurableObjectNamespace.js';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
 const MIGRATION_SQL = readFileSync(
@@ -31,6 +33,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
   let emailSender: RecordingEmailSender;
   let appleClient: StubAppleIdentityClient;
   let rateLimiter: InMemoryRateLimiter;
+  let roomNamespace: SqliteDurableObjectNamespace;
   let env: WorkerEnv;
   let router: WorkerRouter;
 
@@ -66,8 +69,10 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     emailSender = new RecordingEmailSender();
     appleClient = new StubAppleIdentityClient();
     rateLimiter = new InMemoryRateLimiter();
+    roomNamespace = new SqliteDurableObjectNamespace(() => env, clock);
     env = {
       DB: db,
+      GAME_SESSION_ROOM: roomNamespace,
       APP_PUBLIC_BASE_URL: 'https://jantaku.app',
       ALLOWED_CORS_ORIGINS: 'https://jantaku.app,http://localhost:8080',
       APPLE_BUNDLE_ID: 'io.github.shogokatogh.tenbako',
@@ -89,6 +94,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
   });
 
   afterEach(() => {
+    roomNamespace.close();
     db.close();
   });
 
@@ -620,6 +626,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
       aesGcmCipher: new AesGcmCipher(TEST_ENCRYPTION_KEY),
       appleIdentityClient: appleClient,
       clock,
+      roomGateway: new GameSessionRoomGateway(roomNamespace),
     });
     const deletedRecord = await new UserRepository(gateway).findById(withdrawId);
     await expect(directService.deleteAccount(deletedRecord!)).rejects.toMatchObject({

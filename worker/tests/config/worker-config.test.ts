@@ -2,16 +2,26 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WorkerConfig } from '../../src/config/WorkerConfig.js';
 import type { WorkerEnv } from '../../src/config/WorkerEnv.js';
 import { ApiError } from '../../src/errors/ApiError.js';
+import { FixedClock } from '../fakes/FixedClock.js';
 import { SqliteD1Database } from '../harness/SqliteD1Database.js';
+import { SqliteDurableObjectNamespace } from '../harness/SqliteDurableObjectNamespace.js';
 
 describe('WorkerConfig 設定保持と欠落・不正値検証', () => {
   const openDbs: SqliteD1Database[] = [];
+  const openNamespaces: SqliteDurableObjectNamespace[] = [];
 
   const createCompleteEnv = (): WorkerEnv => {
     const db = new SqliteD1Database(':memory:');
     openDbs.push(db);
-    return {
+    let envRef: WorkerEnv = {};
+    const roomNamespace = new SqliteDurableObjectNamespace(
+      () => envRef,
+      new FixedClock('2026-04-04T12:00:00.000Z'),
+    );
+    openNamespaces.push(roomNamespace);
+    envRef = {
       DB: db,
+      GAME_SESSION_ROOM: roomNamespace,
       APP_PUBLIC_BASE_URL: 'https://janbo.example.com',
       ALLOWED_CORS_ORIGINS: 'https://janbo.example.com,http://localhost:8080,capacitor://localhost',
       APPLE_BUNDLE_ID: 'io.github.shogokatogh.tenbako',
@@ -24,9 +34,13 @@ describe('WorkerConfig 設定保持と欠落・不正値検証', () => {
       APPLE_KEY_ID: 'KEY1234567',
       APPLE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----',
     };
+    return envRef;
   };
 
   afterEach(() => {
+    while (openNamespaces.length > 0) {
+      openNamespaces.pop()?.close();
+    }
     while (openDbs.length > 0) {
       openDbs.pop()?.close();
     }
@@ -38,6 +52,7 @@ describe('WorkerConfig 設定保持と欠落・不正値検証', () => {
 
     expect(() => config.validateAllRequired()).not.toThrow();
     expect(config.requireDb()).toBe(env.DB);
+    expect(config.requireGameSessionRoomNamespace()).toBe(env.GAME_SESSION_ROOM);
     expect(config.requirePublicBaseUrl()).toBe('https://janbo.example.com');
     expect(config.isOriginAllowed('https://janbo.example.com')).toBe(true);
     expect(config.isOriginAllowed('http://localhost:8080')).toBe(true);
@@ -56,6 +71,7 @@ describe('WorkerConfig 設定保持と欠落・不正値検証', () => {
 
   it.each([
     'DB',
+    'GAME_SESSION_ROOM',
     'APP_PUBLIC_BASE_URL',
     'ALLOWED_CORS_ORIGINS',
     'APPLE_BUNDLE_ID',

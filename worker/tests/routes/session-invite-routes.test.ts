@@ -13,6 +13,7 @@ import { FixedClock } from '../fakes/FixedClock.js';
 import { RecordingEmailSender } from '../fakes/RecordingEmailSender.js';
 import { StubAppleIdentityClient } from '../fakes/StubAppleIdentityClient.js';
 import { SqliteD1Database } from '../harness/SqliteD1Database.js';
+import { SqliteDurableObjectNamespace } from '../harness/SqliteDurableObjectNamespace.js';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
 const MIGRATION_SQL = readFileSync(
@@ -38,6 +39,7 @@ describe('対局招待 URL／QR API 実 SQLite 結合テスト', () => {
   let appleClient: StubAppleIdentityClient;
   let rateLimiter: InMemoryRateLimiter;
   let idempotencyStore: InMemoryIdempotencyStore;
+  let roomNamespace: SqliteDurableObjectNamespace;
   let env: WorkerEnv;
   let router: WorkerRouter;
 
@@ -168,8 +170,10 @@ describe('対局招待 URL／QR API 実 SQLite 結合テスト', () => {
     appleClient = new StubAppleIdentityClient();
     rateLimiter = new InMemoryRateLimiter();
     idempotencyStore = new InMemoryIdempotencyStore();
+    roomNamespace = new SqliteDurableObjectNamespace(() => env, clock);
     env = {
       DB: db,
+      GAME_SESSION_ROOM: roomNamespace,
       APP_PUBLIC_BASE_URL: 'https://jantaku.app',
       ALLOWED_CORS_ORIGINS: 'https://jantaku.app,http://localhost:8080',
       APPLE_BUNDLE_ID: 'io.github.shogokatogh.tenbako',
@@ -192,6 +196,7 @@ describe('対局招待 URL／QR API 実 SQLite 結合テスト', () => {
   });
 
   afterEach(() => {
+    roomNamespace.close();
     db.close();
   });
 

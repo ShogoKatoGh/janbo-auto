@@ -15,6 +15,7 @@ import { FixedClock } from '../fakes/FixedClock.js';
 import { RecordingEmailSender } from '../fakes/RecordingEmailSender.js';
 import { StubAppleIdentityClient } from '../fakes/StubAppleIdentityClient.js';
 import { SqliteD1Database } from '../harness/SqliteD1Database.js';
+import { SqliteDurableObjectNamespace } from '../harness/SqliteDurableObjectNamespace.js';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
 const MIGRATION_SQL = readFileSync(
@@ -32,6 +33,7 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
   let appleClient: StubAppleIdentityClient;
   let rateLimiter: InMemoryRateLimiter;
   let idempotencyStore: InMemoryIdempotencyStore;
+  let roomNamespace: SqliteDurableObjectNamespace;
   let env: WorkerEnv;
   let router: WorkerRouter;
 
@@ -111,8 +113,10 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
     appleClient = new StubAppleIdentityClient();
     rateLimiter = new InMemoryRateLimiter();
     idempotencyStore = new InMemoryIdempotencyStore();
+    roomNamespace = new SqliteDurableObjectNamespace(() => env, clock);
     env = {
       DB: db,
+      GAME_SESSION_ROOM: roomNamespace,
       APP_PUBLIC_BASE_URL: 'https://jantaku.app',
       ALLOWED_CORS_ORIGINS: 'https://jantaku.app,http://localhost:8080',
       APPLE_BUNDLE_ID: 'io.github.shogokatogh.tenbako',
@@ -135,6 +139,7 @@ describe('ゲスト台帳・計算ルール台帳 CRUD API 実 SQLite 結合テ�
   });
 
   afterEach(() => {
+    roomNamespace.close();
     db.close();
   });
 

@@ -3,16 +3,24 @@ import type { WorkerEnv } from '../../src/config/WorkerEnv.js';
 import { D1DatabaseGateway } from '../../src/db/D1DatabaseGateway.js';
 import { ApiError } from '../../src/errors/ApiError.js';
 import workerEntry from '../../src/index.js';
+import { FixedClock } from '../fakes/FixedClock.js';
 import { SqliteD1Database } from '../harness/SqliteD1Database.js';
+import { SqliteDurableObjectNamespace } from '../harness/SqliteDurableObjectNamespace.js';
 
 describe('D1DatabaseGateway / HealthRoute / WorkerRouter / index.ts 結合テスト', () => {
   let db: SqliteD1Database;
+  let roomNamespace: SqliteDurableObjectNamespace;
   let env: WorkerEnv;
 
   beforeEach(() => {
     db = new SqliteD1Database(':memory:');
+    roomNamespace = new SqliteDurableObjectNamespace(
+      () => env,
+      new FixedClock('2026-04-04T12:00:00.000Z'),
+    );
     env = {
       DB: db,
+      GAME_SESSION_ROOM: roomNamespace,
       APP_PUBLIC_BASE_URL: 'https://janbo.example.com',
       ALLOWED_CORS_ORIGINS: 'https://janbo.example.com,http://localhost:8080',
       APPLE_BUNDLE_ID: 'io.github.shogokatogh.tenbako',
@@ -28,6 +36,7 @@ describe('D1DatabaseGateway / HealthRoute / WorkerRouter / index.ts 結合テス
   });
 
   afterEach(() => {
+    roomNamespace.close();
     db.close();
   });
 
