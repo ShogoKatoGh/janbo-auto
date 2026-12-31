@@ -1,8 +1,8 @@
 import type { Clock } from '../clock/Clock.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
+import type { GuestPlayerRepository } from '../repositories/GuestPlayerRepository.js';
+import type { ScoringRuleRepository } from '../repositories/ScoringRuleRepository.js';
 import type {
-  BootstrapGuestItem,
-  BootstrapRuleItem,
   BootstrapSessionItem,
   SyncRepository,
 } from '../repositories/SyncRepository.js';
@@ -14,7 +14,9 @@ import {
 } from '../values/AccountProfileSnapshot.js';
 import type { BootstrapFriendItem } from '../values/FriendRelationList.js';
 import type { BootstrapGuestClaimItem } from '../values/GuestClaimList.js';
+import type { GuestPlayerItem } from '../values/GuestPlayerRecord.js';
 import { InitialUploadPayload } from '../values/InitialUploadPayload.js';
+import type { ScoringRuleItem } from '../values/ScoringRuleSpec.js';
 
 /**
  * POST /api/v1/sync/initial-upload の応答データ構造。
@@ -34,8 +36,8 @@ export interface InitialUploadOutcome {
  */
 export interface BootstrapOutcome {
   readonly account: AccountDetailsView;
-  readonly guests: readonly BootstrapGuestItem[];
-  readonly rules: readonly BootstrapRuleItem[];
+  readonly guests: readonly GuestPlayerItem[];
+  readonly rules: readonly ScoringRuleItem[];
   readonly sessions: readonly BootstrapSessionItem[];
   readonly friends: readonly BootstrapFriendItem[];
   readonly guestClaims: readonly BootstrapGuestClaimItem[];
@@ -47,6 +49,8 @@ export interface BootstrapOutcome {
  */
 export class SyncService {
   private readonly userRepository: UserRepository;
+  private readonly guestPlayerRepository: GuestPlayerRepository;
+  private readonly scoringRuleRepository: ScoringRuleRepository;
   private readonly syncRepository: SyncRepository;
   private readonly idempotencyStore: IdempotencyStore;
   private readonly clock: Clock;
@@ -56,11 +60,15 @@ export class SyncService {
    */
   constructor(dependencies: {
     readonly userRepository: UserRepository;
+    readonly guestPlayerRepository: GuestPlayerRepository;
+    readonly scoringRuleRepository: ScoringRuleRepository;
     readonly syncRepository: SyncRepository;
     readonly idempotencyStore: IdempotencyStore;
     readonly clock: Clock;
   }) {
     this.userRepository = dependencies.userRepository;
+    this.guestPlayerRepository = dependencies.guestPlayerRepository;
+    this.scoringRuleRepository = dependencies.scoringRuleRepository;
     this.syncRepository = dependencies.syncRepository;
     this.idempotencyStore = dependencies.idempotencyStore;
     this.clock = dependencies.clock;
@@ -103,8 +111,8 @@ export class SyncService {
    */
   async getBootstrap(authenticatedUser: UserRecord): Promise<BootstrapOutcome> {
     const authRecords = await this.userRepository.listAuthByUserId(authenticatedUser.userId);
-    const guests = await this.syncRepository.listGuestsByOwner(authenticatedUser.userId);
-    const rules = await this.syncRepository.listRulesByOwner(authenticatedUser.userId);
+    const guests = await this.guestPlayerRepository.listByOwner(authenticatedUser.userId);
+    const rules = await this.scoringRuleRepository.listByOwner(authenticatedUser.userId);
     const sessions = await this.syncRepository.listVisibleActiveSessions(authenticatedUser.userId);
     const friends = await this.syncRepository.listFriendsByUser(authenticatedUser.userId);
     const guestClaims = await this.syncRepository.listGuestClaimsByUser(authenticatedUser.userId);

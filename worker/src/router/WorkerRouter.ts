@@ -9,12 +9,16 @@ import { LiveAppleIdentityClient } from '../external/LiveAppleIdentityClient.js'
 import { ResendEmailSender } from '../external/ResendEmailSender.js';
 import { AccountDeletionRepository } from '../repositories/AccountDeletionRepository.js';
 import { EmailOtpRepository } from '../repositories/EmailOtpRepository.js';
+import { GuestPlayerRepository } from '../repositories/GuestPlayerRepository.js';
 import { RefreshTokenRepository } from '../repositories/RefreshTokenRepository.js';
+import { ScoringRuleRepository } from '../repositories/ScoringRuleRepository.js';
 import { SyncRepository } from '../repositories/SyncRepository.js';
 import { UserRepository } from '../repositories/UserRepository.js';
 import { AccountRoute } from '../routes/AccountRoute.js';
 import { AuthRoute } from '../routes/AuthRoute.js';
+import { GuestRoute } from '../routes/GuestRoute.js';
 import { HealthRoute } from '../routes/HealthRoute.js';
+import { RuleRoute } from '../routes/RuleRoute.js';
 import { SyncRoute } from '../routes/SyncRoute.js';
 import { AesGcmCipher } from '../security/AesGcmCipher.js';
 import { BearerAuthenticator } from '../security/BearerAuthenticator.js';
@@ -26,10 +30,14 @@ import type { RateLimiter } from '../security/RateLimiter.js';
 import { SecretHasher } from '../security/SecretHasher.js';
 import { AccountService } from '../services/AccountService.js';
 import { AuthService } from '../services/AuthService.js';
+import { GuestPlayerService } from '../services/GuestPlayerService.js';
+import { ScoringRuleService } from '../services/ScoringRuleService.js';
 import { SyncService } from '../services/SyncService.js';
 
 const HEALTH_PATH = '/api/v1/health';
 const ACCOUNT_PATH = '/api/v1/account';
+const GUESTS_PATH = '/api/v1/guests';
+const RULES_PATH = '/api/v1/rules';
 const AUTH_PATHS = new Set<string>([
   '/api/v1/auth/otp/request',
   '/api/v1/auth/otp/verify',
@@ -190,6 +198,8 @@ export class WorkerRouter {
   createSyncRoute(): SyncRoute {
     const gateway = new D1DatabaseGateway(this.config.requireDb());
     const userRepository = new UserRepository(gateway);
+    const guestPlayerRepository = new GuestPlayerRepository(gateway);
+    const scoringRuleRepository = new ScoringRuleRepository(gateway);
     const syncRepository = new SyncRepository(gateway);
     const jwtTokenSigner = new JwtTokenSigner(
       this.config.requireJwtSigningSecret(),
@@ -199,12 +209,58 @@ export class WorkerRouter {
     const idempotencyStore = this.dependencies.idempotencyStore ?? new InMemoryIdempotencyStore();
     const syncService = new SyncService({
       userRepository,
+      guestPlayerRepository,
+      scoringRuleRepository,
       syncRepository,
       idempotencyStore,
       clock,
     });
     const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
     return new SyncRoute(syncService, bearerAuthenticator);
+  }
+
+  /**
+   * ゲスト台帳ルート（/api/v1/guests*）処理用の GuestRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み GuestRoute
+   */
+  createGuestRoute(): GuestRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const guestPlayerRepository = new GuestPlayerRepository(gateway);
+    const jwtTokenSigner = new JwtTokenSigner(
+      this.config.requireJwtSigningSecret(),
+      this.config.requirePublicBaseUrl(),
+    );
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const guestPlayerService = new GuestPlayerService({
+      guestPlayerRepository,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new GuestRoute(guestPlayerService, bearerAuthenticator);
+  }
+
+  /**
+   * 計算ルール台帳ルート（/api/v1/rules*）処理用の RuleRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み RuleRoute
+   */
+  createRuleRoute(): RuleRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const scoringRuleRepository = new ScoringRuleRepository(gateway);
+    const jwtTokenSigner = new JwtTokenSigner(
+      this.config.requireJwtSigningSecret(),
+      this.config.requirePublicBaseUrl(),
+    );
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const scoringRuleService = new ScoringRuleService({
+      scoringRuleRepository,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new RuleRoute(scoringRuleService, bearerAuthenticator);
   }
 
   /**
@@ -257,6 +313,14 @@ export class WorkerRouter {
 
       if (SYNC_PATHS.has(url.pathname)) {
         return await this.createSyncRoute().handle(request, url.pathname, responseHeaders);
+      }
+
+      if (url.pathname === GUESTS_PATH || url.pathname.startsWith(`${GUESTS_PATH}/`)) {
+        return await this.createGuestRoute().handle(request, url.pathname, responseHeaders);
+      }
+
+      if (url.pathname === RULES_PATH || url.pathname.startsWith(`${RULES_PATH}/`)) {
+        return await this.createRuleRoute().handle(request, url.pathname, responseHeaders);
       }
 
       throw new ApiError(404, 'NOT_FOUND', '指定されたエンドポイントは見つかりません。');

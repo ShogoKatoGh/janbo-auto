@@ -4,24 +4,89 @@ import type { JsonRequestBody } from '../http/JsonRequestBody.js';
 import type { RuleAdjustmentSpec } from './RuleAdjustmentSpec.js';
 import { TenthPoint } from './TenthPoint.js';
 
+const ALLOWED_GAME_FORMATS = new Set<'FOUR_PLAYER'>(['FOUR_PLAYER']);
 const ALLOWED_ROUNDING_UNITS = new Set([100, 500, 1000, 5000, 10000]);
 const ALLOWED_ROUNDING_METHODS = new Set(['none', 'goshya', 'round', 'floor', 'ceil']);
 const ALLOWED_TIE_RULES = new Set(['split', 'seat']);
 const ALLOWED_YAKITORI_MODES = new Set(['top', 'split']);
 
 /**
- * 計算ルール仕様（4人麻雀）の検証・対局別調整適用・D1 永続化 SQL 生成を担う物クラス。
+ * M_SCORING_RULE テーブルのクエリ結果行構造。
  */
-export class ScoringRuleSpec {
+export interface RawScoringRuleRow {
+  readonly SCORING_RULE_ID: string;
+  readonly RULE_NAME: string;
+  readonly GAME_FORMAT_TYPE: string;
+  readonly PRESET_FLG: number;
+  readonly START_SCORE_AMOUNT: number;
+  readonly RETURN_SCORE_AMOUNT: number;
+  readonly UMA_1ST_TENTH: number;
+  readonly UMA_2ND_TENTH: number;
+  readonly UMA_3RD_TENTH: number;
+  readonly UMA_4TH_TENTH: number | null;
+  readonly ROUNDING_UNIT_AMOUNT: number;
+  readonly ROUNDING_METHOD_TYPE: string;
+  readonly TIE_RULE_TYPE: string;
+  readonly TOBI_ENABLED_FLG: number;
+  readonly TOBI_BONUS_TENTH: number;
+  readonly HAKOSHITA_FLG: number;
+  readonly YAKITORI_ENABLED_FLG: number;
+  readonly YAKITORI_PENALTY_TENTH: number;
+  readonly YAKITORI_MODE_TYPE: string;
+  readonly DISPLAY_ORDER: number;
+  readonly LOCK_VERSION: number;
+}
+
+/**
+ * 計算ルール台帳 API および bootstrap 応答共通の計算ルール1件レコード構造。
+ */
+export interface ScoringRuleItem {
   readonly scoringRuleId: string;
   readonly ruleName: string;
+  readonly gameFormatType: string;
   readonly isPreset: boolean;
   readonly startScoreAmount: number;
   readonly returnScoreAmount: number;
   readonly uma1stTenth: number;
   readonly uma2ndTenth: number;
   readonly uma3rdTenth: number;
-  readonly uma4thTenth: number;
+  readonly uma4thTenth: number | null;
+  readonly roundingUnitAmount: number;
+  readonly roundingMethodType: string;
+  readonly tieRuleType: string;
+  readonly tobiEnabled: boolean;
+  readonly tobiBonusTenth: number;
+  readonly hakoshita: boolean;
+  readonly yakitoriEnabled: boolean;
+  readonly yakitoriPenaltyTenth: number;
+  readonly yakitoriModeType: string;
+  readonly displayOrder: number;
+  readonly lockVersion: number;
+}
+
+/**
+ * JsonRequestBody から ScoringRuleSpec を構築する際の追加指定オプション。
+ */
+export interface ScoringRuleParseOptions {
+  readonly displayOrder?: number;
+  readonly overrideRuleId?: string;
+  readonly defaultIsPreset?: boolean;
+}
+
+/**
+ * 計算ルール仕様（4人麻雀）の検証・対局別調整適用・応答変換・D1 永続化 SQL 生成を担う物クラス。
+ */
+export class ScoringRuleSpec {
+  readonly scoringRuleId: string;
+  readonly ruleName: string;
+  readonly gameFormatType: string;
+  readonly isPreset: boolean;
+  readonly startScoreAmount: number;
+  readonly returnScoreAmount: number;
+  readonly uma1stTenth: number;
+  readonly uma2ndTenth: number;
+  readonly uma3rdTenth: number;
+  readonly uma4thTenth: number | null;
   readonly roundingUnitAmount: number;
   readonly roundingMethodType: 'none' | 'goshya' | 'round' | 'floor' | 'ceil';
   readonly tieRuleType: 'split' | 'seat';
@@ -32,26 +97,29 @@ export class ScoringRuleSpec {
   readonly yakitoriPenaltyTenth: number;
   readonly yakitoriModeType: 'top' | 'split';
   readonly displayOrder: number;
+  readonly lockVersion: number;
 
   /**
-   * JsonRequestBody または既存値から計算ルール仕様を検証して生成する。
+   * JsonRequestBody・D1 クエリ結果行・検証済み属性セットのいずれかから計算ルール仕様を生成する。
    *
-   * @param source 入力 JsonRequestBody または検証済み属性セット
-   * @param displayOrder 表示順（JsonRequestBody 指定時に使用）
+   * @param source 入力 JsonRequestBody、D1 クエリ結果行、または検証済み属性セット
+   * @param optionsOrDisplayOrder 表示順またはパースオプション（JsonRequestBody 指定時に使用）
    */
   constructor(
     source:
       | JsonRequestBody
+      | RawScoringRuleRow
       | {
           readonly scoringRuleId: string;
           readonly ruleName: string;
+          readonly gameFormatType?: string;
           readonly isPreset: boolean;
           readonly startScoreAmount: number;
           readonly returnScoreAmount: number;
           readonly uma1stTenth: number;
           readonly uma2ndTenth: number;
           readonly uma3rdTenth: number;
-          readonly uma4thTenth: number;
+          readonly uma4thTenth: number | null;
           readonly roundingUnitAmount: number;
           readonly roundingMethodType: 'none' | 'goshya' | 'round' | 'floor' | 'ceil';
           readonly tieRuleType: 'split' | 'seat';
@@ -62,13 +130,30 @@ export class ScoringRuleSpec {
           readonly yakitoriPenaltyTenth: number;
           readonly yakitoriModeType: 'top' | 'split';
           readonly displayOrder: number;
+          readonly lockVersion?: number;
         },
-    displayOrder: number = 0,
+    optionsOrDisplayOrder: number | ScoringRuleParseOptions = 0,
   ) {
     if ('requireString' in source) {
-      const ruleId = source.requireString('id');
+      const options: ScoringRuleParseOptions =
+        typeof optionsOrDisplayOrder === 'number'
+          ? { displayOrder: optionsOrDisplayOrder }
+          : optionsOrDisplayOrder;
+      const ruleId =
+        options.overrideRuleId !== undefined ? options.overrideRuleId : source.requireString('id');
       const ruleName = source.requireString('name');
-      const isPreset = source.requireBoolean('isPreset');
+      const gameFormatType = source.hasDefined('gameFormatType')
+        ? source.requireAllowedString(
+            'gameFormatType',
+            ALLOWED_GAME_FORMATS,
+            'UNSUPPORTED_GAME_FORMAT',
+            '対局形式種別は FOUR_PLAYER のみ指定可能です。',
+          )
+        : 'FOUR_PLAYER';
+      const isPreset =
+        options.defaultIsPreset !== undefined
+          ? source.optionalBoolean('isPreset', options.defaultIsPreset)
+          : source.requireBoolean('isPreset');
       const startPoints = source.requireInteger('startPoints');
       const returnPoints = source.requireInteger('returnPoints');
       if (startPoints <= 0 || startPoints % 1000 !== 0) {
@@ -136,6 +221,7 @@ export class ScoringRuleSpec {
 
       this.scoringRuleId = ruleId;
       this.ruleName = ruleName;
+      this.gameFormatType = gameFormatType;
       this.isPreset = isPreset;
       this.startScoreAmount = startPoints;
       this.returnScoreAmount = returnPoints;
@@ -152,12 +238,39 @@ export class ScoringRuleSpec {
       this.yakitoriEnabled = yakitoriEnabled;
       this.yakitoriPenaltyTenth = yakitoriPenaltyTenth;
       this.yakitoriModeType = yakitoriMode as ScoringRuleSpec['yakitoriModeType'];
-      this.displayOrder = displayOrder;
+      this.displayOrder = options.displayOrder ?? 0;
+      this.lockVersion = 1;
+      return;
+    }
+
+    if ('SCORING_RULE_ID' in source) {
+      this.scoringRuleId = source.SCORING_RULE_ID;
+      this.ruleName = source.RULE_NAME;
+      this.gameFormatType = source.GAME_FORMAT_TYPE;
+      this.isPreset = source.PRESET_FLG === 1;
+      this.startScoreAmount = source.START_SCORE_AMOUNT;
+      this.returnScoreAmount = source.RETURN_SCORE_AMOUNT;
+      this.uma1stTenth = source.UMA_1ST_TENTH;
+      this.uma2ndTenth = source.UMA_2ND_TENTH;
+      this.uma3rdTenth = source.UMA_3RD_TENTH;
+      this.uma4thTenth = source.UMA_4TH_TENTH;
+      this.roundingUnitAmount = source.ROUNDING_UNIT_AMOUNT;
+      this.roundingMethodType = source.ROUNDING_METHOD_TYPE as ScoringRuleSpec['roundingMethodType'];
+      this.tieRuleType = source.TIE_RULE_TYPE as ScoringRuleSpec['tieRuleType'];
+      this.tobiEnabled = source.TOBI_ENABLED_FLG === 1;
+      this.tobiBonusTenth = source.TOBI_BONUS_TENTH;
+      this.hakoshita = source.HAKOSHITA_FLG === 1;
+      this.yakitoriEnabled = source.YAKITORI_ENABLED_FLG === 1;
+      this.yakitoriPenaltyTenth = source.YAKITORI_PENALTY_TENTH;
+      this.yakitoriModeType = source.YAKITORI_MODE_TYPE as ScoringRuleSpec['yakitoriModeType'];
+      this.displayOrder = source.DISPLAY_ORDER;
+      this.lockVersion = source.LOCK_VERSION;
       return;
     }
 
     this.scoringRuleId = source.scoringRuleId;
     this.ruleName = source.ruleName;
+    this.gameFormatType = source.gameFormatType ?? 'FOUR_PLAYER';
     this.isPreset = source.isPreset;
     this.startScoreAmount = source.startScoreAmount;
     this.returnScoreAmount = source.returnScoreAmount;
@@ -175,6 +288,7 @@ export class ScoringRuleSpec {
     this.yakitoriPenaltyTenth = source.yakitoriPenaltyTenth;
     this.yakitoriModeType = source.yakitoriModeType;
     this.displayOrder = source.displayOrder;
+    this.lockVersion = source.lockVersion ?? 1;
   }
 
   /**
@@ -187,6 +301,7 @@ export class ScoringRuleSpec {
     return new ScoringRuleSpec({
       scoringRuleId: this.scoringRuleId,
       ruleName: this.ruleName,
+      gameFormatType: this.gameFormatType,
       isPreset: this.isPreset,
       startScoreAmount: this.startScoreAmount,
       returnScoreAmount: this.returnScoreAmount,
@@ -204,7 +319,39 @@ export class ScoringRuleSpec {
       yakitoriPenaltyTenth: adjustment.yakitoriPenaltyTenth ?? this.yakitoriPenaltyTenth,
       yakitoriModeType: adjustment.yakitoriModeType ?? this.yakitoriModeType,
       displayOrder: this.displayOrder,
+      lockVersion: this.lockVersion,
     });
+  }
+
+  /**
+   * 計算ルール台帳 API・bootstrap 共通の応答項目オブジェクトを返す。
+   *
+   * @returns 計算ルール1件応答構造
+   */
+  toResponseItem(): ScoringRuleItem {
+    return {
+      scoringRuleId: this.scoringRuleId,
+      ruleName: this.ruleName,
+      gameFormatType: this.gameFormatType,
+      isPreset: this.isPreset,
+      startScoreAmount: this.startScoreAmount,
+      returnScoreAmount: this.returnScoreAmount,
+      uma1stTenth: this.uma1stTenth,
+      uma2ndTenth: this.uma2ndTenth,
+      uma3rdTenth: this.uma3rdTenth,
+      uma4thTenth: this.uma4thTenth,
+      roundingUnitAmount: this.roundingUnitAmount,
+      roundingMethodType: this.roundingMethodType,
+      tieRuleType: this.tieRuleType,
+      tobiEnabled: this.tobiEnabled,
+      tobiBonusTenth: this.tobiBonusTenth,
+      hakoshita: this.hakoshita,
+      yakitoriEnabled: this.yakitoriEnabled,
+      yakitoriPenaltyTenth: this.yakitoriPenaltyTenth,
+      yakitoriModeType: this.yakitoriModeType,
+      displayOrder: this.displayOrder,
+      lockVersion: this.lockVersion,
+    };
   }
 
   /**
@@ -224,11 +371,12 @@ export class ScoringRuleSpec {
               TOBI_ENABLED_FLG, TOBI_BONUS_TENTH, HAKOSHITA_FLG,
               YAKITORI_ENABLED_FLG, YAKITORI_PENALTY_TENTH, YAKITORI_MODE_TYPE,
               DISPLAY_ORDER, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
-            ) VALUES (?, ?, ?, 'FOUR_PLAYER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       bindings: [
         ownerUserId,
         this.scoringRuleId,
         this.ruleName,
+        this.gameFormatType,
         this.isPreset ? 1 : 0,
         this.startScoreAmount,
         this.returnScoreAmount,
@@ -248,6 +396,93 @@ export class ScoringRuleSpec {
         this.displayOrder,
         nowIso,
         nowIso,
+      ],
+    };
+  }
+
+  /**
+   * M_SCORING_RULE の楽観ロックおよび半荘登録済み ACTIVE 対局参照時の持ち点不変ガード付き更新用 SQL ステートメントを生成して返す。
+   *
+   * @param ownerUserId 所有ユーザー ID
+   * @param baseVersion クライアント保持の楽観ロックバージョン
+   * @param nowIso 監査日時文字列
+   * @returns UPDATE ステートメント
+   */
+  toUpdateStatement(
+    ownerUserId: string,
+    baseVersion: number,
+    nowIso: string,
+  ): SqlStatementInput {
+    return {
+      sql: `UPDATE M_SCORING_RULE
+               SET RULE_NAME = ?,
+                   PRESET_FLG = ?,
+                   START_SCORE_AMOUNT = ?,
+                   RETURN_SCORE_AMOUNT = ?,
+                   UMA_1ST_TENTH = ?,
+                   UMA_2ND_TENTH = ?,
+                   UMA_3RD_TENTH = ?,
+                   UMA_4TH_TENTH = ?,
+                   ROUNDING_UNIT_AMOUNT = ?,
+                   ROUNDING_METHOD_TYPE = ?,
+                   TIE_RULE_TYPE = ?,
+                   TOBI_ENABLED_FLG = ?,
+                   TOBI_BONUS_TENTH = ?,
+                   HAKOSHITA_FLG = ?,
+                   YAKITORI_ENABLED_FLG = ?,
+                   YAKITORI_PENALTY_TENTH = ?,
+                   YAKITORI_MODE_TYPE = ?,
+                   LOCK_VERSION = LOCK_VERSION + 1,
+                   SYS_UPDATED_DATETIME = ?
+             WHERE OWNER_USER_ID = ?
+               AND SCORING_RULE_ID = ?
+               AND LOCK_VERSION = ?
+               AND (
+                 START_SCORE_AMOUNT = ?
+                 OR NOT EXISTS (
+                   SELECT 1
+                     FROM T_GAME_SESSION s
+                    WHERE s.SESSION_STATUS = 'ACTIVE'
+                      AND s.SCORING_RULE_ID = M_SCORING_RULE.SCORING_RULE_ID
+                      AND (
+                        s.CREATED_USER_ID = M_SCORING_RULE.OWNER_USER_ID
+                        OR EXISTS (
+                          SELECT 1
+                            FROM T_GAME_PARTICIPANT p
+                           WHERE p.GAME_SESSION_ID = s.GAME_SESSION_ID
+                             AND p.USER_ID = M_SCORING_RULE.OWNER_USER_ID
+                        )
+                      )
+                      AND EXISTS (
+                        SELECT 1
+                          FROM T_HALF_GAME hg
+                         WHERE hg.GAME_SESSION_ID = s.GAME_SESSION_ID
+                      )
+                 )
+               )`,
+      bindings: [
+        this.ruleName,
+        this.isPreset ? 1 : 0,
+        this.startScoreAmount,
+        this.returnScoreAmount,
+        this.uma1stTenth,
+        this.uma2ndTenth,
+        this.uma3rdTenth,
+        this.uma4thTenth,
+        this.roundingUnitAmount,
+        this.roundingMethodType,
+        this.tieRuleType,
+        this.tobiEnabled ? 1 : 0,
+        this.tobiBonusTenth,
+        this.hakoshita ? 1 : 0,
+        this.yakitoriEnabled ? 1 : 0,
+        this.yakitoriPenaltyTenth,
+        this.yakitoriModeType,
+        nowIso,
+        ownerUserId,
+        this.scoringRuleId,
+        baseVersion,
+        this.startScoreAmount,
       ],
     };
   }

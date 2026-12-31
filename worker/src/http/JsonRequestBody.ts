@@ -53,6 +53,29 @@ export class JsonRequestBody {
   }
 
   /**
+   * 許可された文字列値集合のいずれかに厳格一致する項目を取得する。
+   * 文字列以外または集合外の値の場合は指定エラーコードで 400 ApiError を送出する。
+   *
+   * @param fieldName 項目物理名
+   * @param allowedValues 許可文字列集合
+   * @param errorCode 送出するエラーコード
+   * @param errorMessage 送出するエラーメッセージ
+   * @returns 検証済み文字列値
+   */
+  requireAllowedString<T extends string>(
+    fieldName: string,
+    allowedValues: ReadonlySet<T>,
+    errorCode: string,
+    errorMessage: string,
+  ): T {
+    const raw = this.fields[fieldName];
+    if (typeof raw !== 'string' || !allowedValues.has(raw as T)) {
+      throw new ApiError(400, errorCode, errorMessage, { field: fieldName });
+    }
+    return raw as T;
+  }
+
+  /**
    * 必須の非空文字列項目を取得する。
    *
    * @param fieldName 項目物理名
