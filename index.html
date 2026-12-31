@@ -371,14 +371,15 @@ button:focus-visible,
   padding-top: 0;
 }
 
-.first-tier-nav-btn {
+.first-tier-nav .first-tier-nav-btn {
   min-height: 44px;
   min-width: 44px;
   padding: 6px 10px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
-  flex-shrink: 0;
+  flex: 0 0 auto;
 }
 
 /* 00500: 対局一覧画面（横並びツールバー［新規対局・フィルター・自分のみ］・余白縮小の高密度独立カード構成） */
@@ -390,7 +391,7 @@ button:focus-visible,
   max-width: 100%;
 }
 
-.session-toolbar-new-btn {
+.session-list-toolbar .session-toolbar-new-btn {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 44px;
@@ -400,7 +401,7 @@ button:focus-visible,
   white-space: nowrap;
 }
 
-.session-toolbar-filter-btn {
+.session-list-toolbar .session-toolbar-filter-btn {
   flex-shrink: 0;
   min-height: 44px;
   min-width: 44px;
@@ -410,7 +411,7 @@ button:focus-visible,
   white-space: nowrap;
 }
 
-.session-toolbar-filter-btn.is-filter-active {
+.session-list-toolbar .session-toolbar-filter-btn.is-filter-active {
   border-color: var(--primary);
   color: var(--primary);
   background: var(--surface);
@@ -482,7 +483,7 @@ button:focus-visible,
   color: var(--muted);
 }
 
-.session-card {
+.card.session-card {
   position: relative;
   overflow: hidden;
   padding: 0;
