@@ -1076,6 +1076,7 @@ button:focus-visible,
 /* 00100: スコア帳カード上部ツールバー（換算枠・チップ枠の2要素横2列） */
 .score-card {
   padding: 12px 10px;
+  gap: 12px;
 }
 
 .score-card-toolbar {
@@ -1085,7 +1086,7 @@ button:focus-visible,
   gap: 8px;
   min-width: 0;
   max-width: 100%;
-  margin-bottom: 10px;
+  margin-bottom: 0;
 }
 
 .unit-price-group {
@@ -1097,12 +1098,13 @@ button:focus-visible,
 }
 
 .unit-price-box {
+  position: relative;
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 4px;
   min-width: 44px;
-  min-height: 44px;
+  min-height: 34px;
   max-width: 100%;
   padding: 6px 8px;
   background: var(--surface);
@@ -1111,6 +1113,12 @@ button:focus-visible,
   box-shadow: var(--shadow-sm);
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.unit-price-box::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
 }
 
 .unit-price-box:hover {
@@ -1147,7 +1155,7 @@ button:focus-visible,
   flex: 1 1 0;
   width: 0;
   min-width: 0;
-  min-height: 24px;
+  min-height: 20px;
   padding: 0;
   border: none;
   border-radius: 0;
