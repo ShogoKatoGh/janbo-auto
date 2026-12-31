@@ -2491,13 +2491,17 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.equal(store.selfPlayerId(), 'p1');
   });
 
-  it('RULE-00400-002〜004: プリセット5種初期値・プリセット編集削除禁止・複製・カスタム制約・参照中削除と持ち点変更拒否を検証する', () => {
+  it('RULE-00400-002〜004: プリセット5種初期値・全ルール編集削除・先頭追加・復元順序維持・カスタム制約・参照中と最後1件の削除拒否・持ち点変更拒否を検証する', () => {
     const store = new JanboStore();
     store.initializeEmpty({ confirmed: true });
     seedStandardFivePlayers(store);
 
-    // プリセット5種検証
+    // プリセット5種検証（初期定義順）
     assert.equal(store.rules().count(), 5);
+    assert.deepEqual(
+      [...store.rules()].map((r) => r.id()),
+      ['rule-one-three', 'rule-one-two', 'rule-gotto', 'rule-mleague', 'rule-yakitori-set']
+    );
     const r13 = store.rules().getById('rule-one-three');
     const r12 = store.rules().getById('rule-one-two');
     const r510 = store.rules().getById('rule-gotto');
@@ -2516,17 +2520,43 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     assert.equal(rY.yakitoriPenalty().value(), 10);
     assert.equal(rY.yakitoriMode(), 'top');
 
-    // プリセットの編集・削除拒否
-    assert.throws(
-      () => store.updateRule('rule-one-three', { ...r13.toRecord(), name: '改変' }),
-      /プリセット計算ルールは編集できない/
-    );
-    assert.throws(() => store.removeRule('rule-one-three'), /プリセット計算ルールは削除できない/);
+    // プリセットルールも直接編集できること
+    const updatedPreset = store.updateRule('rule-one-three', {
+      ...r13.toRecord(),
+      name: 'ワンスリー改',
+      uma: [30, 15, -15, -30],
+    });
+    assert.equal(updatedPreset.name(), 'ワンスリー改');
+    assert.equal(updatedPreset.umaAt(1).value(), 15);
+    assert.equal(store.rules().getById('rule-one-three').name(), 'ワンスリー改');
 
-    // プリセット複製はカスタムルールとして成功
+    // プリセット複製および新規ルール追加は台帳の先頭（1件目）へ配置されること
     const dup = store.duplicateRule('rule-one-three', 'rule-custom-1', 'カスタム1');
     assert.equal(dup.isPreset(), false);
     assert.equal(dup.name(), 'カスタム1');
+    assert.equal(store.rules().first().id(), 'rule-custom-1');
+
+    const addedTop = store.addRule({
+      ...dup.toRecord(),
+      id: 'rule-custom-top',
+      name: '最上位カスタム',
+    });
+    assert.equal(addedTop.id(), 'rule-custom-top');
+    assert.equal(store.rules().first().id(), 'rule-custom-top');
+    assert.deepEqual(
+      [...store.rules()].slice(0, 3).map((r) => r.id()),
+      ['rule-custom-top', 'rule-custom-1', 'rule-one-three']
+    );
+
+    // バックアップJSONのエクスポート＆復元時は保存済みの並び順が維持されること（逆転しない）
+    const exportedJson = store.exportJson();
+    const restoredStore = new JanboStore();
+    restoredStore.importJson(exportedJson, { confirmed: true });
+    assert.deepEqual(
+      [...restoredStore.rules()].map((r) => r.id()),
+      [...store.rules()].map((r) => r.id())
+    );
+    assert.equal(restoredStore.rules().getById('rule-one-three').name(), 'ワンスリー改');
 
     // 不正パラメータの計算ルール拒否（持ち点1000単位外、返し点<持ち点、ウマ順序違反、ウマ合計非0、負トビ賞）
     assert.throws(
@@ -2550,7 +2580,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       /0以上/
     );
 
-    // カスタムルール参照中セッションがある場合は削除拒否、半荘登録後は持ち点変更拒否（ウマ変更は許可＋完了状態同期）
+    // 参照中セッションがある場合は削除拒否、半荘登録後は持ち点変更拒否（ウマ変更は許可＋完了状態同期）
     store.createSession({
       id: 's-custom',
       date: '2026-04-10',
@@ -2559,6 +2589,7 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
       rate: 50,
       chipPrice: 0,
     });
+    assert.equal(store.canRemoveRule('rule-custom-1'), false);
     assert.throws(() => store.removeRule('rule-custom-1'), /参照中の計算ルールは削除できない/);
 
     store.addHalfGame('s-custom', {
@@ -2583,6 +2614,18 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     for (const tr of store.settleSession('s-custom')) {
       assert.equal(tr.isSettled(), false);
     }
+
+    // 未参照のプリセットルールも削除でき、台帳最後の1件は未参照でも削除拒否されること
+    const minStore = new JanboStore();
+    minStore.initializeEmpty({ confirmed: true });
+    assert.equal(minStore.canRemoveRule('rule-one-two'), true);
+    minStore.removeRule('rule-one-two');
+    minStore.removeRule('rule-gotto');
+    minStore.removeRule('rule-mleague');
+    minStore.removeRule('rule-yakitori-set');
+    assert.equal(minStore.rules().count(), 1);
+    assert.equal(minStore.canRemoveRule('rule-one-three'), false);
+    assert.throws(() => minStore.removeRule('rule-one-three'), /最後の1件は削除できない/);
   });
 
   it('RULE-00400-005〜007: JSON出力・旧区分2段階一括検証復元・不正JSON遮断・0人への全データ初期化を検証する', () => {
@@ -5980,10 +6023,11 @@ describe('対局セッション単位のJSONエクスポート・自動判別・
     assert.ok(tanaka);
     assert.notEqual(takahashi.id(), 'src-p3', '既存プレイヤー「山本」のIDと衝突しない新IDが採番されること');
     assert.equal(destStore.players().getById('src-p3').name(), '山本');
-    // 既存ルール(持ち点30000)は変更されず、新ルール(持ち点25000・isPreset=false)が追加されていること
+    // 既存ルール(持ち点30000)は変更されず、新ルール(持ち点25000・isPreset=false)が台帳の先頭へ追加されていること
     assert.equal(destStore.rules().getById('rule-collide-id').startPoints().value(), 30000);
     const importedSession = destStore.sessions().getById('s-shared-01');
     assert.notEqual(importedSession.ruleId(), 'rule-collide-id');
+    assert.equal(destStore.rules().first().id(), importedSession.ruleId());
     assert.equal(destStore.rules().getById(importedSession.ruleId()).isPreset(), false);
     assert.equal(destStore.rules().getById(importedSession.ruleId()).umaAt(0).value(), 40);
 

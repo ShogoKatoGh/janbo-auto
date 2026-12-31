@@ -792,8 +792,8 @@ function seedFivePlayersWithSelf(store) {
   store.addPlayer({ id: 'p5', name: '田中' });
 }
 
-describe('UI検証: 初回自分登録モーダル・4人未満新規対局起動・サンプル復元廃止・自分設定と場代なし収支表示 (00500 / 00400)', () => {
-  it('初回起動0人時の初回自分登録モーダル（検証拒否・00400復元導線・0人案内再起動）・4人未満新規対局作成・00400自分切替と0人初期化を検証する', () => {
+describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人未満新規対局起動・サンプル復元廃止・自分設定と場代なし収支表示 (00500 / 00400)', () => {
+  it('初回起動0人時の初回自分登録モーダル（検証拒否・その場JSON自動判別取込・0人案内再起動）・4人未満新規対局作成・00400自分切替と0人初期化を検証する', async () => {
     const { root, modalRoot, toastRoot, storage, pressPhysicalKey } = mountTestApp(undefined, {
       referenceDate: '2026-06-01',
     });
@@ -821,20 +821,40 @@ describe('UI検証: 初回自分登録モーダル・4人未満新規対局起�
     );
     assert.ok(modalRoot.querySelector('[data-initial-self-error]'));
 
-    // 2. 初回自分登録モーダル内の復元導線から 00400 設定・台帳管理画面のデータ・案内タブへ直接移動でき、サンプルデータ復元ボタンが存在しないこと
-    modalRoot.querySelector('[data-action="open-settings-for-restore"]').click();
+    // 2. 初回自分登録モーダル内には設定画面へ遷移する旧ボタンがなく、その場でJSONファイルを選択する導線があること
+    assert.equal(modalRoot.querySelector('[data-action="open-settings-for-restore"]'), null);
+    const modalImportLabel = modalRoot.querySelector('label[for="initial-self-json-import"]');
+    const modalImportInput = modalRoot.querySelector('#initial-self-json-import');
+    assert.ok(modalImportLabel);
+    assert.equal(modalImportLabel.textContent.trim(), 'JSONデータ取込');
+    assert.ok(modalImportInput);
+
+    // 不正JSONを初回モーダルから選択すると設定画面へ移動せずモーダル内エラーバナーのみ表示し、背面画面へ重複エラーバナーを出さず既存0人状態を維持する
+    modalImportInput.files = [{ name: 'broken.json', text: async () => '{"exportType":"unknown"}' }];
+    modalImportInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(modalRoot.querySelector('form[data-modal-form="initial-self"]'));
+    assert.ok(modalRoot.querySelector('[data-initial-self-error]'));
+    assert.match(modalRoot.querySelector('[data-initial-self-error]').textContent, /JSONインポート失敗/);
+    assert.equal(root.querySelector('.banner-error'), null, '背面画面へエラーバナーが二重表示されないこと');
+    assert.equal(root.querySelector('h1').textContent, '点箱');
+
+    // モーダルを閉じて設定画面を開くとプレイヤー0人・エラーバナー残留なし・サンプルデータ復元ボタンが存在しないことを確認する
+    modalRoot.querySelector('[data-action="close-modal"]').click();
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(root.querySelector('.banner-error'), null, 'モーダル閉鎖後に背面エラーバナーが残留しないこと');
+    root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
     assert.equal(root.querySelector('h1').textContent, '設定・台帳管理');
     assert.equal(
-      root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').getAttribute('aria-selected'),
+      root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').getAttribute('aria-selected'),
       'true'
     );
+    assert.equal(root.querySelector('[data-ledger-player-count]').textContent, '全0人');
+    assert.match(root.querySelector('[data-ledger-player-list]').textContent, /プレイヤーが登録されていません/);
+    root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
     assert.ok(root.querySelector('[data-ledger-panel="data"]'));
     assert.equal(root.querySelector('[data-action="open-confirm-sample"]'), null);
     assert.equal(root.textContent.includes('サンプルデータ'), false);
-    root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').click();
-    assert.equal(root.querySelector('[data-ledger-player-count]').textContent, '全0人');
-    assert.match(root.querySelector('[data-ledger-player-list]').textContent, /プレイヤーが登録されていません/);
 
     // 00400 から「← 対局一覧」で 00500 へ戻ると、まだ登録0人のため初回自分登録モーダルが再表示される
     root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
@@ -968,6 +988,69 @@ describe('UI検証: 初回自分登録モーダル・4人未満新規対局起�
     root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
     assert.equal(root.querySelectorAll('.session-card').length, 0);
     assert.ok(modalRoot.querySelector('form[data-modal-form="initial-self"]'));
+  });
+
+  it('初回自分登録モーダルから設定画面へ移動せずその場で全バックアップJSONの上書き復元および対局JSONの自動判別インポートを実行できること (RULE-00500-003 / RULE-00400-011)', async () => {
+    const seedStore = new JanboStore();
+    seedStore.initializeEmpty({ confirmed: true });
+    seedStore.addPlayer({ id: 'p-imp-1', name: '山田' });
+    seedStore.addPlayer({ id: 'p-imp-2', name: '佐藤' });
+    seedStore.addPlayer({ id: 'p-imp-3', name: '鈴木' });
+    seedStore.addPlayer({ id: 'p-imp-4', name: '高橋' });
+    seedStore.setSelfPlayer('p-imp-1');
+    seedStore.createSession({
+      id: 'sess-imp-1',
+      date: '2026-05-20',
+      ruleId: 'rule-one-three',
+      playerIds: ['p-imp-1', 'p-imp-2', 'p-imp-3', 'p-imp-4'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    const backupJsonForInitial = seedStore.exportJson();
+    const sessionJsonForInitial = seedStore.exportSessionJson('sess-imp-1');
+
+    // 1. 全バックアップJSONを初回モーダルからその場で上書き復元できる（失敗後に続けて正常復元しても背面エラーバナーが残留せず 00500 に反映）
+    const backupEnv = mountTestApp(undefined, { referenceDate: '2026-06-01' });
+    const badBackupInput = backupEnv.modalRoot.querySelector('#initial-self-json-import');
+    assert.ok(badBackupInput);
+    badBackupInput.files = [{ name: 'bad.json', text: async () => '{invalid' }];
+    badBackupInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(backupEnv.modalRoot.querySelector('[data-initial-self-error]'));
+    assert.equal(backupEnv.root.querySelector('.banner-error'), null);
+
+    const backupInput = backupEnv.modalRoot.querySelector('#initial-self-json-import');
+    assert.ok(backupInput);
+    backupInput.files = [{ name: 'janbo-auto-backup-2026-05-20.json', text: async () => backupJsonForInitial }];
+    backupInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(backupEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'JSONバックアップを上書き復元');
+    backupEnv.modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    assert.equal(backupEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(backupEnv.root.querySelector('.banner-error'), null);
+    assert.equal(backupEnv.root.querySelector('h1').textContent, '点箱');
+    assert.equal(backupEnv.root.querySelectorAll('[data-session-card]').length, 1);
+    const savedBackupState = JSON.parse(backupEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(savedBackupState.players.length, 4);
+    assert.equal(savedBackupState.selfPlayerId, 'p-imp-1');
+
+    // 2. 対局JSONも初回モーダルからその場で自動判別インポートできる（00400へ移動せず 00500 に反映）
+    const sessionEnv = mountTestApp(undefined, { referenceDate: '2026-06-01' });
+    const sessionInput = sessionEnv.modalRoot.querySelector('#initial-self-json-import');
+    assert.ok(sessionInput);
+    sessionInput.files = [
+      { name: 'janbo-auto-session-2026-05-20-sess-imp-1.json', text: async () => sessionJsonForInitial },
+    ];
+    sessionInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(sessionEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '対局JSONをインポート');
+    sessionEnv.modalRoot.querySelector('[data-action="confirm-session-import"]').click();
+    assert.equal(sessionEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(sessionEnv.root.querySelector('h1').textContent, '点箱');
+    assert.equal(sessionEnv.root.querySelectorAll('[data-session-card]').length, 1);
+    const savedSessionState = JSON.parse(sessionEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(savedSessionState.players.length, 4);
+    assert.equal(savedSessionState.sessions.length, 1);
   });
 
   it('00500の同日複数対局を含む1対局1独立カード分離・左右2カラム・場代を含まない収支表示・破損データ停止とリカバリ画面を検証する', () => {
@@ -5476,7 +5559,7 @@ describe('UI検証: 設定・台帳管理画面 (00400) の3タブ構成・一�
     assert.equal(root.querySelector('[data-ledger-player-row="p5"]'), null);
     assert.equal(root.querySelector('[data-ledger-player-count]').textContent, '全4人');
 
-    // 5. 「計算ルール」タブへ切り替えるとルール台帳のみ表示され、全行2列統一（プリセット詳細/複製・カスタム編集/複製、一覧行に削除ボタンなし）
+    // 5. 「計算ルール」タブへ切り替えるとルール台帳のみ表示され、全行2列統一（プリセット含む全ルール編集/複製、一覧行に削除ボタンなし）かつ新規追加順で先頭配置されている
     root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="rules"]').click();
     assert.equal(root.querySelector('[data-ledger-panel="players"]'), null);
     const rulesPanel = root.querySelector('[role="tabpanel"][data-ledger-panel="rules"]');
@@ -5487,30 +5570,64 @@ describe('UI検証: 設定・台帳管理画面 (00400) の3タブ構成・一�
 
     const ruleRows = root.querySelectorAll('[data-ledger-rule-row]');
     assert.equal(ruleRows.length, 7);
+    assert.deepEqual(
+      ruleRows.slice(0, 3).map((row) => row.dataset.ledgerRuleRow),
+      ['rule-custom-unused', 'rule-custom-used', 'rule-one-three']
+    );
     for (const row of ruleRows) {
-      const ruleId = row.dataset.ledgerRuleRow;
       const actionBtns = row.querySelectorAll('.flat-row-actions button');
       assert.equal(actionBtns.length, 2);
       const labels = actionBtns.map((b) => b.textContent.trim());
-      if (ruleId.startsWith('rule-custom-')) {
-        assert.deepEqual(labels, ['編集', '複製']);
-      } else {
-        assert.deepEqual(labels, ['詳細', '複製']);
-      }
+      assert.deepEqual(labels, ['編集', '複製']);
     }
+    assert.equal(root.querySelector('[data-action="open-view-rule"]'), null);
     assert.equal(root.querySelector('[data-action="confirm-delete-rule"]'), null);
 
-    // プリセット詳細モーダルには削除ボタンがない
-    root.querySelector('[data-action="open-view-rule"][data-rule-id="rule-one-three"]').click();
-    assert.equal(modalRoot.querySelector('[data-action="confirm-delete-rule"]'), null);
-    modalRoot.querySelector('[data-action="close-modal"]').click();
+    // プリセットルール（rule-one-three）も編集モーダルで編集保存でき、未参照かつ最後1件でないため削除ボタンも表示される
+    root.querySelector('[data-action="open-edit-rule"][data-rule-id="rule-one-three"]').click();
+    assert.equal(modalRoot.querySelector('#janbo-modal-title').textContent, '計算ルール編集');
+    assert.equal(modalRoot.querySelector('#rule-name-input').disabled, false);
+    assert.ok(modalRoot.querySelector('[data-action="confirm-delete-rule"][data-rule-id="rule-one-three"]'));
+    modalRoot.querySelector('#rule-name-input').value = '定番ワンスリー編集済';
+    modalRoot.querySelector('form[data-modal-form="rule"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+    assert.match(root.querySelector('[data-ledger-rule-row="rule-one-three"]').textContent, /定番ワンスリー編集済/);
 
-    // 対局参照中カスタムルールの編集モーダルには削除ボタンがない
+    // カスタムルール新規作成・複製とも保存後に一覧の先頭（1件目）へ配置されること
+    root.querySelector('[data-action="open-new-rule"]').click();
+    modalRoot.querySelector('#rule-name-input').value = '新規一番上ルール';
+    modalRoot.querySelector('form[data-modal-form="rule"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    const afterCreateRows = root.querySelectorAll('[data-ledger-rule-row]');
+    assert.match(afterCreateRows[0].textContent, /新規一番上ルール/);
+
+    root.querySelector('[data-action="open-duplicate-rule"][data-rule-id="rule-one-two"]').click();
+    modalRoot.querySelector('#rule-name-input').value = '複製一番上ルール';
+    modalRoot.querySelector('form[data-modal-form="rule"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    const afterDupRows = root.querySelectorAll('[data-ledger-rule-row]');
+    assert.match(afterDupRows[0].textContent, /複製一番上ルール/);
+
+    // 作成した2件を削除して件数を元に戻す
+    const dupCreatedId = afterDupRows[0].dataset.ledgerRuleRow;
+    const newCreatedId = afterCreateRows[0].dataset.ledgerRuleRow;
+    root.querySelector(`[data-action="open-edit-rule"][data-rule-id="${dupCreatedId}"]`).click();
+    modalRoot.querySelector(`[data-action="confirm-delete-rule"][data-rule-id="${dupCreatedId}"]`).click();
+    modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    root.querySelector(`[data-action="open-edit-rule"][data-rule-id="${newCreatedId}"]`).click();
+    modalRoot.querySelector(`[data-action="confirm-delete-rule"][data-rule-id="${newCreatedId}"]`).click();
+    modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+
+    // 対局参照中ルールの編集モーダルには削除ボタンがない
     root.querySelector('[data-action="open-edit-rule"][data-rule-id="rule-custom-used"]').click();
     assert.equal(modalRoot.querySelector('[data-action="confirm-delete-rule"]'), null);
     modalRoot.querySelector('[data-action="close-modal"]').click();
 
-    // 対局未参照カスタムルールの編集モーダルには削除ボタンがあり、確認キャンセル時は保持・承認時は削除される
+    // 対局未参照ルールの編集モーダルには削除ボタンがあり、確認キャンセル時は保持・承認時は削除される
     root.querySelector('[data-action="open-edit-rule"][data-rule-id="rule-custom-unused"]').click();
     const deleteRuleBtn = modalRoot.querySelector('[data-action="confirm-delete-rule"][data-rule-id="rule-custom-unused"]');
     assert.ok(deleteRuleBtn);
@@ -5524,6 +5641,21 @@ describe('UI検証: 設定・台帳管理画面 (00400) の3タブ構成・一�
     modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
     assert.equal(root.querySelector('[data-ledger-rule-row="rule-custom-unused"]'), null);
     assert.equal(root.querySelectorAll('[data-ledger-rule-row]').length, 6);
+
+    // プリセットルール（rule-one-two）も未参照なら編集モーダルから削除でき、台帳最後の1件になると削除ボタンが非表示になる
+    const lastRuleEnv = mountTestApp((store) => {
+      seedFivePlayersWithSelf(store);
+      store.removeRule('rule-one-two');
+      store.removeRule('rule-gotto');
+      store.removeRule('rule-mleague');
+      store.removeRule('rule-yakitori-set');
+    });
+    lastRuleEnv.root.querySelector('.header-actions [data-action="switch-screen"][data-screen="00400"]').click();
+    lastRuleEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="rules"]').click();
+    assert.equal(lastRuleEnv.root.querySelectorAll('[data-ledger-rule-row]').length, 1);
+    lastRuleEnv.root.querySelector('[data-action="open-edit-rule"][data-rule-id="rule-one-three"]').click();
+    assert.equal(lastRuleEnv.modalRoot.querySelector('[data-action="confirm-delete-rule"]'), null);
+    lastRuleEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
 
     // 6. 「データ・案内」タブへ切り替えるとバックアップと案内のみ表示される
     root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
