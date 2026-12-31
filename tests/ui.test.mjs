@@ -3184,13 +3184,34 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.throws(() => app.computeNiceAxisScale(100, 500), /0 を含む有限数値/);
     assert.throws(() => app.computeNiceAxisScale(-500, -100), /0 を含む有限数値/);
 
+    // 1-b. 縦軸目盛り短縮表記（1万未満はカンマ表記、1万以上は万/億/兆で軸内単位統一）と安全側幅推定を検証する
+    assert.deepEqual(
+      scaleMixed.ticks.map((t) => app.formatComboAxisTick(t, 100000)),
+      ['-5万', '-2.5万', '0', '+2.5万', '+5万', '+7.5万', '+10万']
+    );
+    assert.deepEqual(
+      [0, 200000, 1000000].map((t) => app.formatComboAxisTick(t, 1000000)),
+      ['0', '+20万', '+100万']
+    );
+    assert.deepEqual(
+      [-2500000, 0, 10000000].map((t) => app.formatComboAxisTick(t, 10000000)),
+      ['-250万', '0', '+1,000万']
+    );
+    assert.deepEqual(
+      [-50000000, 0, 250000000].map((t) => app.formatComboAxisTick(t, 250000000)),
+      ['-0.5億', '0', '+2.5億']
+    );
+    assert.equal(app.formatComboAxisTick(1500000000000, 1500000000000), '+1.5兆');
+    assert.throws(() => app.formatComboAxisTick(Number.NaN, 1000), /縦軸目盛りの入力値が不正/);
+    assert.throws(() => app.formatComboAxisTick(1000, -1), /縦軸目盛りの入力値が不正/);
+
     // 2. 通算成績画面(00600)の年別グラフで等間隔目盛り・水平グリッド・左余白最小化を確認する
     root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
     const yearlySvg = root.querySelector('svg[data-balance-combo-svg]');
     assert.equal(yearlySvg.dataset.axisStep, '2000');
     assert.ok(
-      Number(yearlySvg.dataset.plotLeft) <= 44,
-      `左余白(${yearlySvg.dataset.plotLeft})が桁数に合わせて最小化されていること`
+      Number(yearlySvg.dataset.plotLeft) >= 44 && Number(yearlySvg.dataset.plotLeft) <= 52,
+      `左余白(${yearlySvg.dataset.plotLeft})が左端欠けを防ぎつつ最小化されていること`
     );
     assert.ok(
       Number(yearlySvg.dataset.plotWidth) >= 300,
@@ -3202,6 +3223,49 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     );
     assert.equal(yearlySvg.querySelectorAll('line[data-combo-grid-line]').length, 4);
     assert.ok(yearlySvg.querySelector('line[data-combo-zero-line]'));
+
+    // 2-b. 10万P規模の対局データでも縦軸が万単位短縮表記で左端欠けせず収まり、タップ詳細では1P実数値が表示される
+    const largeEnv = mountTestApp((store) => {
+      store.initializeEmpty({ confirmed: true });
+      store.addPlayer({ id: 'p1', name: '自分' });
+      store.addPlayer({ id: 'p2', name: '相手B' });
+      store.addPlayer({ id: 'p3', name: '相手C' });
+      store.addPlayer({ id: 'p4', name: '相手D' });
+      store.setSelfPlayer('p1');
+      const s = store.createSession({
+        id: 's-large-1',
+        date: '2026-01-10',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 1000,
+        chipPrice: 0,
+      });
+      store.addHalfGame(s.id(), {
+        id: 'g-large-1',
+        entries: [
+          { playerId: 'p1', rawScore: 55000, seatOrder: 0 },
+          { playerId: 'p2', rawScore: 25000, seatOrder: 1 },
+          { playerId: 'p3', rawScore: 15000, seatOrder: 2 },
+          { playerId: 'p4', rawScore: 5000, seatOrder: 3 },
+        ],
+      });
+    }, { referenceDate: '2026-05-15' });
+    largeEnv.root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+    const largeSvg = largeEnv.root.querySelector('svg[data-balance-combo-svg]');
+    const largeTickLabels = largeSvg.querySelectorAll('text[data-combo-y-tick]').map((el) => el.textContent);
+    assert.deepEqual(largeTickLabels, ['0', '+2万', '+4万', '+6万', '+8万']);
+    const largePlotLeft = Number(largeSvg.dataset.plotLeft);
+    const largeMaxEstWidth = Math.max(...largeTickLabels.map((t) => largeEnv.app.estimateAxisLabelWidth(t)));
+    assert.ok(
+      largePlotLeft - 6 >= largeMaxEstWidth + 4,
+      `万単位目盛りでも左余白(x=${largePlotLeft - 6})が推定幅(${largeMaxEstWidth})+4px以上あること`
+    );
+    assert.ok(Number(largeSvg.dataset.plotWidth) >= 300);
+    largeEnv.root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026-01"]').click();
+    assert.equal(
+      largeEnv.root.querySelector('[data-combo-detail-bar-value]').textContent,
+      '+75,000P'
+    );
 
     // 3. 未選択状態 → 2025年タップで選択詳細とハイライト表示 → 2026年へ切替 → 再タップ解除を検証する
     const idleDetail = root.querySelector('[data-combo-chart-detail]');
