@@ -7325,11 +7325,9 @@ export class JanboApp {
 
         return `
           <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}" data-ledger-player-kind="${classified.kind}">
+            ${badgeHtml}
             <div class="ledger-player-main">
-              <div class="ledger-player-title-row">
-                <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
-                ${badgeHtml}
-              </div>
+              <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
               ${subnameHtml}
             </div>
             ${actionsHtml}
