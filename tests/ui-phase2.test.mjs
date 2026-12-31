@@ -2247,7 +2247,7 @@ describe('UI検証 Phase 2: 対局招待発行・QR・取消・受取（/invite/
     assert.equal(env.modalRoot.querySelector('[data-invite-qr="2"]'), null);
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
 
-    // 5. アプリ内入力導線（00500「招待を受取」および 00400 招待URL入力フォーム）からもプレビュー可能
+    // 5. アプリ内入力導線（00500「招待を受取」）からプレビュー可能（00400 アカウントタブには重複カードを持たない）
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     env.root.querySelector('[data-action="open-invite-input-modal"]').click();
     env.modalRoot.querySelector('#modal-invite-token-input').value = 'https://janbo.example.com/invite/tok-boot-123';
@@ -2257,6 +2257,12 @@ describe('UI検証 Phase 2: 対局招待発行・QR・取消・受取（/invite/
     await env.app.lastCloudActionResult();
     assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局招待の確認');
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    env.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').click();
+    env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').click();
+    assert.ok(env.root.querySelector('[data-account-auth-providers-card]'));
+    assert.equal(env.root.querySelector('[data-account-invite-receive-card]'), null);
+    assert.equal(env.root.querySelector('form[data-form="account-open-invite"]'), null);
   });
 
   it('クエリ?invite=<token>およびアプリ内入力導線からの招待プレビュー・単一HTMLビルド（cloudQueueStorage配線・file:互換・CSS定量基準）を検証する', async () => {
