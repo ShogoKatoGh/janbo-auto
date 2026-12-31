@@ -41,7 +41,7 @@ function createFakeDomRoot() {
   };
 }
 
-describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ設定・バージョン1.1.0整合', () => {
+describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ設定・バージョン2.0.0整合', () => {
   it('AppleAuthBridge: Capacitorネイティブ SignInWithApple プラグイン応答を正規化し欠落トークンや未提供環境を明示エラーで拒否する', async () => {
     const calls = [];
     const nativeCap = {
@@ -393,11 +393,11 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
     }
   });
 
-  it('iOSネイティブ資産・Entitlements・project.pbxproj・CapApp-SPM・build-index・バージョン1.1.0と00400案内文が整合する', () => {
+  it('iOSネイティブ資産・Entitlements・project.pbxproj・CapApp-SPM・build-index・バージョン2.0.0と00400案内文が整合する', () => {
     const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8'));
     const workerPkg = JSON.parse(readFileSync(resolve(rootDir, 'worker/package.json'), 'utf8'));
-    assert.equal(pkg.version, '1.1.0');
-    assert.equal(workerPkg.version, '1.1.0');
+    assert.equal(pkg.version, '2.0.0');
+    assert.equal(workerPkg.version, '2.0.0');
     assert.ok(pkg.dependencies['@capacitor/app'], '@capacitor/app が依存に含まれていること');
 
     // Swift プラグイン・MainViewController・SceneDelegate・Storyboard・Entitlements の存在と必須宣言
@@ -436,8 +436,8 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
     assert.match(pbxproj, /SignInWithApplePlugin\.swift in Sources/);
     assert.match(pbxproj, /MainViewController\.swift in Sources/);
     assert.match(pbxproj, /CODE_SIGN_ENTITLEMENTS = App\/App\.entitlements;/);
-    const marketingVersions = pbxproj.match(/MARKETING_VERSION = 1\.1\.0;/g) ?? [];
-    assert.equal(marketingVersions.length, 2, 'Debug / Release 双方の MARKETING_VERSION が 1.1.0 であること');
+    const marketingVersions = pbxproj.match(/MARKETING_VERSION = 2\.0\.0;/g) ?? [];
+    assert.equal(marketingVersions.length, 2, 'Debug / Release 双方の MARKETING_VERSION が 2.0.0 であること');
 
     const spmPackage = readFileSync(resolve(rootDir, 'ios/App/CapApp-SPM/Package.swift'), 'utf8');
     assert.match(spmPackage, /CapacitorApp/);
