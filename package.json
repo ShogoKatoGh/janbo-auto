@@ -5,7 +5,7 @@
   "type": "module",
   "description": "麻雀スコア・集計アプリ 雀卓",
   "scripts": {
-    "test": "node --test tests/domain.test.mjs tests/ui.test.mjs tests/cloud-sync.test.mjs",
+    "test": "node --test tests/domain.test.mjs tests/ui.test.mjs tests/cloud-sync.test.mjs tests/ui-phase2.test.mjs",
     "build": "node scripts/build-index.mjs",
     "ios:assets": "node scripts/generate-ios-assets.mjs",
     "ios:sync": "npm run build && npm run ios:assets && npx cap sync ios"
