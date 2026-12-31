@@ -21,6 +21,7 @@ import { SessionPublicShareRepository } from '../repositories/SessionPublicShare
 import { SyncRepository } from '../repositories/SyncRepository.js';
 import { UserRepository } from '../repositories/UserRepository.js';
 import { AccountRoute } from '../routes/AccountRoute.js';
+import { AppleAppSiteAssociationRoute } from '../routes/AppleAppSiteAssociationRoute.js';
 import { AuthRoute } from '../routes/AuthRoute.js';
 import { FriendRoute } from '../routes/FriendRoute.js';
 import { GuestClaimRoute } from '../routes/GuestClaimRoute.js';
@@ -51,6 +52,7 @@ import { SessionPublicShareService } from '../services/SessionPublicShareService
 import { SyncService } from '../services/SyncService.js';
 
 const HEALTH_PATH = '/api/v1/health';
+const APPLE_APP_SITE_ASSOCIATION_PATH = '/.well-known/apple-app-site-association';
 const ACCOUNT_PATH = '/api/v1/account';
 const GUESTS_PATH = '/api/v1/guests';
 const GUEST_CLAIMS_PATH = '/api/v1/guest-claims';
@@ -474,6 +476,10 @@ export class WorkerRouter {
       }
 
       const url = new URL(request.url);
+      if (url.pathname === APPLE_APP_SITE_ASSOCIATION_PATH) {
+        return new AppleAppSiteAssociationRoute(this.config).handle(request, responseHeaders);
+      }
+
       if (url.pathname === HEALTH_PATH) {
         if (request.method !== 'GET') {
           responseHeaders.set('Allow', 'GET, OPTIONS');
