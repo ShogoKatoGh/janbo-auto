@@ -3086,14 +3086,15 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
 
     root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
 
-    // 30年分では初期表示「年別」・30本の棒と30個のドットがスロット幅(260/30≒8.67)内に収まり重ならないこと
+    // 30年分では初期表示「年別」・30本の棒と30個のドットが実スロット幅内に収まり重ならないこと
     const svgYearly = root.querySelector('svg[data-balance-combo-svg]');
     assert.equal(svgYearly.dataset.trendGranularity, 'yearly');
+    assert.equal(svgYearly.getAttribute('viewBox'), '0 0 360 248');
     const yearlyBars = svgYearly.querySelectorAll('rect[data-combo-bar]');
     const yearlyDots = svgYearly.querySelectorAll('circle[data-combo-dot]');
     assert.equal(yearlyBars.length, 30);
     assert.equal(yearlyDots.length, 30);
-    const slotWidth30 = 260 / 30;
+    const slotWidth30 = Number(svgYearly.dataset.plotWidth) / 30;
     const barWidth30 = Number(yearlyBars[0].getAttribute('width'));
     const dotRadius30 = Number(yearlyDots[0].getAttribute('r'));
     const dotStroke30 = Number(yearlyDots[0].getAttribute('stroke-width'));
@@ -3102,6 +3103,11 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
       dotRadius30 * 2 + dotStroke30 < slotWidth30,
       `ドット外径(${dotRadius30 * 2 + dotStroke30})がスロット幅(${slotWidth30})未満で重ならないこと`
     );
+    // 30年分X軸ラベルは重ならない本数に間引かれつつ先頭・末尾を含む
+    const yearlyXLabels = svgYearly.querySelectorAll('text[data-combo-x-label]');
+    assert.ok(yearlyXLabels.length >= 4 && yearlyXLabels.length <= 10);
+    assert.equal(yearlyXLabels[0].textContent, '1997');
+    assert.equal(yearlyXLabels[yearlyXLabels.length - 1].textContent, '2026');
 
     // モバイル用年別カード（2021年）のボタン内に div を入れ子せず、タップで2021年の月別12か月表示へ切り替わる
     const mobileYearlyTrigger2021 = root.querySelector(
@@ -3119,6 +3125,11 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.equal(svg2021.querySelectorAll('rect[data-combo-bar]').length, 12);
     assert.equal(root.querySelectorAll('[data-monthly-desktop-table] tbody tr').length, 12);
     assert.equal(root.querySelector('[data-career-total-balance-label]').textContent, '2021年 合計P');
+    // 月別12か月は全月の短縮ラベル（1月〜12月）を重複なく表示する
+    assert.deepEqual(
+      svg2021.querySelectorAll('text[data-combo-x-label]').map((el) => el.textContent),
+      ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']
+    );
 
     // 新設コントロールのCSS定量基準（タップ領域44px以上・隣接間隔8px以上・select 16px以上・active状態定義）を検証する
     const stylesCss = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
@@ -3130,6 +3141,10 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.match(stylesCss, /\.flat-breakdown-trigger\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;[\s\S]*?gap:\s*5px;/);
     assert.match(stylesCss, /\.flat-breakdown-trigger:active\s*\{/);
     assert.match(stylesCss, /\.yearly-row-trigger:active\s*\{/);
+    assert.match(stylesCss, /\.combo-detail-close\s*\{[\s\S]*?min-width:\s*44px;[\s\S]*?min-height:\s*44px;/);
+    assert.match(stylesCss, /\.svg-grid-line\s*\{/);
+    assert.match(stylesCss, /\.svg-selected-band\s*\{/);
+    assert.match(stylesCss, /\.svg-combo-hit:focus-visible\s*\{/);
 
     // 不正粒度・対象外年指定時はエラーを通知して描画を拒否する
     const granularityBtn = root.querySelector('[data-action="set-career-trend-granularity"][data-granularity="yearly"]');
@@ -3141,6 +3156,119 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     yearSelect.value = '1990';
     yearSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     assert.match(root.querySelector('[role="alert"]').textContent, /対象データに存在しない年/);
+  });
+
+  it('合計P推移グラフの等間隔Y軸目盛り・水平グリッド・左余白最適化・タップおよびキーボードによる詳細数値表示と選択ハイライトを検証する', () => {
+    const { app, root, doc } = mountTestApp(seedMultiSessionStatsData, { referenceDate: '2026-05-15' });
+
+    // 1. 等間隔Y軸スケール算出（正負混在・正のみ・負のみ・全0P・極小値・異常入力）を検証する
+    const scaleMixed = app.computeNiceAxisScale(-29300, 82153);
+    assert.equal(scaleMixed.step, 25000);
+    assert.deepEqual(scaleMixed.ticks, [-50000, -25000, 0, 25000, 50000, 75000, 100000]);
+
+    const scalePos = app.computeNiceAxisScale(0, 6250);
+    assert.equal(scalePos.step, 2000);
+    assert.deepEqual(scalePos.ticks, [0, 2000, 4000, 6000, 8000]);
+
+    const scaleNeg = app.computeNiceAxisScale(-3250, 0);
+    assert.equal(scaleNeg.step, 1000);
+    assert.deepEqual(scaleNeg.ticks, [-4000, -3000, -2000, -1000, 0]);
+
+    const scaleZero = app.computeNiceAxisScale(0, 0);
+    assert.deepEqual(scaleZero.ticks, [-1000, 0, 1000]);
+
+    const scaleTiny = app.computeNiceAxisScale(0, 3);
+    assert.equal(scaleTiny.step, 1);
+    assert.deepEqual(scaleTiny.ticks, [0, 1, 2, 3]);
+
+    assert.throws(() => app.computeNiceAxisScale(100, 500), /0 を含む有限数値/);
+    assert.throws(() => app.computeNiceAxisScale(-500, -100), /0 を含む有限数値/);
+
+    // 2. 通算成績画面(00600)の年別グラフで等間隔目盛り・水平グリッド・左余白最小化を確認する
+    root.querySelector('.nav-tabs [data-action="switch-screen"][data-screen="00600"]').click();
+    const yearlySvg = root.querySelector('svg[data-balance-combo-svg]');
+    assert.equal(yearlySvg.dataset.axisStep, '2000');
+    assert.ok(
+      Number(yearlySvg.dataset.plotLeft) <= 44,
+      `左余白(${yearlySvg.dataset.plotLeft})が桁数に合わせて最小化されていること`
+    );
+    assert.ok(
+      Number(yearlySvg.dataset.plotWidth) >= 300,
+      `プロット幅(${yearlySvg.dataset.plotWidth})が広く確保されていること`
+    );
+    assert.deepEqual(
+      yearlySvg.querySelectorAll('text[data-combo-y-tick]').map((el) => el.textContent),
+      ['0', '+2,000', '+4,000', '+6,000', '+8,000']
+    );
+    assert.equal(yearlySvg.querySelectorAll('line[data-combo-grid-line]').length, 4);
+    assert.ok(yearlySvg.querySelector('line[data-combo-zero-line]'));
+
+    // 3. 未選択状態 → 2025年タップで選択詳細とハイライト表示 → 2026年へ切替 → 再タップ解除を検証する
+    const idleDetail = root.querySelector('[data-combo-chart-detail]');
+    assert.equal(idleDetail.dataset.comboDetailState, 'idle');
+
+    root.querySelector('[data-action="select-career-trend-point"][data-point-key="2025"]').click();
+    const detail2025 = root.querySelector('[data-combo-chart-detail]');
+    assert.equal(detail2025.dataset.comboDetailState, 'selected');
+    assert.equal(detail2025.dataset.comboDetailKey, '2025');
+    assert.equal(detail2025.querySelector('[data-combo-detail-period]').textContent, '2025年');
+    assert.equal(detail2025.querySelector('[data-combo-detail-meta]').textContent, '1対局 / 1回');
+    assert.equal(detail2025.querySelector('[data-combo-detail-bar-value]').textContent, '+3,250P');
+    assert.equal(detail2025.querySelector('[data-combo-detail-cum-value]').textContent, '+3,250P');
+    assert.ok(root.querySelector('[data-combo-selected-band="2025"]'));
+    assert.ok(root.querySelector('[data-combo-selected-guide="2025"]'));
+    assert.ok(root.querySelector('[data-combo-dot-halo="2025"]'));
+    assert.equal(
+      root.querySelector('[data-action="select-career-trend-point"][data-point-key="2025"]').getAttribute('aria-pressed'),
+      'true'
+    );
+
+    // 2026年へ切替すると累積合計P（+6,250P）と単年合計P（+3,000P）が切り替わる
+    root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026"]').click();
+    const detail2026 = root.querySelector('[data-combo-chart-detail]');
+    assert.equal(detail2026.dataset.comboDetailKey, '2026');
+    assert.equal(detail2026.querySelector('[data-combo-detail-period]').textContent, '2026年');
+    assert.equal(detail2026.querySelector('[data-combo-detail-bar-value]').textContent, '+3,000P');
+    assert.equal(detail2026.querySelector('[data-combo-detail-cum-value]').textContent, '+6,250P');
+
+    // 同じ列を再タップすると選択解除される
+    root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026"]').click();
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailState, 'idle');
+
+    // キーボード Enter / ArrowRight / Escape 操作を検証する
+    const hit2025 = root.querySelector('[data-action="select-career-trend-point"][data-point-key="2025"]');
+    hit2025.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailKey, '2025');
+    root
+      .querySelector('[data-action="select-career-trend-point"][data-point-key="2025"]')
+      .dispatchEvent(new FakeEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailKey, '2026');
+    doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailState, 'idle');
+
+    // 4. 月別へ切り替えると選択が初期化され、各月タップで日本語月名・単月合計P・年内累積合計Pが表示され × で解除できる
+    root.querySelector('[data-action="set-career-trend-granularity"][data-granularity="monthly"]').click();
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailState, 'idle');
+    assert.deepEqual(
+      root.querySelectorAll('svg[data-balance-combo-svg] text[data-combo-x-label]').map((el) => el.textContent),
+      ['4月', '5月']
+    );
+
+    root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026-05"]').click();
+    const detailMay = root.querySelector('[data-combo-chart-detail]');
+    assert.equal(detailMay.dataset.comboDetailKey, '2026-05');
+    assert.equal(detailMay.querySelector('[data-combo-detail-period]').textContent, '2026年5月');
+    assert.equal(detailMay.querySelector('[data-combo-detail-bar-value]').textContent, '+650P');
+    assert.equal(detailMay.querySelector('[data-combo-detail-cum-value]').textContent, '+3,000P');
+
+    root.querySelector('[data-action="clear-career-trend-point"]').click();
+    assert.equal(root.querySelector('[data-combo-chart-detail]').dataset.comboDetailState, 'idle');
+
+    // 5. 存在しない期間キー指定時はエラーを通知して拒否する
+    const badHit = root.querySelector('[data-action="select-career-trend-point"][data-point-key="2026-04"]');
+    badHit.dataset.pointKey = '2026-99';
+    badHit.click();
+    assert.match(root.querySelector('[role="alert"]').textContent, /存在しないグラフ期間/);
   });
 });
 
