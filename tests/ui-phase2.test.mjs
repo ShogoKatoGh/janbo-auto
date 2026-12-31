@@ -3499,9 +3499,17 @@ describe('UI検証: ログイン時プレイヤー台帳5種別バッジ・ア�
       env.app.closeModal({ force: true });
     }
 
-    // 2-6. CSS 基準検証: 種別バッジ・別名モーダルが styles.css に無彩色トークン・min-width: 0 で定義されていること
+    // 2-6. CSS・配置基準検証: 種別バッジが各行の先頭（左端）かつ固定幅・中央揃えで無彩色トークン・min-width: 0 で定義されていること
+    const ledgerRows = env.root.querySelectorAll('[data-ledger-player-row]');
+    assert.ok(ledgerRows.length > 0);
+    for (const row of ledgerRows) {
+      const firstChild = row.children[0];
+      assert.ok(firstChild && firstChild.classList.contains('ledger-player-badge'));
+      const secondChild = row.children[1];
+      assert.ok(secondChild && secondChild.classList.contains('ledger-player-main'));
+    }
     const cssText = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
-    assert.match(cssText, /\.ledger-player-badge\s*\{[\s\S]*?var\(--surface-subtle\)/);
+    assert.match(cssText, /\.ledger-player-badge\s*\{[\s\S]*?justify-content:\s*center[\s\S]*?width:\s*80px[\s\S]*?var\(--surface-subtle\)/);
     assert.match(cssText, /\.ledger-player-badge-self\s*\{[\s\S]*?var\(--fg\)/);
     assert.match(cssText, /\.ledger-player-main\s*\{[\s\S]*?min-width:\s*0/);
     assert.match(cssText, /\.friend-alias-meta\s*\{[\s\S]*?border-top:\s*1px solid var\(--border\)/);
