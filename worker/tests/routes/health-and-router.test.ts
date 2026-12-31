@@ -202,4 +202,82 @@ describe('D1DatabaseGateway / HealthRoute / WorkerRouter / index.ts 結合テス
     const body = (await forbiddenResponse.json()) as { error: { code: string } };
     expect(body.error.code).toBe('CORS_ORIGIN_FORBIDDEN');
   });
+
+  it('GET /.well-known/apple-app-site-association は Universal Links 用 AASA JSON を返す', async () => {
+    const response = await workerEntry.fetch(
+      new Request('https://janbo.example.com/.well-known/apple-app-site-association', {
+        method: 'GET',
+      }),
+      env,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toBe('application/json; charset=utf-8');
+    expect(response.headers.get('Cache-Control')).toBe('public, max-age=3600');
+    expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+
+    const body = (await response.json()) as {
+      applinks: {
+        details: Array<{
+          appIDs: string[];
+          components: Array<{ '/': string; comment: string }>;
+        }>;
+      };
+    };
+    expect(body).toEqual({
+      applinks: {
+        details: [
+          {
+            appIDs: ['TEAM123456.io.github.shogokatogh.tenbako'],
+            components: [
+              {
+                '/': '/invite/*',
+                comment: '対局招待リンクを iOS アプリで直接起動する',
+              },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  it('POST /.well-known/apple-app-site-association は 405 Method Not Allowed を返す', async () => {
+    const response = await workerEntry.fetch(
+      new Request('https://janbo.example.com/.well-known/apple-app-site-association', {
+        method: 'POST',
+      }),
+      env,
+    );
+    expect(response.status).toBe(405);
+    expect(response.headers.get('Allow')).toBe('GET, OPTIONS');
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe('METHOD_NOT_ALLOWED');
+  });
+
+  it('GET /.well-known/apple-app-site-association は APPLE_TEAM_ID または APPLE_BUNDLE_ID 未設定時に 500 CONFIG_MISSING を返す', async () => {
+    const missingTeamResponse = await workerEntry.fetch(
+      new Request('https://janbo.example.com/.well-known/apple-app-site-association', {
+        method: 'GET',
+      }),
+      { ...env, APPLE_TEAM_ID: undefined },
+    );
+    expect(missingTeamResponse.status).toBe(500);
+    const missingTeamBody = (await missingTeamResponse.json()) as {
+      error: { code: string; details: { missingKey: string } };
+    };
+    expect(missingTeamBody.error.code).toBe('CONFIG_MISSING');
+    expect(missingTeamBody.error.details).toEqual({ missingKey: 'APPLE_TEAM_ID' });
+
+    const missingBundleResponse = await workerEntry.fetch(
+      new Request('https://janbo.example.com/.well-known/apple-app-site-association', {
+        method: 'GET',
+      }),
+      { ...env, APPLE_BUNDLE_ID: '   ' },
+    );
+    expect(missingBundleResponse.status).toBe(500);
+    const missingBundleBody = (await missingBundleResponse.json()) as {
+      error: { code: string; details: { missingKey: string } };
+    };
+    expect(missingBundleBody.error.code).toBe('CONFIG_MISSING');
+    expect(missingBundleBody.error.details).toEqual({ missingKey: 'APPLE_BUNDLE_ID' });
+  });
 });
