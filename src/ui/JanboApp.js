@@ -5113,7 +5113,7 @@ export class JanboApp {
             <div class="data-action-grid">
               <button type="button" class="btn" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>バックアップ出力</button>
               <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>データ取込</label>
-              <input id="ledger-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
+              <input id="ledger-json-import" type="file" accept=".json,application/json" multiple class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
             </div>
             <div class="data-danger-row">
               <button type="button" class="btn btn-danger" data-action="open-confirm-init" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>全データ初期化</button>
@@ -5165,7 +5165,7 @@ export class JanboApp {
         </div>
         <div class="initial-self-restore-row">
           <label class="btn" for="initial-self-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONデータ取込</label>
-          <input id="initial-self-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${submitBusyAttr} />
+          <input id="initial-self-json-import" type="file" accept=".json,application/json" multiple class="sr-only" data-action="import-json-file" ${submitBusyAttr} />
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-action="close-modal">閉じる</button>
@@ -5329,6 +5329,8 @@ export class JanboApp {
       `;
     } else if (modal.type === 'confirmSessionImport') {
       innerHtml = this.renderSessionImportModalContent(modal);
+    } else if (modal.type === 'confirmBatchImport') {
+      innerHtml = this.renderBatchImportModalContent(modal);
     } else if (modal.type === 'copyText') {
       innerHtml = `
         <div class="modal-header">
@@ -6578,6 +6580,143 @@ export class JanboApp {
   }
 
   /**
+   * 全バックアップJSONの取込方式選択（既存データへマージ／上書き復元）および複数JSONファイル同時選択による一括マージの確認モーダル内部HTMLを組み立てる。
+   * 選択中の衝突解決方式（`skip` / `overwrite` / `duplicate`）に応じて実取込対象の対局数・半荘数・プレイヤー紐付け／新規追加内訳・新規計算ルール内訳を即時連動表示する。
+   * @param {{
+   *   sourceKind: 'backup'|'files',
+   *   fileNames: string[],
+   *   jsonTexts: string[],
+   *   plan: import('../domain/BatchSessionImportPlan.js').BatchSessionImportPlan,
+   *   selectedConflictMode: 'add'|'skip'|'overwrite'|'duplicate'
+   * }} modal 一括マージ確認モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderBatchImportModalContent(modal) {
+    const plan = modal.plan;
+    const isBackup = modal.sourceKind === 'backup';
+    const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const conflictMode = plan.hasAnyConflict() ? modal.selectedConflictMode : 'add';
+    const resolved = plan.canMerge() ? plan.resolveForMode(conflictMode) : null;
+
+    const titleText = isBackup ? 'JSONバックアップをインポート' : '複数JSONをまとめてインポート';
+    const leadMessage = isBackup
+      ? `ファイル「${modal.fileNames[0]}」の検証に成功しました。既存データへマージするか、上書き復元するかを選択してください。`
+      : `${modal.fileNames.length}件のファイルの検証に成功しました。内容を確認のうえ既存データへまとめてマージします。`;
+
+    const emptySessionsBannerHtml =
+      isBackup && !plan.canMerge()
+        ? `
+          <div class="banner banner-warning" role="alert" data-batch-import-empty-sessions>
+            <span>マージ対象の対局が0件のため、上書き復元のみ実行できます。</span>
+          </div>
+        `
+        : '';
+
+    const conflictOptions = [
+      { mode: 'skip', label: '重複をスキップ（既存を保持）' },
+      { mode: 'overwrite', label: '重複対局を上書き' },
+      { mode: 'duplicate', label: '別対局として追加' },
+    ];
+    const conflictSectionHtml = plan.hasAnyConflict()
+      ? `
+        <div class="banner banner-warning" role="alert" data-batch-import-conflict>
+          <div>
+            <strong>同一対局IDが ${plan.conflictSessionCount()}件 存在します:</strong> マージ時の重複対局の扱いを選択してください。
+          </div>
+        </div>
+        <div class="import-conflict-options" role="radiogroup" aria-label="重複対局の扱い">
+          ${conflictOptions
+            .map((opt) => {
+              const isSelected = conflictMode === opt.mode;
+              return `
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked="${isSelected ? 'true' : 'false'}"
+                  class="btn import-conflict-option${isSelected ? ' is-selected' : ''}"
+                  data-action="select-batch-conflict-mode"
+                  data-conflict-mode="${opt.mode}"
+                  ${submitBusyAttr}
+                >${this.escapeHtml(opt.label)}</button>
+              `;
+            })
+            .join('')}
+        </div>
+      `
+      : '';
+
+    let countsText = '0対局 / 0半荘';
+    if (resolved !== null) {
+      countsText = `${resolved.targetSessionCount}対局 / ${resolved.targetGameCount}半荘`;
+      if (plan.hasAnyConflict()) {
+        if (resolved.conflictMode === 'skip') {
+          countsText += `（重複 ${resolved.skippedCount}対局をスキップ）`;
+        } else if (resolved.conflictMode === 'overwrite') {
+          countsText += `（新規 ${resolved.addedCount}・上書き ${resolved.overwrittenCount}）`;
+        } else if (resolved.conflictMode === 'duplicate') {
+          countsText += `（新規 ${resolved.addedCount}・別対局追加 ${resolved.duplicatedCount}）`;
+        }
+      }
+    }
+
+    const matchedNames = resolved ? resolved.matchedPlayerNames : [];
+    const newPlayerNames = resolved ? resolved.newPlayerSpecs.map((spec) => spec.name) : [];
+    const newRuleNames = resolved ? resolved.newRuleCandidates.map((rule) => rule.name()) : [];
+
+    const fileCountRowHtml = !isBackup
+      ? `
+        <div class="import-summary-row">
+          <span class="import-summary-label">対象ファイル数</span>
+          <span class="import-summary-value num" data-batch-import-file-count>${plan.fileCount()}件</span>
+        </div>
+      `
+      : '';
+
+    const footerButtonsHtml = isBackup
+      ? `
+        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <button type="button" class="btn btn-danger" data-action="confirm-backup-overwrite" ${submitBusyAttr}>上書き復元する</button>
+        <button type="button" class="btn btn-primary" data-action="confirm-batch-merge" ${!plan.canMerge() || this.#isSubmitting ? 'disabled' : ''} ${this.#isSubmitting ? 'aria-busy="true"' : ''}>既存データへマージ</button>
+      `
+      : `
+        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <button type="button" class="btn btn-primary" data-action="confirm-batch-merge" ${submitBusyAttr}>まとめてマージする</button>
+      `;
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">${this.escapeHtml(titleText)}</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <p class="modal-message">${this.escapeHtml(leadMessage)}</p>
+      ${emptySessionsBannerHtml}
+      ${conflictSectionHtml}
+      <div class="import-summary-list" data-batch-import-summary>
+        ${fileCountRowHtml}
+        <div class="import-summary-row">
+          <span class="import-summary-label">マージ対象対局 / 半荘数</span>
+          <span class="import-summary-value num" data-batch-import-counts>${this.escapeHtml(countsText)}</span>
+        </div>
+        <div class="import-summary-row">
+          <span class="import-summary-label">既存プレイヤーへ紐付け</span>
+          <span class="import-summary-value" data-batch-import-matched-players>${matchedNames.length > 0 ? this.escapeHtml(`${matchedNames.join('、')}（${matchedNames.length}人）`) : 'なし'}</span>
+        </div>
+        <div class="import-summary-row">
+          <span class="import-summary-label">新規追加するプレイヤー</span>
+          <span class="import-summary-value" data-batch-import-new-players>${newPlayerNames.length > 0 ? this.escapeHtml(`${newPlayerNames.join('、')}（${newPlayerNames.length}人）`) : 'なし'}</span>
+        </div>
+        <div class="import-summary-row">
+          <span class="import-summary-label">新規追加する計算ルール</span>
+          <span class="import-summary-value" data-batch-import-new-rules>${newRuleNames.length > 0 ? this.escapeHtml(`${newRuleNames.join('、')}（${newRuleNames.length}件）`) : 'なし'}</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        ${footerButtonsHtml}
+      </div>
+    `;
+  }
+
+  /**
    * 計算ルール作成・複製・編集モーダルの内部HTMLを組み立てる。
    * 全モードでサンプル素点によるリアルタイム検算プレビュー領域を設け、編集モードで削除可能（未参照かつ最後の1件でない）なルールに限り削除ボタンを表示する。
    * @param {object} modal ルールモーダル状態
@@ -7346,63 +7485,94 @@ export class JanboApp {
   }
 
   /**
-   * 選択されたJSONファイルを読み込み、種別自動判別（全バックアップJSON／対局JSON）と整合性検証のうえ確認モーダルを開く。
-   * 設定画面 `00400` の `データ・案内` タブ、起動エラー復旧画面、および初回自分登録モーダルの全取込導線で共用し、失敗時は既存データを変更せずエラーを表示する。
+   * 選択された単一または複数のJSONファイルを読み込み、種別自動判別（全バックアップJSON／対局JSON／複数ファイル一括マージ）と整合性検証のうえ確認モーダルを開く。
+   * 設定画面 `00400` の `データ・案内` タブおよび初回自分登録モーダルでは単一・複数選択とマージ／上書き復元に対応し、起動エラー復旧画面では単一全バックアップJSONによる上書き復元のみを受け付ける。
    * @param {HTMLInputElement} target ファイル入力要素
    */
   handleImportJsonFile(target) {
     if (this.#isSubmitting) return;
-    const file = target.files && target.files[0];
+    const files = target.files ? Array.from(target.files) : [];
     const isBootRecovery = target.id === 'boot-json-import';
     target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
     this.#inlineBannerError = null;
     if (this.#activeModal?.type === 'initialSelf') {
       this.#activeModal.errorMessage = null;
     }
     this.#isSubmitting = true;
     this.render();
-    file
-      .text()
-      .then((jsonText) => {
-        const jsonType = isBootRecovery ? 'backup' : this.#store.detectImportJsonType(jsonText);
-        if (jsonType === 'session') {
-          const plan = this.#store.planSessionImport(jsonText, {
-            idGenerator: (prefix) => this.generateId(prefix),
-          });
+    Promise.resolve()
+      .then(() => {
+        if (isBootRecovery && files.length > 1) {
+          throw new Error('起動エラー復旧画面では単一の全バックアップJSONファイルのみ取り込める');
+        }
+        return Promise.all(files.map((file) => file.text()));
+      })
+      .then((jsonTexts) => {
+        if (isBootRecovery) {
+          const jsonText = jsonTexts[0];
+          this.#store.importJson(jsonText, { confirmed: false });
           this.#isSubmitting = false;
           this.openModal({
-            type: 'confirmSessionImport',
-            fileName: file.name,
-            jsonText,
-            plan,
+            type: 'confirm',
+            title: 'JSONバックアップを上書き復元',
+            message: `ファイル「${files[0].name}」の検証に成功しました。現在のローカルデータを上書きして復元しますか？`,
+            confirmLabel: '上書き復元する',
+            danger: true,
+            onConfirm: () => {
+              this.executeBackupOverwriteRestore(jsonText);
+            },
           });
           this.render({ skipModal: true });
           return;
         }
-        this.#store.importJson(jsonText, { confirmed: false });
+
+        if (files.length === 1) {
+          const jsonText = jsonTexts[0];
+          const jsonType = this.#store.detectImportJsonType(jsonText);
+          if (jsonType === 'session') {
+            const plan = this.#store.planSessionImport(jsonText, {
+              idGenerator: (prefix) => this.generateId(prefix),
+            });
+            this.#isSubmitting = false;
+            this.openModal({
+              type: 'confirmSessionImport',
+              fileName: files[0].name,
+              jsonText,
+              plan,
+            });
+            this.render({ skipModal: true });
+            return;
+          }
+          const plan = this.#store.planBatchSessionImport(jsonTexts, {
+            sourceKind: 'backup',
+            idGenerator: (prefix) => this.generateId(prefix),
+          });
+          this.#isSubmitting = false;
+          this.openModal({
+            type: 'confirmBatchImport',
+            sourceKind: 'backup',
+            fileNames: [files[0].name],
+            jsonTexts,
+            plan,
+            selectedConflictMode: plan.hasAnyConflict() ? 'skip' : 'add',
+          });
+          this.render({ skipModal: true });
+          return;
+        }
+
+        const plan = this.#store.planBatchSessionImport(jsonTexts, {
+          sourceKind: 'files',
+          idGenerator: (prefix) => this.generateId(prefix),
+        });
         this.#isSubmitting = false;
         this.openModal({
-          type: 'confirm',
-          title: 'JSONバックアップを上書き復元',
-          message: `ファイル「${file.name}」の検証に成功しました。現在のローカルデータを上書きして復元しますか？`,
-          confirmLabel: '上書き復元する',
-          danger: true,
-          onConfirm: () => {
-            const wasBootError = this.#bootError !== null;
-            this.#store.importJson(jsonText, { confirmed: true });
-            this.#bootError = null;
-            this.#playerLedgerQuery = '';
-            this.#playerLedgerLimit = 20;
-            this.resetAllStatsState();
-            this.resetInlineDraftForCurrentSession();
-            if (wasBootError) {
-              this.setActiveScreen('00500');
-            }
-            this.prepareInitialSelfModalIfEmpty();
-            this.showToast('JSONバックアップを復元しました。');
-            this.render();
-          },
+          type: 'confirmBatchImport',
+          sourceKind: 'files',
+          fileNames: files.map((file) => file.name),
+          jsonTexts,
+          plan,
+          selectedConflictMode: plan.hasAnyConflict() ? 'skip' : 'add',
         });
         this.render({ skipModal: true });
       })
@@ -7418,6 +7588,27 @@ export class JanboApp {
         this.render();
         this.applyPendingPwaReloadIfSafe();
       });
+  }
+
+  /**
+   * 検証済みの全バックアップJSONで端末内のローカルデータを一括上書き復元し、画面状態と統計絞り込みを初期化する。
+   * 起動エラー復旧画面の確認モーダルおよび単一バックアップJSON取込確認モーダルの `上書き復元する` 操作で共用する。
+   * @param {string} jsonText 復元対象の全バックアップJSON文字列
+   */
+  executeBackupOverwriteRestore(jsonText) {
+    const wasBootError = this.#bootError !== null;
+    this.#store.importJson(jsonText, { confirmed: true });
+    this.#bootError = null;
+    this.#playerLedgerQuery = '';
+    this.#playerLedgerLimit = 20;
+    this.resetAllStatsState();
+    this.resetInlineDraftForCurrentSession();
+    if (wasBootError) {
+      this.setActiveScreen('00500');
+    }
+    this.prepareInitialSelfModalIfEmpty();
+    this.showToast('JSONバックアップを復元しました。');
+    this.render();
   }
 
   /**
@@ -7720,6 +7911,48 @@ export class JanboApp {
             : result.action === 'duplicated'
               ? `${result.plan.date()} の対局を別対局としてインポートしました。`
               : `${result.plan.date()} の対局をインポートしました。`;
+        this.showToast(toastMsg);
+        this.render();
+        this.applyPendingPwaReloadIfSafe();
+      } else if (action === 'select-batch-conflict-mode' && this.#activeModal.type === 'confirmBatchImport') {
+        const nextMode = target.dataset.conflictMode;
+        if (!['skip', 'overwrite', 'duplicate'].includes(nextMode)) {
+          throw new Error(`未定義の重複対局解決方式である: ${String(nextMode)}`);
+        }
+        this.#activeModal.selectedConflictMode = nextMode;
+        this.renderModal();
+      } else if (action === 'confirm-backup-overwrite' && this.#activeModal.type === 'confirmBatchImport') {
+        if (this.#isSubmitting) return;
+        const jsonText = this.#activeModal.jsonTexts[0];
+        this.closeModal({ deferPwaReload: true });
+        this.executeBackupOverwriteRestore(jsonText);
+        this.applyPendingPwaReloadIfSafe();
+      } else if (action === 'confirm-batch-merge' && this.#activeModal.type === 'confirmBatchImport') {
+        if (this.#isSubmitting) return;
+        const modal = this.#activeModal;
+        const conflictMode = modal.plan.hasAnyConflict() ? modal.selectedConflictMode : 'add';
+        const result = this.#store.importBatchSessions(modal.jsonTexts, {
+          confirmed: true,
+          conflictMode,
+          sourceKind: modal.sourceKind,
+          idGenerator: (prefix) => this.generateId(prefix),
+        });
+        this.resetInlineDraftForCurrentSession();
+        this.closeModal({ deferPwaReload: true });
+        this.prepareInitialSelfModalIfEmpty();
+        const r = result.resolved;
+        let toastMsg;
+        if (r.targetSessionCount === 0) {
+          toastMsg = `重複する${r.skippedCount}件の対局をスキップしました（新規追加なし）。`;
+        } else if (r.skippedCount > 0) {
+          toastMsg = `${r.targetSessionCount}件の対局をマージしました（重複${r.skippedCount}件スキップ）。`;
+        } else if (r.overwrittenCount > 0) {
+          toastMsg = `${r.targetSessionCount}件の対局をマージしました（上書き${r.overwrittenCount}件）。`;
+        } else if (r.duplicatedCount > 0) {
+          toastMsg = `${r.targetSessionCount}件の対局をマージしました（別対局追加${r.duplicatedCount}件）。`;
+        } else {
+          toastMsg = `${r.targetSessionCount}件の対局をマージしました。`;
+        }
         this.showToast(toastMsg);
         this.render();
         this.applyPendingPwaReloadIfSafe();

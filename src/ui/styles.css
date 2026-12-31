@@ -2620,6 +2620,28 @@ button:focus-visible,
   flex: 1 1 160px;
 }
 
+.import-conflict-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.import-conflict-option {
+  width: 100%;
+  min-height: 44px;
+  justify-content: flex-start;
+  text-align: left;
+  font-weight: 500;
+}
+
+.import-conflict-option.is-selected {
+  border-color: var(--fg);
+  background: var(--surface-subtle);
+  color: var(--fg);
+  font-weight: 700;
+}
+
 .toast-root {
   position: fixed;
   left: calc(50% + (env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) / 2);
