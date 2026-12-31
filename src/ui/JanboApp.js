@@ -581,6 +581,8 @@ export class JanboApp {
   /** @type {Promise<any>|null} */
   #cloudRestorePromise;
   /** @type {boolean} */
+  #isRestoringCloudSession;
+  /** @type {boolean} */
   #onlineSyncBound;
   /** @type {boolean} */
   #nativeAppUrlBound;
@@ -862,6 +864,7 @@ export class JanboApp {
     this.#lastCloudActionPromise = null;
     this.#lastSyncFlushPromise = null;
     this.#cloudRestorePromise = null;
+    this.#isRestoringCloudSession = false;
     this.#onlineSyncBound = false;
     this.#nativeAppUrlBound = false;
     this.#nativeAppUrlListenerHandle = null;
@@ -926,13 +929,16 @@ export class JanboApp {
     } else {
       this.prepareInitialSelfModalIfEmpty();
     }
-    this.render();
-    this.#pwaReadyPromise = this.registerPwaServiceWorker();
-    if (
+    const shouldRestoreCloudSession =
       this.#bootError === null &&
       this.#cloudClient.isCloudAvailable() &&
-      this.#cloudClient.hasStoredRefreshToken()
-    ) {
+      this.#cloudClient.hasStoredRefreshToken();
+    if (shouldRestoreCloudSession) {
+      this.#isRestoringCloudSession = true;
+    }
+    this.render();
+    this.#pwaReadyPromise = this.registerPwaServiceWorker();
+    if (shouldRestoreCloudSession) {
       this.#cloudRestorePromise = this.restoreCloudSessionOnBoot();
     } else if (bootInviteToken !== null && !this.#cloudClient.isAuthenticated()) {
       this.openModal({
@@ -1175,6 +1181,20 @@ export class JanboApp {
     return (
       this.#cloudClient.isCloudAvailable() &&
       this.#cloudClient.isAuthenticated() &&
+      !this.#pendingCloudInitialSync
+    );
+  }
+
+  /**
+   * 起動時のクラウドセッション復元（保管済み Refresh Token による再認証・初期同期）が進行中かを判定する。
+   * ページ再読み込み直後にログイン済み端末のクラウド操作ボタンが一時的に消失するちらつきを防ぐために用いる。
+   * @returns {boolean} セッション復元中であれば `true`
+   */
+  isCloudSessionRestoring() {
+    return (
+      this.#isRestoringCloudSession &&
+      this.#cloudClient.isCloudAvailable() &&
+      this.#cloudClient.hasStoredRefreshToken() &&
       !this.#pendingCloudInitialSync
     );
   }
@@ -1761,8 +1781,10 @@ export class JanboApp {
    * @returns {Promise<{ restored: boolean, error?: Error }>} 復元結果
    */
   async restoreCloudSessionOnBoot() {
+    this.#isRestoringCloudSession = true;
     try {
       const result = await this.#cloudClient.restoreSession();
+      this.#isRestoringCloudSession = false;
       if (result.restored) {
         const user = this.#cloudClient.currentUser();
         this.#accountDisplayNameDraft = user ? user.displayName : null;
@@ -1804,9 +1826,12 @@ export class JanboApp {
         ) {
           await this.openInviteReceiveModalWithToken(this.#pendingInviteToken);
         }
+      } else {
+        this.render({ skipModal: true });
       }
       return { restored: Boolean(result.restored) };
     } catch (err) {
+      this.#isRestoringCloudSession = false;
       const error = err instanceof Error ? err : new Error(String(err));
       this.#inlineBannerError = `クラウドセッション復元に失敗しました: ${error.message}`;
       this.showToast(this.#inlineBannerError, { isError: true });
@@ -1820,6 +1845,8 @@ export class JanboApp {
         });
       }
       return { restored: false, error };
+    } finally {
+      this.#isRestoringCloudSession = false;
     }
   }
 
@@ -4335,9 +4362,14 @@ export class JanboApp {
     const modalFilterCount = this.activeSessionListModalFilterCount();
     const totalCount = this.#store.sessions().count();
 
-    const inviteReceiveBtnHtml = this.isCloudSyncActive()
-      ? `<button type="button" class="btn session-list-invite-btn" data-action="open-invite-input-modal" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>招待を受取</button>`
-      : '';
+    const isInviteActive = this.isCloudSyncActive();
+    const isInviteRestoring = !isInviteActive && this.isCloudSessionRestoring();
+    const inviteReceiveBtnHtml =
+      isInviteActive || isInviteRestoring
+        ? `<button type="button" class="btn session-list-invite-btn" data-action="open-invite-input-modal" ${
+            this.#isSubmitting || isInviteRestoring ? 'disabled aria-busy="true"' : ''
+          }>招待を受取</button>`
+        : '';
 
     return `
       <div class="session-list-toolbar" data-session-list-toolbar>
