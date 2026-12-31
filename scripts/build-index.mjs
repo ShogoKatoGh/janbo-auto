@@ -21,6 +21,7 @@ export class SingleFileHtmlBuilder {
     this.#rootDir = rootDir;
     this.#modulePaths = [
       'src/domain/GameDate.js',
+      'src/domain/GameFormat.js',
       'src/domain/PointAmount.js',
       'src/domain/RawScore.js',
       'src/domain/PointValue.js',
@@ -190,7 +191,7 @@ export class SingleFileHtmlBuilder {
       '<head>',
       '  <meta charset="UTF-8" />',
       '  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
-      '  <meta name="description" content="4人麻雀のセット対局における素点記録・ポイント計算・最小移動集計・通算成績管理を単一端末で完結させるWebアプリ" />',
+      '  <meta name="description" content="4人麻雀・3人麻雀（三麻）のセット対局における素点記録・ポイント計算・最小移動集計・通算成績管理を単一端末で完結させるWebアプリ" />',
       '  <meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)" />',
       '  <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />',
       '  <meta name="mobile-web-app-capable" content="yes" />',

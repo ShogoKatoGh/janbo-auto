@@ -1,4 +1,4 @@
-import { ScoringRuleList } from '../domain/index.js';
+import { GameFormat, ScoringRuleList } from '../domain/index.js';
 
 /**
  * 雀卓のクラウド認証・アカウント管理・台帳/対局/フレンド/引き継ぎ/招待 API 通信およびメタデータ同期を担うクライアントクラスである。
@@ -966,7 +966,7 @@ export class CloudSyncClient {
 
   /**
    * 端末内のローカルストアに初回ログイン統合確認が必要な既存データ（プレイヤー・対局・初期プリセット以外のルール変更）が存在するかを判定する。
-   * 初期状態（プレイヤー0人・対局0件・プリセット5種そのまま）のときのみ `false` を返す（`RULE-CLD-003`）。
+   * 初期状態（プレイヤー0人・対局0件・プリセット8種そのまま）のときのみ `false` を返す（`RULE-CLD-003`）。
    * @param {import('../domain/JanboStore.js').JanboStore} store 判定対象のローカルストア
    * @returns {boolean} 既存ローカルデータが存在すれば `true`
    */
@@ -1066,6 +1066,7 @@ export class CloudSyncClient {
       sessions.push({
         id: sRec.id,
         date: sRec.date,
+        gameFormat: sRec.gameFormat,
         memo: sRec.memo,
         inputMode: sRec.inputMode,
         ruleId: sRec.inputMode === 'point' ? null : sRec.ruleId,
@@ -1130,28 +1131,41 @@ export class CloudSyncClient {
     };
 
     /** @type {Array<object>} */
-    const ruleRecords = bootstrap.rules.map((r) => ({
-      id: r.scoringRuleId,
-      name: r.ruleName,
-      isPreset: Boolean(r.isPreset),
-      startPoints: r.startScoreAmount,
-      returnPoints: r.returnScoreAmount,
-      uma: [
-        requireTenthPointNumber(r.uma1stTenth, '計算ルール ウマ1位'),
-        requireTenthPointNumber(r.uma2ndTenth, '計算ルール ウマ2位'),
-        requireTenthPointNumber(r.uma3rdTenth, '計算ルール ウマ3位'),
-        requireTenthPointNumber(r.uma4thTenth, '計算ルール ウマ4位'),
-      ],
-      roundingUnit: r.roundingUnitAmount,
-      roundingMethod: r.roundingMethodType,
-      tieRule: r.tieRuleType,
-      tobiEnabled: Boolean(r.tobiEnabled),
-      tobiBonus: requireTenthPointNumber(r.tobiBonusTenth, '計算ルール トビ賞'),
-      hakoshita: Boolean(r.hakoshita),
-      yakitoriEnabled: Boolean(r.yakitoriEnabled),
-      yakitoriPenalty: requireTenthPointNumber(r.yakitoriPenaltyTenth, '計算ルール 焼き鳥ペナルティ'),
-      yakitoriMode: r.yakitoriModeType,
-    }));
+    const ruleRecords = bootstrap.rules.map((r) => {
+      const ruleFormat = GameFormat.of(r.gameFormatType);
+      let uma4th;
+      if (ruleFormat.isThreePlayer()) {
+        if (r.uma4thTenth !== null) {
+          throw new Error(`3人用計算ルール ウマ4位は null である必要がある: ${String(r.uma4thTenth)}`);
+        }
+        uma4th = null;
+      } else {
+        uma4th = requireTenthPointNumber(r.uma4thTenth, '計算ルール ウマ4位');
+      }
+      return {
+        id: r.scoringRuleId,
+        name: r.ruleName,
+        gameFormat: ruleFormat.code(),
+        isPreset: Boolean(r.isPreset),
+        startPoints: r.startScoreAmount,
+        returnPoints: r.returnScoreAmount,
+        uma: [
+          requireTenthPointNumber(r.uma1stTenth, '計算ルール ウマ1位'),
+          requireTenthPointNumber(r.uma2ndTenth, '計算ルール ウマ2位'),
+          requireTenthPointNumber(r.uma3rdTenth, '計算ルール ウマ3位'),
+          uma4th,
+        ],
+        roundingUnit: r.roundingUnitAmount,
+        roundingMethod: r.roundingMethodType,
+        tieRule: r.tieRuleType,
+        tobiEnabled: Boolean(r.tobiEnabled),
+        tobiBonus: requireTenthPointNumber(r.tobiBonusTenth, '計算ルール トビ賞'),
+        hakoshita: Boolean(r.hakoshita),
+        yakitoriEnabled: Boolean(r.yakitoriEnabled),
+        yakitoriPenalty: requireTenthPointNumber(r.yakitoriPenaltyTenth, '計算ルール 焼き鳥ペナルティ'),
+        yakitoriMode: r.yakitoriModeType,
+      };
+    });
 
     if (ruleRecords.length === 0) {
       const presetRules = new ScoringRuleList();
@@ -1430,6 +1444,13 @@ export class CloudSyncClient {
     ) {
       throw new Error('計算ルールメタデータの必須項目が欠落または不正です。');
     }
+    try {
+      GameFormat.of(rule.gameFormatType);
+    } catch {
+      throw new Error(
+        `計算ルールメタデータの gameFormatType が未定義または不正です: ${String(rule.gameFormatType)}`
+      );
+    }
     this.#rulesMeta.set(rule.scoringRuleId, JSON.parse(JSON.stringify(rule)));
   }
 
@@ -1517,7 +1538,9 @@ export class CloudSyncClient {
     if (typeof cloudSession.gameDate !== 'string' || cloudSession.gameDate.trim().length === 0) {
       throw new Error(`対局メタデータの gameDate が欠落または不正です: ${cloudSession.gameSessionId}`);
     }
-    if (cloudSession.gameFormatType !== 'FOUR_PLAYER') {
+    try {
+      GameFormat.of(cloudSession.gameFormatType);
+    } catch {
       throw new Error(
         `対局メタデータの gameFormatType が未定義または不正です: ${String(cloudSession.gameFormatType)}`
       );
@@ -1799,6 +1822,7 @@ export class CloudSyncClient {
     };
 
     const sessionId = cloudSession.gameSessionId;
+    const sessionFormat = GameFormat.of(cloudSession.gameFormatType);
     let resolvedRuleId = null;
     let resolvedRuleAdjustment = null;
 
@@ -1807,11 +1831,22 @@ export class CloudSyncClient {
         throw new Error(`素点入力対局に凍結ルールスナップショットが欠落している: ${sessionId}`);
       }
       const applied = cloudSession.appliedRule;
+      let appliedUma4th;
+      if (sessionFormat.isThreePlayer()) {
+        if (applied.uma4thTenth !== null) {
+          throw new Error(
+            `3人用凍結ルール ウマ4位は null である必要がある: ${String(applied.uma4thTenth)}`
+          );
+        }
+        appliedUma4th = null;
+      } else {
+        appliedUma4th = requireTenthPointNumber(applied.uma4thTenth, '凍結ルール ウマ4位');
+      }
       const appliedUma = [
         requireTenthPointNumber(applied.uma1stTenth, '凍結ルール ウマ1位'),
         requireTenthPointNumber(applied.uma2ndTenth, '凍結ルール ウマ2位'),
         requireTenthPointNumber(applied.uma3rdTenth, '凍結ルール ウマ3位'),
-        requireTenthPointNumber(applied.uma4thTenth, '凍結ルール ウマ4位'),
+        appliedUma4th,
       ];
       const appliedTobiBonus = requireTenthPointNumber(applied.tobiBonusTenth, '凍結ルール トビ賞');
       const appliedYakitoriPenalty = requireTenthPointNumber(
@@ -1823,6 +1858,7 @@ export class CloudSyncClient {
         : null;
       const canAttachToBase =
         baseRule !== null &&
+        baseRule.gameFormat === sessionFormat.code() &&
         baseRule.startPoints === applied.startScoreAmount &&
         baseRule.returnPoints === applied.returnScoreAmount &&
         baseRule.uma[0] === appliedUma[0] &&
@@ -1868,6 +1904,7 @@ export class CloudSyncClient {
         const frozenRule = {
           id: frozenRuleId,
           name: applied.ruleName,
+          gameFormat: sessionFormat.code(),
           isPreset: false,
           startPoints: applied.startScoreAmount,
           returnPoints: applied.returnScoreAmount,
@@ -1897,6 +1934,7 @@ export class CloudSyncClient {
     const sessionRecord = {
       id: sessionId,
       date: cloudSession.gameDate,
+      gameFormat: sessionFormat.code(),
       memo: typeof cloudSession.memoText === 'string' ? cloudSession.memoText : '',
       inputMode: cloudSession.inputModeType,
       ruleId: resolvedRuleId,
@@ -2285,15 +2323,74 @@ export class CloudSyncClient {
   }
 
   /**
+   * クラウド REST API へ送信する計算ルールペイロード（`createRule` / `updateRule` / `baseRule`）の対局形式およびウマ配列制約を一貫検証する。
+   * `FOUR_PLAYER` は4要素すべて有限数値、`THREE_PLAYER` は先頭3要素が有限数値かつ第4要素 `null` の4要素配列を必須とする。
+   * `updateRule` で `gameFormatType` が省略された場合は `fallbackGameFormatType`（`#rulesMeta` から解決した既存形式）を基準に検証する。
+   * @param {unknown} rulePayload 検証対象の計算ルールペイロード
+   * @param {{
+   *   label?: string,
+   *   requireGameFormatType?: boolean,
+   *   fallbackGameFormatType?: string|null
+   * }} [options] 検証オプション
+   * @returns {GameFormat|null} 解決された対局形式区分（形式省略かつメタデータ不在時は `null`）
+   */
+  validateCloudRulePayload(rulePayload, options = {}) {
+    const {
+      label = '計算ルール',
+      requireGameFormatType = true,
+      fallbackGameFormatType = null,
+    } = options;
+    if (!rulePayload || typeof rulePayload !== 'object' || Array.isArray(rulePayload)) {
+      throw new Error(`${label} パラメータはオブジェクトである必要があります。`);
+    }
+
+    /** @type {GameFormat|null} */
+    let format = null;
+    if (Object.prototype.hasOwnProperty.call(rulePayload, 'gameFormatType')) {
+      format = GameFormat.of(rulePayload.gameFormatType);
+    } else if (requireGameFormatType) {
+      format = GameFormat.of(rulePayload.gameFormatType);
+    } else if (fallbackGameFormatType !== null && fallbackGameFormatType !== undefined) {
+      format = GameFormat.of(fallbackGameFormatType);
+    }
+
+    if (!Array.isArray(rulePayload.uma) || rulePayload.uma.length !== 4) {
+      throw new Error(`${label} のウマは4要素配列である必要があります。`);
+    }
+    for (let i = 0; i < 3; i += 1) {
+      if (typeof rulePayload.uma[i] !== 'number' || !Number.isFinite(rulePayload.uma[i])) {
+        throw new Error(`${label} のウマ${i + 1}位は有限数値である必要があります。`);
+      }
+    }
+    if (format !== null) {
+      if (format.isThreePlayer()) {
+        if (rulePayload.uma[3] !== null) {
+          throw new Error(`${label}（3人用）のウマは [1位, 2位, 3位, null] の4要素配列である必要があります。`);
+        }
+      } else if (typeof rulePayload.uma[3] !== 'number' || !Number.isFinite(rulePayload.uma[3])) {
+        throw new Error(`${label}（4人用）のウマ4位は有限数値である必要があります。`);
+      }
+    } else if (
+      rulePayload.uma[3] !== null &&
+      (typeof rulePayload.uma[3] !== 'number' || !Number.isFinite(rulePayload.uma[3]))
+    ) {
+      throw new Error(`${label} のウマ4位は有限数値または null である必要があります。`);
+    }
+
+    return format;
+  }
+
+  /**
    * 本人の計算ルール台帳の先頭へ新規計算ルールを登録（`POST /api/v1/rules`）し `#rulesMeta` を同期する。
    * @param {object} rulePayload 計算ルール仕様オブジェクト
    * @returns {Promise<{ rule: object }>} 作成された計算ルール
    */
   async createRule(rulePayload) {
     this.assertCloudAvailable();
-    if (!rulePayload || typeof rulePayload !== 'object' || Array.isArray(rulePayload)) {
-      throw new Error('計算ルール登録パラメータはオブジェクトである必要があります。');
-    }
+    this.validateCloudRulePayload(rulePayload, {
+      label: '計算ルール登録',
+      requireGameFormatType: true,
+    });
     const result = await this.requestJson({
       method: 'POST',
       pathname: '/api/v1/rules',
@@ -2330,6 +2427,12 @@ export class CloudSyncClient {
     if (!Number.isSafeInteger(rulePayload.baseVersion) || rulePayload.baseVersion < 1) {
       throw new Error('計算ルール更新の楽観ロックバージョンが不正です。');
     }
+    const existingMeta = this.#rulesMeta.get(targetId) ?? null;
+    this.validateCloudRulePayload(rulePayload, {
+      label: '計算ルール更新',
+      requireGameFormatType: false,
+      fallbackGameFormatType: existingMeta ? existingMeta.gameFormatType : null,
+    });
     try {
       const result = await this.requestJson({
         method: 'PATCH',
@@ -2423,6 +2526,13 @@ export class CloudSyncClient {
     if (!command || typeof command !== 'object' || Array.isArray(command)) {
       throw new Error('対局作成パラメータはオブジェクトである必要があります。');
     }
+    GameFormat.of(command.gameFormatType);
+    if (command.baseRule !== undefined && command.baseRule !== null) {
+      this.validateCloudRulePayload(command.baseRule, {
+        label: 'baseRule',
+        requireGameFormatType: true,
+      });
+    }
     const mutationId =
       typeof command.mutationId === 'string' && command.mutationId.trim().length > 0
         ? command.mutationId.trim()
@@ -2509,6 +2619,17 @@ export class CloudSyncClient {
     if (command.payload !== undefined && command.payload !== null) {
       if (typeof command.payload !== 'object' || Array.isArray(command.payload)) {
         throw new Error('payload はオブジェクトまたは null である必要があります。');
+      }
+      if (commandType === 'UPDATE_SETTINGS') {
+        if (Object.prototype.hasOwnProperty.call(command.payload, 'gameFormatType')) {
+          GameFormat.of(command.payload.gameFormatType);
+        }
+        if (command.payload.baseRule !== undefined && command.payload.baseRule !== null) {
+          this.validateCloudRulePayload(command.payload.baseRule, {
+            label: 'UPDATE_SETTINGS の baseRule',
+            requireGameFormatType: true,
+          });
+        }
       }
       body.payload = command.payload;
     }

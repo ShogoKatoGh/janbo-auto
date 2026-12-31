@@ -462,6 +462,7 @@ button:focus-visible,
 /* 00500: 対局一覧画面（横並びツールバー［件数・フィルター・自分のみ］・余白縮小の高密度独立カード構成） */
 .session-list-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -470,7 +471,7 @@ button:focus-visible,
 
 .session-toolbar-count {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 56px;
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
@@ -680,6 +681,13 @@ button:focus-visible,
   min-width: 0;
 }
 
+.session-card-date-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .session-card-date {
   display: block;
   font-size: 13px;
@@ -687,6 +695,21 @@ button:focus-visible,
   line-height: 1.25;
   letter-spacing: 0.01em;
   color: var(--muted);
+}
+
+.session-format-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .session-card-columns {
@@ -1539,11 +1562,29 @@ button:focus-visible,
   border-top: 2px solid var(--border-strong);
 }
 
-/* 半荘ポップアップ内の素点入力グリッド（横スクロール不要の2列×2行・下部固定キーパッド表示時も収容） */
+/* 半荘ポップアップ内の素点入力グリッド（横スクロール不要・下部固定キーパッド表示時も収容） */
 .inline-score-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.inline-score-grid.is-three-player {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.inline-score-grid.is-three-player .inline-score-card:last-child {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 420px) {
+  .inline-score-grid.is-three-player {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .inline-score-grid.is-three-player .inline-score-card:last-child {
+    grid-column: auto;
+  }
 }
 
 .inline-score-card {
@@ -1855,6 +1896,48 @@ button:focus-visible,
   .form-grid-2 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.form-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.form-grid-3 input {
+  width: 100%;
+  min-width: 0;
+}
+
+.rule-format-switch,
+.stats-format-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.rule-format-switch {
+  margin-bottom: 12px;
+}
+
+.rule-format-btn,
+.stats-format-btn {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  padding: 8px 10px;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rule-format-btn[aria-pressed="true"],
+.stats-format-btn[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
 }
 
 .field {

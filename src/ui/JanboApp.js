@@ -1,4 +1,5 @@
 import {
+  GameFormat,
   GameSession,
   HalfGame,
   JanboStore,
@@ -598,6 +599,7 @@ export class JanboApp {
    *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
    *   startDate: string,
    *   endDate: string,
+   *   gameFormat: 'all'|'FOUR_PLAYER'|'THREE_PLAYER',
    *   ruleId: string,
    *   selfOnly: boolean,
    *   startDateBadInput: boolean,
@@ -605,6 +607,10 @@ export class JanboApp {
    * }}
    */
   #sessionListFilter;
+  /** @type {'FOUR_PLAYER'|'THREE_PLAYER'} */
+  #activeRuleFormat;
+  /** @type {'FOUR_PLAYER'|'THREE_PLAYER'} */
+  #statsGameFormat;
   /**
    * @type {{
    *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
@@ -872,6 +878,8 @@ export class JanboApp {
           ? () => options.referenceDate
           : () => new Date();
     this.#sessionListFilter = this.createInitialSessionListFilter();
+    this.#activeRuleFormat = GameFormat.FOUR_PLAYER.code();
+    this.#statsGameFormat = GameFormat.FOUR_PLAYER.code();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
     this.#careerTrendGranularity = null;
@@ -3162,9 +3170,10 @@ export class JanboApp {
     if (triggerAutoFill && this.#activeModal?.type === 'halfGame' && this.#inlineDraft) {
       const session = this.#store.currentSession();
       const draft = this.#inlineDraft;
+      const tableSize = session ? session.gameFormat().tableSize() : 0;
       if (
         session &&
-        draft.participantIds.length === 4 &&
+        draft.participantIds.length === tableSize &&
         draft.participantIds.includes(playerId) &&
         draft.lastEditedPlayerId !== playerId
       ) {
@@ -3551,7 +3560,7 @@ export class JanboApp {
 
   /**
    * 現在選択中の対局セッション向けに新規半荘入力ドラフトを初期化する。
-   * 入力枠の並び順と既定の同点優先順はいずれもスコア帳列順の参加4人で初期化する。
+   * 入力枠の並び順と既定の同点優先順はいずれもスコア帳列順の半荘参加人数（4人セットは4人・3人セットは3人）で初期化する。
    */
   resetInlineDraftForCurrentSession() {
     const session = this.#store.currentSession();
@@ -3590,7 +3599,7 @@ export class JanboApp {
 
   /**
    * 既存の半荘データを編集ドラフトへ読み込み、先頭参加者をキーパッド初期選択として半荘編集ポップアップを開く。
-   * 素点入力4枠の並び順はスコア帳の列順で固定し、保存済みの同点優先順は `seatOrderIds` へ別保持する。
+   * 素点・ポイント入力枠（4人セットは4枠・3人セットは3枠）の並び順はスコア帳の列順で固定し、保存済みの同点優先順は `seatOrderIds` へ別保持する。
    * @param {string} gameId 編集対象の半荘ID
    */
   startInlineEditGame(gameId) {
@@ -3644,7 +3653,7 @@ export class JanboApp {
 
   /**
    * 新規半荘の半荘追加ポップアップを開く。
-   * 参加4人初期選択と空欄ドラフトを用意し、先頭参加者をキーパッド選択状態としてモーダル表示する。
+   * 対局形式に応じた半荘参加人数（4人または3人）の初期選択と空欄ドラフトを用意し、先頭参加者をキーパッド選択状態としてモーダル表示する。
    */
   openNewHalfGameModal() {
     const session = this.#store.currentSession();
@@ -3704,6 +3713,7 @@ export class JanboApp {
       period: 'all',
       startDate: '',
       endDate: '',
+      gameFormat: 'all',
       ruleId: '',
       selfOnly: false,
       startDateBadInput: false,
@@ -3744,12 +3754,49 @@ export class JanboApp {
    */
   resetAllStatsState() {
     this.#sessionListFilter = this.createInitialSessionListFilter();
+    this.#activeRuleFormat = GameFormat.FOUR_PLAYER.code();
+    this.#statsGameFormat = GameFormat.FOUR_PLAYER.code();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
     this.#careerTrendGranularity = null;
     this.#careerTrendYear = null;
     this.#fourPlayerStatsOpen = true;
     this.resetSwipeState();
+  }
+
+  /**
+   * 設定・台帳管理画面（`00400`）の計算ルールタブで表示する対局形式（`FOUR_PLAYER` / `THREE_PLAYER`）を切り替える。
+   * 未定義の対局形式区分が指定された場合は暗黙補完せず例外を送出して停止する。
+   * @param {'FOUR_PLAYER'|'THREE_PLAYER'|GameFormat} nextFormatCode 切替先の対局形式区分
+   */
+  setActiveRuleFormat(nextFormatCode) {
+    const nextFormat = GameFormat.of(nextFormatCode);
+    this.#activeRuleFormat = nextFormat.code();
+  }
+
+  /**
+   * 通算成績画面（`00600`）および対戦相手別成績画面（`00700`）で共有する集計対局形式（`FOUR_PLAYER` / `THREE_PLAYER`）を切り替える。
+   * 選択中の特定計算ルールが切替先形式と一致しない場合は `すべてのルール`（`''`）へ戻し、推移粒度および対象年選択を再判定状態へ初期化する（`RULE-00600-001`・`004`）。
+   * @param {'FOUR_PLAYER'|'THREE_PLAYER'|GameFormat} nextFormatCode 切替先の対局形式区分
+   */
+  setStatsGameFormat(nextFormatCode) {
+    const nextFormat = GameFormat.of(nextFormatCode);
+    if (this.#statsGameFormat === nextFormat.code()) {
+      return;
+    }
+    this.#statsGameFormat = nextFormat.code();
+    if (
+      this.#statsFilter.ruleId !== '' &&
+      this.#statsFilter.ruleId !== GameSession.POINT_INPUT_FILTER_ID
+    ) {
+      const ruleMatches =
+        this.#store.rules().has(this.#statsFilter.ruleId) &&
+        this.#store.rules().getById(this.#statsFilter.ruleId).gameFormat().equals(nextFormat);
+      if (!ruleMatches) {
+        this.#statsFilter.ruleId = '';
+      }
+    }
+    this.resetCareerTrendSelection();
   }
 
   /**
@@ -4125,7 +4172,7 @@ export class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）のフィルターモーダルで設定された条件件数（0〜3）を返す。
+   * 対局一覧画面（`00500`）のフィルターモーダルで設定された条件件数（0〜4）を返す。
    * ツールバーの `フィルター` ボタン強調および件数バッジ表示に用いる。
    * @returns {number} 適用中のフィルターモーダル条件数
    */
@@ -4133,6 +4180,7 @@ export class JanboApp {
     let count = 0;
     if (this.#sessionListFilter.memberQuery.trim().length > 0) count += 1;
     if (this.#sessionListFilter.period !== 'all') count += 1;
+    if (this.#sessionListFilter.gameFormat !== 'all') count += 1;
     if (this.#sessionListFilter.ruleId !== '') count += 1;
     return count;
   }
@@ -4172,6 +4220,7 @@ export class JanboApp {
     const participantIds =
       filterState.selfOnly && selfPlayer !== null ? [selfPlayer.id()] : [];
     return {
+      gameFormat: filterState.gameFormat ?? 'all',
       period: filterState.period,
       startDate:
         filterState.period === 'custom' && filterState.startDate !== ''
@@ -4318,7 +4367,7 @@ export class JanboApp {
 
   /**
    * 対局一覧画面（`00500`）の1対局分の高密度独立カードHTMLを背面スワイプ削除ボタン付きで組み立てる。
-   * 背面に非露出時は誤Tabフォーカスを抑止した `44x44px` 以上の `削除` ボタンを配置し、前面本体の上部1行に対局日と半荘数を左右配置、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・場代を含まない合計P、右カラムに自分参加時の縦4行着順獲得回数）を描画する。
+   * 背面に非露出時は誤Tabフォーカスを抑止した `44x44px` 以上の `削除` ボタンを配置し、前面本体の上部1行に対局日（3人セット時は `三麻` バッジ併記）と半荘数を左右配置、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・場代を含まない合計P、右カラムに自分参加時の対局形式別着順獲得回数［4人セット縦4行・3人セット縦3行］）を描画する。
    * @param {import('../domain/GameSession.js').GameSession} session 描画対象の対局セッション
    * @returns {string} 1対局独立カードのHTML
    */
@@ -4364,7 +4413,7 @@ export class JanboApp {
         </span>
       `;
 
-      const rankRowsHtml = [1, 2, 3, 4]
+      const rankRowsHtml = [...session.gameFormat().ranksIterable()]
         .map((rank) => {
           const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
           const rankCountText = rankCounts.formatOf(rank);
@@ -4385,10 +4434,17 @@ export class JanboApp {
       `;
     }
 
+    const formatBadgeLabel = session.gameFormat().badgeLabel();
+    const formatBadgeHtml =
+      formatBadgeLabel !== null
+        ? `<span class="session-format-badge" data-session-format-badge="${this.escapeHtml(session.gameFormatCode())}">${this.escapeHtml(formatBadgeLabel)}</span>`
+        : '';
+
     return `
       <article
         class="card session-card${isSwipeOpen ? ' is-swipe-open' : ''}"
         data-session-card="${this.escapeHtml(sessionId)}"
+        data-session-game-format="${this.escapeHtml(session.gameFormatCode())}"
         data-swipe-open="${isSwipeOpen ? 'true' : 'false'}"
       >
         <div
@@ -4412,7 +4468,10 @@ export class JanboApp {
           data-session-id="${this.escapeHtml(sessionId)}"
         >
           <span class="session-card-head">
-            <span class="session-card-date num" data-session-date>${this.escapeHtml(session.date())}</span>
+            <span class="session-card-date-group">
+              <span class="session-card-date num" data-session-date>${this.escapeHtml(session.date())}</span>
+              ${formatBadgeHtml}
+            </span>
             <span class="session-card-games"><strong class="session-card-games-num num ${gamesTone}">${gameCount}</strong><span class="session-card-games-unit muted">半荘</span></span>
           </span>
           <span class="session-card-columns${selfStat === null ? ' is-compact-only' : ''}">
@@ -4516,6 +4575,7 @@ export class JanboApp {
       throw new Error('期間指定の日付入力が不正です。実在する日付を指定してください。');
     }
     return {
+      gameFormat: this.#statsGameFormat,
       period: filterState.period,
       startDate:
         filterState.period === 'custom' && filterState.startDate !== ''
@@ -4640,8 +4700,27 @@ export class JanboApp {
   }
 
   /**
-   * 通算成績画面（`00600`）の上部1行ツールバー（表示対象プレイヤー切替 + `フィルター` ボタン）と条件適用時の要約バーHTMLを組み立てる。
-   * 対局一覧画面（`00500`）と同じ `フィルター` ボタン構成に統一し、未絞り込み時は1行のみで表示する。
+   * 通算成績画面（`00600`）および対戦相手別成績画面（`00700`）共通の対局形式切替コントロール（`4人セット` / `3人セット`）HTMLを組み立てる。
+   * 選択状態は両画面の遷移間で引き継がれる（`RULE-00600-001`）。
+   * @returns {string} 対局形式切替HTML
+   */
+  renderStatsGameFormatSwitchHtml() {
+    return `
+      <div class="stats-format-switch" role="group" aria-label="対局形式切替" data-stats-format-switch>
+        ${[...GameFormat]
+          .map((fmt) => {
+            const code = fmt.code();
+            const isSelected = this.#statsGameFormat === code;
+            return `<button type="button" class="btn stats-format-btn" data-action="set-stats-game-format" data-game-format="${code}" aria-pressed="${isSelected ? 'true' : 'false'}">${this.escapeHtml(fmt.label())}</button>`;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  /**
+   * 通算成績画面（`00600`）の上部1行ツールバー（表示対象プレイヤー切替 + `フィルター` ボタン）、対局形式切替、および条件適用時の要約バーHTMLを組み立てる。
+   * 対局一覧画面（`00500`）と同じ `フィルター` ボタン構成に統一する。
    * @param {import('../domain/Player.js').Player} targetPlayer 表示対象プレイヤー
    * @param {boolean} isSelf 自分プレイヤーであれば `true`
    * @returns {string} 通算成績ツールバーHTML
@@ -4675,17 +4754,19 @@ export class JanboApp {
           aria-pressed="${filterCount > 0 ? 'true' : 'false'}"
         >フィルター${filterCount > 0 ? `(${filterCount})` : ''}</button>
       </div>
+      ${this.renderStatsGameFormatSwitchHtml()}
       ${filterMetaHtml}
     `;
   }
 
   /**
-   * 対戦相手別成績画面（`00700`）のヘッダー直下に表示する共通フィルター1行ツールバーHTMLを組み立てる。
+   * 対戦相手別成績画面（`00700`）のヘッダー直下に表示する対局形式切替および共通フィルター1行ツールバーHTMLを組み立てる。
    * @returns {string} 対戦相手別成績フィルターツールバーHTML
    */
   renderOpponentFilterToolbar() {
     const filterCount = this.activeStatsFilterCount();
     return `
+      ${this.renderStatsGameFormatSwitchHtml()}
       <div class="stats-toolbar stats-toolbar-opponent" data-stats-filter-toolbar>
         <span class="stats-toolbar-summary muted num ellipsis-text" data-stats-filter-summary>${this.escapeHtml(this.formatStatsFilterSummary())}</span>
         ${
@@ -5033,7 +5114,7 @@ export class JanboApp {
 
   /**
    * 通算成績画面（`00600`）のHTMLを組み立てる。
-   * 登録0人時は未登録案内を表示し、1人以上時は `ユーザ変更`・`フィルター` ツールバー、開閉可能な `4人戦成績` カード、`相手毎成績を表示` ボタン、粒度切替（`月別` / `年別`）・対象年切替に連動する `合計P推移` 複合SVGグラフ、および新しい年順・年月順の年別・月別集計一覧を描画する。
+   * 登録0人時は未登録案内を表示し、1人以上時は `ユーザ変更`・`フィルター` ツールバー、対局形式切替（`4人セット` / `3人セット`）、開閉可能な `4人戦成績` / `3人戦成績` カード、`相手毎成績を表示` ボタン、粒度切替（`月別` / `年別`）・対象年切替に連動する `合計P推移` 複合SVGグラフ、および新しい年順・年月順の年別・月別集計一覧を描画する。
    * @returns {string} 画面 `00600` HTML
    */
   renderCareerStatsScreen() {
@@ -5076,8 +5157,10 @@ export class JanboApp {
       ...criteria,
       playerId: targetPlayer.id(),
     });
+    const activeFormat = detail.gameFormat();
+    const careerCardTitle = activeFormat.careerCardTitle();
 
-    const rankRowsHtml = [1, 2, 3, 4]
+    const rankRowsHtml = [...detail.ranksIterable()]
       .map((rank) => {
         const shareTone = detail.rankShareToneOf(rank, 'unsigned');
         const shareText = detail.rankShareTextOf(rank, { withUnit: true });
@@ -5128,7 +5211,7 @@ export class JanboApp {
       : '';
 
     const fourPlayerCardHtml = `
-      <section class="card" aria-label="4人戦成績" data-four-player-stats-card>
+      <section class="card" aria-label="${this.escapeHtml(careerCardTitle)}" data-four-player-stats-card data-career-format-stats-card="${this.escapeHtml(activeFormat.code())}">
         <div class="collapsible-header-row">
           <button
             type="button"
@@ -5138,7 +5221,7 @@ export class JanboApp {
             aria-controls="four-player-stats-body"
           >
             <span class="collapsible-header-main">
-              <h2 class="card-title">4人戦成績</h2>
+              <h2 class="card-title" data-career-stats-card-title>${this.escapeHtml(careerCardTitle)}</h2>
               <span class="collapsible-summary muted num">対局数 ${this.escapeHtml(detail.formatGamesPlayed({ withUnit: true }))}</span>
             </span>
             <span class="collapsible-chevron" aria-hidden="true">${this.#fourPlayerStatsOpen ? '▴' : '▾'}</span>
@@ -5700,7 +5783,7 @@ export class JanboApp {
 
   /**
    * 半荘素点入力・編集ポップアップの内部HTMLを組み立てる。
-   * OSソフトキーボードを起動しない `inputmode="none"` の2列×2行グリッドと固定高さ差分行で構成し、主操作は下部固定キーパッドの `確定` 1箇所へ集約する。
+   * OSソフトキーボードを起動しない `inputmode="none"` の入力グリッド（4人セット4枠・3人セット3枠）と固定高さ差分行で構成し、主操作は下部固定キーパッドの `確定` 1箇所へ集約する。
    * @param {object} modal 半荘モーダル状態
    * @returns {string} モーダル内部HTML
    */
@@ -5756,7 +5839,7 @@ export class JanboApp {
         </div>
       </div>
       <div class="inline-popup-body">
-        <div class="inline-score-grid">
+        <div class="inline-score-grid${session.isThreePlayer() ? ' is-three-player' : ''}">
           ${scoreItems}
         </div>
         <div class="inline-aux-container" data-inline-aux></div>
@@ -5990,13 +6073,14 @@ export class JanboApp {
     const auxEl = container.querySelector('[data-inline-aux]');
     if (!diffEl || !auxEl) return;
 
+    const tableSize = session.gameFormat().tableSize();
     const selectedIds = draft.participantIds;
     let draftResult = null;
     let inputErrorText = null;
     let waitingSignNumber = false;
 
-    if (selectedIds.length !== 4) {
-      inputErrorText = `参加4人を選択してください（現在 ${selectedIds.length}人）`;
+    if (selectedIds.length !== tableSize) {
+      inputErrorText = `参加${tableSize}人を選択してください（現在 ${selectedIds.length}人）`;
     } else if (isPointMode) {
       const hasInvalidChar = selectedIds.some((pid) => {
         const raw = draft.entriesByPlayer.get(pid).hundredsInput;
@@ -6212,7 +6296,11 @@ export class JanboApp {
     }
 
     const tieGroups =
-      !isPointMode && rule !== null && selectedIds.length === 4 && draft.seatOrderIds.length === 4 && draftResult
+      !isPointMode &&
+      rule !== null &&
+      selectedIds.length === tableSize &&
+      draft.seatOrderIds.length === tableSize &&
+      draftResult
         ? session.detectTieGroups(
             draft.seatOrderIds.map((pid) => ({
               playerId: pid,
@@ -6244,8 +6332,8 @@ export class JanboApp {
   }
 
   /**
-   * 該当条件発生時のみ展開するインライン補助入力（参加4人切替・飛ばし相手・同点優先選択・焼き鳥）のHTMLを組み立てる。
-   * 5人以上対局時のみ参加4人選択を表示し、トビONかつマイナス素点発生時のみ飛ばし相手選択を表示し、同点優先はルールが席順優先かつ同点発生時のみ同点メンバー同士の上下選択を表示する。
+   * 該当条件発生時のみ展開するインライン補助入力（回し対局時の参加人数切替・飛ばし相手・同点優先選択・焼き鳥）のHTMLを組み立てる。
+   * 回し対局時（4人セット5〜6人・3人セット4〜5人）のみ参加メンバー切替を表示し、トビONかつマイナス素点発生時のみ飛ばし相手選択を表示し、同点優先はルールが席順優先かつ同点発生時のみ同点メンバー同士の上下選択を表示する。
    * @param {import('../domain/GameSession.js').GameSession} session 対象対局セッション
    * @param {ScoringRule} rule 適用計算ルール
    * @param {string[]} bustedIds トビ該当プレイヤーID一覧
@@ -6255,10 +6343,11 @@ export class JanboApp {
    */
   renderInlineAuxControls(session, rule, bustedIds, nonBustedIds, tieGroups) {
     const draft = this.#inlineDraft;
+    const tableSize = session.gameFormat().tableSize();
     const blocks = [];
 
-    // 5〜6人対局時のみの参加4人切替（4人対局時は非表示）
-    if (session.participantCount() > 4) {
+    // 回し対局時（4人セット5〜6人・3人セット4〜5人）のみの参加人数切替（固定人数対局時は非表示）
+    if (session.participantCount() > tableSize) {
       const selectedSet = new Set(draft.participantIds);
       const buttons = [...session.participantIdsIterable()]
         .map((pid) => {
@@ -6269,7 +6358,7 @@ export class JanboApp {
         .join('');
       blocks.push(`
         <div class="inline-aux-block" data-participant-section>
-          <span class="inline-aux-label">参加4人:</span>
+          <span class="inline-aux-label">参加${tableSize}人:</span>
           <div class="inline-aux-group">${buttons}</div>
         </div>
       `);
@@ -6303,7 +6392,7 @@ export class JanboApp {
     }
 
     // 同点優先選択はルールが席順優先かつ同点発生時のみ、同点メンバー同士の上下選択のみ表示する（ポイント入力時は非表示）
-    if (rule !== null && rule.showsSeatOrderInput(tieGroups.length > 0) && draft.participantIds.length === 4) {
+    if (rule !== null && rule.showsSeatOrderInput(tieGroups.length > 0) && draft.participantIds.length === tableSize) {
       const groupHtmlList = tieGroups.map((group, groupIndex) => {
         const scoreLabel = `${group.score.format()}点`;
         if (group.playerIds.length === 2) {
@@ -6352,7 +6441,7 @@ export class JanboApp {
     }
 
     // 焼き鳥ON時のみの焼き鳥指定欄（ポイント入力時は非表示）
-    if (rule !== null && rule.showsYakitoriInput() && draft.participantIds.length === 4) {
+    if (rule !== null && rule.showsYakitoriInput() && draft.participantIds.length === tableSize) {
       const yakiButtons = draft.participantIds
         .map((pid) => {
           const name = this.#store.players().getById(pid).name();
@@ -6762,10 +6851,22 @@ export class JanboApp {
     }
 
     if (this.#activeLedgerTab === 'rules') {
-      const rulesHtml = [...this.#store.rules()]
+      const activeFormat = GameFormat.of(this.#activeRuleFormat);
+      const formatSwitchHtml = `
+        <div class="rule-format-switch" role="group" aria-label="計算ルールの対局形式切替" data-ledger-rule-format-switch>
+          ${[...GameFormat]
+            .map((fmt) => {
+              const code = fmt.code();
+              const isSelected = activeFormat.equals(fmt);
+              return `<button type="button" class="btn rule-format-btn" data-action="switch-ledger-rule-format" data-game-format="${code}" aria-pressed="${isSelected ? 'true' : 'false'}">${this.escapeHtml(fmt.ruleTabLabel())}</button>`;
+            })
+            .join('')}
+        </div>
+      `;
+      const rulesHtml = [...this.#store.rules().filterByFormat(activeFormat)]
         .map((r) => {
           return `
-            <div class="flat-row" data-ledger-rule-row="${this.escapeHtml(r.id())}">
+            <div class="flat-row" data-ledger-rule-row="${this.escapeHtml(r.id())}" data-rule-game-format="${this.escapeHtml(r.gameFormatCode())}">
               <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(r.name())}">${this.escapeHtml(r.name())}</span>
               <div class="flat-row-actions">
                 <button type="button" class="btn flat-row-btn" data-action="open-edit-rule" data-rule-id="${this.escapeHtml(r.id())}">編集</button>
@@ -6780,6 +6881,7 @@ export class JanboApp {
         ${subtabsHtml}
         <div role="tabpanel" id="ledger-panel-rules" aria-labelledby="ledger-tab-rules" data-ledger-panel="rules">
           <section class="card">
+            ${formatSwitchHtml}
             <div class="card-header">
               <h2 class="card-title">計算ルール台帳</h2>
               <button type="button" class="btn" data-action="open-new-rule">カスタムルール作成</button>
@@ -9149,7 +9251,7 @@ export class JanboApp {
 
   /**
    * 対局設定モーダル内の選択済みメンバー固定表示エリアHTMLを生成する。
-   * 選択中の0〜6人を上部に表示し、タップで選択解除できるようにする。
+   * 選択中の参加メンバー（4人セット最大6人・3人セット最大5人）を上部に表示し、タップで選択解除できるようにする。
    * @param {object} modal セッションモーダル状態
    * @returns {string} 選択済みメンバーHTML
    */
@@ -9342,14 +9444,15 @@ export class JanboApp {
    */
   renderSessionModalContent(modal) {
     const isEdit = modal.mode === 'edit';
+    const gameFormat = GameFormat.of(modal.gameFormat);
     const inputMode = modal.inputMode;
     if (inputMode !== 'raw' && inputMode !== 'point') {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
-    const inputModeLocked = Boolean(modal.inputModeLocked);
-    const lockDisabledAttr = inputModeLocked ? 'disabled aria-disabled="true"' : '';
+    const modeOrFormatLocked = Boolean(modal.gameFormatLocked || modal.inputModeLocked);
+    const lockDisabledAttr = modeOrFormatLocked ? 'disabled aria-disabled="true"' : '';
 
-    const ruleOptions = [...this.#store.rules()]
+    const ruleOptions = [...this.#store.rules().filterByFormat(gameFormat)]
       .map(
         (r) =>
           `<option value="${this.escapeHtml(r.id())}" ${r.id() === modal.ruleId ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
@@ -9370,8 +9473,8 @@ export class JanboApp {
         `
         : '';
 
-    const lockNoteHtml = inputModeLocked
-      ? '<p class="field-hint muted" data-input-mode-lock-note>半荘が登録されているため入力方式は変更できません</p>'
+    const lockNoteHtml = modeOrFormatLocked
+      ? '<p class="field-hint muted" data-input-mode-lock-note>半荘が登録されているため対局形式・入力方式は変更できません</p>'
       : '';
 
     return `
@@ -9381,6 +9484,24 @@ export class JanboApp {
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
         <div class="modal-scroll-body">
+          <div class="field">
+            <span class="field-label">対局形式</span>
+            <div class="input-mode-choice-row" role="group" aria-label="対局形式" data-session-game-format-group>
+              ${[...GameFormat]
+                .map((fmt) => {
+                  const code = fmt.code();
+                  return `<button
+                    type="button"
+                    class="btn input-mode-choice-btn"
+                    data-action="select-session-game-format"
+                    data-game-format="${code}"
+                    aria-pressed="${gameFormat.equals(fmt) ? 'true' : 'false'}"
+                    ${lockDisabledAttr}
+                  >${this.escapeHtml(fmt.label())}</button>`;
+                })
+                .join('')}
+            </div>
+          </div>
           <div class="field">
             <span class="field-label">入力方式</span>
             <div class="input-mode-choice-row" role="group" aria-label="入力方式" data-session-input-mode-group>
@@ -9633,6 +9754,7 @@ export class JanboApp {
    */
   renderSessionListFilterModalContent(modal) {
     const d = modal.draft;
+    const selectedFormat = d.gameFormat ?? 'all';
     const periods = [
       { id: 'all', label: 'すべて' },
       { id: 'thisMonth', label: '今月' },
@@ -9640,9 +9762,17 @@ export class JanboApp {
       { id: 'thisYear', label: '今年' },
       { id: 'custom', label: '期間指定' },
     ];
+    const formatOptions = [
+      { id: 'all', label: 'すべて' },
+      ...[...GameFormat].map((fmt) => ({ id: fmt.code(), label: fmt.label() })),
+    ];
+    const visibleRules =
+      selectedFormat === 'all'
+        ? this.#store.rules()
+        : this.#store.rules().filterByFormat(selectedFormat);
     const ruleOptionsHtml = [
       `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
-      ...[...this.#store.rules()].map(
+      ...[...visibleRules].map(
         (r) =>
           `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
       ),
@@ -9706,6 +9836,17 @@ export class JanboApp {
           </div>
           ${customDatesHtml}
           <div class="field">
+            <label for="session-filter-game-format-input" class="field-label">対局形式</label>
+            <select id="session-filter-game-format-input" name="gameFormat" data-action="change-filter-modal-game-format">
+              ${formatOptions
+                .map(
+                  (opt) =>
+                    `<option value="${opt.id}" ${selectedFormat === opt.id ? 'selected' : ''}>${this.escapeHtml(opt.label)}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="field">
             <label for="session-filter-rule-input" class="field-label">計算ルール</label>
             <select id="session-filter-rule-input" name="ruleId">${ruleOptionsHtml}</select>
           </div>
@@ -9734,9 +9875,10 @@ export class JanboApp {
       { id: 'thisYear', label: '今年' },
       { id: 'custom', label: '期間指定' },
     ];
+    const activeFormat = GameFormat.of(this.#statsGameFormat);
     const ruleOptionsHtml = [
       `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
-      ...[...this.#store.rules()].map(
+      ...[...this.#store.rules().filterByFormat(activeFormat)].map(
         (r) =>
           `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
       ),
@@ -10071,16 +10213,44 @@ export class JanboApp {
    */
   renderRuleModalContent(modal) {
     const d = modal.data;
+    const ruleFormat = GameFormat.of(d.gameFormat);
+    const isThreePlayer = ruleFormat.isThreePlayer();
     const titleMap = {
       create: 'カスタム計算ルール作成',
       duplicate: '計算ルール複製',
       edit: '計算ルール編集',
     };
+    const umaInputsHtml = isThreePlayer
+      ? `
+          <div class="field">
+            <span class="field-label">ウマ（1位〜3位）</span>
+            <div class="form-grid form-grid-3" data-rule-uma-grid="THREE_PLAYER">
+              <input name="uma0" type="number" step="0.1" class="num" value="${d.uma[0]}" aria-label="1位ウマ" required />
+              <input name="uma1" type="number" step="0.1" class="num" value="${d.uma[1]}" aria-label="2位ウマ" required />
+              <input name="uma2" type="number" step="0.1" class="num" value="${d.uma[2]}" aria-label="3位ウマ" required />
+            </div>
+          </div>
+        `
+      : `
+          <div class="field">
+            <span class="field-label">ウマ（1位〜4位）</span>
+            <div class="form-grid form-grid-2" data-rule-uma-grid="FOUR_PLAYER">
+              <input name="uma0" type="number" step="0.1" class="num" value="${d.uma[0]}" aria-label="1位ウマ" required />
+              <input name="uma1" type="number" step="0.1" class="num" value="${d.uma[1]}" aria-label="2位ウマ" required />
+              <input name="uma2" type="number" step="0.1" class="num" value="${d.uma[2]}" aria-label="3位ウマ" required />
+              <input name="uma3" type="number" step="0.1" class="num" value="${d.uma[3]}" aria-label="4位ウマ" required />
+            </div>
+          </div>
+        `;
 
     return `
-      <form data-modal-form="rule" class="modal-sticky-form">
+      <form data-modal-form="rule" class="modal-sticky-form" data-rule-modal-format="${this.escapeHtml(ruleFormat.code())}">
+        <input type="hidden" name="gameFormat" value="${this.escapeHtml(ruleFormat.code())}" />
         <div class="modal-header modal-sticky-header">
-          <h2 id="janbo-modal-title" class="modal-title">${titleMap[modal.mode]}</h2>
+          <div class="modal-title-group">
+            <h2 id="janbo-modal-title" class="modal-title">${titleMap[modal.mode]}</h2>
+            <span class="modal-subtitle muted" data-rule-modal-format-label>${this.escapeHtml(ruleFormat.ruleTabLabel())}</span>
+          </div>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
         <div class="modal-scroll-body">
@@ -10098,15 +10268,7 @@ export class JanboApp {
               <input id="rule-return-input" name="returnPoints" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${d.returnPoints}" required />
             </div>
           </div>
-          <div class="field">
-            <span class="field-label">ウマ（1位〜4位）</span>
-            <div class="form-grid form-grid-2">
-              <input name="uma0" type="number" step="0.1" class="num" value="${d.uma[0]}" aria-label="1位ウマ" required />
-              <input name="uma1" type="number" step="0.1" class="num" value="${d.uma[1]}" aria-label="2位ウマ" required />
-              <input name="uma2" type="number" step="0.1" class="num" value="${d.uma[2]}" aria-label="3位ウマ" required />
-              <input name="uma3" type="number" step="0.1" class="num" value="${d.uma[3]}" aria-label="4位ウマ" required />
-            </div>
-          </div>
+          ${umaInputsHtml}
           <div class="form-grid form-grid-2">
             <div class="field">
               <label for="rule-unit-select" class="field-label">端数対象位</label>
@@ -10204,27 +10366,49 @@ export class JanboApp {
       const params = this.readRuleFormValues(form);
       const previewRule = new ScoringRule({ ...params, id: 'preview-rule', isPreset: false });
       const base = previewRule.startPoints().value();
-      const s1 = base + 17300;
-      const s2 = base + 3400;
-      const s3 = base - 5200;
-      const s4 = base * 4 - s1 - s2 - s3;
-      const sampleGame = new HalfGame({
-        id: 'preview-game',
-        gameNumber: 1,
-        entries: [
+      const isThreePlayer = previewRule.gameFormat().isThreePlayer();
+      let sampleEntries;
+      let sampleLabels;
+      if (isThreePlayer) {
+        const s1 = base + 17300;
+        const s2 = base + 1400;
+        const s3 = base * 3 - s1 - s2;
+        sampleEntries = [
+          { playerId: 'a', seatOrder: 0, rawScore: s1, bustedBy: null, yakitori: false },
+          { playerId: 'b', seatOrder: 1, rawScore: s2, bustedBy: null, yakitori: false },
+          { playerId: 'c', seatOrder: 2, rawScore: s3, bustedBy: s3 < 0 ? 'a' : null, yakitori: previewRule.yakitoriEnabled() },
+        ];
+        sampleLabels = [
+          { id: 'a', label: '1位' },
+          { id: 'b', label: '2位' },
+          { id: 'c', label: '3位' },
+        ];
+      } else {
+        const s1 = base + 17300;
+        const s2 = base + 3400;
+        const s3 = base - 5200;
+        const s4 = base * 4 - s1 - s2 - s3;
+        sampleEntries = [
           { playerId: 'a', seatOrder: 0, rawScore: s1, bustedBy: null, yakitori: false },
           { playerId: 'b', seatOrder: 1, rawScore: s2, bustedBy: null, yakitori: false },
           { playerId: 'c', seatOrder: 2, rawScore: s3, bustedBy: null, yakitori: false },
           { playerId: 'd', seatOrder: 3, rawScore: s4, bustedBy: s4 < 0 ? 'a' : null, yakitori: previewRule.yakitoriEnabled() },
-        ],
+        ];
+        sampleLabels = [
+          { id: 'a', label: '1位' },
+          { id: 'b', label: '2位' },
+          { id: 'c', label: '3位' },
+          { id: 'd', label: '4位' },
+        ];
+      }
+      const sampleGame = new HalfGame({
+        id: 'preview-game',
+        gameNumber: 1,
+        gameFormat: previewRule.gameFormat(),
+        entries: sampleEntries,
       });
       const calc = sampleGame.calculate(previewRule);
-      const summaryLines = [
-        { id: 'a', label: '1位' },
-        { id: 'b', label: '2位' },
-        { id: 'c', label: '3位' },
-        { id: 'd', label: '4位' },
-      ]
+      const summaryLines = sampleLabels
         .map(({ id, label }) => {
           const r = calc.entryResultFor(id);
           return `${label}(${r.rawScore.format()}): ${r.totalPoint.format({ signed: true })}pt`;
@@ -10245,6 +10429,9 @@ export class JanboApp {
    */
   readRuleFormValues(form) {
     const fd = new FormData(form);
+    const ruleFormat = GameFormat.of(
+      String(fd.get('gameFormat') ?? this.#activeModal?.data?.gameFormat ?? '')
+    );
     const readNum = (name) => {
       const el = form.elements.namedItem(name);
       const raw = String(fd.get(name) ?? '').trim();
@@ -10259,11 +10446,15 @@ export class JanboApp {
     const roundingUnit = readNum('roundingUnit');
     const rawMethod = String(fd.get('roundingMethod'));
     const roundingMethod = roundingUnit === 100 ? 'none' : rawMethod;
+    const uma = ruleFormat.isThreePlayer()
+      ? [readNum('uma0'), readNum('uma1'), readNum('uma2'), null]
+      : [readNum('uma0'), readNum('uma1'), readNum('uma2'), readNum('uma3')];
     return {
       name: String(fd.get('name') ?? ''),
+      gameFormat: ruleFormat.code(),
       startPoints: readNum('startPoints'),
       returnPoints: readNum('returnPoints'),
-      uma: [readNum('uma0'), readNum('uma1'), readNum('uma2'), readNum('uma3')],
+      uma,
       roundingUnit,
       roundingMethod,
       tieRule: String(fd.get('tieRule')),
@@ -10549,6 +10740,12 @@ export class JanboApp {
       } else if (action === 'switch-ledger-tab') {
         this.setActiveLedgerTab(target.dataset.ledgerTab);
         this.render();
+      } else if (action === 'switch-ledger-rule-format') {
+        this.setActiveRuleFormat(target.dataset.gameFormat);
+        this.render();
+      } else if (action === 'set-stats-game-format') {
+        this.setStatsGameFormat(target.dataset.gameFormat);
+        this.render();
       } else if (action === 'open-initial-self-modal') {
         this.openInitialSelfModal();
       } else if (action === 'open-stats-filter') {
@@ -10633,6 +10830,7 @@ export class JanboApp {
             period: this.#sessionListFilter.period,
             startDate: this.#sessionListFilter.startDate,
             endDate: this.#sessionListFilter.endDate,
+            gameFormat: this.#sessionListFilter.gameFormat,
             ruleId: this.#sessionListFilter.ruleId,
             startDateBadInput: this.#sessionListFilter.startDateBadInput,
             endDateBadInput: this.#sessionListFilter.endDateBadInput,
@@ -10647,6 +10845,7 @@ export class JanboApp {
           type: 'session',
           mode: 'create',
           sessionId: null,
+          gameFormatLocked: false,
           inputModeLocked: false,
           ...draft,
           ruleId: draft.inputMode === 'raw' ? draft.ruleId : null,
@@ -10660,8 +10859,10 @@ export class JanboApp {
           mode: 'edit',
           sessionId: session.id(),
           date: session.date(),
+          gameFormat: session.gameFormatCode(),
           memo: session.memo(),
           inputMode: session.inputMode(),
+          gameFormatLocked: !session.canChangeGameFormat(),
           inputModeLocked: !session.canChangeInputMode(),
           ruleId: session.ruleId(),
           ruleAdjustment: session.ruleAdjustment(),
@@ -10727,7 +10928,7 @@ export class JanboApp {
           currentName: player.name(),
         });
       } else if (action === 'open-new-rule') {
-        const baseRule = this.#store.rules().first();
+        const baseRule = this.#store.rules().firstByFormat(this.#activeRuleFormat);
         this.openModal({
           type: 'rule',
           mode: 'create',
@@ -10919,7 +11120,7 @@ export class JanboApp {
         this.openModal({
           type: 'confirm',
           title: '全データ初期化',
-          message: 'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール5種のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？',
+          message: 'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール8種のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？',
           confirmLabel: '全データを初期化',
           danger: true,
           onConfirm: () => {
@@ -11726,7 +11927,7 @@ export class JanboApp {
    * @param {import('../domain/GameSession.js').GameSession} session 対象対局セッション
    * @param {'ADD_HALF_GAME'|'UPDATE_HALF_GAME'} commandType コマンド区分
    * @param {string} halfGameId 半荘 ID
-   * @param {Array<object>} entries 検証済み半荘4明細
+   * @param {Array<object>} entries 検証済み半荘明細（4人セット4明細・3人セット3明細）
    */
   enqueueCloudHalfGameMutation(session, commandType, halfGameId, entries) {
     if (!this.isCloudSyncActive() || this.#cloudClient.sessionMeta(session.id()) === null) {
@@ -12070,14 +12271,32 @@ export class JanboApp {
   }
 
   /**
+   * ローカルの計算ルールパラメータまたはレコードをクラウド REST API 契約（`gameFormatType` 必須・3人用ウマ第4要素 `null`）のペイロードへ変換する。
+   * @param {object} ruleParams ローカル計算ルールレコードまたはフォーム値
+   * @param {object} [extra] 追加フィールド（`scoringRuleId`・`baseVersion`・`isPreset` 等）
+   * @returns {object} クラウド REST API 送信ペイロード
+   */
+  buildCloudRulePayload(ruleParams, extra = {}) {
+    const format = GameFormat.of(ruleParams.gameFormat ?? ruleParams.gameFormatType);
+    const { gameFormat: _omitLocalFormat, gameFormatType: _omitApiFormat, ...rest } = ruleParams;
+    return {
+      ...rest,
+      ...extra,
+      gameFormatType: format.code(),
+    };
+  }
+
+  /**
    * 対局設定変更（`UPDATE_SETTINGS`）コマンドのペイロードを構築する。
    * @param {string} sessionId 対象対局セッション ID
-   * @param {{ date: string, memo: string, inputMode: 'raw'|'point', ruleId: string|null, ruleAdjustment: RuleAdjustment|null, playerIds: string[] }} basePayload ローカル設定変更入力
+   * @param {{ date: string, gameFormat: 'FOUR_PLAYER'|'THREE_PLAYER', memo: string, inputMode: 'raw'|'point', ruleId: string|null, ruleAdjustment: RuleAdjustment|null, playerIds: string[] }} basePayload ローカル設定変更入力
    * @returns {object} `UPDATE_SETTINGS` コマンドペイロード
    */
   buildCloudUpdateSettingsPayload(sessionId, basePayload) {
+    const format = GameFormat.of(basePayload.gameFormat);
     const payload = {
       gameDate: basePayload.date,
+      gameFormatType: format.code(),
       memoText: basePayload.memo ?? '',
       inputModeType: basePayload.inputMode,
       participants: this.buildCloudParticipantInputsForUpdate(sessionId, basePayload.playerIds),
@@ -12085,7 +12304,9 @@ export class JanboApp {
     if (basePayload.inputMode === 'raw') {
       payload.scoringRuleId = basePayload.ruleId;
       if (this.#cloudClient.ruleMeta(basePayload.ruleId) === null) {
-        payload.baseRule = this.#store.rules().getById(basePayload.ruleId).toRecord();
+        payload.baseRule = this.buildCloudRulePayload(
+          this.#store.rules().getById(basePayload.ruleId).toRecord()
+        );
       }
       if (basePayload.ruleAdjustment instanceof RuleAdjustment) {
         payload.ruleAdjustment = basePayload.ruleAdjustment.toRecord();
@@ -12146,11 +12367,15 @@ export class JanboApp {
         name: result.guest.playerName,
       });
       if (this.#activeModal && this.#activeModal.type === 'sessionMemberPicker') {
-        if (this.#activeModal.playerIds.length < 6) {
+        const format = GameFormat.of(this.#activeModal.parentSessionModal.gameFormat);
+        const maxParticipants = format.maxParticipants();
+        if (this.#activeModal.playerIds.length < maxParticipants) {
           this.#activeModal.playerIds.push(added.id());
           this.showToast(`「${added.name()}」を追加しました。`);
         } else {
-          this.showToast(`「${added.name()}」を台帳へ追加しました（参加メンバーは6人まで選択可能です）。`);
+          this.showToast(
+            `「${added.name()}」を台帳へ追加しました（参加メンバーは${maxParticipants}人まで選択可能です）。`
+          );
         }
         this.#activeModal.memberQuery = '';
       }
@@ -12227,11 +12452,12 @@ export class JanboApp {
       if (modal.mode === 'create' || modal.mode === 'duplicate') {
         const newRuleId = this.generateId('rule');
         new ScoringRule({ id: newRuleId, isPreset: false, ...params });
-        const result = await this.#cloudClient.createRule({
-          scoringRuleId: newRuleId,
-          isPreset: false,
-          ...params,
-        });
+        const result = await this.#cloudClient.createRule(
+          this.buildCloudRulePayload(params, {
+            scoringRuleId: newRuleId,
+            isPreset: false,
+          })
+        );
         this.#store.addRule({
           id: result.rule.scoringRuleId,
           isPreset: Boolean(result.rule.isPreset),
@@ -12250,11 +12476,13 @@ export class JanboApp {
       new ScoringRule({ id: modal.ruleId, isPreset: existingLocal.isPreset(), ...params });
       const ruleMeta = this.#cloudClient.ruleMeta(modal.ruleId);
       if (ruleMeta !== null) {
-        const result = await this.#cloudClient.updateRule(modal.ruleId, {
-          ...params,
-          isPreset: ruleMeta.isPreset,
-          baseVersion: ruleMeta.lockVersion,
-        });
+        const result = await this.#cloudClient.updateRule(
+          modal.ruleId,
+          this.buildCloudRulePayload(params, {
+            isPreset: ruleMeta.isPreset,
+            baseVersion: ruleMeta.lockVersion,
+          })
+        );
         this.#store.updateRule(modal.ruleId, params);
         this.closeModal({ deferPwaReload: true, force: true });
         this.showToast('計算ルールを更新しました。');
@@ -12299,31 +12527,37 @@ export class JanboApp {
    */
   async handleCloudCreateSession(modal) {
     return this.runCloudAction(async () => {
+      const format = GameFormat.of(modal.gameFormat);
       const inputMode = modal.inputMode;
       if (inputMode !== 'raw' && inputMode !== 'point') {
         throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
       }
-      if (!modal.playerIds || modal.playerIds.length < 4 || modal.playerIds.length > 6) {
-        throw new Error('参加メンバーは4人以上6人以下で選択してください。');
+      if (!Array.isArray(modal.playerIds)) {
+        throw new Error('参加メンバーの指定が不正です。');
       }
+      format.validateParticipantCount(modal.playerIds.length);
       const participants = this.buildCloudParticipantInputsForCreate(modal.playerIds);
       const sessionId = this.generateId('sess');
       const command = {
         mutationId: this.#cloudClient.generateMutationId(),
         gameSessionId: sessionId,
         gameDate: modal.date,
+        gameFormatType: format.code(),
         memoText: modal.memo ?? '',
         inputModeType: inputMode,
         pointRateAmount: modal.rate,
         chipRateAmount: modal.chipPrice,
-        tableFeeSplitType: modal.playerIds.length === 4 ? 'equal' : 'games',
+        tableFeeSplitType: format.defaultFeeSplitMode(modal.playerIds.length),
         participants,
       };
       if (inputMode === 'raw') {
         const baseRule = this.#store.rules().getById(modal.ruleId);
+        if (!baseRule.gameFormat().equals(format)) {
+          throw new Error('選択中の対局形式と計算ルールの対局形式が一致しません。');
+        }
         command.scoringRuleId = modal.ruleId;
         if (this.#cloudClient.ruleMeta(modal.ruleId) === null) {
-          command.baseRule = baseRule.toRecord();
+          command.baseRule = this.buildCloudRulePayload(baseRule.toRecord());
         }
         if (modal.ruleAdjustment instanceof RuleAdjustment) {
           command.ruleAdjustment = modal.ruleAdjustment.toRecord();
@@ -12853,7 +13087,7 @@ export class JanboApp {
   }
 
   /**
-   * 5〜6人対局時のインライン参加4人トグル操作を処理する。
+   * 回し対局時（4人セット5〜6人・3人セット4〜5人）のインライン半荘参加メンバートグル操作を処理する。
    * 入力枠の並び順および既定の同点優先順はいずれも常にスコア帳の列順で揃え、5人目を追加しようとした場合は人数超過エラーを通知して拒否する。
    * @param {string} playerId 切替対象のプレイヤーID
    */
@@ -12861,6 +13095,7 @@ export class JanboApp {
     const session = this.#store.currentSession();
     const draft = this.#inlineDraft;
     if (!session || !draft) return;
+    const tableSize = session.gameFormat().tableSize();
     const selectedSet = new Set(draft.participantIds);
     if (selectedSet.has(playerId)) {
       selectedSet.delete(playerId);
@@ -12871,8 +13106,8 @@ export class JanboApp {
       entry.bustedBy = null;
       entry.yakitori = false;
     } else {
-      if (selectedSet.size >= 4) {
-        this.showToast('半荘の参加メンバーは4人までです。先に1人解除してください。', { isError: true });
+      if (selectedSet.size >= tableSize) {
+        this.showToast(`半荘の参加メンバーは${tableSize}人までです。先に1人解除してください。`, { isError: true });
         return;
       }
       selectedSet.add(playerId);
@@ -12897,8 +13132,9 @@ export class JanboApp {
     const session = this.#store.currentSession();
     const draft = this.#inlineDraft;
     if (!session || !draft) return;
-    if (draft.participantIds.length !== 4 || draft.seatOrderIds.length !== 4) {
-      const msg = '参加メンバーを4人選択してください。';
+    const tableSize = session.gameFormat().tableSize();
+    if (draft.participantIds.length !== tableSize || draft.seatOrderIds.length !== tableSize) {
+      const msg = `参加メンバーを${tableSize}人選択してください。`;
       const diffEl = this.#modalRoot.querySelector('[data-inline-diff]');
       if (diffEl) {
         diffEl.textContent = msg;
@@ -12916,7 +13152,7 @@ export class JanboApp {
         const e = draft.entriesByPlayer.get(pid);
         if (session.isPointInput()) {
           if (e.hundredsInput === null || e.hundredsInput === '') {
-            throw new Error('参加4人全員のポイントを入力してください。');
+            throw new Error(`参加${tableSize}人全員のポイントを入力してください。`);
           }
           const directPoint = new PointValue(e.hundredsInput, { unit: 'input' });
           return {
@@ -12929,7 +13165,7 @@ export class JanboApp {
           };
         }
         if (e.hundredsInput === null || e.hundredsInput === '') {
-          throw new Error('参加4人全員の素点を入力してください。');
+          throw new Error(`参加${tableSize}人全員の素点を入力してください。`);
         }
         const rawScore = new RawScore(e.hundredsInput, { unit: 'hundreds' });
         return {
@@ -13051,10 +13287,12 @@ export class JanboApp {
       id: this.generateId('p'),
       name,
     });
-    if (this.#activeModal.playerIds.length < 6) {
+    const format = GameFormat.of(this.#activeModal.parentSessionModal.gameFormat);
+    const maxParticipants = format.maxParticipants();
+    if (this.#activeModal.playerIds.length < maxParticipants) {
       this.#activeModal.playerIds.push(added.id());
     } else {
-      this.showToast(`「${added.name()}」を台帳へ追加しました（参加メンバーは6人まで選択可能です）。`);
+      this.showToast(`「${added.name()}」を台帳へ追加しました（参加メンバーは${maxParticipants}人まで選択可能です）。`);
       this.#activeModal.memberQuery = '';
       const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
       if (searchInput) {
@@ -13317,8 +13555,34 @@ export class JanboApp {
             this.render();
           },
         });
+      } else if (action === 'select-session-game-format' && this.#activeModal.type === 'session') {
+        if (this.#activeModal.gameFormatLocked || this.#activeModal.inputModeLocked) {
+          return;
+        }
+        const nextFormat = GameFormat.of(target.dataset.gameFormat);
+        if (this.#activeModal.gameFormat === nextFormat.code()) {
+          return;
+        }
+        this.syncSessionModalFieldsFromDom();
+        this.#activeModal.gameFormat = nextFormat.code();
+        if (this.#activeModal.inputMode === 'raw') {
+          const currentRuleMatches =
+            this.#activeModal.mode === 'edit' &&
+            this.#activeModal.ruleId &&
+            this.#store.rules().has(this.#activeModal.ruleId) &&
+            this.#store.rules().getById(this.#activeModal.ruleId).gameFormat().equals(nextFormat);
+          if (!currentRuleMatches) {
+            const candidate = this.#store.defaultRuleCandidateForFormat(nextFormat);
+            this.#activeModal.ruleId = candidate.ruleId;
+            this.#activeModal.ruleAdjustment = candidate.ruleAdjustment;
+          }
+        } else {
+          this.#activeModal.ruleId = null;
+          this.#activeModal.ruleAdjustment = null;
+        }
+        this.renderModal();
       } else if (action === 'select-session-input-mode' && this.#activeModal.type === 'session') {
-        if (this.#activeModal.inputModeLocked) {
+        if (this.#activeModal.inputModeLocked || this.#activeModal.gameFormatLocked) {
           return;
         }
         const nextMode = target.dataset.inputMode;
@@ -13332,12 +13596,17 @@ export class JanboApp {
         this.#activeModal.inputMode = nextMode;
         if (nextMode === 'point') {
           this.#activeModal.ruleAdjustment = null;
-        } else if (
-          !this.#activeModal.ruleId ||
-          !this.#store.rules().has(this.#activeModal.ruleId)
-        ) {
-          this.#activeModal.ruleId = this.#store.defaultRuleIdForRawInput();
-          this.#activeModal.ruleAdjustment = this.#store.defaultRuleAdjustmentForRawInput();
+        } else {
+          const currentFormat = GameFormat.of(this.#activeModal.gameFormat);
+          const hasCompatibleRule =
+            this.#activeModal.ruleId &&
+            this.#store.rules().has(this.#activeModal.ruleId) &&
+            this.#store.rules().getById(this.#activeModal.ruleId).gameFormat().equals(currentFormat);
+          if (!hasCompatibleRule) {
+            const candidate = this.#store.defaultRuleCandidateForFormat(currentFormat);
+            this.#activeModal.ruleId = candidate.ruleId;
+            this.#activeModal.ruleAdjustment = candidate.ruleAdjustment;
+          }
         }
         this.renderModal();
       } else if (action === 'open-session-rule-adjust' && this.#activeModal.type === 'session') {
@@ -13455,13 +13724,18 @@ export class JanboApp {
         action === 'toggle-modal-player' &&
         (this.#activeModal.type === 'session' || this.#activeModal.type === 'sessionMemberPicker')
       ) {
+        const formatSource =
+          this.#activeModal.type === 'session'
+            ? this.#activeModal.gameFormat
+            : this.#activeModal.parentSessionModal.gameFormat;
+        const maxParticipants = GameFormat.of(formatSource).maxParticipants();
         const pid = target.dataset.playerId;
         const idx = this.#activeModal.playerIds.indexOf(pid);
         if (idx !== -1) {
           this.#activeModal.playerIds.splice(idx, 1);
         } else {
-          if (this.#activeModal.playerIds.length >= 6) {
-            this.showToast('参加メンバーは6人まで選択できます。', { isError: true });
+          if (this.#activeModal.playerIds.length >= maxParticipants) {
+            this.showToast(`参加メンバーは${maxParticipants}人まで選択できます。`, { isError: true });
             return;
           }
           this.#activeModal.playerIds.push(pid);
@@ -13479,8 +13753,11 @@ export class JanboApp {
         const friendUserId = String(target.dataset.userId ?? '').trim();
         const friendName = String(target.dataset.displayName ?? '').trim();
         if (!friendUserId || !friendName) return;
-        if (this.#activeModal.playerIds.length >= 6) {
-          this.showToast('参加メンバーは6人まで選択できます。', { isError: true });
+        const maxParticipants = GameFormat.of(
+          this.#activeModal.parentSessionModal.gameFormat
+        ).maxParticipants();
+        if (this.#activeModal.playerIds.length >= maxParticipants) {
+          this.showToast(`参加メンバーは${maxParticipants}人まで選択できます。`, { isError: true });
           return;
         }
         if (!this.#store.players().has(friendUserId)) {
@@ -13512,6 +13789,7 @@ export class JanboApp {
           period: 'all',
           startDate: '',
           endDate: '',
+          gameFormat: 'all',
           ruleId: '',
           startDateBadInput: false,
           endDateBadInput: false,
@@ -13910,6 +14188,26 @@ export class JanboApp {
       } else if (target?.name === 'endDate') {
         this.#activeModal.draft.endDateBadInput = Boolean(target.validity && target.validity.badInput);
         this.#activeModal.draft.endDate = String(target.value ?? '').trim();
+      } else if (target?.name === 'gameFormat') {
+        const nextFormatVal = String(target.value ?? '').trim();
+        if (nextFormatVal !== 'all') {
+          GameFormat.of(nextFormatVal);
+        }
+        this.#activeModal.draft.gameFormat = nextFormatVal;
+        if (
+          nextFormatVal !== 'all' &&
+          this.#activeModal.draft.ruleId !== '' &&
+          this.#activeModal.draft.ruleId !== GameSession.POINT_INPUT_FILTER_ID
+        ) {
+          const targetFmt = GameFormat.of(nextFormatVal);
+          const ruleMatches =
+            this.#store.rules().has(this.#activeModal.draft.ruleId) &&
+            this.#store.rules().getById(this.#activeModal.draft.ruleId).gameFormat().equals(targetFmt);
+          if (!ruleMatches) {
+            this.#activeModal.draft.ruleId = '';
+          }
+        }
+        this.renderModal();
       } else if (target?.name === 'ruleId') {
         this.#activeModal.draft.ruleId = String(target.value ?? '').trim();
       }
@@ -14063,11 +14361,16 @@ export class JanboApp {
           period === 'custom' && Boolean(startEl?.validity?.badInput || this.#activeModal.draft.startDateBadInput);
         const endDateBadInput =
           period === 'custom' && Boolean(endEl?.validity?.badInput || this.#activeModal.draft.endDateBadInput);
+        const rawGameFormat = String(fd.get('gameFormat') ?? 'all').trim();
+        if (rawGameFormat !== 'all') {
+          GameFormat.of(rawGameFormat);
+        }
         const nextFilter = {
           memberQuery: String(fd.get('memberQuery') ?? ''),
           period,
           startDate: period === 'custom' ? String(fd.get('startDate') ?? '').trim() : '',
           endDate: period === 'custom' ? String(fd.get('endDate') ?? '').trim() : '',
+          gameFormat: rawGameFormat,
           ruleId: String(fd.get('ruleId') ?? '').trim(),
           selfOnly: this.#sessionListFilter.selfOnly,
           startDateBadInput,
@@ -14163,12 +14466,14 @@ export class JanboApp {
       } else if (formType === 'session') {
         this.syncSessionModalFieldsFromDom();
         const modal = this.#activeModal;
+        const gameFormat = GameFormat.of(modal.gameFormat).code();
         const inputMode = modal.inputMode;
         if (inputMode !== 'raw' && inputMode !== 'point') {
           throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
         }
         const basePayload = {
           date: modal.date,
+          gameFormat,
           memo: modal.memo,
           inputMode,
           ruleId: inputMode === 'point' ? null : modal.ruleId,
