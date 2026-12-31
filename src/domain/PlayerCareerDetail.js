@@ -11,10 +11,12 @@ import { PointAmount } from './PointAmount.js';
 import { PointValue } from './PointValue.js';
 import { RankCounts } from './RankCounts.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
+import { YearlyPlayerStat } from './YearlyPlayerStat.js';
+import { YearlyPlayerStatList } from './YearlyPlayerStatList.js';
 
 /**
  * 通算成績画面および対戦相手別成績画面で表示する1プレイヤーの通算成績を集約保持する不変結果クラスである。
- * 4人戦成績（1〜4着回数と構成比・連対率・平均着順・総チップ・総スコア・対局数・飛び率）、期間内合計P、月別集計一覧、および対戦相手別直接差一覧を一括算出・整合検証する。
+ * 4人戦成績（1〜4着回数と構成比・連対率・平均着順・総チップ・総スコア・対局数・飛び率）、期間内合計P、年別・月別集計一覧、および対戦相手別直接差一覧を一括算出・整合検証する。
  */
 export class PlayerCareerDetail {
   /** @type {string} */
@@ -49,12 +51,14 @@ export class PlayerCareerDetail {
   #tobiRate;
   /** @type {MonthlyPlayerStatList} */
   #monthlyStats;
+  /** @type {YearlyPlayerStatList} */
+  #yearlyStats;
   /** @type {OpponentStatList} */
   #opponentStats;
 
   /**
    * 絞り込み済みの対局セッション一覧と台帳、または構築済み集計値からプレイヤー通算成績オブジェクトを生成する。
-   * 対象プレイヤーの実在、着順獲得回数合計と対局数の一致、0回時の `—` 補助文字色状態、単月合計Pの合計と期間内合計Pの一致、および対戦相手別一覧の整合性を検証する。
+   * 対象プレイヤーの実在、着順獲得回数合計と対局数の一致、0回時の `—` 補助文字色状態、単年・単月合計Pの合計と期間内合計Pの一致、年別・月別間の対象年集合・年間合計P整合、および対戦相手別一覧の整合性を検証する。
    * @param {{
    *   playerId: string,
    *   sessions?: GameSessionList,
@@ -72,6 +76,7 @@ export class PlayerCareerDetail {
    *   rankCounts?: RankCounts|{ first?: number, second?: number, third?: number, fourth?: number },
    *   tobiCount?: number,
    *   monthlyStats?: MonthlyPlayerStatList,
+   *   yearlyStats?: YearlyPlayerStatList,
    *   opponentStats?: OpponentStatList
    * }} params 通算成績集計パラメータ
    */
@@ -93,6 +98,7 @@ export class PlayerCareerDetail {
     let resolvedRankCounts;
     let resolvedTobiCount;
     let resolvedMonthlyStats;
+    let resolvedYearlyStats;
     let resolvedOpponentStats;
 
     if (params.sessions !== undefined) {
@@ -153,6 +159,15 @@ export class PlayerCareerDetail {
        * }>} */
       const monthlyBuckets = new Map();
       /** @type {Map<string, {
+       *   year: string,
+       *   sessionsPlayed: number,
+       *   gamesPlayed: number,
+       *   effectiveRankSum: EffectiveRank,
+       *   totalPoints: PointValue,
+       *   balance: PointAmount
+       * }>} */
+      const yearlyBuckets = new Map();
+      /** @type {Map<string, {
        *   player: import('./Player.js').Player,
        *   registrationIndex: number,
        *   coGamesPlayed: number,
@@ -195,6 +210,25 @@ export class PlayerCareerDetail {
         mBucket.effectiveRankSum = mBucket.effectiveRankSum.add(selfStat.effectiveRankSum);
         mBucket.totalPoints = mBucket.totalPoints.add(selfStat.totalPoints);
         mBucket.balance = mBucket.balance.add(sessBalanceAmount);
+
+        const year = yearMonth.slice(0, 4);
+        let yBucket = yearlyBuckets.get(year);
+        if (!yBucket) {
+          yBucket = {
+            year,
+            sessionsPlayed: 0,
+            gamesPlayed: 0,
+            effectiveRankSum: new EffectiveRank(0),
+            totalPoints: new PointValue(0),
+            balance: new PointAmount(0),
+          };
+          yearlyBuckets.set(year, yBucket);
+        }
+        yBucket.sessionsPlayed += 1;
+        yBucket.gamesPlayed += selfStat.gamesPlayed;
+        yBucket.effectiveRankSum = yBucket.effectiveRankSum.add(selfStat.effectiveRankSum);
+        yBucket.totalPoints = yBucket.totalPoints.add(selfStat.totalPoints);
+        yBucket.balance = yBucket.balance.add(sessBalanceAmount);
 
         /** @type {Map<string, {
          *   oppMeta: { player: import('./Player.js').Player, registrationIndex: number },
@@ -294,6 +328,26 @@ export class PlayerCareerDetail {
         );
       }
 
+      const sortedYearBuckets = [...yearlyBuckets.values()].sort((a, b) => a.year.localeCompare(b.year));
+      const yearlyItems = [];
+      let runningYearlyCumulativeBalance = new PointAmount(0);
+      for (const yBucket of sortedYearBuckets) {
+        runningYearlyCumulativeBalance = runningYearlyCumulativeBalance.add(yBucket.balance);
+        const yearlyAvgRank =
+          yBucket.gamesPlayed >= 1 ? yBucket.effectiveRankSum.toAverageRank(yBucket.gamesPlayed) : null;
+        yearlyItems.push(
+          new YearlyPlayerStat({
+            year: yBucket.year,
+            sessionsPlayed: yBucket.sessionsPlayed,
+            gamesPlayed: yBucket.gamesPlayed,
+            averageRank: yearlyAvgRank,
+            totalPoints: yBucket.totalPoints,
+            balance: yBucket.balance,
+            cumulativeBalance: runningYearlyCumulativeBalance,
+          })
+        );
+      }
+
       const opponentItems = [];
       for (const oBucket of opponentBuckets.values()) {
         opponentItems.push(
@@ -322,6 +376,7 @@ export class PlayerCareerDetail {
       resolvedRankCounts = rankCounts;
       resolvedTobiCount = tobiCount;
       resolvedMonthlyStats = new MonthlyPlayerStatList(monthlyItems, { expectedTotalBalance: totalBalance });
+      resolvedYearlyStats = new YearlyPlayerStatList(yearlyItems, { expectedTotalBalance: totalBalance });
       resolvedOpponentStats = new OpponentStatList(opponentItems);
     } else {
       resolvedPlayerId = params.playerId;
@@ -337,6 +392,7 @@ export class PlayerCareerDetail {
       resolvedRankCounts = params.rankCounts ?? new RankCounts();
       resolvedTobiCount = params.tobiCount ?? 0;
       resolvedMonthlyStats = params.monthlyStats ?? new MonthlyPlayerStatList();
+      resolvedYearlyStats = params.yearlyStats ?? new YearlyPlayerStatList();
       resolvedOpponentStats = params.opponentStats ?? new OpponentStatList();
     }
 
@@ -437,6 +493,15 @@ export class PlayerCareerDetail {
     }
     resolvedMonthlyStats.validateTotalBalance(parsedTotalBalance);
 
+    if (!(resolvedYearlyStats instanceof YearlyPlayerStatList)) {
+      throw new Error('年別集計は YearlyPlayerStatList インスタンスである必要がある');
+    }
+    if (resolvedSessionsPlayed === 0 && !resolvedYearlyStats.isEmpty()) {
+      throw new Error('参加対局数が0件のとき年別集計は空である必要がある');
+    }
+    resolvedYearlyStats.validateTotalBalance(parsedTotalBalance);
+    resolvedMonthlyStats.validateMatchesYearlyStats(resolvedYearlyStats);
+
     if (!(resolvedOpponentStats instanceof OpponentStatList)) {
       throw new Error('対戦相手別成績は OpponentStatList インスタンスである必要がある');
     }
@@ -461,6 +526,7 @@ export class PlayerCareerDetail {
     this.#tobiCount = Object.is(resolvedTobiCount, -0) ? 0 : resolvedTobiCount;
     this.#tobiRate = derivedTobiRate;
     this.#monthlyStats = resolvedMonthlyStats;
+    this.#yearlyStats = resolvedYearlyStats;
     this.#opponentStats = resolvedOpponentStats;
     Object.freeze(this);
   }
@@ -801,11 +867,46 @@ export class PlayerCareerDetail {
 
   /**
    * 月別集計および複合グラフ推移データ一覧オブジェクトを返す。
-   * 通算成績画面 `00600` の単月合計P・累積合計P複合グラフおよび月別集計一覧描画に用いる。
+   * 通算成績画面 `00600` の月別データ参照に用いる。
    * @returns {MonthlyPlayerStatList} 月別集計一覧
    */
   monthlyStats() {
     return this.#monthlyStats;
+  }
+
+  /**
+   * 年別集計および年別複合グラフ推移データ一覧オブジェクトを返す。
+   * 通算成績画面 `00600` の年別複合グラフ・年別集計一覧および対象年切替に用いる。
+   * @returns {YearlyPlayerStatList} 年別集計一覧
+   */
+  yearlyStats() {
+    return this.#yearlyStats;
+  }
+
+  /**
+   * `RULE-00600-004` の対象年数基準に従い、初期表示および再抽出時の推移粒度区分を返す。
+   * 対象年数が2年以上のときは `'yearly'`、1年以下（0件を含む）のときは `'monthly'` を返す。
+   * @returns {'yearly'|'monthly'} 初期推移粒度区分
+   */
+  defaultTrendGranularity() {
+    return this.#yearlyStats.defaultGranularity();
+  }
+
+  /**
+   * 指定された対象年（`YYYY`）に属する月別集計を、選択年先頭月0起点の累積合計Pへ再計算して返す。
+   * 書式不正または対象データに存在しない年が指定された場合はエラーを送出して処理を停止する。
+   * @param {string} year 表示対象の対局年（`YYYY`）
+   * @returns {MonthlyPlayerStatList} 選択年の月別集計一覧
+   */
+  monthlyStatsForYear(year) {
+    if (typeof year !== 'string' || !/^\d{4}$/.test(year)) {
+      throw new Error(`対局年は YYYY 形式である必要がある: ${String(year)}`);
+    }
+    const targetYearStat = this.#yearlyStats.findByYear(year);
+    if (targetYearStat === null) {
+      throw new Error(`対象データに存在しない年が指定されている: ${year}`);
+    }
+    return this.#monthlyStats.forYear(year, { expectedYearBalance: targetYearStat.balance() });
   }
 
   /**

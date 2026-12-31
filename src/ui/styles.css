@@ -2337,6 +2337,164 @@ button:focus-visible,
   border-bottom: 1px solid var(--border);
 }
 
+.combo-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.combo-card-head .card-title {
+  margin: 0;
+}
+
+.trend-granularity-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.trend-granularity-btn {
+  min-height: 44px;
+  min-width: 56px;
+  padding: 0 12px;
+  border: none;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.trend-granularity-btn:hover {
+  color: var(--fg);
+}
+
+.trend-granularity-btn:active:not(:disabled) {
+  opacity: 0.85;
+}
+
+.trend-granularity-btn[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.trend-year-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.trend-year-step-btn {
+  min-width: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.trend-year-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  text-align-last: center;
+}
+
+.period-stats-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.period-stats-card-head .card-title {
+  margin: 0;
+}
+
+.yearly-table-row {
+  cursor: pointer;
+}
+
+.yearly-table-row:hover td,
+.yearly-table-row:hover th {
+  background: var(--surface-subtle);
+}
+
+.yearly-table-row:active td,
+.yearly-table-row:active th {
+  background: var(--surface-hover);
+}
+
+.yearly-row-trigger {
+  min-height: 44px;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.yearly-row-trigger:active {
+  opacity: 0.85;
+}
+
+.flat-breakdown-trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.flat-breakdown-trigger:hover {
+  opacity: 0.88;
+}
+
+.flat-breakdown-trigger:active {
+  opacity: 0.78;
+}
+
+.flat-breakdown-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.yearly-row-chevron {
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .combo-total-balance {
   display: inline-flex;
   align-items: baseline;
@@ -2452,7 +2610,6 @@ button:focus-visible,
 .svg-trend-line {
   fill: none;
   stroke: var(--fg);
-  stroke-width: 2.25;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
@@ -2468,7 +2625,6 @@ button:focus-visible,
 .svg-trend-dot {
   fill: var(--fg);
   stroke: var(--surface);
-  stroke-width: 1.5;
 }
 
 .svg-trend-dot.is-zero {

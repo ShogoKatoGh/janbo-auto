@@ -2354,6 +2354,164 @@ button:focus-visible,
   border-bottom: 1px solid var(--border);
 }
 
+.combo-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.combo-card-head .card-title {
+  margin: 0;
+}
+
+.trend-granularity-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.trend-granularity-btn {
+  min-height: 44px;
+  min-width: 56px;
+  padding: 0 12px;
+  border: none;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.trend-granularity-btn:hover {
+  color: var(--fg);
+}
+
+.trend-granularity-btn:active:not(:disabled) {
+  opacity: 0.85;
+}
+
+.trend-granularity-btn[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.trend-year-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.trend-year-step-btn {
+  min-width: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.trend-year-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  text-align-last: center;
+}
+
+.period-stats-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.period-stats-card-head .card-title {
+  margin: 0;
+}
+
+.yearly-table-row {
+  cursor: pointer;
+}
+
+.yearly-table-row:hover td,
+.yearly-table-row:hover th {
+  background: var(--surface-subtle);
+}
+
+.yearly-table-row:active td,
+.yearly-table-row:active th {
+  background: var(--surface-hover);
+}
+
+.yearly-row-trigger {
+  min-height: 44px;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.yearly-row-trigger:active {
+  opacity: 0.85;
+}
+
+.flat-breakdown-trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.flat-breakdown-trigger:hover {
+  opacity: 0.88;
+}
+
+.flat-breakdown-trigger:active {
+  opacity: 0.78;
+}
+
+.flat-breakdown-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.yearly-row-chevron {
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .combo-total-balance {
   display: inline-flex;
   align-items: baseline;
@@ -2469,7 +2627,6 @@ button:focus-visible,
 .svg-trend-line {
   fill: none;
   stroke: var(--fg);
-  stroke-width: 2.25;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
@@ -2485,7 +2642,6 @@ button:focus-visible,
 .svg-trend-dot {
   fill: var(--fg);
   stroke: var(--surface);
-  stroke-width: 1.5;
 }
 
 .svg-trend-dot.is-zero {
@@ -12049,6 +12205,519 @@ class BatchSessionImportPlan {
   }
 }
 
+// --- src/domain/YearlyPlayerStat.js ---
+/**
+ * 通算成績画面における対局年（`YYYY`）1年分の年別集計および累積合計Pを表す不変結果クラスである。
+ * 年内の参加対局数・対局数・平均着順・総スコア・単年合計P・期間先頭対象年からの累積合計Pを保持し、年昇順および降順の比較を担う。
+ */
+class YearlyPlayerStat {
+  /** @type {string} */
+  #year;
+  /** @type {number} */
+  #sessionsPlayed;
+  /** @type {number} */
+  #gamesPlayed;
+  /** @type {AverageRank|null} */
+  #averageRank;
+  /** @type {PointValue} */
+  #totalPoints;
+  /** @type {PointAmount} */
+  #balance;
+  /** @type {PointAmount} */
+  #cumulativeBalance;
+
+  /**
+   * 1年分のプレイヤー年別集計項目と累積合計Pを検証してオブジェクトを生成する。
+   * 実在する `YYYY` 年書式、参加対局数1以上、および年内0回時と1回以上時の平均着順・総スコアの整合性を検証する。
+   * @param {{
+   *   year: string,
+   *   sessionsPlayed: number,
+   *   gamesPlayed: number,
+   *   averageRank?: number|AverageRank|null,
+   *   totalPoints: number|PointValue,
+   *   balance: number|PointAmount,
+   *   cumulativeBalance: number|PointAmount
+   * }} params 年別集計1件の定義
+   */
+  constructor(params) {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('年別集計の定義はオブジェクトである必要がある');
+    }
+    const {
+      year,
+      sessionsPlayed,
+      gamesPlayed,
+      averageRank = null,
+      totalPoints,
+      balance,
+      cumulativeBalance,
+    } = params;
+
+    if (typeof year !== 'string' || !/^\d{4}$/.test(year)) {
+      throw new Error(`対局年は YYYY 形式である必要がある: ${String(year)}`);
+    }
+    const validatedYearStart = new GameDate(`${year}-01-01`);
+
+    if (typeof sessionsPlayed !== 'number' || !Number.isSafeInteger(sessionsPlayed) || sessionsPlayed < 1) {
+      throw new Error(`年別集計の参加対局数は1以上の整数である必要がある: ${String(sessionsPlayed)}`);
+    }
+    if (typeof gamesPlayed !== 'number' || !Number.isSafeInteger(gamesPlayed) || gamesPlayed < 0) {
+      throw new Error(`年別集計の対局数は0以上の整数である必要がある: ${String(gamesPlayed)}`);
+    }
+
+    const parsedPoints = totalPoints instanceof PointValue ? totalPoints : new PointValue(totalPoints);
+    const parsedBalance =
+      balance instanceof PointAmount ? balance : new PointAmount(balance, { label: '単年合計P' });
+    const parsedCumulativeBalance =
+      cumulativeBalance instanceof PointAmount
+        ? cumulativeBalance
+        : new PointAmount(cumulativeBalance, { label: '累積合計P' });
+
+    let parsedAverageRank = null;
+    if (gamesPlayed === 0) {
+      if (averageRank !== null && averageRank !== undefined) {
+        throw new Error('年内の対局数が0回のとき平均着順は指定できない');
+      }
+      if (!parsedPoints.isZero()) {
+        throw new Error(`年内の対局数が0回のとき総スコアは0である必要がある: ${parsedPoints.value()}`);
+      }
+    } else {
+      if (averageRank === null || averageRank === undefined) {
+        throw new Error('年内の対局数が1回以上のとき平均着順が必須である');
+      }
+      parsedAverageRank = averageRank instanceof AverageRank ? averageRank : new AverageRank(averageRank);
+    }
+
+    this.#year = validatedYearStart.toYearMonthString().slice(0, 4);
+    this.#sessionsPlayed = sessionsPlayed;
+    this.#gamesPlayed = Object.is(gamesPlayed, -0) ? 0 : gamesPlayed;
+    this.#averageRank = parsedAverageRank;
+    this.#totalPoints = parsedPoints;
+    this.#balance = parsedBalance;
+    this.#cumulativeBalance = parsedCumulativeBalance;
+    Object.freeze(this);
+  }
+
+  /**
+   * 対局年（`YYYY` 形式）を返す。
+   * 年別集計一覧の年識別列表示および年別複合グラフの横軸ラベル表示に用いる。
+   * @returns {string} 対局年文字列
+   */
+  year() {
+    return this.#year;
+  }
+
+  /**
+   * 当該年における表示対象プレイヤーの参加対局数を返す。
+   * 抜け番0回の対局を含む年内参加セッション件数の表示に用いる。
+   * @returns {number} 年内の参加対局数
+   */
+  sessionsPlayed() {
+    return this.#sessionsPlayed;
+  }
+
+  /**
+   * 参加対局数に対する非損益文字色トーン区分を返す。
+   * 参加対局数は1以上のため標準文字色 `positive` を返し、損益区分や未知区分はエラーを送出する。
+   * @param {'unsigned'} [kind] 表示区分値
+   * @returns {'positive'} 標準文字色トーン区分
+   */
+  sessionsPlayedTone(kind = 'unsigned') {
+    if (kind === 'signed') {
+      throw new Error('参加対局数は非損益項目のため signed 表示区分は指定できない');
+    }
+    if (kind !== 'unsigned') {
+      throw new Error(`未定義の表示区分値である: ${String(kind)}`);
+    }
+    return 'positive';
+  }
+
+  /**
+   * 当該年における表示対象プレイヤーの対局数（実参加半荘数）を返す。
+   * 年内の対局数表示および0回判定に用いる。
+   * @returns {number} 年内の対局数
+   */
+  gamesPlayed() {
+    return this.#gamesPlayed;
+  }
+
+  /**
+   * 非損益項目の表示規則に従い、年内の対局数を先頭符号なしの文字列へ整形して返す。
+   * `withUnit: true` 指定時は末尾に単位 `回` を付与する。
+   * @param {{ withUnit?: boolean }} [options] 書式オプション
+   * @returns {string} 整形済みの対局数文字列
+   */
+  formatGamesPlayed(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('対局数の書式オプションはオブジェクトである必要がある');
+    }
+    const withUnit = options.withUnit ?? false;
+    if (typeof withUnit !== 'boolean') {
+      throw new Error('withUnit オプションは真偽値である必要がある');
+    }
+    return `${this.#gamesPlayed}${withUnit ? '回' : ''}`;
+  }
+
+  /**
+   * 当該年の対局数に対する非損益文字色トーン区分を返す。
+   * 1回以上は標準文字色 `positive`、0回は補助文字色 `zero` を返し、損益区分や未知区分はエラーを送出する。
+   * @param {'unsigned'} [kind] 表示区分値
+   * @returns {'positive'|'zero'} 表示トーン区分
+   */
+  gamesPlayedTone(kind = 'unsigned') {
+    if (kind === 'signed') {
+      throw new Error('対局数は非損益項目のため signed 表示区分は指定できない');
+    }
+    if (kind !== 'unsigned') {
+      throw new Error(`未定義の表示区分値である: ${String(kind)}`);
+    }
+    return this.#gamesPlayed > 0 ? 'positive' : 'zero';
+  }
+
+  /**
+   * 当該年の平均着順オブジェクトを返す。
+   * 年内の対局数が0回の場合は `null` を返す。
+   * @returns {AverageRank|null} 平均着順または `null`
+   */
+  averageRank() {
+    return this.#averageRank;
+  }
+
+  /**
+   * 当該年の平均着順を表示用文字列として返す。
+   * 1回以上の年は小数第2位固定・符号なし文字列、0回の年は `—` を返す。
+   * @returns {string} 平均着順表示文字列
+   */
+  averageRankText() {
+    return this.#averageRank !== null ? this.#averageRank.format() : '—';
+  }
+
+  /**
+   * 当該年の平均着順に対する文字色トーン区分を返す。
+   * 1回以上の年は標準文字色 `positive`、0回の年（`—` 表示）は補助文字色 `zero` を返し、損益区分や未知区分はエラーを送出する。
+   * @param {'unsigned'} [kind] 表示区分値
+   * @returns {'positive'|'zero'} 表示トーン区分
+   */
+  averageRankTone(kind = 'unsigned') {
+    if (kind === 'signed') {
+      throw new Error('平均着順は非損益項目のため signed 表示区分は指定できない');
+    }
+    if (kind !== 'unsigned') {
+      throw new Error(`未定義の表示区分値である: ${String(kind)}`);
+    }
+    return this.#averageRank !== null ? this.#averageRank.displayTone('unsigned') : 'zero';
+  }
+
+  /**
+   * 当該年の総スコア（実参加半荘最終pt合計）オブジェクトを返す。
+   * 年別総スコアの符号・トーン付き表示に用いる。
+   * @returns {PointValue} 年内の総スコア
+   */
+  totalPoints() {
+    return this.#totalPoints;
+  }
+
+  /**
+   * 場代を含まない当該年の単年合計P（`スコア換算分 + チップ換算分`）オブジェクトを返す。
+   * 年別集計一覧の合計P表示および年別複合グラフの上下棒グラフ描画に用いる。
+   * @returns {PointAmount} 単年合計P
+   */
+  balance() {
+    return this.#balance;
+  }
+
+  /**
+   * 期間先頭対象年からの場代を含まない累積合計Pオブジェクトを返す。
+   * 年別複合グラフにおける期間内累積合計P推移の折れ線グラフ描画に用いる。
+   * @returns {PointAmount} 期間内累積合計P
+   */
+  cumulativeBalance() {
+    return this.#cumulativeBalance;
+  }
+
+  /**
+   * 別の年別集計オブジェクトと対局年の新しい順（降順）で比較する。
+   * 年別集計一覧の降順整列に用い、自身が新しい年であれば負数、同年であれば `0`、古い年であれば正数を返す。
+   * @param {YearlyPlayerStat} other 比較対象の年別集計オブジェクト
+   * @returns {number} 降順比較結果
+   */
+  compareByYearDesc(other) {
+    if (!(other instanceof YearlyPlayerStat)) {
+      throw new Error('比較対象は YearlyPlayerStat インスタンスである必要がある');
+    }
+    return other.year().localeCompare(this.#year);
+  }
+
+  /**
+   * 別の年別集計オブジェクトと対局年の古い順（昇順）で比較する。
+   * 年別複合グラフの時系列昇順整列に用い、自身が古い年であれば負数、同年であれば `0`、新しい年であれば正数を返す。
+   * @param {YearlyPlayerStat} other 比較対象の年別集計オブジェクト
+   * @returns {number} 昇順比較結果
+   */
+  compareByYearAsc(other) {
+    if (!(other instanceof YearlyPlayerStat)) {
+      throw new Error('比較対象は YearlyPlayerStat インスタンスである必要がある');
+    }
+    return this.#year.localeCompare(other.year());
+  }
+}
+
+// --- src/domain/YearlyPlayerStatList.js ---
+/**
+ * 通算成績画面における年別集計および年別複合グラフ推移データを封入する不変一覧クラスである。
+ * 対局年の一意性・累積合計P連続性・期間内合計Pとの一致検証、年降順反復（年別一覧用）・年昇順反復（年別複合グラフ用）、対象年の前後探索、初期粒度判定、および複合縦軸最小最大値算出を担う。
+ */
+class YearlyPlayerStatList {
+  /** @type {YearlyPlayerStat[]} */
+  #itemsDesc;
+  /** @type {YearlyPlayerStat[]} */
+  #itemsAsc;
+  /** @type {PointAmount} */
+  #totalBalance;
+
+  /**
+   * 年別集計配列を検証し、年降順および年昇順の双方で整列・検算して一覧オブジェクトを生成する。
+   * 対局年の重複禁止、先頭対象年からの単年合計P累計と各年累積合計Pの一致、および指定時の期間内合計Pとの一致を検証する。
+   * @param {YearlyPlayerStat[]} [items] 年別集計配列
+   * @param {{ expectedTotalBalance?: number|PointAmount }} [options] 期間内合計Pの整合検証オプション
+   */
+  constructor(items = [], options = {}) {
+    if (!Array.isArray(items)) {
+      throw new Error('年別集計一覧の初期データは配列である必要がある');
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('年別集計一覧の生成オプションはオブジェクトである必要がある');
+    }
+
+    const seenYears = new Set();
+    const validated = [];
+    for (const item of items) {
+      if (!(item instanceof YearlyPlayerStat)) {
+        throw new Error('年別集計要素は YearlyPlayerStat インスタンスである必要がある');
+      }
+      if (seenYears.has(item.year())) {
+        throw new Error(`年別集計の対局年が重複している: ${item.year()}`);
+      }
+      seenYears.add(item.year());
+      validated.push(item);
+    }
+
+    const itemsAsc = [...validated].sort((a, b) => a.compareByYearAsc(b));
+    const itemsDesc = [...validated].sort((a, b) => a.compareByYearDesc(b));
+
+    let runningBalance = new PointAmount(0);
+    for (const item of itemsAsc) {
+      runningBalance = runningBalance.add(item.balance());
+      if (!item.cumulativeBalance().equals(runningBalance)) {
+        throw new Error(
+          `年別集計の累積合計Pが先頭対象年からの単年合計P累計と一致しない: 年=${item.year()}, 期待=${runningBalance.value()}P, 実際=${item.cumulativeBalance().value()}P`
+        );
+      }
+    }
+
+    this.#itemsDesc = itemsDesc;
+    this.#itemsAsc = itemsAsc;
+    this.#totalBalance = runningBalance;
+
+    if (options.expectedTotalBalance !== undefined) {
+      this.validateTotalBalance(options.expectedTotalBalance);
+    }
+
+    Object.freeze(this);
+  }
+
+  /**
+   * 新しい年順（降順）で年別集計を走査する反復子を返す。
+   * 通算成績画面 `00600` の年別集計一覧描画に用いる。
+   * @returns {Iterator<YearlyPlayerStat>} 年降順の年別集計反復子
+   */
+  [Symbol.iterator]() {
+    return this.#itemsDesc[Symbol.iterator]();
+  }
+
+  /**
+   * 古い年順（昇順）で年別集計を走査する反復子を返す。
+   * 通算成績画面 `00600` の年別複合グラフ描画に用いる。
+   * @returns {IterableIterator<YearlyPlayerStat>} 年昇順の年別集計反復子
+   */
+  ascendingIterable() {
+    return this.#itemsAsc[Symbol.iterator]();
+  }
+
+  /**
+   * 集計対象の年数を返す。
+   * 粒度判定および年別複合グラフの本数確認に用いる。
+   * @returns {number} 年数
+   */
+  count() {
+    return this.#itemsDesc.length;
+  }
+
+  /**
+   * 年別集計データが0件かを判定する。
+   * 対象データ0件時のデータなし案内表示判定に用いる。
+   * @returns {boolean} 0件であれば `true`
+   */
+  isEmpty() {
+    return this.#itemsDesc.length === 0;
+  }
+
+  /**
+   * 新しい年順（降順）における指定インデックス（0始まり）の年別集計を取得する。
+   * 範囲外または非整数のインデックスが指定された場合はエラーを送出する。
+   * @param {number} index 0始まりの降順インデックス
+   * @returns {YearlyPlayerStat} 該当年の集計結果
+   */
+  at(index) {
+    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= this.#itemsDesc.length) {
+      throw new Error(`年別集計インデックスが範囲外である: ${String(index)}`);
+    }
+    return this.#itemsDesc[index];
+  }
+
+  /**
+   * 古い年順（昇順）における指定インデックス（0始まり）の年別集計を取得する。
+   * 年別複合グラフの先頭年・最終年参照に用い、範囲外または非整数の場合はエラーを送出する。
+   * @param {number} index 0始まりの昇順インデックス
+   * @returns {YearlyPlayerStat} 該当年の集計結果
+   */
+  atAscending(index) {
+    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= this.#itemsAsc.length) {
+      throw new Error(`年別集計の昇順インデックスが範囲外である: ${String(index)}`);
+    }
+    return this.#itemsAsc[index];
+  }
+
+  /**
+   * 指定された対局年（`YYYY`）の年別集計を検索して返す。
+   * 該当する年が存在しない場合は `null` を返す。
+   * @param {string} year 対局年文字列
+   * @returns {YearlyPlayerStat|null} 該当年の集計または `null`
+   */
+  findByYear(year) {
+    if (typeof year !== 'string' || year.trim().length === 0) {
+      return null;
+    }
+    const trimmed = year.trim();
+    return this.#itemsDesc.find((item) => item.year() === trimmed) ?? null;
+  }
+
+  /**
+   * 指定された対局年（`YYYY`）が対象データに含まれるかを判定する。
+   * 月別表示の対象年存在確認および年別・月別整合検証に用いる。
+   * @param {string} year 対局年文字列
+   * @returns {boolean} 含まれていれば `true`
+   */
+  hasYear(year) {
+    return this.findByYear(year) !== null;
+  }
+
+  /**
+   * 対象データ内の最新年（`YYYY`）を返す。
+   * 月別表示の初期対象年選択に用い、対象データが0件の場合は `null` を返す。
+   * @returns {string|null} 最新年文字列または `null`
+   */
+  latestYear() {
+    return this.#itemsDesc.length > 0 ? this.#itemsDesc[0].year() : null;
+  }
+
+  /**
+   * 指定された対局年（`YYYY`）より古い直近の対象年を返す。
+   * 対象年切替の「前年」操作に用い、最古年が指定された場合は `null` を返し、書式不正または対象外の年が指定された場合はエラーを送出する。
+   * @param {string} year 基準対局年
+   * @returns {string|null} 直近の古い対象年または `null`
+   */
+  previousYearOf(year) {
+    if (typeof year !== 'string' || !/^\d{4}$/.test(year)) {
+      throw new Error(`対局年は YYYY 形式である必要がある: ${String(year)}`);
+    }
+    const idx = this.#itemsAsc.findIndex((item) => item.year() === year);
+    if (idx === -1) {
+      throw new Error(`対象データに存在しない年が指定されている: ${year}`);
+    }
+    return idx > 0 ? this.#itemsAsc[idx - 1].year() : null;
+  }
+
+  /**
+   * 指定された対局年（`YYYY`）より新しい直近の対象年を返す。
+   * 対象年切替の「次年」操作に用い、最新年が指定された場合は `null` を返し、書式不正または対象外の年が指定された場合はエラーを送出する。
+   * @param {string} year 基準対局年
+   * @returns {string|null} 直近の新しい対象年または `null`
+   */
+  nextYearOf(year) {
+    if (typeof year !== 'string' || !/^\d{4}$/.test(year)) {
+      throw new Error(`対局年は YYYY 形式である必要がある: ${String(year)}`);
+    }
+    const idx = this.#itemsAsc.findIndex((item) => item.year() === year);
+    if (idx === -1) {
+      throw new Error(`対象データに存在しない年が指定されている: ${year}`);
+    }
+    return idx < this.#itemsAsc.length - 1 ? this.#itemsAsc[idx + 1].year() : null;
+  }
+
+  /**
+   * `RULE-00600-004` の対象年数基準に従い、初期表示および再抽出時の推移粒度区分を返す。
+   * 対象年数が2年以上のときは `'yearly'`、1年以下（0件を含む）のときは `'monthly'` を返す。
+   * @returns {'yearly'|'monthly'} 初期推移粒度区分
+   */
+  defaultGranularity() {
+    return this.#itemsDesc.length >= 2 ? 'yearly' : 'monthly';
+  }
+
+  /**
+   * 全対象年の単年合計Pを合算した期間内合計Pオブジェクトを返す。
+   * 年別複合グラフ上部の期間内合計P表示および整合検証に用いる。
+   * @returns {PointAmount} 単年合計Pの合計
+   */
+  totalBalance() {
+    return this.#totalBalance;
+  }
+
+  /**
+   * 全対象年の単年合計Pの合計が指定された期間内合計Pと一致することを検証する。
+   * 不一致を検知した場合はデータ整合性エラーを送出して処理を停止する。
+   * @param {number|PointAmount} expectedTotalBalance 比較対象の期間内合計P
+   */
+  validateTotalBalance(expectedTotalBalance) {
+    const expected =
+      expectedTotalBalance instanceof PointAmount
+        ? expectedTotalBalance
+        : new PointAmount(expectedTotalBalance, { label: '期間内合計P' });
+    if (!this.#totalBalance.equals(expected)) {
+      throw new Error(
+        `各年の単年合計Pの合計が期間内合計Pと一致しない: 単年合計P合計=${this.#totalBalance.value()}P, 期間内合計P=${expected.value()}P`
+      );
+    }
+  }
+
+  /**
+   * 単年合計Pと累積合計Pの双方を含む年別複合グラフ用の最小値・最大値および0基準線を含む縦軸境界を算出して返す。
+   * 対象年が0件の場合は `null` を返す。
+   * @returns {{ min: number, max: number, axisMin: number, axisMax: number }|null} 複合縦軸の最小最大範囲または `null`
+   */
+  balanceRange() {
+    if (this.#itemsAsc.length === 0) {
+      return null;
+    }
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+    for (const item of this.#itemsAsc) {
+      const yearVal = item.balance().value();
+      const cumVal = item.cumulativeBalance().value();
+      if (yearVal < min) min = yearVal;
+      if (yearVal > max) max = yearVal;
+      if (cumVal < min) min = cumVal;
+      if (cumVal > max) max = cumVal;
+    }
+    return Object.freeze({
+      min,
+      max,
+      axisMin: Math.min(0, min),
+      axisMax: Math.max(0, max),
+    });
+  }
+}
+
 // --- src/domain/MonthlyPlayerStat.js ---
 /**
  * 通算成績画面における対局年月（`YYYY-MM`）1か月分の月別集計および累積合計Pを表す不変結果クラスである。
@@ -12149,6 +12818,15 @@ class MonthlyPlayerStat {
    */
   yearMonth() {
     return this.#yearMonth;
+  }
+
+  /**
+   * 対局年月の年部分（`YYYY` 形式）を返す。
+   * 選択対象年の月別集計抽出および年別集計との整合検証に用いる。
+   * @returns {string} 対局年文字列
+   */
+  year() {
+    return this.#yearMonth.slice(0, 4);
   }
 
   /**
@@ -12469,6 +13147,77 @@ class MonthlyPlayerStatList {
       throw new Error(
         `各月の単月合計Pの合計が期間内合計Pと一致しない: 単月合計P合計=${this.#totalBalance.value()}P, 期間内合計P=${expected.value()}P`
       );
+    }
+  }
+
+  /**
+   * 指定された対局年（`YYYY`）の月別集計のみを抽出し、選択年の先頭月から0起点で累積合計Pを再計算した一覧オブジェクトを返す。
+   * 通算成績画面 `00600` の月別表示（選択年の複合グラフおよび月別集計一覧）に用い、不正年形式や期待年間合計Pとの不一致はエラーを送出する。
+   * @param {string} year 抽出対象の対局年（`YYYY`）
+   * @param {{ expectedYearBalance?: number|PointAmount }} [options] 選択年の年間合計P整合検証オプション
+   * @returns {MonthlyPlayerStatList} 選択年の先頭月0起点で累積合計Pを再積算した月別集計一覧
+   */
+  forYear(year, options = {}) {
+    if (typeof year !== 'string' || !/^\d{4}$/.test(year)) {
+      throw new Error(`対局年は YYYY 形式である必要がある: ${String(year)}`);
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('年別抽出のオプションはオブジェクトである必要がある');
+    }
+    new GameDate(`${year}-01-01`);
+
+    const yearItems = [];
+    let runningBalance = new PointAmount(0);
+    for (const item of this.#itemsAsc) {
+      if (item.year() !== year) {
+        continue;
+      }
+      runningBalance = runningBalance.add(item.balance());
+      yearItems.push(
+        new MonthlyPlayerStat({
+          yearMonth: item.yearMonth(),
+          sessionsPlayed: item.sessionsPlayed(),
+          gamesPlayed: item.gamesPlayed(),
+          averageRank: item.averageRank(),
+          totalPoints: item.totalPoints(),
+          balance: item.balance(),
+          cumulativeBalance: runningBalance,
+        })
+      );
+    }
+
+    return new MonthlyPlayerStatList(
+      yearItems,
+      options.expectedYearBalance !== undefined
+        ? { expectedTotalBalance: options.expectedYearBalance }
+        : {}
+    );
+  }
+
+  /**
+   * 年別集計一覧との対象年集合および各年の単月合計P合計と単年合計Pの一致を検証する。
+   * 年別・月別間で対象年集合や年間合計Pに不整合を検知した場合はデータ整合性エラーを送出して停止する。
+   * @param {YearlyPlayerStatList} yearlyStats 突合対象の年別集計一覧
+   */
+  validateMatchesYearlyStats(yearlyStats) {
+    if (!(yearlyStats instanceof YearlyPlayerStatList)) {
+      throw new Error('突合対象の年別集計は YearlyPlayerStatList インスタンスである必要がある');
+    }
+    for (const item of this.#itemsAsc) {
+      if (!yearlyStats.hasYear(item.year())) {
+        throw new Error(`月別集計の対象年が年別集計に存在しない: ${item.year()}`);
+      }
+    }
+    for (const yStat of yearlyStats) {
+      const yearMonthly = this.forYear(yStat.year());
+      if (yearMonthly.isEmpty()) {
+        throw new Error(`年別集計の対象年に対応する月別集計が存在しない: ${yStat.year()}`);
+      }
+      if (!yearMonthly.totalBalance().equals(yStat.balance())) {
+        throw new Error(
+          `選択年内の各月の単月合計P合計が単年合計Pと一致しない: 年=${yStat.year()}, 月合計=${yearMonthly.totalBalance().value()}P, 単年合計P=${yStat.balance().value()}P`
+        );
+      }
     }
   }
 
@@ -12900,7 +13649,7 @@ class OpponentStatList {
 // --- src/domain/PlayerCareerDetail.js ---
 /**
  * 通算成績画面および対戦相手別成績画面で表示する1プレイヤーの通算成績を集約保持する不変結果クラスである。
- * 4人戦成績（1〜4着回数と構成比・連対率・平均着順・総チップ・総スコア・対局数・飛び率）、期間内合計P、月別集計一覧、および対戦相手別直接差一覧を一括算出・整合検証する。
+ * 4人戦成績（1〜4着回数と構成比・連対率・平均着順・総チップ・総スコア・対局数・飛び率）、期間内合計P、年別・月別集計一覧、および対戦相手別直接差一覧を一括算出・整合検証する。
  */
 class PlayerCareerDetail {
   /** @type {string} */
@@ -12935,12 +13684,14 @@ class PlayerCareerDetail {
   #tobiRate;
   /** @type {MonthlyPlayerStatList} */
   #monthlyStats;
+  /** @type {YearlyPlayerStatList} */
+  #yearlyStats;
   /** @type {OpponentStatList} */
   #opponentStats;
 
   /**
    * 絞り込み済みの対局セッション一覧と台帳、または構築済み集計値からプレイヤー通算成績オブジェクトを生成する。
-   * 対象プレイヤーの実在、着順獲得回数合計と対局数の一致、0回時の `—` 補助文字色状態、単月合計Pの合計と期間内合計Pの一致、および対戦相手別一覧の整合性を検証する。
+   * 対象プレイヤーの実在、着順獲得回数合計と対局数の一致、0回時の `—` 補助文字色状態、単年・単月合計Pの合計と期間内合計Pの一致、年別・月別間の対象年集合・年間合計P整合、および対戦相手別一覧の整合性を検証する。
    * @param {{
    *   playerId: string,
    *   sessions?: GameSessionList,
@@ -12958,6 +13709,7 @@ class PlayerCareerDetail {
    *   rankCounts?: RankCounts|{ first?: number, second?: number, third?: number, fourth?: number },
    *   tobiCount?: number,
    *   monthlyStats?: MonthlyPlayerStatList,
+   *   yearlyStats?: YearlyPlayerStatList,
    *   opponentStats?: OpponentStatList
    * }} params 通算成績集計パラメータ
    */
@@ -12979,6 +13731,7 @@ class PlayerCareerDetail {
     let resolvedRankCounts;
     let resolvedTobiCount;
     let resolvedMonthlyStats;
+    let resolvedYearlyStats;
     let resolvedOpponentStats;
 
     if (params.sessions !== undefined) {
@@ -13039,6 +13792,15 @@ class PlayerCareerDetail {
        * }>} */
       const monthlyBuckets = new Map();
       /** @type {Map<string, {
+       *   year: string,
+       *   sessionsPlayed: number,
+       *   gamesPlayed: number,
+       *   effectiveRankSum: EffectiveRank,
+       *   totalPoints: PointValue,
+       *   balance: PointAmount
+       * }>} */
+      const yearlyBuckets = new Map();
+      /** @type {Map<string, {
        *   player: import('./Player.js').Player,
        *   registrationIndex: number,
        *   coGamesPlayed: number,
@@ -13081,6 +13843,25 @@ class PlayerCareerDetail {
         mBucket.effectiveRankSum = mBucket.effectiveRankSum.add(selfStat.effectiveRankSum);
         mBucket.totalPoints = mBucket.totalPoints.add(selfStat.totalPoints);
         mBucket.balance = mBucket.balance.add(sessBalanceAmount);
+
+        const year = yearMonth.slice(0, 4);
+        let yBucket = yearlyBuckets.get(year);
+        if (!yBucket) {
+          yBucket = {
+            year,
+            sessionsPlayed: 0,
+            gamesPlayed: 0,
+            effectiveRankSum: new EffectiveRank(0),
+            totalPoints: new PointValue(0),
+            balance: new PointAmount(0),
+          };
+          yearlyBuckets.set(year, yBucket);
+        }
+        yBucket.sessionsPlayed += 1;
+        yBucket.gamesPlayed += selfStat.gamesPlayed;
+        yBucket.effectiveRankSum = yBucket.effectiveRankSum.add(selfStat.effectiveRankSum);
+        yBucket.totalPoints = yBucket.totalPoints.add(selfStat.totalPoints);
+        yBucket.balance = yBucket.balance.add(sessBalanceAmount);
 
         /** @type {Map<string, {
          *   oppMeta: { player: import('./Player.js').Player, registrationIndex: number },
@@ -13180,6 +13961,26 @@ class PlayerCareerDetail {
         );
       }
 
+      const sortedYearBuckets = [...yearlyBuckets.values()].sort((a, b) => a.year.localeCompare(b.year));
+      const yearlyItems = [];
+      let runningYearlyCumulativeBalance = new PointAmount(0);
+      for (const yBucket of sortedYearBuckets) {
+        runningYearlyCumulativeBalance = runningYearlyCumulativeBalance.add(yBucket.balance);
+        const yearlyAvgRank =
+          yBucket.gamesPlayed >= 1 ? yBucket.effectiveRankSum.toAverageRank(yBucket.gamesPlayed) : null;
+        yearlyItems.push(
+          new YearlyPlayerStat({
+            year: yBucket.year,
+            sessionsPlayed: yBucket.sessionsPlayed,
+            gamesPlayed: yBucket.gamesPlayed,
+            averageRank: yearlyAvgRank,
+            totalPoints: yBucket.totalPoints,
+            balance: yBucket.balance,
+            cumulativeBalance: runningYearlyCumulativeBalance,
+          })
+        );
+      }
+
       const opponentItems = [];
       for (const oBucket of opponentBuckets.values()) {
         opponentItems.push(
@@ -13208,6 +14009,7 @@ class PlayerCareerDetail {
       resolvedRankCounts = rankCounts;
       resolvedTobiCount = tobiCount;
       resolvedMonthlyStats = new MonthlyPlayerStatList(monthlyItems, { expectedTotalBalance: totalBalance });
+      resolvedYearlyStats = new YearlyPlayerStatList(yearlyItems, { expectedTotalBalance: totalBalance });
       resolvedOpponentStats = new OpponentStatList(opponentItems);
     } else {
       resolvedPlayerId = params.playerId;
@@ -13223,6 +14025,7 @@ class PlayerCareerDetail {
       resolvedRankCounts = params.rankCounts ?? new RankCounts();
       resolvedTobiCount = params.tobiCount ?? 0;
       resolvedMonthlyStats = params.monthlyStats ?? new MonthlyPlayerStatList();
+      resolvedYearlyStats = params.yearlyStats ?? new YearlyPlayerStatList();
       resolvedOpponentStats = params.opponentStats ?? new OpponentStatList();
     }
 
@@ -13323,6 +14126,15 @@ class PlayerCareerDetail {
     }
     resolvedMonthlyStats.validateTotalBalance(parsedTotalBalance);
 
+    if (!(resolvedYearlyStats instanceof YearlyPlayerStatList)) {
+      throw new Error('年別集計は YearlyPlayerStatList インスタンスである必要がある');
+    }
+    if (resolvedSessionsPlayed === 0 && !resolvedYearlyStats.isEmpty()) {
+      throw new Error('参加対局数が0件のとき年別集計は空である必要がある');
+    }
+    resolvedYearlyStats.validateTotalBalance(parsedTotalBalance);
+    resolvedMonthlyStats.validateMatchesYearlyStats(resolvedYearlyStats);
+
     if (!(resolvedOpponentStats instanceof OpponentStatList)) {
       throw new Error('対戦相手別成績は OpponentStatList インスタンスである必要がある');
     }
@@ -13347,6 +14159,7 @@ class PlayerCareerDetail {
     this.#tobiCount = Object.is(resolvedTobiCount, -0) ? 0 : resolvedTobiCount;
     this.#tobiRate = derivedTobiRate;
     this.#monthlyStats = resolvedMonthlyStats;
+    this.#yearlyStats = resolvedYearlyStats;
     this.#opponentStats = resolvedOpponentStats;
     Object.freeze(this);
   }
@@ -13687,11 +14500,46 @@ class PlayerCareerDetail {
 
   /**
    * 月別集計および複合グラフ推移データ一覧オブジェクトを返す。
-   * 通算成績画面 `00600` の単月合計P・累積合計P複合グラフおよび月別集計一覧描画に用いる。
+   * 通算成績画面 `00600` の月別データ参照に用いる。
    * @returns {MonthlyPlayerStatList} 月別集計一覧
    */
   monthlyStats() {
     return this.#monthlyStats;
+  }
+
+  /**
+   * 年別集計および年別複合グラフ推移データ一覧オブジェクトを返す。
+   * 通算成績画面 `00600` の年別複合グラフ・年別集計一覧および対象年切替に用いる。
+   * @returns {YearlyPlayerStatList} 年別集計一覧
+   */
+  yearlyStats() {
+    return this.#yearlyStats;
+  }
+
+  /**
+   * `RULE-00600-004` の対象年数基準に従い、初期表示および再抽出時の推移粒度区分を返す。
+   * 対象年数が2年以上のときは `'yearly'`、1年以下（0件を含む）のときは `'monthly'` を返す。
+   * @returns {'yearly'|'monthly'} 初期推移粒度区分
+   */
+  defaultTrendGranularity() {
+    return this.#yearlyStats.defaultGranularity();
+  }
+
+  /**
+   * 指定された対象年（`YYYY`）に属する月別集計を、選択年先頭月0起点の累積合計Pへ再計算して返す。
+   * 書式不正または対象データに存在しない年が指定された場合はエラーを送出して処理を停止する。
+   * @param {string} year 表示対象の対局年（`YYYY`）
+   * @returns {MonthlyPlayerStatList} 選択年の月別集計一覧
+   */
+  monthlyStatsForYear(year) {
+    if (typeof year !== 'string' || !/^\d{4}$/.test(year)) {
+      throw new Error(`対局年は YYYY 形式である必要がある: ${String(year)}`);
+    }
+    const targetYearStat = this.#yearlyStats.findByYear(year);
+    if (targetYearStat === null) {
+      throw new Error(`対象データに存在しない年が指定されている: ${year}`);
+    }
+    return this.#monthlyStats.forYear(year, { expectedYearBalance: targetYearStat.balance() });
   }
 
   /**
@@ -23896,6 +24744,10 @@ class JanboApp {
   #statsFilter;
   /** @type {string|null} */
   #careerPlayerId;
+  /** @type {'yearly'|'monthly'|null} */
+  #careerTrendGranularity;
+  /** @type {string|null} */
+  #careerTrendYear;
   /** @type {boolean} */
   #fourPlayerStatsOpen;
   /** @type {number|null} */
@@ -24146,6 +24998,8 @@ class JanboApp {
     this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
+    this.#careerTrendGranularity = null;
+    this.#careerTrendYear = null;
     this.#fourPlayerStatsOpen = true;
     this.#lockedScrollY = null;
     this.#bootError = null;
@@ -27016,6 +27870,8 @@ class JanboApp {
     this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
+    this.#careerTrendGranularity = null;
+    this.#careerTrendYear = null;
     this.#fourPlayerStatsOpen = true;
     this.resetSwipeState();
   }
@@ -27096,6 +27952,9 @@ class JanboApp {
         : 'players';
       this.setActiveLedgerTab(targetTab);
       this.#playerLedgerLimit = 20;
+    }
+    if (screenId === '00600' && previousScreen !== '00600' && previousScreen !== '00700') {
+      this.resetCareerTrendSelection();
     }
     this.#activeScreen = screenId;
     this.syncSessionRoomConnection();
@@ -27969,27 +28828,167 @@ class JanboApp {
   }
 
   /**
-   * 外部依存ゼロの単月 `合計P`（上下棒グラフ）と期間内累積 `合計P`（折れ線グラフ）の複合SVGグラフHTMLを組み立てる。
-   * 対象セッションが存在する対局年月（`YYYY-MM`）の昇順で無彩色濃淡および正負強調トーンの棒と折れ線を重ねて描画し、期間内合計Pと凡例を併記する。
-   * @param {import('../domain/PlayerCareerDetail.js').PlayerCareerDetail} detail プレイヤー通算成績オブジェクト
-   * @returns {string} 複合グラフおよび期間内合計P・凡例HTML（0件時はデータなし案内）
+   * 通算成績画面（`00600`）の推移粒度および対象年選択を自動判定状態へ初期化する。
+   * 画面初期遷移、共通フィルター変更、表示対象プレイヤー変更、およびデータ復元時の再抽出で呼び出す。
    */
-  renderMonthlyBalanceComboSvgHtml(detail) {
-    const monthlyStats = detail.monthlyStats();
-    const totalBalance = detail.totalBalance();
-    const totalTone = totalBalance.displayTone('signed');
+  resetCareerTrendSelection() {
+    this.#careerTrendGranularity = null;
+    this.#careerTrendYear = null;
+  }
+
+  /**
+   * 現在の表示対象プレイヤーと共通フィルター条件からプレイヤー通算成績オブジェクトを算出して返す。
+   * 対象年切替時の実在検証および通算成績画面描画の共通取得口として用いる。
+   * @returns {import('../domain/PlayerCareerDetail.js').PlayerCareerDetail} プレイヤー通算成績オブジェクト
+   */
+  computeCurrentCareerDetail() {
+    const targetPlayer = this.#store.resolveCareerTargetPlayer(this.#careerPlayerId);
+    if (targetPlayer === null) {
+      throw new Error('プレイヤー台帳にプレイヤーが登録されていない');
+    }
+    const criteria = this.buildStatsFilterCriteria();
+    this.#store.filterSessions(criteria);
+    return this.#store.playerCareerDetail({
+      ...criteria,
+      playerId: targetPlayer.id(),
+    });
+  }
+
+  /**
+   * プレイヤー通算成績と現在の選択状態から、複合グラフおよび期間別集計一覧の表示モデルを解決する。
+   * 未定義の推移粒度区分または対象データに存在しない年が保持されている場合はエラーを送出して描画を停止する。
+   * @param {import('../domain/PlayerCareerDetail.js').PlayerCareerDetail} detail プレイヤー通算成績オブジェクト
+   * @returns {{
+   *   granularity: 'yearly'|'monthly',
+   *   selectedYear: string|null,
+   *   yearlyStats: import('../domain/YearlyPlayerStatList.js').YearlyPlayerStatList,
+   *   activeMonthlyStats: import('../domain/MonthlyPlayerStatList.js').MonthlyPlayerStatList|null,
+   *   isEmpty: boolean,
+   *   prevYear: string|null,
+   *   nextYear: string|null
+   * }} 解決済みの推移・集計表示状態
+   */
+  resolveCareerTrendView(detail) {
+    if (
+      this.#careerTrendGranularity !== null &&
+      this.#careerTrendGranularity !== 'yearly' &&
+      this.#careerTrendGranularity !== 'monthly'
+    ) {
+      throw new Error(`未定義の推移粒度区分である: ${String(this.#careerTrendGranularity)}`);
+    }
+    const yearlyStats = detail.yearlyStats();
+    const granularity = this.#careerTrendGranularity ?? detail.defaultTrendGranularity();
+
+    if (yearlyStats.isEmpty()) {
+      return {
+        granularity,
+        selectedYear: null,
+        yearlyStats,
+        activeMonthlyStats: null,
+        isEmpty: true,
+        prevYear: null,
+        nextYear: null,
+      };
+    }
+
+    const selectedYear = this.#careerTrendYear ?? yearlyStats.latestYear();
+    if (granularity === 'monthly') {
+      const activeMonthlyStats = detail.monthlyStatsForYear(selectedYear);
+      return {
+        granularity,
+        selectedYear,
+        yearlyStats,
+        activeMonthlyStats,
+        isEmpty: activeMonthlyStats.isEmpty(),
+        prevYear: yearlyStats.previousYearOf(selectedYear),
+        nextYear: yearlyStats.nextYearOf(selectedYear),
+      };
+    }
+
+    return {
+      granularity,
+      selectedYear,
+      yearlyStats,
+      activeMonthlyStats: null,
+      isEmpty: false,
+      prevYear: null,
+      nextYear: null,
+    };
+  }
+
+  /**
+   * 外部依存ゼロの合計P推移複合SVGグラフHTML（`年別` / `月別` 切替・対象年切替コントロール付き）を組み立てる。
+   * `年別` 時は対局年昇順で単年合計P棒と期間内累積合計P折れ線を、`月別` 時は選択年の対局年月昇順で単月合計P棒と選択年先頭月0起点の累積合計P折れ線を描画し、表示本数に応じて棒幅・点径をスロット幅内へ動的調整する。
+   * @param {import('../domain/PlayerCareerDetail.js').PlayerCareerDetail} detail プレイヤー通算成績オブジェクト
+   * @param {{
+   *   granularity: 'yearly'|'monthly',
+   *   selectedYear: string|null,
+   *   yearlyStats: import('../domain/YearlyPlayerStatList.js').YearlyPlayerStatList,
+   *   activeMonthlyStats: import('../domain/MonthlyPlayerStatList.js').MonthlyPlayerStatList|null,
+   *   isEmpty: boolean,
+   *   prevYear: string|null,
+   *   nextYear: string|null
+   * }} trendView 解決済みの推移表示状態
+   * @returns {string} 複合グラフおよび切替コントロール・合計P・凡例HTML（0件時はデータなし案内）
+   */
+  renderMonthlyBalanceComboSvgHtml(detail, trendView) {
+    const { granularity, selectedYear, yearlyStats, activeMonthlyStats, isEmpty, prevYear, nextYear } = trendView;
+    const isYearly = granularity === 'yearly';
+
+    const yearNavHtml =
+      !isYearly && !isEmpty && selectedYear !== null
+        ? `
+          <div class="trend-year-nav" data-career-year-nav>
+            <button
+              type="button"
+              class="btn trend-year-step-btn"
+              data-action="select-career-trend-year"
+              data-year="${this.escapeHtml(prevYear ?? '')}"
+              aria-label="前の年を表示"
+              ${prevYear === null ? 'disabled' : ''}
+            >◀</button>
+            <select
+              class="trend-year-select num"
+              data-action="change-career-trend-year"
+              aria-label="月別表示の対象年"
+            >
+              ${[...yearlyStats]
+                .map((yStat) => {
+                  const y = yStat.year();
+                  return `<option value="${this.escapeHtml(y)}" ${y === selectedYear ? 'selected' : ''}>${this.escapeHtml(y)}年</option>`;
+                })
+                .join('')}
+            </select>
+            <button
+              type="button"
+              class="btn trend-year-step-btn"
+              data-action="select-career-trend-year"
+              data-year="${this.escapeHtml(nextYear ?? '')}"
+              aria-label="次の年を表示"
+              ${nextYear === null ? 'disabled' : ''}
+            >▶</button>
+          </div>
+        `
+        : '';
+
+    const displayTotalBalance =
+      !isYearly && activeMonthlyStats !== null ? activeMonthlyStats.totalBalance() : detail.totalBalance();
+    const totalTone = displayTotalBalance.displayTone('signed');
+    const totalLabel = !isYearly && selectedYear !== null ? `${selectedYear}年 合計P` : '期間内合計P';
+    const barLegendLabel = isYearly ? '単年合計P' : '単月合計P';
 
     const headerHtml = `
+      ${yearNavHtml}
       <div class="combo-chart-header">
         <div class="combo-total-balance">
-          <span class="muted">期間内合計P</span>
-          <strong class="combo-total-balance-val num tone-${totalTone}" data-career-total-balance>${this.escapeHtml(totalBalance.format({ signed: true, withUnit: true }))}</strong>
+          <span class="muted" data-career-total-balance-label>${this.escapeHtml(totalLabel)}</span>
+          <strong class="combo-total-balance-val num tone-${totalTone}" data-career-total-balance>${this.escapeHtml(displayTotalBalance.format({ signed: true, withUnit: true }))}</strong>
         </div>
         <div class="combo-chart-legend" data-combo-chart-legend aria-label="グラフ凡例">
           <span class="combo-legend-item">
             <span class="combo-legend-swatch-bar" aria-hidden="true"></span>
             <span class="combo-legend-swatch-bar-neg" aria-hidden="true"></span>
-            <span>単月合計P</span>
+            <span>${this.escapeHtml(barLegendLabel)}</span>
           </span>
           <span class="combo-legend-item">
             <span class="combo-legend-swatch-line" aria-hidden="true"></span>
@@ -27999,7 +28998,7 @@ class JanboApp {
       </div>
     `;
 
-    if (monthlyStats.isEmpty()) {
+    if (isEmpty) {
       return `
         ${headerHtml}
         <div class="empty-state" data-combo-chart-empty>
@@ -28008,8 +29007,8 @@ class JanboApp {
       `;
     }
 
-    const ascItems = [...monthlyStats.ascendingIterable()];
-    const range = monthlyStats.balanceRange();
+    const ascItems = isYearly ? [...yearlyStats.ascendingIterable()] : [...activeMonthlyStats.ascendingIterable()];
+    const range = isYearly ? yearlyStats.balanceRange() : activeMonthlyStats.balanceRange();
     const count = ascItems.length;
 
     const plotLeft = 68;
@@ -28031,10 +29030,17 @@ class JanboApp {
 
     const slotWidth = plotWidth / count;
     const centerX = (idx) => Number((plotLeft + (idx + 0.5) * slotWidth).toFixed(2));
-    const barWidth = Math.max(4, Math.min(28, Number((slotWidth * 0.52).toFixed(2))));
+    const maxBarWidth = Math.max(0.8, slotWidth * 0.72);
+    const barWidth = Number(Math.max(0.8, Math.min(28, Math.min(maxBarWidth, slotWidth * 0.58))).toFixed(2));
+    const dotRadius =
+      slotWidth >= 14 ? 3.5 : Number(Math.max(1.0, Math.min(3.5, slotWidth * 0.24)).toFixed(2));
+    const dotStrokeWidth =
+      slotWidth >= 14 ? 1.5 : Number(Math.max(0.4, Math.min(1.5, dotRadius * 0.42)).toFixed(2));
+    const lineStrokeWidth = count > 24 ? 1.75 : 2.25;
     const zeroY = toY(0);
 
     const formatAxisTick = (val) => new PointAmount(val).format({ signed: true, withUnit: false });
+    const itemKeyOf = (item) => (isYearly ? item.year() : item.yearMonth());
 
     const barsSvg = [];
     const coords = [];
@@ -28042,22 +29048,22 @@ class JanboApp {
 
     for (let idx = 0; idx < count; idx += 1) {
       const item = ascItems[idx];
-      const ym = item.yearMonth();
+      const key = itemKeyOf(item);
       const cx = centerX(idx);
       const barX = Number((cx - barWidth / 2).toFixed(2));
 
-      const monthVal = item.balance().value();
-      const monthTone = item.balance().displayTone('signed');
+      const barVal = item.balance().value();
+      const barTone = item.balance().displayTone('signed');
       let barY;
       let barH;
       let barDirection;
-      if (monthVal > 0) {
-        barY = toY(monthVal);
+      if (barVal > 0) {
+        barY = toY(barVal);
         barH = Number(Math.max(1.5, zeroY - barY).toFixed(2));
         barDirection = 'up';
-      } else if (monthVal < 0) {
+      } else if (barVal < 0) {
         barY = zeroY;
-        barH = Number(Math.max(1.5, toY(monthVal) - zeroY).toFixed(2));
+        barH = Number(Math.max(1.5, toY(barVal) - zeroY).toFixed(2));
         barDirection = 'down';
       } else {
         barY = Number((zeroY - 0.5).toFixed(2));
@@ -28065,7 +29071,7 @@ class JanboApp {
         barDirection = 'zero';
       }
       barsSvg.push(
-        `<rect x="${barX}" y="${barY}" width="${barWidth}" height="${barH}" rx="1.5" class="svg-combo-bar is-${monthTone}" data-combo-bar="${this.escapeHtml(ym)}" data-bar-direction="${barDirection}" />`
+        `<rect x="${barX}" y="${barY}" width="${barWidth}" height="${barH}" rx="${Math.min(1.5, Number((barWidth / 2).toFixed(2)))}" class="svg-combo-bar is-${barTone}" data-combo-bar="${this.escapeHtml(key)}" data-bar-direction="${barDirection}" />`
       );
 
       const cumVal = item.cumulativeBalance().value();
@@ -28073,13 +29079,13 @@ class JanboApp {
       const cy = toY(cumVal);
       coords.push(`${cx},${cy}`);
       dotsSvg.push(
-        `<circle cx="${cx}" cy="${cy}" r="3.5" class="svg-trend-dot is-${cumTone}" data-combo-dot="${this.escapeHtml(ym)}" />`
+        `<circle cx="${cx}" cy="${cy}" r="${dotRadius}" stroke-width="${dotStrokeWidth}" class="svg-trend-dot is-${cumTone}" data-combo-dot="${this.escapeHtml(key)}" />`
       );
     }
 
     const polylineSvg =
       coords.length >= 2
-        ? `<polyline points="${coords.join(' ')}" class="svg-trend-line is-${totalTone}" data-combo-line />`
+        ? `<polyline points="${coords.join(' ')}" stroke-width="${lineStrokeWidth}" class="svg-trend-line is-${totalTone}" data-combo-line />`
         : '';
 
     const topTickSvg =
@@ -28095,19 +29101,19 @@ class JanboApp {
     if (count <= 4) {
       xAxisLabelsSvg = ascItems
         .map((item, idx) => {
-          const ym = item.yearMonth();
-          return `<text x="${centerX(idx)}" y="176" text-anchor="middle" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(ym)}">${this.escapeHtml(ym)}</text>`;
+          const key = itemKeyOf(item);
+          return `<text x="${centerX(idx)}" y="176" text-anchor="middle" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(key)}">${this.escapeHtml(key)}</text>`;
         })
         .join('');
     } else {
-      const firstYm = ascItems[0].yearMonth();
+      const firstKey = itemKeyOf(ascItems[0]);
       const midIdx = Math.floor(count / 2);
-      const midYm = ascItems[midIdx].yearMonth();
-      const lastYm = ascItems[count - 1].yearMonth();
+      const midKey = itemKeyOf(ascItems[midIdx]);
+      const lastKey = itemKeyOf(ascItems[count - 1]);
       xAxisLabelsSvg = [
-        `<text x="${plotLeft}" y="176" text-anchor="start" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(firstYm)}">${this.escapeHtml(firstYm)}</text>`,
-        `<text x="${centerX(midIdx)}" y="176" text-anchor="middle" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(midYm)}">${this.escapeHtml(midYm)}</text>`,
-        `<text x="${plotRight}" y="176" text-anchor="end" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(lastYm)}">${this.escapeHtml(lastYm)}</text>`,
+        `<text x="${plotLeft}" y="176" text-anchor="start" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(firstKey)}">${this.escapeHtml(firstKey)}</text>`,
+        `<text x="${centerX(midIdx)}" y="176" text-anchor="middle" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(midKey)}">${this.escapeHtml(midKey)}</text>`,
+        `<text x="${plotRight}" y="176" text-anchor="end" class="svg-axis-tick num" data-combo-x-label="${this.escapeHtml(lastKey)}">${this.escapeHtml(lastKey)}</text>`,
       ].join('');
     }
 
@@ -28118,6 +29124,10 @@ class JanboApp {
           ? plotBottom - 10
           : Number((zeroY + 4).toFixed(2));
 
+    const chartAriaLabel = isYearly
+      ? `${detail.playerName()}の年別合計P推移複合グラフ`
+      : `${detail.playerName()}の${selectedYear}年 月別合計P推移複合グラフ`;
+
     return `
       ${headerHtml}
       <div class="stats-svg-wrap">
@@ -28125,8 +29135,10 @@ class JanboApp {
           class="stats-svg-chart"
           viewBox="0 0 340 184"
           role="img"
-          aria-label="${this.escapeHtml(detail.playerName())}の単月合計P・累積合計P複合グラフ"
+          aria-label="${this.escapeHtml(chartAriaLabel)}"
           data-balance-combo-svg
+          data-trend-granularity="${this.escapeHtml(granularity)}"
+          ${!isYearly && selectedYear !== null ? `data-trend-year="${this.escapeHtml(selectedYear)}"` : ''}
         >
           <line x1="${plotLeft}" y1="${plotTop}" x2="${plotLeft}" y2="${plotBottom}" class="svg-frame-line" />
           <line x1="${plotLeft}" y1="${plotBottom}" x2="${plotRight}" y2="${plotBottom}" class="svg-frame-line" />
@@ -28145,7 +29157,7 @@ class JanboApp {
 
   /**
    * 通算成績画面（`00600`）のHTMLを組み立てる。
-   * 登録0人時は未登録案内を表示し、1人以上時は `ユーザ変更`、開閉式の共通絞り込み、開閉可能な `4人戦成績` カード、`相手毎成績を表示` ボタン、単月合計P・累積合計P複合SVGグラフ、および新しい年月順の月別集計一覧を描画する。
+   * 登録0人時は未登録案内を表示し、1人以上時は `ユーザ変更`・`フィルター` ツールバー、開閉可能な `4人戦成績` カード、`相手毎成績を表示` ボタン、粒度切替（`月別` / `年別`）・対象年切替に連動する `合計P推移` 複合SVGグラフ、および新しい年順・年月順の年別・月別集計一覧を描画する。
    * @returns {string} 画面 `00600` HTML
    */
   renderCareerStatsScreen() {
@@ -28264,23 +29276,137 @@ class JanboApp {
       <button type="button" class="btn career-opponent-nav-btn" data-action="open-opponent-stats">相手毎成績を表示</button>
     `;
 
+    const trendView = this.resolveCareerTrendView(detail);
+    const isYearly = trendView.granularity === 'yearly';
+
     const comboChartCardHtml = `
       <section class="card" aria-label="合計P推移" data-balance-combo-card>
-        <h2 class="card-title">合計P推移</h2>
-        ${this.renderMonthlyBalanceComboSvgHtml(detail)}
+        <div class="combo-card-head">
+          <h2 class="card-title">合計P推移</h2>
+          <div class="trend-granularity-switch" role="group" aria-label="集計粒度切替" data-career-trend-granularity-switch>
+            <button
+              type="button"
+              class="trend-granularity-btn"
+              data-action="set-career-trend-granularity"
+              data-granularity="monthly"
+              aria-pressed="${!isYearly ? 'true' : 'false'}"
+            >月別</button>
+            <button
+              type="button"
+              class="trend-granularity-btn"
+              data-action="set-career-trend-granularity"
+              data-granularity="yearly"
+              aria-pressed="${isYearly ? 'true' : 'false'}"
+            >年別</button>
+          </div>
+        </div>
+        ${this.renderMonthlyBalanceComboSvgHtml(detail, trendView)}
       </section>
     `;
 
-    const monthlyStats = detail.monthlyStats();
-    let monthlyBodyHtml = '';
-    if (monthlyStats.isEmpty()) {
-      monthlyBodyHtml = `
-        <div class="empty-state" data-monthly-empty>
-          <p>表示対象の月別集計データがありません。</p>
+    let periodListBodyHtml = '';
+    const periodListTitle = isYearly ? '年別集計' : '月別集計';
+    const periodListScopeHtml =
+      !isYearly && trendView.selectedYear !== null
+        ? `<span class="muted num" data-monthly-target-year>${this.escapeHtml(trendView.selectedYear)}年</span>`
+        : '';
+
+    if (trendView.isEmpty) {
+      periodListBodyHtml = isYearly
+        ? `
+          <div class="empty-state" data-yearly-empty>
+            <p>表示対象の年別集計データがありません。</p>
+          </div>
+        `
+        : `
+          <div class="empty-state" data-monthly-empty>
+            <p>表示対象の月別集計データがありません。</p>
+          </div>
+        `;
+    } else if (isYearly) {
+      const yearlyDesktopRows = [...trendView.yearlyStats]
+        .map((yStat) => {
+          const year = yStat.year();
+          return `
+            <tr
+              class="yearly-table-row"
+              data-yearly-row="${this.escapeHtml(year)}"
+              data-action="select-career-trend-year-from-list"
+              data-year="${this.escapeHtml(year)}"
+            >
+              <th scope="row" class="sticky-col num">
+                <button
+                  type="button"
+                  class="yearly-row-trigger num"
+                  data-action="select-career-trend-year-from-list"
+                  data-year="${this.escapeHtml(year)}"
+                  aria-label="${this.escapeHtml(year)}年の月別集計を表示"
+                >
+                  <span>${this.escapeHtml(year)}年</span>
+                  <span class="yearly-row-chevron" aria-hidden="true">›</span>
+                </button>
+              </th>
+              <td class="num tone-${yStat.sessionsPlayedTone('unsigned')}" data-yearly-sessions>${yStat.sessionsPlayed()}対局</td>
+              <td class="num tone-${yStat.gamesPlayedTone('unsigned')}" data-yearly-games>${this.escapeHtml(yStat.formatGamesPlayed({ withUnit: true }))}</td>
+              <td class="num tone-${yStat.averageRankTone('unsigned')}" data-yearly-avg>${this.escapeHtml(yStat.averageRankText())}</td>
+              <td class="num tone-${yStat.totalPoints().displayTone('signed')}" data-yearly-points>${this.escapeHtml(`${yStat.totalPoints().format({ signed: true })}pt`)}</td>
+              <td class="num tone-${yStat.balance().displayTone('signed')}" data-yearly-balance>${this.escapeHtml(yStat.balance().format({ signed: true, withUnit: true }))}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      const yearlyMobileCards = [...trendView.yearlyStats]
+        .map((yStat) => {
+          const year = yStat.year();
+          return `
+            <article class="flat-breakdown-row" data-yearly-card="${this.escapeHtml(year)}">
+              <button
+                type="button"
+                class="flat-breakdown-trigger"
+                data-action="select-career-trend-year-from-list"
+                data-year="${this.escapeHtml(year)}"
+                aria-label="${this.escapeHtml(year)}年の月別集計を表示"
+              >
+                <span class="flat-breakdown-head">
+                  <span class="flat-breakdown-name num">${this.escapeHtml(year)}年</span>
+                  <span class="flat-breakdown-head-right">
+                    <span class="flat-breakdown-metric num tone-${yStat.balance().displayTone('signed')}" data-mobile-yearly-balance>${this.escapeHtml(yStat.balance().format({ signed: true, withUnit: true }))}</span>
+                    <span class="yearly-row-chevron" aria-hidden="true">›</span>
+                  </span>
+                </span>
+                <span class="flat-breakdown-grid">
+                  <span class="kv-pair"><span class="muted">参加対局数</span><span class="num tone-${yStat.sessionsPlayedTone('unsigned')}">${yStat.sessionsPlayed()}対局</span></span>
+                  <span class="kv-pair"><span class="muted">対局数</span><span class="num tone-${yStat.gamesPlayedTone('unsigned')}" data-mobile-yearly-games>${this.escapeHtml(yStat.formatGamesPlayed({ withUnit: true }))}</span></span>
+                  <span class="kv-pair"><span class="muted">平均着順</span><span class="num tone-${yStat.averageRankTone('unsigned')}" data-mobile-yearly-avg>${this.escapeHtml(yStat.averageRankText())}</span></span>
+                  <span class="kv-pair"><span class="muted">総スコア</span><span class="num tone-${yStat.totalPoints().displayTone('signed')}">${this.escapeHtml(`${yStat.totalPoints().format({ signed: true })}pt`)}</span></span>
+                </span>
+              </button>
+            </article>
+          `;
+        })
+        .join('');
+
+      periodListBodyHtml = `
+        <div class="desktop-table-wrap">
+          <table class="data-table data-table-monthly" data-yearly-desktop-table>
+            <thead>
+              <tr>
+                <th scope="col" class="sticky-col">対局年</th>
+                <th scope="col">参加対局数</th>
+                <th scope="col">対局数</th>
+                <th scope="col">平均着順</th>
+                <th scope="col">総スコア</th>
+                <th scope="col">合計P</th>
+              </tr>
+            </thead>
+            <tbody>${yearlyDesktopRows}</tbody>
+          </table>
         </div>
+        <div class="mobile-breakdown-list flat-list" data-yearly-mobile-list>${yearlyMobileCards}</div>
       `;
     } else {
-      const monthlyDesktopRows = [...monthlyStats]
+      const monthlyDesktopRows = [...trendView.activeMonthlyStats]
         .map((mStat) => {
           return `
             <tr data-monthly-row="${this.escapeHtml(mStat.yearMonth())}">
@@ -28295,7 +29421,7 @@ class JanboApp {
         })
         .join('');
 
-      const monthlyMobileCards = [...monthlyStats]
+      const monthlyMobileCards = [...trendView.activeMonthlyStats]
         .map((mStat) => {
           return `
             <article class="flat-breakdown-row" data-monthly-card="${this.escapeHtml(mStat.yearMonth())}">
@@ -28314,7 +29440,7 @@ class JanboApp {
         })
         .join('');
 
-      monthlyBodyHtml = `
+      periodListBodyHtml = `
         <div class="desktop-table-wrap">
           <table class="data-table data-table-monthly" data-monthly-desktop-table>
             <thead>
@@ -28335,9 +29461,12 @@ class JanboApp {
     }
 
     const monthlyCardHtml = `
-      <section class="card" aria-label="月別集計" data-monthly-stats-card>
-        <h2 class="card-title">月別集計</h2>
-        ${monthlyBodyHtml}
+      <section class="card" aria-label="${this.escapeHtml(periodListTitle)}" data-monthly-stats-card data-period-stats-granularity="${this.escapeHtml(trendView.granularity)}">
+        <div class="period-stats-card-head">
+          <h2 class="card-title" data-period-stats-title>${this.escapeHtml(periodListTitle)}</h2>
+          ${periodListScopeHtml}
+        </div>
+        ${periodListBodyHtml}
       </section>
     `;
 
@@ -33564,6 +34693,20 @@ class JanboApp {
       } else if (action === 'toggle-four-player-stats') {
         this.#fourPlayerStatsOpen = !this.#fourPlayerStatsOpen;
         this.render();
+      } else if (action === 'set-career-trend-granularity') {
+        const nextGranularity = String(target.dataset.granularity ?? '').trim();
+        if (nextGranularity !== 'yearly' && nextGranularity !== 'monthly') {
+          throw new Error(`未定義の推移粒度区分である: ${nextGranularity}`);
+        }
+        this.#careerTrendGranularity = nextGranularity;
+        this.render();
+      } else if (action === 'select-career-trend-year' || action === 'select-career-trend-year-from-list') {
+        const nextYear = String(target.dataset.year ?? '').trim();
+        const detail = this.computeCurrentCareerDetail();
+        detail.monthlyStatsForYear(nextYear);
+        this.#careerTrendGranularity = 'monthly';
+        this.#careerTrendYear = nextYear;
+        this.render();
       } else if (action === 'open-career-user-modal') {
         const currentTarget = this.#store.resolveCareerTargetPlayer(this.#careerPlayerId);
         this.openModal({
@@ -33582,6 +34725,7 @@ class JanboApp {
         this.render();
       } else if (action === 'reset-stats-filter') {
         this.#statsFilter = this.createInitialStatsFilter();
+        this.resetCareerTrendSelection();
         this.render();
       } else if (action === 'open-session') {
         const sessionId = target.dataset.sessionId;
@@ -33947,6 +35091,13 @@ class JanboApp {
         } else {
           this.#sessionListFilter.selfOnly = Boolean(target.checked);
         }
+        this.render();
+      } else if (action === 'change-career-trend-year') {
+        const nextYear = String(target.value ?? '').trim();
+        const detail = this.computeCurrentCareerDetail();
+        detail.monthlyStatsForYear(nextYear);
+        this.#careerTrendGranularity = 'monthly';
+        this.#careerTrendYear = nextYear;
         this.render();
       } else if (action === 'change-fee-split-mode') {
         if (this.#feePaidKeypad !== null) {
@@ -35181,6 +36332,7 @@ class JanboApp {
       );
       if (this.#careerPlayerId === player.id()) {
         this.#careerPlayerId = null;
+        this.resetCareerTrendSelection();
       }
       this.showToast(`「${player.name()}」を削除しました。`);
       return result;
@@ -36101,6 +37253,7 @@ class JanboApp {
       } else if (action === 'select-career-user' && this.#activeModal.type === 'careerUser') {
         const chosen = this.#store.players().getById(target.dataset.playerId);
         this.#careerPlayerId = chosen.id();
+        this.resetCareerTrendSelection();
         this.closeModal({ deferPwaReload: true });
         this.render();
         this.applyPendingPwaReloadIfSafe();
@@ -36721,6 +37874,7 @@ class JanboApp {
         );
         if (this.#careerPlayerId === player.id()) {
           this.#careerPlayerId = null;
+          this.resetCareerTrendSelection();
         }
         if (this.#store.selfPlayer() === null) {
           this.#sessionListFilter.selfOnly = false;
@@ -37090,6 +38244,7 @@ class JanboApp {
           return;
         }
         this.#statsFilter = nextFilter;
+        this.resetCareerTrendSelection();
         this.#isSubmitting = false;
         this.closeModal({ deferPwaReload: true });
         this.render();

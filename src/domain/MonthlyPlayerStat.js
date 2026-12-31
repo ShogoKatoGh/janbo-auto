@@ -105,6 +105,15 @@ export class MonthlyPlayerStat {
   }
 
   /**
+   * 対局年月の年部分（`YYYY` 形式）を返す。
+   * 選択対象年の月別集計抽出および年別集計との整合検証に用いる。
+   * @returns {string} 対局年文字列
+   */
+  year() {
+    return this.#yearMonth.slice(0, 4);
+  }
+
+  /**
    * 当該月における表示対象プレイヤーの参加対局数を返す。
    * 抜け番0回の対局を含む月内参加セッション件数の表示に用いる。
    * @returns {number} 月内の参加対局数

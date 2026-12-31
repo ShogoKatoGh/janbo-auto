@@ -1,5 +1,7 @@
+import { GameDate } from './GameDate.js';
 import { MonthlyPlayerStat } from './MonthlyPlayerStat.js';
 import { PointAmount } from './PointAmount.js';
+import { YearlyPlayerStatList } from './YearlyPlayerStatList.js';
 
 /**
  * 通算成績画面における月別集計および複合グラフ推移データを封入する不変一覧クラスである。
@@ -163,6 +165,77 @@ export class MonthlyPlayerStatList {
       throw new Error(
         `各月の単月合計Pの合計が期間内合計Pと一致しない: 単月合計P合計=${this.#totalBalance.value()}P, 期間内合計P=${expected.value()}P`
       );
+    }
+  }
+
+  /**
+   * 指定された対局年（`YYYY`）の月別集計のみを抽出し、選択年の先頭月から0起点で累積合計Pを再計算した一覧オブジェクトを返す。
+   * 通算成績画面 `00600` の月別表示（選択年の複合グラフおよび月別集計一覧）に用い、不正年形式や期待年間合計Pとの不一致はエラーを送出する。
+   * @param {string} year 抽出対象の対局年（`YYYY`）
+   * @param {{ expectedYearBalance?: number|PointAmount }} [options] 選択年の年間合計P整合検証オプション
+   * @returns {MonthlyPlayerStatList} 選択年の先頭月0起点で累積合計Pを再積算した月別集計一覧
+   */
+  forYear(year, options = {}) {
+    if (typeof year !== 'string' || !/^\d{4}$/.test(year)) {
+      throw new Error(`対局年は YYYY 形式である必要がある: ${String(year)}`);
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('年別抽出のオプションはオブジェクトである必要がある');
+    }
+    new GameDate(`${year}-01-01`);
+
+    const yearItems = [];
+    let runningBalance = new PointAmount(0);
+    for (const item of this.#itemsAsc) {
+      if (item.year() !== year) {
+        continue;
+      }
+      runningBalance = runningBalance.add(item.balance());
+      yearItems.push(
+        new MonthlyPlayerStat({
+          yearMonth: item.yearMonth(),
+          sessionsPlayed: item.sessionsPlayed(),
+          gamesPlayed: item.gamesPlayed(),
+          averageRank: item.averageRank(),
+          totalPoints: item.totalPoints(),
+          balance: item.balance(),
+          cumulativeBalance: runningBalance,
+        })
+      );
+    }
+
+    return new MonthlyPlayerStatList(
+      yearItems,
+      options.expectedYearBalance !== undefined
+        ? { expectedTotalBalance: options.expectedYearBalance }
+        : {}
+    );
+  }
+
+  /**
+   * 年別集計一覧との対象年集合および各年の単月合計P合計と単年合計Pの一致を検証する。
+   * 年別・月別間で対象年集合や年間合計Pに不整合を検知した場合はデータ整合性エラーを送出して停止する。
+   * @param {YearlyPlayerStatList} yearlyStats 突合対象の年別集計一覧
+   */
+  validateMatchesYearlyStats(yearlyStats) {
+    if (!(yearlyStats instanceof YearlyPlayerStatList)) {
+      throw new Error('突合対象の年別集計は YearlyPlayerStatList インスタンスである必要がある');
+    }
+    for (const item of this.#itemsAsc) {
+      if (!yearlyStats.hasYear(item.year())) {
+        throw new Error(`月別集計の対象年が年別集計に存在しない: ${item.year()}`);
+      }
+    }
+    for (const yStat of yearlyStats) {
+      const yearMonthly = this.forYear(yStat.year());
+      if (yearMonthly.isEmpty()) {
+        throw new Error(`年別集計の対象年に対応する月別集計が存在しない: ${yStat.year()}`);
+      }
+      if (!yearMonthly.totalBalance().equals(yStat.balance())) {
+        throw new Error(
+          `選択年内の各月の単月合計P合計が単年合計Pと一致しない: 年=${yStat.year()}, 月合計=${yearMonthly.totalBalance().value()}P, 単年合計P=${yStat.balance().value()}P`
+        );
+      }
     }
   }
 

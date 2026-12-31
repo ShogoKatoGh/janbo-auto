@@ -25,6 +25,8 @@ export { SessionImportPlan } from './SessionImportPlan.js';
 export { BatchSessionImportPlan } from './BatchSessionImportPlan.js';
 export { MonthlyPlayerStat } from './MonthlyPlayerStat.js';
 export { MonthlyPlayerStatList } from './MonthlyPlayerStatList.js';
+export { YearlyPlayerStat } from './YearlyPlayerStat.js';
+export { YearlyPlayerStatList } from './YearlyPlayerStatList.js';
 export { OpponentStat } from './OpponentStat.js';
 export { OpponentStatList } from './OpponentStatList.js';
 export { PlayerCareerDetail } from './PlayerCareerDetail.js';
