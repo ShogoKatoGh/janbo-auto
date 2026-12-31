@@ -219,7 +219,7 @@ button:focus-visible,
   padding-left: calc(12px + env(safe-area-inset-left, 0px));
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 @media (min-width: 768px) {
@@ -343,29 +343,46 @@ button:focus-visible,
   width: 100%;
 }
 
-/* 00500: 対局一覧画面（タブ直下の新規対局ボタン・常時絞り込みバー・余白縮小の高密度独立カード構成） */
-.session-list-top-action {
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
+/* 第1階層1行ヘッダー（雀卓 + 対局一覧・通算成績・設定の横並び） */
+.app-header-first-tier {
+  padding: 8px 10px;
+  gap: 0;
 }
 
-.session-list-new-btn {
-  width: 100%;
-  min-height: 44px;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.session-filter-bar {
-  display: flex;
-  flex-direction: column;
+.header-first-tier-row {
+  flex-wrap: nowrap;
   gap: 8px;
-  min-width: 0;
-  max-width: 100%;
 }
 
-.session-filter-search-row {
+.header-first-tier-row .app-title {
+  font-size: 18px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.nav-tabs.first-tier-nav {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  border-top: none;
+  padding-top: 0;
+}
+
+.first-tier-nav-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 00500: 対局一覧画面（横並びツールバー［新規対局・フィルター・自分のみ］・余白縮小の高密度独立カード構成） */
+.session-list-toolbar {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -373,26 +390,69 @@ button:focus-visible,
   max-width: 100%;
 }
 
-.session-filter-search-row input {
-  flex: 1 1 0;
+.session-toolbar-new-btn {
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
-.session-filter-select-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
+.session-toolbar-filter-btn {
+  flex-shrink: 0;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.session-filter-select-row select {
-  width: 100%;
-  min-width: 0;
+.session-toolbar-filter-btn.is-filter-active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--surface);
 }
 
-.session-filter-custom-dates {
-  padding-top: 2px;
+.session-self-only-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.session-self-only-toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: auto;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.session-self-only-toggle.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.session-self-only-toggle.is-disabled input[type="checkbox"] {
+  cursor: not-allowed;
 }
 
 .session-filter-meta {
@@ -503,8 +563,8 @@ button:focus-visible,
   position: relative;
   z-index: 1;
   width: 100%;
-  min-height: 52px;
-  padding: 8px 12px;
+  min-height: 44px;
+  padding: 4px 8px;
   border: none;
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -513,7 +573,7 @@ button:focus-visible,
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
   max-width: 100%;
   touch-action: pan-y;
@@ -535,24 +595,24 @@ button:focus-visible,
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 3px;
+  gap: 6px;
+  padding-bottom: 2px;
   border-bottom: 1px solid var(--border);
   min-width: 0;
 }
 
 .session-card-date {
   display: block;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.15;
   color: var(--muted);
 }
 
 .session-card-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 12px;
+  column-gap: 8px;
   align-content: center;
   align-items: stretch;
   min-width: 0;
@@ -574,14 +634,14 @@ button:focus-visible,
   display: flex;
   flex-direction: column;
   justify-content: center;
-  min-width: 72px;
+  min-width: 76px;
   flex-shrink: 0;
 }
 
 .session-card-members {
   display: block;
-  line-height: 1.3;
-  font-size: 13px;
+  line-height: 1.15;
+  font-size: 15px;
   font-weight: 700;
   color: var(--fg);
   max-width: 100%;
@@ -598,13 +658,13 @@ button:focus-visible,
 }
 
 .session-card-games-num {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 800;
   line-height: 1;
 }
 
 .session-card-games-unit {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1;
 }
@@ -612,7 +672,7 @@ button:focus-visible,
 .session-self-metrics {
   display: flex;
   flex-direction: column;
-  margin-top: 3px;
+  margin-top: 1px;
   min-width: 0;
 }
 
@@ -620,22 +680,23 @@ button:focus-visible,
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  padding: 2px 0;
+  gap: 6px;
+  padding: 0;
   min-width: 0;
 }
 
 .session-self-label {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.15;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .session-self-value {
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.15;
   text-align: right;
   white-space: nowrap;
   min-width: 0;
@@ -646,8 +707,8 @@ button:focus-visible,
 .session-self-ranks {
   display: grid;
   grid-template-columns: auto minmax(2ch, 1fr) auto;
-  column-gap: 4px;
-  row-gap: 1px;
+  column-gap: 3px;
+  row-gap: 0;
   align-items: baseline;
   min-width: 0;
 }
@@ -657,17 +718,17 @@ button:focus-visible,
 }
 
 .session-rank-label {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.1;
   text-align: left;
   white-space: nowrap;
 }
 
 .session-rank-count {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.1;
   text-align: right;
   white-space: nowrap;
 }
@@ -677,9 +738,9 @@ button:focus-visible,
 }
 
 .session-rank-unit {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.1;
   white-space: nowrap;
 }
 
@@ -811,7 +872,7 @@ button:focus-visible,
 .main-content {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
   max-width: 100%;
 }
@@ -10206,17 +10267,37 @@ class GameSessionList {
   }
 
   /**
+   * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局セッションを返す。
+   * 素点入力セッションが0件のときは `null` を返す。
+   * @returns {GameSession|null} 最新素点入力対局セッションまたは `null`
+   */
+  latestRawSessionOrNull() {
+    for (const session of this.sortByDateDesc()) {
+      if (!session.isPointInput()) {
+        return session;
+      }
+    }
+    return null;
+  }
+
+  /**
    * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局の適用計算ルールIDを返す。
    * 新規対局作成時および0半荘対局設定切替時の計算ルール初期候補引き継ぎに用い、素点入力セッションが0件のときは `null` を返す。
    * @returns {string|null} 最新素点入力対局の計算ルールIDまたは `null`
    */
   latestRuleIdOrNull() {
-    for (const session of this.sortByDateDesc()) {
-      if (!session.isPointInput()) {
-        return session.ruleId();
-      }
-    }
-    return null;
+    const latestRaw = this.latestRawSessionOrNull();
+    return latestRaw !== null ? latestRaw.ruleId() : null;
+  }
+
+  /**
+   * 対局日の新しい日付順・同日は新しい登録順で最新の素点入力対局の対局別ルール調整を返す。
+   * 新規対局作成時の対局別ルール調整引き継ぎに用い、素点入力セッションが0件または未調整のときは `null` を返す。
+   * @returns {import('./RuleAdjustment.js').RuleAdjustment|null} 最新素点入力対局の対局別ルール調整または `null`
+   */
+  latestRuleAdjustmentOrNull() {
+    const latestRaw = this.latestRawSessionOrNull();
+    return latestRaw !== null ? latestRaw.ruleAdjustment() : null;
   }
 
   /**
@@ -13227,8 +13308,22 @@ class JanboStore {
   }
 
   /**
+   * 素点入力の初期候補となる対局別ルール調整を返す。
+   * 過去最新の素点入力対局にルール調整がある場合はベースルール基準で正規化して返し、該当なし時は `null` を返す。
+   * @returns {RuleAdjustment|null} 初期候補の対局別ルール調整または `null`
+   */
+  defaultRuleAdjustmentForRawInput() {
+    const latestAdjustment = this.#sessions.latestRuleAdjustmentOrNull();
+    if (latestAdjustment === null) {
+      return null;
+    }
+    const baseRule = this.#rules.getById(this.defaultRuleIdForRawInput());
+    return latestAdjustment.normalizeFor(baseRule);
+  }
+
+  /**
    * 新規対局セッション作成モーダル用の初期値ドラフトを生成する。
-   * 登録プレイヤーが4人未満でも生成でき、入力方式・換算（P/pt）・チップ（P/枚）は直近対局の設定値（0件時は `raw`・`50`・`100`）、計算ルール初期候補は過去最新の素点入力対局の適用ルール（該当なし時は台帳先頭ルール）を引き継ぐ。
+   * 登録プレイヤーが4人未満でも生成でき、入力方式・換算（P/pt）・チップ（P/枚）は直近対局の設定値（0件時は `raw`・`50`・`100`）、計算ルールおよび対局別ルール調整の初期候補は過去最新の素点入力対局の設定（該当なし時は台帳先頭ルール・調整なし）を引き継ぐ。
    * 参加メンバーは「自分」設定時は「自分」を先頭に含め登録順で最大4人、未設定時は登録順で最大4人を初期選択する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
@@ -13236,6 +13331,7 @@ class JanboStore {
    *   memo: string,
    *   inputMode: 'raw'|'point',
    *   ruleId: string,
+   *   ruleAdjustment: RuleAdjustment|null,
    *   playerIds: string[],
    *   rate: number,
    *   chipPrice: number,
@@ -13246,6 +13342,7 @@ class JanboStore {
     const today = new GameDate(referenceDate);
     const inputMode = this.#sessions.latestInputModeOrNull() ?? 'raw';
     const ruleId = this.defaultRuleIdForRawInput();
+    const ruleAdjustment = this.defaultRuleAdjustmentForRawInput();
     const rate = this.#sessions.latestRateOrNull() ?? 50;
     const chipPrice = this.#sessions.latestChipPriceOrNull() ?? 100;
     const playerIds = [];
@@ -13257,6 +13354,7 @@ class JanboStore {
       memo: '',
       inputMode,
       ruleId,
+      ruleAdjustment,
       playerIds,
       rate,
       chipPrice,
@@ -16418,6 +16516,7 @@ class JanboApp {
    *   startDate: string,
    *   endDate: string,
    *   ruleId: string,
+   *   selfOnly: boolean,
    *   startDateBadInput: boolean,
    *   endDateBadInput: boolean
    * }}
@@ -17293,11 +17392,6 @@ class JanboApp {
    */
   handleRootInput(event) {
     const target = event.target;
-    if (target?.dataset?.action === 'search-session-list-members') {
-      this.#sessionListFilter.memberQuery = String(target.value ?? '');
-      this.syncSessionListResultsDom();
-      return;
-    }
     if (target?.dataset?.action === 'search-ledger-players') {
       this.#playerLedgerQuery = String(target.value ?? '');
       this.#playerLedgerLimit = 20;
@@ -18431,6 +18525,7 @@ class JanboApp {
       startDate: '',
       endDate: '',
       ruleId: '',
+      selfOnly: false,
       startDateBadInput: false,
       endDateBadInput: false,
     };
@@ -18707,7 +18802,7 @@ class JanboApp {
 
   /**
    * 現在の画面階層に応じた単一 `<h1>` を含む共通ヘッダーHTMLを組み立てる。
-   * 第1階層（`00500`・`00600`）は切替ナビゲーションと `設定`（`00500` は `＋ 新規対局` を併設）、設定画面（`00400`）は直前の第1階層画面への戻りボタンと3タブ（`プレイヤー`・`計算ルール`・`データ・案内`）、対戦相手別成績画面（`00700`）は `← 通算成績` と対象プレイヤー名見出し、1日の対局画面（`00100`・`00200`）は主見出しを対局日として `← 対局一覧`・`対局設定`・半荘数と現在ルール名・2タブを配置する。
+   * 第1階層（`00500`・`00600`）は最上段1行にアプリ名 `雀卓` と `対局一覧`・`通算成績`・`設定` の横並びナビゲーションを配置し、設定画面（`00400`）は直前の第1階層画面への戻りボタンと3タブ（`プレイヤー`・`計算ルール`・`データ・案内`）、対戦相手別成績画面（`00700`）は `← 通算成績` と対象プレイヤー名見出し、1日の対局画面（`00100`・`00200`）は主見出しを対局日として `← 対局一覧`・`対局設定`・半荘数と現在ルール名・2タブを配置する。
    * @returns {string} 共通ヘッダーHTML
    */
   renderHeader() {
@@ -18717,21 +18812,19 @@ class JanboApp {
         { id: '00600', label: '通算成績' },
       ];
       return `
-        <header class="app-header">
-          <div class="header-top">
+        <header class="app-header app-header-first-tier">
+          <div class="header-top header-first-tier-row">
             <h1 class="app-title">雀卓</h1>
-            <div class="header-actions">
-              <button type="button" class="btn" data-action="switch-screen" data-screen="00400">設定</button>
-            </div>
+            <nav class="nav-tabs first-tier-nav" aria-label="第1階層ナビゲーション">
+              ${firstTierItems
+                .map(
+                  (item) =>
+                    `<button type="button" class="tab-btn first-tier-nav-btn" data-action="switch-screen" data-screen="${item.id}" ${this.#activeScreen === item.id ? 'aria-current="page"' : ''}>${item.label}</button>`
+                )
+                .join('')}
+              <button type="button" class="btn first-tier-nav-btn first-tier-settings-btn" data-action="switch-screen" data-screen="00400">設定</button>
+            </nav>
           </div>
-          <nav class="nav-tabs" aria-label="第1階層ナビゲーション">
-            ${firstTierItems
-              .map(
-                (item) =>
-                  `<button type="button" class="tab-btn" data-action="switch-screen" data-screen="${item.id}" ${this.#activeScreen === item.id ? 'aria-current="page"' : ''}>${item.label}</button>`
-              )
-              .join('')}
-          </nav>
         </header>
       `;
     }
@@ -18818,56 +18911,71 @@ class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）の絞り込み条件が初期値から変更されているかを判定する。
+   * 対局一覧画面（`00500`）のフィルターモーダルで設定された条件件数（0〜3）を返す。
+   * ツールバーの `フィルター` ボタン強調および件数バッジ表示に用いる。
+   * @returns {number} 適用中のフィルターモーダル条件数
+   */
+  activeSessionListModalFilterCount() {
+    let count = 0;
+    if (this.#sessionListFilter.memberQuery.trim().length > 0) count += 1;
+    if (this.#sessionListFilter.period !== 'all') count += 1;
+    if (this.#sessionListFilter.ruleId !== '') count += 1;
+    return count;
+  }
+
+  /**
+   * 対局一覧画面（`00500`）の絞り込み条件（モーダル条件または自分のみ）が1つ以上適用されているかを判定する。
    * 条件解除ボタンおよび絞り込み結果件数表示の制御に用いる。
    * @returns {boolean} 絞り込み条件が1つ以上適用されていれば `true`
    */
   hasActiveSessionListFilter() {
-    return (
-      this.#sessionListFilter.memberQuery.trim().length > 0 ||
-      this.#sessionListFilter.period !== 'all' ||
-      this.#sessionListFilter.ruleId !== ''
-    );
+    const selfActive = Boolean(this.#sessionListFilter.selfOnly && this.#store.selfPlayer() !== null);
+    return this.activeSessionListModalFilterCount() > 0 || selfActive;
   }
 
   /**
-   * 対局一覧画面（`00500`）の常時絞り込みバー入力値から `JanboStore.filterSessions` 用の条件オブジェクトを組み立てる。
+   * 対局一覧画面（`00500`）の絞り込み状態から `JanboStore.filterSessions` 用の条件オブジェクトを組み立てる。
    * `期間指定` の日付入力欄にブラウザの不正入力状態がある場合は入力検証エラーを送出する。
+   * @param {object} [filterState] 検証対象の状態（省略時は現在の `#sessionListFilter`）
    * @returns {{
    *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
    *   startDate: string|null,
    *   endDate: string|null,
    *   ruleId: string|null,
+   *   participantIds: string[],
    *   memberQuery: string,
    *   referenceDate: Date|string
    * }} 対局一覧絞り込み条件
    */
-  buildSessionListFilterCriteria() {
+  buildSessionListFilterCriteria(filterState = this.#sessionListFilter) {
     if (
-      this.#sessionListFilter.period === 'custom' &&
-      (this.#sessionListFilter.startDateBadInput || this.#sessionListFilter.endDateBadInput)
+      filterState.period === 'custom' &&
+      (filterState.startDateBadInput || filterState.endDateBadInput)
     ) {
       throw new Error('期間指定の日付入力が不正です。実在する日付を指定してください。');
     }
+    const selfPlayer = this.#store.selfPlayer();
+    const participantIds =
+      filterState.selfOnly && selfPlayer !== null ? [selfPlayer.id()] : [];
     return {
-      period: this.#sessionListFilter.period,
+      period: filterState.period,
       startDate:
-        this.#sessionListFilter.period === 'custom' && this.#sessionListFilter.startDate !== ''
-          ? this.#sessionListFilter.startDate
+        filterState.period === 'custom' && filterState.startDate !== ''
+          ? filterState.startDate
           : null,
       endDate:
-        this.#sessionListFilter.period === 'custom' && this.#sessionListFilter.endDate !== ''
-          ? this.#sessionListFilter.endDate
+        filterState.period === 'custom' && filterState.endDate !== ''
+          ? filterState.endDate
           : null,
-      ruleId: this.#sessionListFilter.ruleId !== '' ? this.#sessionListFilter.ruleId : null,
-      memberQuery: this.#sessionListFilter.memberQuery,
+      ruleId: filterState.ruleId !== '' ? filterState.ruleId : null,
+      participantIds,
+      memberQuery: filterState.memberQuery,
       referenceDate: this.#referenceDateResolver(),
     };
   }
 
   /**
    * 対局一覧画面（`00500`）の絞り込み結果リスト領域HTML（案内バナー・件数表示・高密度対局カード一覧・空状態・エラー）を生成する。
-   * 検索語入力時のDOM差分更新と全体描画の双方から共通利用する。
    * @returns {string} 対局一覧結果HTML
    */
   renderSessionListResultsHtml() {
@@ -18952,104 +19060,36 @@ class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）の検索語入力時に一覧結果領域とクリアボタンのみをDOM差分更新する。
-   * 画面全体の再描画を避け、検索入力欄のフォーカスおよびIME入力状態を維持する。
-   */
-  syncSessionListResultsDom() {
-    const resultsEl = this.#root.querySelector('[data-session-list-results]');
-    if (resultsEl) {
-      resultsEl.innerHTML = this.renderSessionListResultsHtml();
-      this.syncAllSwipeCardsDom();
-    }
-    const clearBtn = this.#root.querySelector('[data-action="clear-session-list-member-search"]');
-    if (clearBtn) {
-      clearBtn.disabled = this.#sessionListFilter.memberQuery.trim().length === 0;
-    }
-  }
-
-  /**
-   * 対局一覧画面（`00500`）のHTMLをタブ直下の `＋ 新規対局` ボタン・常時表示コンパクト絞り込みバー・高密度対局カード一覧で組み立てる。
+   * 対局一覧画面（`00500`）のHTMLを横並びツールバー（`＋ 新規対局`・`フィルター` ボタン・`自分のみ` チェックボックス）と高密度対局カード一覧で組み立てる。
    * 同日複数対局を含め1対局ごとに余白を縮小した独立カードとして新しい日付順・同日は新しい登録順で並べる。
    * @returns {string} 画面 `00500` HTML
    */
   renderSessionListScreen() {
-    const periods = [
-      { id: 'all', label: '日付: すべて' },
-      { id: 'thisMonth', label: '日付: 今月' },
-      { id: 'lastMonth', label: '日付: 先月' },
-      { id: 'thisYear', label: '日付: 今年' },
-      { id: 'custom', label: '日付: 期間指定' },
-    ];
-    const ruleOptionsHtml = [
-      `<option value="" ${this.#sessionListFilter.ruleId === '' ? 'selected' : ''}>ルール: すべて</option>`,
-      ...[...this.#store.rules()].map(
-        (r) =>
-          `<option value="${this.escapeHtml(r.id())}" ${this.#sessionListFilter.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
-      ),
-      `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${this.#sessionListFilter.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
-    ].join('');
-
-    const customDatesHtml =
-      this.#sessionListFilter.period === 'custom'
-        ? `
-          <div class="form-grid form-grid-2 session-filter-custom-dates" data-session-list-custom-dates>
-            <div class="field">
-              <label for="session-list-start-date" class="field-label">開始日</label>
-              <input
-                id="session-list-start-date"
-                type="date"
-                data-action="change-session-list-start-date"
-                value="${this.escapeHtml(this.#sessionListFilter.startDate)}"
-              />
-            </div>
-            <div class="field">
-              <label for="session-list-end-date" class="field-label">終了日</label>
-              <input
-                id="session-list-end-date"
-                type="date"
-                data-action="change-session-list-end-date"
-                value="${this.escapeHtml(this.#sessionListFilter.endDate)}"
-              />
-            </div>
-          </div>
-        `
-        : '';
+    const selfPlayer = this.#store.selfPlayer();
+    const canToggleSelfOnly = selfPlayer !== null;
+    const isSelfOnlyActive = canToggleSelfOnly && this.#sessionListFilter.selfOnly;
+    const modalFilterCount = this.activeSessionListModalFilterCount();
 
     return `
-      <div class="session-list-top-action">
-        <button type="button" class="btn btn-primary session-list-new-btn" data-action="open-new-session">＋ 新規対局</button>
-      </div>
-      <section class="session-filter-bar" data-session-list-filter aria-label="対局一覧の絞り込み">
-        <div class="session-filter-search-row">
-          <label for="session-list-member-search" class="sr-only">メンバーで検索</label>
+      <div class="session-list-toolbar" data-session-list-toolbar>
+        <button type="button" class="btn btn-primary session-toolbar-new-btn" data-action="open-new-session">＋ 新規対局</button>
+        <button
+          type="button"
+          class="btn session-toolbar-filter-btn${modalFilterCount > 0 ? ' is-filter-active' : ''}"
+          data-action="open-session-list-filter"
+          aria-pressed="${modalFilterCount > 0 ? 'true' : 'false'}"
+        >フィルター${modalFilterCount > 0 ? `(${modalFilterCount})` : ''}</button>
+        <label class="session-self-only-toggle${canToggleSelfOnly ? '' : ' is-disabled'}" ${canToggleSelfOnly ? '' : 'aria-disabled="true"'}>
           <input
-            id="session-list-member-search"
-            type="search"
-            data-action="search-session-list-members"
-            value="${this.escapeHtml(this.#sessionListFilter.memberQuery)}"
-            placeholder="メンバーで検索"
-            autocomplete="off"
+            id="session-list-self-only"
+            type="checkbox"
+            data-action="toggle-session-list-self-only"
+            ${isSelfOnlyActive ? 'checked' : ''}
+            ${canToggleSelfOnly ? '' : 'disabled'}
           />
-          <button
-            type="button"
-            class="btn flat-row-btn"
-            data-action="clear-session-list-member-search"
-            ${this.#sessionListFilter.memberQuery.trim().length === 0 ? 'disabled' : ''}
-          >クリア</button>
-        </div>
-        <div class="session-filter-select-row">
-          <select id="session-list-period" data-action="change-session-list-period" aria-label="日付で絞り込み">
-            ${periods
-              .map(
-                (p) =>
-                  `<option value="${p.id}" ${this.#sessionListFilter.period === p.id ? 'selected' : ''}>${p.label}</option>`
-              )
-              .join('')}
-          </select>
-          <select id="session-list-rule" data-action="change-session-list-rule" aria-label="ルールで絞り込み">${ruleOptionsHtml}</select>
-        </div>
-        ${customDatesHtml}
-      </section>
+          <span>自分のみ</span>
+        </label>
+      </div>
       <div class="session-card-list" data-session-list-results>
         ${this.renderSessionListResultsHtml()}
       </div>
@@ -21496,6 +21536,8 @@ class JanboApp {
       innerHtml = this.renderSessionRuleAdjustModalContent(modal);
     } else if (modal.type === 'sessionMemberPicker') {
       innerHtml = this.renderSessionMemberPickerModalContent(modal);
+    } else if (modal.type === 'sessionListFilter') {
+      innerHtml = this.renderSessionListFilterModalContent(modal);
     } else if (modal.type === 'rule') {
       innerHtml = this.renderRuleModalContent(modal);
     } else if (modal.type === 'halfGame') {
@@ -21514,7 +21556,8 @@ class JanboApp {
     const isStickyModal =
       modal.type === 'session' ||
       modal.type === 'sessionRuleAdjust' ||
-      modal.type === 'sessionMemberPicker';
+      modal.type === 'sessionMemberPicker' ||
+      modal.type === 'sessionListFilter';
     const panelClass = [
       'modal-panel',
       isInputModal ? 'modal-panel-input' : '',
@@ -22854,6 +22897,100 @@ class JanboApp {
   }
 
   /**
+   * 対局一覧画面（`00500`）のフィルターモーダル内部HTMLを組み立てる。
+   * メンバー名検索・日付（期間5区分と期間指定時の開始日／終了日）・計算ルール（特定ルールおよびポイント入力）を固定フッター構成で設定する。
+   * @param {{ draft: { memberQuery: string, period: string, startDate: string, endDate: string, ruleId: string } }} modal フィルターモーダル状態
+   * @returns {string} フィルターモーダル内部HTML
+   */
+  renderSessionListFilterModalContent(modal) {
+    const d = modal.draft;
+    const periods = [
+      { id: 'all', label: 'すべて' },
+      { id: 'thisMonth', label: '今月' },
+      { id: 'lastMonth', label: '先月' },
+      { id: 'thisYear', label: '今年' },
+      { id: 'custom', label: '期間指定' },
+    ];
+    const ruleOptionsHtml = [
+      `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
+      ...[...this.#store.rules()].map(
+        (r) =>
+          `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+      ),
+      `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${d.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
+    ].join('');
+
+    const customDatesHtml =
+      d.period === 'custom'
+        ? `
+          <div class="form-grid form-grid-2" data-filter-modal-custom-dates>
+            <div class="field">
+              <label for="session-filter-start-date" class="field-label">開始日</label>
+              <input
+                id="session-filter-start-date"
+                name="startDate"
+                type="date"
+                value="${this.escapeHtml(d.startDate)}"
+              />
+            </div>
+            <div class="field">
+              <label for="session-filter-end-date" class="field-label">終了日</label>
+              <input
+                id="session-filter-end-date"
+                name="endDate"
+                type="date"
+                value="${this.escapeHtml(d.endDate)}"
+              />
+            </div>
+          </div>
+        `
+        : '';
+
+    return `
+      <form data-modal-form="session-list-filter" class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">フィルター</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          <div class="field">
+            <label for="session-filter-member-input" class="field-label">メンバーで検索</label>
+            <input
+              id="session-filter-member-input"
+              name="memberQuery"
+              type="search"
+              value="${this.escapeHtml(d.memberQuery)}"
+              placeholder="名前を入力（空白区切りで複数指定）"
+              autocomplete="off"
+            />
+          </div>
+          <div class="field">
+            <label for="session-filter-period-input" class="field-label">日付</label>
+            <select id="session-filter-period-input" name="period" data-action="change-filter-modal-period">
+              ${periods
+                .map(
+                  (p) =>
+                    `<option value="${p.id}" ${d.period === p.id ? 'selected' : ''}>${p.label}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          ${customDatesHtml}
+          <div class="field">
+            <label for="session-filter-rule-input" class="field-label">計算ルール</label>
+            <select id="session-filter-rule-input" name="ruleId">${ruleOptionsHtml}</select>
+          </div>
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          <button type="button" class="btn modal-footer-danger" data-action="reset-session-list-filter-modal">リセット</button>
+          <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+          <button type="submit" class="btn btn-primary">適用</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
    * 対局JSONインポートの確認モーダル内部HTMLを組み立てる。
    * 対象対局の概要・既存プレイヤー紐付け一覧・新規追加プレイヤー一覧・計算ルール解決内訳を表示し、同一対局ID重複時は上書きまたは別対局追加の選択ボタンを提供する。
    * @param {{ fileName: string, jsonText: string, plan: import('../domain/SessionImportPlan.js').SessionImportPlan }} modal 対局インポート確認モーダル状態
@@ -23620,14 +23757,19 @@ class JanboApp {
           return;
         }
         this.openConfirmDeleteSessionModal(sessionId);
-      } else if (action === 'clear-session-list-member-search') {
-        this.#sessionListFilter.memberQuery = '';
-        const searchInput = this.#root.querySelector('#session-list-member-search');
-        if (searchInput) {
-          searchInput.value = '';
-          searchInput.focus();
-        }
-        this.syncSessionListResultsDom();
+      } else if (action === 'open-session-list-filter') {
+        this.openModal({
+          type: 'sessionListFilter',
+          draft: {
+            memberQuery: this.#sessionListFilter.memberQuery,
+            period: this.#sessionListFilter.period,
+            startDate: this.#sessionListFilter.startDate,
+            endDate: this.#sessionListFilter.endDate,
+            ruleId: this.#sessionListFilter.ruleId,
+            startDateBadInput: this.#sessionListFilter.startDateBadInput,
+            endDateBadInput: this.#sessionListFilter.endDateBadInput,
+          },
+        });
       } else if (action === 'reset-session-list-filter') {
         this.#sessionListFilter = this.createInitialSessionListFilter();
         this.render();
@@ -23638,8 +23780,9 @@ class JanboApp {
           mode: 'create',
           sessionId: null,
           inputModeLocked: false,
-          ruleAdjustment: null,
           ...draft,
+          ruleId: draft.inputMode === 'raw' ? draft.ruleId : null,
+          ruleAdjustment: draft.inputMode === 'raw' ? draft.ruleAdjustment : null,
         });
       } else if (action === 'open-edit-session') {
         const session = this.#store.currentSession();
@@ -23695,6 +23838,9 @@ class JanboApp {
       } else if (action === 'toggle-self-player') {
         const player = this.#store.players().getById(target.dataset.playerId);
         const nextSelfId = this.#store.toggleSelfPlayer(player.id());
+        if (nextSelfId === null) {
+          this.#sessionListFilter.selfOnly = false;
+        }
         this.syncLedgerPlayerListDom();
         if (nextSelfId === null) {
           this.showToast(`「${player.name()}」の自分設定を解除しました。`);
@@ -23799,31 +23945,12 @@ class JanboApp {
       this.#inlineBannerError = null;
       const session = this.#store.currentSession();
 
-      if (action === 'change-session-list-period') {
-        const nextPeriod = String(target.value ?? '');
-        if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(nextPeriod)) {
-          throw new Error(`未定義の期間区分である: ${nextPeriod}`);
+      if (action === 'toggle-session-list-self-only') {
+        if (this.#store.selfPlayer() === null) {
+          this.#sessionListFilter.selfOnly = false;
+        } else {
+          this.#sessionListFilter.selfOnly = Boolean(target.checked);
         }
-        this.#sessionListFilter.period = nextPeriod;
-        if (nextPeriod !== 'custom') {
-          this.#sessionListFilter.startDateBadInput = false;
-          this.#sessionListFilter.endDateBadInput = false;
-        }
-        this.render();
-      } else if (action === 'change-session-list-start-date') {
-        this.#sessionListFilter.startDateBadInput = Boolean(target.validity && target.validity.badInput);
-        this.#sessionListFilter.startDate = String(target.value ?? '').trim();
-        this.render();
-      } else if (action === 'change-session-list-end-date') {
-        this.#sessionListFilter.endDateBadInput = Boolean(target.validity && target.validity.badInput);
-        this.#sessionListFilter.endDate = String(target.value ?? '').trim();
-        this.render();
-      } else if (action === 'change-session-list-rule') {
-        const nextRuleId = String(target.value ?? '').trim();
-        if (nextRuleId !== '' && nextRuleId !== GameSession.POINT_INPUT_FILTER_ID) {
-          this.#store.rules().getById(nextRuleId);
-        }
-        this.#sessionListFilter.ruleId = nextRuleId;
         this.render();
       } else if (action === 'change-stats-period') {
         const nextPeriod = String(target.value ?? '');
@@ -24486,7 +24613,7 @@ class JanboApp {
           !this.#store.rules().has(this.#activeModal.ruleId)
         ) {
           this.#activeModal.ruleId = this.#store.defaultRuleIdForRawInput();
-          this.#activeModal.ruleAdjustment = null;
+          this.#activeModal.ruleAdjustment = this.#store.defaultRuleAdjustmentForRawInput();
         }
         this.renderModal();
       } else if (action === 'open-session-rule-adjust' && this.#activeModal.type === 'session') {
@@ -24622,6 +24749,20 @@ class JanboApp {
       ) {
         this.quickAddSessionMemberFromSearch();
       } else if (
+        action === 'reset-session-list-filter-modal' &&
+        this.#activeModal.type === 'sessionListFilter'
+      ) {
+        this.#activeModal.draft = {
+          memberQuery: '',
+          period: 'all',
+          startDate: '',
+          endDate: '',
+          ruleId: '',
+          startDateBadInput: false,
+          endDateBadInput: false,
+        };
+        this.renderModal();
+      } else if (
         action === 'export-session-json' &&
         this.#activeModal.type === 'session' &&
         this.#activeModal.mode === 'edit'
@@ -24664,6 +24805,9 @@ class JanboApp {
         );
         if (this.#careerPlayerId === player.id()) {
           this.#careerPlayerId = null;
+        }
+        if (this.#store.selfPlayer() === null) {
+          this.#sessionListFilter.selfOnly = false;
         }
         this.showToast(`「${player.name()}」を削除しました。`);
         this.render();
@@ -24756,6 +24900,31 @@ class JanboApp {
     if (this.#activeModal?.type === 'sessionMemberPicker' && target?.hasAttribute?.('data-session-member-search')) {
       this.#activeModal.memberQuery = String(target.value ?? '');
       this.syncSessionMemberPickerDom();
+      return;
+    }
+    if (this.#activeModal?.type === 'sessionListFilter') {
+      if (target?.name === 'memberQuery') {
+        this.#activeModal.draft.memberQuery = String(target.value ?? '');
+      } else if (target?.name === 'period') {
+        const nextPeriod = String(target.value ?? '');
+        if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(nextPeriod)) {
+          return;
+        }
+        this.#activeModal.draft.period = nextPeriod;
+        if (nextPeriod !== 'custom') {
+          this.#activeModal.draft.startDateBadInput = false;
+          this.#activeModal.draft.endDateBadInput = false;
+        }
+        this.renderModal();
+      } else if (target?.name === 'startDate') {
+        this.#activeModal.draft.startDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#activeModal.draft.startDate = String(target.value ?? '').trim();
+      } else if (target?.name === 'endDate') {
+        this.#activeModal.draft.endDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#activeModal.draft.endDate = String(target.value ?? '').trim();
+      } else if (target?.name === 'ruleId') {
+        this.#activeModal.draft.ruleId = String(target.value ?? '').trim();
+      }
       return;
     }
     if (this.#activeModal?.type === 'sessionRuleAdjust') {
@@ -24856,6 +25025,34 @@ class JanboApp {
         this.#isSubmitting = false;
         this.closeModal({ deferPwaReload: true });
         this.showToast('プレイヤー名を変更しました。');
+        this.render();
+      } else if (formType === 'session-list-filter' && this.#activeModal.type === 'sessionListFilter') {
+        const fd = new FormData(form);
+        const period = String(fd.get('period') ?? '').trim();
+        if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(period)) {
+          throw new Error(`未定義の期間区分である: ${period}`);
+        }
+        const startEl = form.elements.namedItem('startDate');
+        const endEl = form.elements.namedItem('endDate');
+        const startDateBadInput =
+          period === 'custom' && Boolean(startEl?.validity?.badInput || this.#activeModal.draft.startDateBadInput);
+        const endDateBadInput =
+          period === 'custom' && Boolean(endEl?.validity?.badInput || this.#activeModal.draft.endDateBadInput);
+        const nextFilter = {
+          memberQuery: String(fd.get('memberQuery') ?? ''),
+          period,
+          startDate: period === 'custom' ? String(fd.get('startDate') ?? '').trim() : '',
+          endDate: period === 'custom' ? String(fd.get('endDate') ?? '').trim() : '',
+          ruleId: String(fd.get('ruleId') ?? '').trim(),
+          selfOnly: this.#sessionListFilter.selfOnly,
+          startDateBadInput,
+          endDateBadInput,
+        };
+        const criteria = this.buildSessionListFilterCriteria(nextFilter);
+        this.#store.filterSessions(criteria);
+        this.#sessionListFilter = nextFilter;
+        this.#isSubmitting = false;
+        this.closeModal({ deferPwaReload: true });
         this.render();
       } else if (formType === 'session-rule-adjust' && this.#activeModal.type === 'sessionRuleAdjust') {
         const modal = this.#activeModal;

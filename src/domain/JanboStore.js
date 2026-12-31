@@ -316,8 +316,22 @@ export class JanboStore {
   }
 
   /**
+   * 素点入力の初期候補となる対局別ルール調整を返す。
+   * 過去最新の素点入力対局にルール調整がある場合はベースルール基準で正規化して返し、該当なし時は `null` を返す。
+   * @returns {RuleAdjustment|null} 初期候補の対局別ルール調整または `null`
+   */
+  defaultRuleAdjustmentForRawInput() {
+    const latestAdjustment = this.#sessions.latestRuleAdjustmentOrNull();
+    if (latestAdjustment === null) {
+      return null;
+    }
+    const baseRule = this.#rules.getById(this.defaultRuleIdForRawInput());
+    return latestAdjustment.normalizeFor(baseRule);
+  }
+
+  /**
    * 新規対局セッション作成モーダル用の初期値ドラフトを生成する。
-   * 登録プレイヤーが4人未満でも生成でき、入力方式・換算（P/pt）・チップ（P/枚）は直近対局の設定値（0件時は `raw`・`50`・`100`）、計算ルール初期候補は過去最新の素点入力対局の適用ルール（該当なし時は台帳先頭ルール）を引き継ぐ。
+   * 登録プレイヤーが4人未満でも生成でき、入力方式・換算（P/pt）・チップ（P/枚）は直近対局の設定値（0件時は `raw`・`50`・`100`）、計算ルールおよび対局別ルール調整の初期候補は過去最新の素点入力対局の設定（該当なし時は台帳先頭ルール・調整なし）を引き継ぐ。
    * 参加メンバーは「自分」設定時は「自分」を先頭に含め登録順で最大4人、未設定時は登録順で最大4人を初期選択する。
    * @param {Date|GameDate|string} [referenceDate] 基準日
    * @returns {{
@@ -325,6 +339,7 @@ export class JanboStore {
    *   memo: string,
    *   inputMode: 'raw'|'point',
    *   ruleId: string,
+   *   ruleAdjustment: RuleAdjustment|null,
    *   playerIds: string[],
    *   rate: number,
    *   chipPrice: number,
@@ -335,6 +350,7 @@ export class JanboStore {
     const today = new GameDate(referenceDate);
     const inputMode = this.#sessions.latestInputModeOrNull() ?? 'raw';
     const ruleId = this.defaultRuleIdForRawInput();
+    const ruleAdjustment = this.defaultRuleAdjustmentForRawInput();
     const rate = this.#sessions.latestRateOrNull() ?? 50;
     const chipPrice = this.#sessions.latestChipPriceOrNull() ?? 100;
     const playerIds = [];
@@ -346,6 +362,7 @@ export class JanboStore {
       memo: '',
       inputMode,
       ruleId,
+      ruleAdjustment,
       playerIds,
       rate,
       chipPrice,
