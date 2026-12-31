@@ -1409,6 +1409,7 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
     await client.createRule({
       scoringRuleId: 'rule-custom-1',
       name: 'オリジナル',
+      gameFormatType: 'FOUR_PLAYER',
       startPoints: 25000,
       returnPoints: 30000,
       uma: [20, 10, -10, -20],
@@ -1451,6 +1452,7 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
     assert.equal(client.sessionMeta('sess-100').lockVersion, 5);
     await client.createSession({
       gameDate: '2026-07-05',
+      gameFormatType: 'FOUR_PLAYER',
       inputModeType: 'point',
       pointRateAmount: 50,
       chipRateAmount: 0,
@@ -3280,22 +3282,520 @@ describe('SessionRoomConnection: WebSocket 接続・全メッセージ・ハー�
   });
 });
 
-describe('単一HTMLビルド統合: QrCodeSvg・PendingMutationQueue・CloudSyncClient・SessionRoomConnection のバンドル整合検証', () => {
-  it('SingleFileHtmlBuilder が CloudSyncClient 直後・JanboApp 直前に SessionRoomConnection を含めて構文正常な単一HTMLを生成する', () => {
+describe('単一HTMLビルド統合: GameFormat・QrCodeSvg・PendingMutationQueue・CloudSyncClient・SessionRoomConnection のバンドル整合検証', () => {
+  it('SingleFileHtmlBuilder が GameFormat を依存順で含め、CloudSyncClient 直後・JanboApp 直前に SessionRoomConnection を配置した構文正常な単一HTMLを生成する', () => {
     const builder = new SingleFileHtmlBuilder(rootDir);
     const bundleScript = builder.buildBundleScript();
+    const dateIdx = bundleScript.indexOf('// --- src/domain/GameDate.js ---');
+    const formatIdx = bundleScript.indexOf('// --- src/domain/GameFormat.js ---');
+    const ruleIdx = bundleScript.indexOf('// --- src/domain/ScoringRule.js ---');
     const cloudIdx = bundleScript.indexOf('// --- src/ui/CloudSyncClient.js ---');
     const roomIdx = bundleScript.indexOf('// --- src/ui/SessionRoomConnection.js ---');
     const appIdx = bundleScript.indexOf('// --- src/ui/JanboApp.js ---');
+    assert.ok(dateIdx > 0);
+    assert.ok(formatIdx > dateIdx);
+    assert.ok(ruleIdx > formatIdx);
     assert.ok(bundleScript.includes('// --- src/ui/QrCodeSvg.js ---'));
     assert.ok(bundleScript.includes('// --- src/ui/PendingMutationQueue.js ---'));
     assert.ok(cloudIdx > 0);
     assert.ok(roomIdx > cloudIdx);
     assert.ok(appIdx > roomIdx);
+    assert.match(bundleScript, /class GameFormat\b/);
     assert.match(bundleScript, /class SessionRoomConnection\b/);
     // バンドルが構文エラーなくパース可能であることを vm.Script で検証
     assert.doesNotThrow(() => new vm.Script(bundleScript));
     const html = builder.buildHtmlString();
     assert.ok(html.includes('<script id="janbo-app-bundle">'));
+  });
+});
+
+describe('CloudSyncClient: 3人麻雀セット (THREE_PLAYER) API契約・initial-upload・bootstrap・メタデータ検証 (SCN-MJA-022)', () => {
+  it('createRule / createSession / baseRule / UPDATE_SETTINGS が gameFormatType 必須・3人用ウマ [u1,u2,u3,null] を検証し、FREE_SOLO や欠落を即拒否する', async () => {
+    const recorded = [];
+    const fetchMock = async (url, init = {}) => {
+      const path = new URL(url, 'https://api.example.test').pathname;
+      const body = init.body ? JSON.parse(init.body) : null;
+      recorded.push({ method: init.method ?? 'GET', path, body });
+      if (path === '/api/v1/rules' && init.method === 'POST') {
+        return createJsonResponse(201, {
+          rule: {
+            scoringRuleId: body.scoringRuleId,
+            ruleName: body.name,
+            gameFormatType: body.gameFormatType,
+            isPreset: false,
+            startScoreAmount: body.startPoints,
+            returnScoreAmount: body.returnPoints,
+            uma1stTenth: body.uma[0] * 10,
+            uma2ndTenth: body.uma[1] * 10,
+            uma3rdTenth: body.uma[2] * 10,
+            uma4thTenth: body.uma[3] === null ? null : body.uma[3] * 10,
+            roundingUnitAmount: body.roundingUnit,
+            roundingMethodType: body.roundingMethod,
+            tieRuleType: body.tieRule,
+            tobiEnabled: body.tobiEnabled,
+            tobiBonusTenth: body.tobiBonus * 10,
+            hakoshita: body.hakoshita,
+            yakitoriEnabled: body.yakitoriEnabled,
+            yakitoriPenaltyTenth: body.yakitoriPenalty * 10,
+            yakitoriModeType: body.yakitoriMode,
+            displayOrder: 0,
+            lockVersion: 1,
+          },
+        });
+      }
+      if (path.startsWith('/api/v1/rules/') && init.method === 'PATCH') {
+        const rid = decodeURIComponent(path.slice('/api/v1/rules/'.length));
+        return createJsonResponse(200, {
+          rule: {
+            scoringRuleId: rid,
+            ruleName: body.name,
+            gameFormatType: body.gameFormatType ?? 'THREE_PLAYER',
+            isPreset: false,
+            startScoreAmount: body.startPoints,
+            returnScoreAmount: body.returnPoints,
+            uma1stTenth: body.uma[0] * 10,
+            uma2ndTenth: body.uma[1] * 10,
+            uma3rdTenth: body.uma[2] * 10,
+            uma4thTenth: body.uma[3] === null ? null : body.uma[3] * 10,
+            roundingUnitAmount: body.roundingUnit,
+            roundingMethodType: body.roundingMethod,
+            tieRuleType: body.tieRule,
+            tobiEnabled: body.tobiEnabled,
+            tobiBonusTenth: body.tobiBonus * 10,
+            hakoshita: body.hakoshita,
+            yakitoriEnabled: body.yakitoriEnabled,
+            yakitoriPenaltyTenth: body.yakitoriPenalty * 10,
+            yakitoriModeType: body.yakitoriMode,
+            displayOrder: 0,
+            lockVersion: body.baseVersion + 1,
+          },
+        });
+      }
+      if (path === '/api/v1/sessions' && init.method === 'POST') {
+        return createJsonResponse(201, {
+          mutationId: body.mutationId,
+          session: {
+            gameSessionId: body.gameSessionId ?? 'sess-3p-1',
+            gameDate: body.gameDate,
+            gameFormatType: body.gameFormatType,
+            venueName: null,
+            memoText: body.memoText ?? '',
+            inputModeType: body.inputModeType,
+            scoringRuleId: body.scoringRuleId ?? null,
+            appliedRule:
+              body.inputModeType === 'raw'
+                ? {
+                    ruleName: '三麻定番 (0-20)',
+                    startScoreAmount: 35000,
+                    returnScoreAmount: 40000,
+                    uma1stTenth: 200,
+                    uma2ndTenth: 0,
+                    uma3rdTenth: -200,
+                    uma4thTenth: null,
+                    roundingUnitAmount: 1000,
+                    roundingMethodType: 'goshya',
+                    tieRuleType: 'split',
+                    tobiEnabled: true,
+                    tobiBonusTenth: 100,
+                    hakoshita: true,
+                    yakitoriEnabled: false,
+                    yakitoriPenaltyTenth: 0,
+                    yakitoriModeType: 'top',
+                  }
+                : null,
+            pointRateAmount: body.pointRateAmount,
+            chipRateAmount: body.chipRateAmount,
+            tableFeeSplitType: body.tableFeeSplitType ?? 'equal',
+            shareScopeType: 'PRIVATE',
+            sessionStatus: 'ACTIVE',
+            createdUserId: 'u-self',
+            lockVersion: 1,
+            participants: [
+              { slotNo: 1, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '山田', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+              { slotNo: 2, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-2', displayName: '佐藤', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+              { slotNo: 3, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-3', displayName: '鈴木', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            ],
+            halfGames: [],
+            settledTransfers: [],
+            openInvites: [],
+            publicShare: null,
+          },
+        });
+      }
+      if (path === '/api/v1/sessions/sess-3p-1/mutations' && init.method === 'POST') {
+        return createJsonResponse(200, {
+          mutationId: body.mutationId,
+          commandType: body.commandType,
+          lockVersion: 2,
+          session: {
+            gameSessionId: 'sess-3p-1',
+            gameDate: body.payload.gameDate,
+            gameFormatType: body.payload.gameFormatType,
+            venueName: null,
+            memoText: body.payload.memoText ?? '',
+            inputModeType: body.payload.inputModeType,
+            scoringRuleId: null,
+            appliedRule: null,
+            pointRateAmount: 50,
+            chipRateAmount: 100,
+            tableFeeSplitType: 'equal',
+            shareScopeType: 'PRIVATE',
+            sessionStatus: 'ACTIVE',
+            createdUserId: 'u-self',
+            lockVersion: 2,
+            participants: [
+              { slotNo: 1, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '山田', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+              { slotNo: 2, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-2', displayName: '佐藤', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+              { slotNo: 3, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-3', displayName: '鈴木', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            ],
+            halfGames: [],
+            settledTransfers: [],
+            openInvites: [],
+            publicShare: null,
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${init.method} ${path}`);
+    };
+
+    const client = new CloudSyncClient({
+      apiBaseUrl: 'https://api.example.test',
+      fetch: fetchMock,
+      tokenStorage: new MemoryStorage(),
+      location: { protocol: 'https:', origin: 'https://app.example.test' },
+    });
+    client.applyTokenOutcome({
+      accessToken: 'at-3p',
+      refreshToken: 'rt-3p',
+      user: { userId: 'u-self', friendCode: 'AAA11111', displayName: '山田' },
+    });
+
+    // 1. gameFormatType 欠落・FREE_SOLO・ウマ要素数不一致・3人用 uma[3] 非null・4人用 uma[3] null は即拒否（通信しない）
+    await assert.rejects(
+      () => client.createRule({ name: '欠落', startPoints: 35000, returnPoints: 40000, uma: [20, 0, -20, null] }),
+      /未定義の対局形式/
+    );
+    await assert.rejects(
+      () => client.createRule({ name: '予約', gameFormatType: 'FREE_SOLO', startPoints: 35000, returnPoints: 40000, uma: [20, 0, -20, null] }),
+      /未定義の対局形式/
+    );
+    await assert.rejects(
+      () => client.createRule({ name: '要素不足', gameFormatType: 'THREE_PLAYER', startPoints: 35000, returnPoints: 40000, uma: [20, 0, -20] }),
+      /4要素配列/
+    );
+    await assert.rejects(
+      () => client.createRule({ name: '不正ウマ', gameFormatType: 'THREE_PLAYER', startPoints: 35000, returnPoints: 40000, uma: [20, 0, -20, 0] }),
+      /null/
+    );
+    await assert.rejects(
+      () => client.createRule({ name: '4人null拒否', gameFormatType: 'FOUR_PLAYER', startPoints: 25000, returnPoints: 30000, uma: [30, 10, -10, null] }),
+      /ウマ4位は有限数値/
+    );
+    await assert.rejects(
+      () => client.createSession({ gameDate: '2026-08-01', inputModeType: 'point', pointRateAmount: 50, chipRateAmount: 0, participants: [] }),
+      /未定義の対局形式/
+    );
+    await assert.rejects(
+      () => client.createSession({ gameDate: '2026-08-01', gameFormatType: 'THREE_PLAYER', inputModeType: 'raw', baseRule: { name: '欠落base', uma: [20, 0, -20, null] }, pointRateAmount: 50, chipRateAmount: 0, participants: [] }),
+      /未定義の対局形式/
+    );
+    await assert.rejects(
+      () => client.createSession({ gameDate: '2026-08-01', gameFormatType: 'FOUR_PLAYER', inputModeType: 'raw', baseRule: { name: '4人nullbase', gameFormatType: 'FOUR_PLAYER', uma: [30, 10, -10, null] }, pointRateAmount: 50, chipRateAmount: 0, participants: [] }),
+      /ウマ4位は有限数値/
+    );
+    await assert.rejects(
+      () => client.createSession({ gameDate: '2026-08-01', gameFormatType: 'THREE_PLAYER', inputModeType: 'raw', baseRule: { name: '3要素base', gameFormatType: 'THREE_PLAYER', uma: [20, 0, -20] }, pointRateAmount: 50, chipRateAmount: 0, participants: [] }),
+      /4要素配列/
+    );
+    assert.equal(recorded.length, 0);
+
+    // 2. THREE_PLAYER ルール作成・updateRule 正常更新＆異常拒否（FREE_SOLO / uma[3]!==null / 省略時 #rulesMeta 解決 / 3要素 / 4人用 uma[3]===null）
+    const createdRule = await client.createRule({
+      scoringRuleId: 'rule-3p-custom',
+      name: '三麻カスタム',
+      gameFormatType: 'THREE_PLAYER',
+      startPoints: 35000,
+      returnPoints: 40000,
+      uma: [20, 0, -20, null],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    assert.equal(createdRule.rule.gameFormatType, 'THREE_PLAYER');
+    assert.equal(createdRule.rule.uma4thTenth, null);
+    assert.equal(client.ruleMeta('rule-3p-custom').gameFormatType, 'THREE_PLAYER');
+
+    await assert.rejects(
+      () =>
+        client.updateRule('rule-3p-custom', {
+          baseVersion: 1,
+          name: '不正FREE_SOLO',
+          gameFormatType: 'FREE_SOLO',
+          uma: [20, 0, -20, null],
+        }),
+      /未定義の対局形式/
+    );
+    await assert.rejects(
+      () =>
+        client.updateRule('rule-3p-custom', {
+          baseVersion: 1,
+          name: '明示3人非null',
+          gameFormatType: 'THREE_PLAYER',
+          uma: [20, 0, -20, -10],
+        }),
+      /null/
+    );
+    await assert.rejects(
+      () =>
+        client.updateRule('rule-3p-custom', {
+          baseVersion: 1,
+          name: '省略時メタ解決3人非null',
+          uma: [20, 0, -20, 0],
+        }),
+      /null/
+    );
+    await assert.rejects(
+      () =>
+        client.updateRule('rule-3p-custom', {
+          baseVersion: 1,
+          name: '3要素拒否',
+          gameFormatType: 'THREE_PLAYER',
+          uma: [20, 0, -20],
+        }),
+      /4要素配列/
+    );
+    await assert.rejects(
+      () =>
+        client.updateRule('rule-3p-custom', {
+          baseVersion: 1,
+          name: '4人null拒否',
+          gameFormatType: 'FOUR_PLAYER',
+          uma: [30, 10, -10, null],
+        }),
+      /ウマ4位は有限数値/
+    );
+
+    const updatedRule = await client.updateRule('rule-3p-custom', {
+      baseVersion: 1,
+      name: '三麻カスタム改',
+      gameFormatType: 'THREE_PLAYER',
+      startPoints: 35000,
+      returnPoints: 40000,
+      uma: [30, 0, -30, null],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    assert.equal(updatedRule.rule.lockVersion, 2);
+    assert.equal(updatedRule.rule.uma4thTenth, null);
+    assert.equal(client.ruleMeta('rule-3p-custom').lockVersion, 2);
+
+    await client.createSession({
+      gameSessionId: 'sess-3p-1',
+      gameDate: '2026-08-01',
+      gameFormatType: 'THREE_PLAYER',
+      inputModeType: 'raw',
+      scoringRuleId: 'rule-3p-custom',
+      pointRateAmount: 50,
+      chipRateAmount: 100,
+      tableFeeSplitType: 'equal',
+      participants: [
+        { participantType: 'USER', userId: 'u-self' },
+        { participantType: 'GUEST', guestPlayerId: 'g-2' },
+        { participantType: 'GUEST', guestPlayerId: 'g-3' },
+      ],
+    });
+    assert.equal(client.sessionMeta('sess-3p-1').gameFormatType, 'THREE_PLAYER');
+
+    await client.mutateSession('sess-3p-1', {
+      baseVersion: 1,
+      commandType: 'UPDATE_SETTINGS',
+      payload: {
+        gameDate: '2026-08-02',
+        gameFormatType: 'THREE_PLAYER',
+        inputModeType: 'point',
+        memoText: '三麻ポイント化',
+        participants: [
+          { participantType: 'USER', userId: 'u-self' },
+          { participantType: 'GUEST', ownerUserId: 'u-self', guestPlayerId: 'g-2' },
+          { participantType: 'GUEST', ownerUserId: 'u-self', guestPlayerId: 'g-3' },
+        ],
+      },
+    });
+    assert.equal(recorded[recorded.length - 1].body.payload.gameFormatType, 'THREE_PLAYER');
+    assert.equal(client.sessionMeta('sess-3p-1').lockVersion, 2);
+
+    // 3. initial-upload ペイロードにローカル形式キー gameFormat が含まれ、bootstrap → JanboStore 復元が THREE_PLAYER を整合変換する
+    const localStore = new JanboStore({ storage: new MemoryStorage() });
+    localStore.initializeEmpty({ confirmed: true });
+    localStore.addPlayer({ id: 'p1', name: '山田' });
+    localStore.addPlayer({ id: 'p2', name: '佐藤' });
+    localStore.addPlayer({ id: 'p3', name: '鈴木' });
+    localStore.setSelfPlayer('p1');
+    localStore.createSession({
+      id: 'sess-local-3p',
+      date: '2026-08-03',
+      gameFormat: 'THREE_PLAYER',
+      ruleId: 'rule-sanma-0-20',
+      playerIds: ['p1', 'p2', 'p3'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    localStore.addHalfGame('sess-local-3p', {
+      id: 'g-3p-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 45000 },
+        { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+        { playerId: 'p3', seatOrder: 2, rawScore: 25000 },
+      ],
+    });
+    const upload = client.buildInitialUploadPayload(localStore, 'mut-upload-3p');
+    assert.equal(upload.rules.length, 8);
+    assert.equal(upload.rules.filter((r) => r.gameFormat === 'THREE_PLAYER').length, 3);
+    assert.equal(upload.sessions[0].gameFormat, 'THREE_PLAYER');
+
+    const bootstrap3p = {
+      account: {
+        user: { userId: 'u-self', friendCode: 'AAA11111', displayName: '山田', userStatus: 'ACTIVE', lockVersion: 1 },
+        authProviders: [],
+      },
+      guests: [
+        { guestPlayerId: 'g-2', playerName: '佐藤', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+        { guestPlayerId: 'g-3', playerName: '鈴木', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+      ],
+      rules: [
+        {
+          scoringRuleId: 'rule-sanma-0-20',
+          ruleName: '三麻定番 (0-20)',
+          gameFormatType: 'THREE_PLAYER',
+          isPreset: true,
+          startScoreAmount: 35000,
+          returnScoreAmount: 40000,
+          uma1stTenth: 200,
+          uma2ndTenth: 0,
+          uma3rdTenth: -200,
+          uma4thTenth: null,
+          roundingUnitAmount: 1000,
+          roundingMethodType: 'goshya',
+          tieRuleType: 'split',
+          tobiEnabled: true,
+          tobiBonusTenth: 100,
+          hakoshita: true,
+          yakitoriEnabled: false,
+          yakitoriPenaltyTenth: 0,
+          yakitoriModeType: 'top',
+          displayOrder: 0,
+          lockVersion: 1,
+        },
+      ],
+      sessions: [
+        {
+          gameSessionId: 'sess-bs-3p',
+          gameDate: '2026-08-05',
+          gameFormatType: 'THREE_PLAYER',
+          venueName: null,
+          memoText: '三麻共有',
+          inputModeType: 'raw',
+          scoringRuleId: 'rule-sanma-0-20',
+          appliedRule: {
+            ruleName: '三麻定番 (0-20)',
+            startScoreAmount: 35000,
+            returnScoreAmount: 40000,
+            uma1stTenth: 200,
+            uma2ndTenth: 0,
+            uma3rdTenth: -200,
+            uma4thTenth: null,
+            roundingUnitAmount: 1000,
+            roundingMethodType: 'goshya',
+            tieRuleType: 'split',
+            tobiEnabled: true,
+            tobiBonusTenth: 100,
+            hakoshita: true,
+            yakitoriEnabled: false,
+            yakitoriPenaltyTenth: 0,
+            yakitoriModeType: 'top',
+          },
+          pointRateAmount: 50,
+          chipRateAmount: 100,
+          tableFeeSplitType: 'equal',
+          shareScopeType: 'PRIVATE',
+          sessionStatus: 'ACTIVE',
+          createdUserId: 'u-self',
+          lockVersion: 1,
+          participants: [
+            { slotNo: 1, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '山田', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 2, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-2', displayName: '佐藤', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+            { slotNo: 3, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-3', displayName: '鈴木', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          ],
+          halfGames: [
+            {
+              halfGameId: 'hg-bs-3p-1',
+              halfGameNo: 1,
+              lockVersion: 1,
+              entries: [
+                { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 45000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+                { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 35000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+                { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 25000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+              ],
+            },
+          ],
+          settledTransfers: [],
+          openInvites: [],
+          publicShare: null,
+        },
+      ],
+      friends: [],
+      guestClaims: [],
+      pendingApprovalCount: 0,
+    };
+
+    const restoredJson = client.buildLocalStoreJsonFromBootstrap(bootstrap3p);
+    const restoredStore = new JanboStore({ storage: new MemoryStorage() });
+    restoredStore.importJson(restoredJson, { confirmed: true });
+    assert.equal(restoredStore.sessions().getById('sess-bs-3p').gameFormatCode(), 'THREE_PLAYER');
+    assert.deepEqual(restoredStore.rules().getById('rule-sanma-0-20').toRecord().uma, [20, 0, -20, null]);
+
+    // FREE_SOLO・3人用ルール uma4thTenth 非null・3人用凍結ルール appliedRule.uma4thTenth 非null は即エラー
+    assert.throws(
+      () =>
+        client.buildLocalStoreJsonFromBootstrap({
+          ...bootstrap3p,
+          sessions: [{ ...bootstrap3p.sessions[0], gameFormatType: 'FREE_SOLO' }],
+        }),
+      /gameFormatType/
+    );
+    assert.throws(
+      () =>
+        client.buildLocalStoreJsonFromBootstrap({
+          ...bootstrap3p,
+          rules: [{ ...bootstrap3p.rules[0], uma4thTenth: 0 }],
+        }),
+      /null/
+    );
+    assert.throws(
+      () =>
+        client.buildLocalStoreJsonFromBootstrap({
+          ...bootstrap3p,
+          sessions: [
+            {
+              ...bootstrap3p.sessions[0],
+              appliedRule: { ...bootstrap3p.sessions[0].appliedRule, uma4thTenth: -100 },
+            },
+          ],
+        }),
+      /3人用凍結ルール ウマ4位は null/
+    );
   });
 });

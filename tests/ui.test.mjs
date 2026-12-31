@@ -993,7 +993,7 @@ describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人�
     root.querySelector('[data-action="open-confirm-init"]').click();
     assert.equal(
       modalRoot.querySelector('.modal-message').textContent,
-      'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール5種のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？'
+      'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール8種のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？'
     );
     modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
     root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').click();
@@ -4826,7 +4826,7 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     );
     assert.equal(afterSwipeDel.settledTransfers.length, 1);
     assert.equal(afterSwipeDel.players.length, 5);
-    assert.equal(afterSwipeDel.rules.length, 5);
+    assert.equal(afterSwipeDel.rules.length, 8);
 
     root.querySelector('.session-card-body[data-session-id="s-del-modal"]').click();
     root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
@@ -5113,7 +5113,7 @@ describe('iOSネイティブ対応検証: NativeFileStorage・BackupFileExporter
     const firstSaved = JSON.parse(emptyBridge.filesByDir.DATA.get('janbo_auto_state_v1.json'));
     assert.equal(firstSaved.players.length, 0);
     assert.equal(firstSaved.selfPlayerId, null);
-    assert.equal(firstSaved.rules.length, 5);
+    assert.equal(firstSaved.rules.length, 8);
     assert.equal(firstSaved.sessions.length, 0);
 
     // 2. 永続ファイル不在（does not exist メッセージのみ・codeなし）＋ WebView localStorage に既存データ存在 → nativePromise 経由で検証引き継ぎ移行
@@ -6190,7 +6190,7 @@ describe('UI検証: 対局設定の入力方式切替（素点入力 / ポイン
     assert.equal(ptModeBtnLocked.disabled, true);
     assert.equal(
       modalRoot.querySelector('[data-input-mode-lock-note]').textContent.trim(),
-      '半荘が登録されているため入力方式は変更できません'
+      '半荘が登録されているため対局形式・入力方式は変更できません'
     );
     assert.equal(modalRoot.querySelector('#session-rule-input'), null);
     // 非活性ボタンをクリックしても入力方式は変わらない
@@ -7779,7 +7779,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(uploadPayload.mutationId, 'mut-fixed-1');
     assert.equal(uploadPayload.selfPlayerId, 'p1');
     assert.equal(uploadPayload.players.length, 5);
-    assert.equal(uploadPayload.rules.length, 5);
+    assert.equal(uploadPayload.rules.length, 8);
     assert.equal(uploadPayload.sessions.length, 2);
     const uploadedRaw = uploadPayload.sessions.find((s) => s.id === 'sess-raw-1');
     const uploadedPt = uploadPayload.sessions.find((s) => s.id === 'sess-pt-1');
@@ -9201,5 +9201,546 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     await busyEnv.app.lastCloudActionResult();
     assert.equal(busyEnv.modalRoot.querySelector('[role="dialog"]'), null);
     assert.equal(busyEnv.app.cloudClient().isAuthenticated(), false);
+  });
+});
+
+describe('UI検証: 3人麻雀セット (THREE_PLAYER) 全画面一貫フロー (RULE-00100-001〜019 / RULE-00200-002〜007 / RULE-00400-004/013 / RULE-00500-002/004 / RULE-00600-001〜004 / RULE-00700-001 / SCN-MJA-022)', () => {
+  it('00400 計算ルールタブの 4人用/3人用 切替・3人用ルール作成(ウマ3枠)・複製・既存ルール形式変更不可・参照中削除不可・形式別最後の1件削除不可を検証する', () => {
+    const { root, modalRoot, storage } = mountTestApp((store) => {
+      seedFivePlayersWithSelf(store);
+      store.createSession({
+        id: 'sess-ref-sanma',
+        date: '2026-08-01',
+        gameFormat: 'THREE_PLAYER',
+        ruleId: 'rule-sanma-0-30',
+        playerIds: ['p1', 'p2', 'p3'],
+        rate: 50,
+        chipPrice: 100,
+      });
+    });
+
+    root.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
+    root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="rules"]').click();
+
+    // 初期状態は 4人用（プリセット5種）のみ表示
+    const fourBtn = root.querySelector('[data-action="switch-ledger-rule-format"][data-game-format="FOUR_PLAYER"]');
+    const threeBtn = root.querySelector('[data-action="switch-ledger-rule-format"][data-game-format="THREE_PLAYER"]');
+    assert.equal(fourBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(threeBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(root.querySelectorAll('[data-ledger-rule-row]').length, 5);
+
+    // 3人用へ切替 → 三麻プリセット3種のみ表示
+    threeBtn.click();
+    assert.equal(
+      root.querySelector('[data-action="switch-ledger-rule-format"][data-game-format="THREE_PLAYER"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    const sanmaRows = root.querySelectorAll('[data-ledger-rule-row]');
+    assert.equal(sanmaRows.length, 3);
+    assert.deepEqual(
+      sanmaRows.map((el) => el.dataset.ledgerRuleRow),
+      ['rule-sanma-0-20', 'rule-sanma-0-30', 'rule-sanma-simple']
+    );
+
+    // 参照中ルール（rule-sanma-0-30）は編集モーダルで削除ボタン非表示、かつ既存ルールの形式変更不可
+    root.querySelector('[data-action="open-edit-rule"][data-rule-id="rule-sanma-0-30"]').click();
+    assert.equal(modalRoot.querySelector('[data-action="confirm-delete-rule"]'), null);
+    assert.equal(modalRoot.querySelector('select[name="gameFormat"]'), null);
+    // 隠しフィールドを不正に FOUR_PLAYER へ書き換えて送信しても拒否され THREE_PLAYER のまま維持される
+    modalRoot.querySelector('input[name="gameFormat"]').value = 'FOUR_PLAYER';
+    modalRoot.querySelector('form[data-modal-form="rule"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.ok(modalRoot.querySelector('[role="dialog"]'), '既存ルールの形式変更はエラーで拒否されること');
+    const storedRefRule = JSON.parse(storage.getItem('janbo_auto_state_v1')).rules.find(
+      (r) => r.id === 'rule-sanma-0-30'
+    );
+    assert.equal(storedRefRule.gameFormat, 'THREE_PLAYER');
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 3人用選択中の新規作成は THREE_PLAYER・ウマ3順位のみ（uma3 非表示）・先頭追加
+    root.querySelector('[data-action="open-new-rule"]').click();
+    assert.equal(modalRoot.querySelector('[data-rule-modal-format]').dataset.ruleModalFormat, 'THREE_PLAYER');
+    assert.equal(modalRoot.querySelector('[data-rule-modal-format-label]').textContent, '3人用');
+    assert.ok(modalRoot.querySelector('input[name="uma0"]'));
+    assert.ok(modalRoot.querySelector('input[name="uma1"]'));
+    assert.ok(modalRoot.querySelector('input[name="uma2"]'));
+    assert.equal(modalRoot.querySelector('input[name="uma3"]'), null);
+
+    const nameInput = modalRoot.querySelector('#rule-name-input');
+    nameInput.value = '三麻カスタム0-25';
+    nameInput.dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    assert.match(modalRoot.querySelector('[data-rule-preview]').textContent, /1位.*2位.*3位/);
+    assert.doesNotMatch(modalRoot.querySelector('[data-rule-preview]').textContent, /4位/);
+    modalRoot.querySelector('input[name="uma0"]').value = '25';
+    modalRoot.querySelector('input[name="uma1"]').value = '0';
+    modalRoot.querySelector('input[name="uma2"]').value = '-25';
+    modalRoot.querySelector('form[data-modal-form="rule"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+    const afterCreateRows = root.querySelectorAll('[data-ledger-rule-row]');
+    assert.equal(afterCreateRows.length, 4);
+    assert.equal(afterCreateRows[0].querySelector('.flat-row-name').textContent, '三麻カスタム0-25');
+
+    // 複製も複製元形式（THREE_PLAYER）を維持して先頭追加
+    const createdRuleId = afterCreateRows[0].dataset.ledgerRuleRow;
+    root.querySelector(`[data-action="open-duplicate-rule"][data-rule-id="${createdRuleId}"]`).click();
+    assert.equal(modalRoot.querySelector('[data-rule-modal-format]').dataset.ruleModalFormat, 'THREE_PLAYER');
+    assert.equal(modalRoot.querySelector('input[name="uma3"]'), null);
+    modalRoot.querySelector('form[data-modal-form="rule"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(root.querySelectorAll('[data-ledger-rule-row]').length, 5);
+
+    // 参照中の対局を削除した後、3人用ルールを残り1件まで削除すると最後の1件は削除ボタン非表示になる（4人用は5件のまま独立）
+    root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
+    root.querySelector('[data-action="open-session"][data-session-id="sess-ref-sanma"]').click();
+    root.querySelector('[data-action="open-edit-session"]').click();
+    modalRoot.querySelector('[data-action="confirm-delete-session"]').click();
+    modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    root.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
+    root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="rules"]').click();
+    root.querySelector('[data-action="switch-ledger-rule-format"][data-game-format="THREE_PLAYER"]').click();
+
+    while (root.querySelectorAll('[data-ledger-rule-row]').length > 1) {
+      const targetId = root.querySelectorAll('[data-ledger-rule-row]')[0].dataset.ledgerRuleRow;
+      root.querySelector(`[data-action="open-edit-rule"][data-rule-id="${targetId}"]`).click();
+      assert.ok(modalRoot.querySelector('[data-action="confirm-delete-rule"]'));
+      modalRoot.querySelector('[data-action="confirm-delete-rule"]').click();
+      modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    }
+    const lastSanmaId = root.querySelectorAll('[data-ledger-rule-row]')[0].dataset.ledgerRuleRow;
+    root.querySelector(`[data-action="open-edit-rule"][data-rule-id="${lastSanmaId}"]`).click();
+    assert.equal(modalRoot.querySelector('[data-action="confirm-delete-rule"]'), null);
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+    root.querySelector('[data-action="switch-ledger-rule-format"][data-game-format="FOUR_PLAYER"]').click();
+    assert.equal(root.querySelectorAll('[data-ledger-rule-row]').length, 5);
+  });
+
+  it('新規対局・対局設定モーダルの4人/3人切替・0半荘時形式/入力方式切替・参加3〜5人制約・半荘後ロック・00100/00200 3人回し入力と集計＆テキストコピー・00500三麻バッジと形式フィルターを検証する', () => {
+    const { root, modalRoot, toastRoot } = mountTestApp((store) => {
+      seedFivePlayersWithSelf(store);
+      store.addPlayer({ id: 'p6', name: '六郎' });
+      // 4人セット対局を1件作成（ルール調整あり・比較用）
+      store.createSession({
+        id: 'sess-4p-base',
+        date: '2025-12-10',
+        gameFormat: 'FOUR_PLAYER',
+        ruleId: 'rule-one-three',
+        ruleAdjustment: { tieRule: 'seat' },
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 50,
+        chipPrice: 100,
+      });
+      store.addHalfGame('sess-4p-base', {
+        id: 'g-4p-1',
+        entries: [
+          { playerId: 'p1', seatOrder: 0, rawScore: 45000 },
+          { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 15000 },
+          { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+        ],
+      });
+    }, { referenceDate: '2026-08-15' });
+
+    // 1. 新規対局作成モーダル: 直近対局の 4人セット（ルール調整あり）が初期選択 → 3人セット へ切替で 3人用ルールのみ表示・調整リセット
+    root.querySelector('[data-action="open-new-session"]').click();
+    assert.equal(
+      modalRoot.querySelector('[data-action="select-session-game-format"][data-game-format="FOUR_PLAYER"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    assert.equal(modalRoot.querySelectorAll('#session-rule-input option').length, 5);
+    assert.ok(modalRoot.querySelector('[data-session-rule-adjusted]'));
+
+    modalRoot.querySelector('[data-action="select-session-game-format"][data-game-format="THREE_PLAYER"]').click();
+    assert.equal(
+      modalRoot.querySelector('[data-action="select-session-game-format"][data-game-format="THREE_PLAYER"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    assert.equal(modalRoot.querySelectorAll('#session-rule-input option').length, 3);
+    assert.equal(modalRoot.querySelector('#session-rule-input').value, 'rule-sanma-0-20');
+    assert.equal(modalRoot.querySelector('[data-session-rule-adjusted]'), null);
+
+    // 3人セット参加人数制約: 6人目選択は拒否（最大5人）、2人確定もエラー拒否
+    modalRoot.querySelector('[data-action="open-session-member-picker"]').click();
+    modalRoot.querySelector('[data-session-candidate-area] [data-player-id="p5"]').click();
+    assert.equal(modalRoot.querySelector('[data-session-selected-count]').textContent, '参加メンバー（5人）');
+    modalRoot.querySelector('[data-session-candidate-area] [data-player-id="p6"]').click();
+    assert.equal(modalRoot.querySelector('[data-session-selected-count]').textContent, '参加メンバー（5人）');
+    assert.match(toastRoot.textContent, /5人まで/);
+    // 一旦2人にして適用→確定エラーを検証
+    modalRoot.querySelector('[data-session-selected-list] [data-player-id="p5"]').click();
+    modalRoot.querySelector('[data-session-selected-list] [data-player-id="p4"]').click();
+    modalRoot.querySelector('[data-session-selected-list] [data-player-id="p3"]').click();
+    modalRoot.querySelector('[data-action="apply-session-member-picker"]').click();
+    assert.equal(modalRoot.querySelector('[data-session-selected-count]').textContent, '参加メンバー（2人）');
+    modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.ok(modalRoot.querySelector('form[data-modal-form="session"]'), '3人セットの2人確定はエラー拒否されること');
+    assert.match(toastRoot.textContent, /3人以上5人以下/);
+
+    // 4人回し（p1, p2, p3, p4）にして作成確定 → 00100 へ遷移
+    modalRoot.querySelector('[data-action="open-session-member-picker"]').click();
+    modalRoot.querySelector('[data-session-candidate-area] [data-player-id="p3"]').click();
+    modalRoot.querySelector('[data-session-candidate-area] [data-player-id="p4"]').click();
+    modalRoot.querySelector('[data-action="apply-session-member-picker"]').click();
+    modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(root.querySelector('.session-header-sub').textContent, '0半荘 / 三麻定番 (0-20)');
+
+    // 2. 0半荘時の対局設定モーダル: 対局形式・入力方式切替が可能で、4人セットへ切替→初期候補（調整あり）適用、3人セットへ戻し→三麻候補適用、point→raw 切替も正常動作
+    root.querySelector('[data-action="open-edit-session"]').click();
+    assert.equal(
+      modalRoot.querySelector('[data-action="select-session-game-format"][data-game-format="FOUR_PLAYER"]').disabled,
+      false
+    );
+    modalRoot.querySelector('[data-action="select-session-game-format"][data-game-format="FOUR_PLAYER"]').click();
+    assert.equal(modalRoot.querySelector('#session-rule-input').value, 'rule-one-three');
+    assert.ok(modalRoot.querySelector('[data-session-rule-adjusted]'));
+    modalRoot.querySelector('[data-action="select-session-game-format"][data-game-format="THREE_PLAYER"]').click();
+    assert.equal(modalRoot.querySelector('#session-rule-input').value, 'rule-sanma-0-20');
+    modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="point"]').click();
+    assert.equal(modalRoot.querySelector('#session-rule-input'), null);
+    modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="raw"]').click();
+    assert.equal(modalRoot.querySelector('#session-rule-input').value, 'rule-sanma-0-20');
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 3. 00100 3人セット4人回し: 半荘ポップアップが3枠表示（is-three-player）・抜け番切替「参加3人:」表示・2人入力で3人目自動入力
+    root.querySelector('[data-action="open-new-game-modal"]').click();
+    assert.ok(modalRoot.querySelector('.inline-score-grid.is-three-player'));
+    const scoreInputs = modalRoot.querySelectorAll('[data-inline-score]');
+    assert.equal(scoreInputs.length, 3);
+    assert.ok(modalRoot.querySelector('[data-participant-section]'));
+    assert.match(modalRoot.querySelector('[data-participant-section]').textContent, /参加3人:/);
+
+    scoreInputs[0].value = '450';
+    scoreInputs[0].dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    scoreInputs[1].value = '350';
+    scoreInputs[1].dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    assert.equal(scoreInputs[2].value, '250');
+    modalRoot.querySelector('[data-keypad-key="submit"]').click();
+    assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(root.querySelectorAll('.game-row').length, 1);
+    assert.equal(root.querySelectorAll('.score-cell-absent').length, 1);
+    assert.ok(root.querySelector('[data-action="open-fu-guide"]'));
+    assert.ok(root.querySelector('[data-action="open-yaku-guide"]'));
+
+    // 4. 半荘1件以上登録後は対局設定モーダルで対局形式・入力方式が非活性＋理由1行表示
+    root.querySelector('[data-action="open-edit-session"]').click();
+    assert.equal(
+      modalRoot.querySelector('[data-action="select-session-game-format"][data-game-format="FOUR_PLAYER"]').disabled,
+      true
+    );
+    assert.equal(
+      modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="point"]').disabled,
+      true
+    );
+    assert.equal(
+      modalRoot.querySelector('[data-input-mode-lock-note]').textContent.trim(),
+      '半荘が登録されているため対局形式・入力方式は変更できません'
+    );
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 5. 00200 対局集計: 参加メンバーの平均着順（1.00〜3.00）・抜け番0戦の「—」表示・テキストコピー出力
+    root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    assert.equal(root.querySelector('[data-settlement-avg-rank="p1"]').textContent, '1.00');
+    assert.equal(root.querySelector('[data-settlement-avg-rank="p2"]').textContent, '2.00');
+    assert.equal(root.querySelector('[data-settlement-avg-rank="p3"]').textContent, '3.00');
+    assert.equal(root.querySelector('[data-settlement-avg-rank="p4"]').textContent, '—');
+
+    root.querySelector('[data-action="copy-settlement-text"]').click();
+    const copyTextarea = modalRoot.querySelector('[data-copy-textarea]');
+    assert.ok(copyTextarea, '集計テキストコピー用ダイアログが開くこと');
+    assert.match(copyTextarea.value, /【雀卓 集計】/);
+    assert.match(copyTextarea.value, /平均着順 1\.00/);
+    assert.match(copyTextarea.value, /平均着順 —/);
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 6. 00500 対局一覧: 三麻バッジ・1着〜3着3行表示・フィルター(N)カウント連動と形式変更時の不一致ルールリセット
+    root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
+    const cards = root.querySelectorAll('[data-session-card]');
+    assert.equal(cards.length, 2);
+    const sanmaCard = cards.find((c) => c.dataset.sessionGameFormat === 'THREE_PLAYER');
+    const fourCard = cards.find((c) => c.dataset.sessionGameFormat === 'FOUR_PLAYER');
+    assert.equal(sanmaCard.querySelector('[data-session-format-badge="THREE_PLAYER"]').textContent, '三麻');
+    assert.equal(sanmaCard.querySelectorAll('[data-session-self-rank-row]').length, 3);
+    assert.equal(sanmaCard.querySelector('[data-session-self-rank-row="4"]'), null);
+    assert.equal(fourCard.querySelector('[data-session-format-badge]'), null);
+    assert.equal(fourCard.querySelectorAll('[data-session-self-rank-row]').length, 4);
+
+    // フィルターモーダル: 4人用ルールを選択後に「3人セット」へ切替えると不一致ルールが自動リセットされ、適用でフィルター(1)表示
+    root.querySelector('[data-action="open-session-list-filter"]').click();
+    const ruleSelect = modalRoot.querySelector('#session-filter-rule-input');
+    ruleSelect.value = 'rule-one-three';
+    ruleSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    const fmtSelect = modalRoot.querySelector('#session-filter-game-format-input');
+    fmtSelect.value = 'THREE_PLAYER';
+    fmtSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    assert.equal(modalRoot.querySelector('#session-filter-rule-input').value, '');
+    modalRoot.querySelector('form[data-modal-form="session-list-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(root.querySelector('[data-action="open-session-list-filter"]').textContent.trim(), 'フィルター(1)');
+    assert.equal(root.querySelectorAll('[data-session-card]').length, 1);
+    assert.equal(root.querySelector('[data-session-card]').dataset.sessionGameFormat, 'THREE_PLAYER');
+    root.querySelector('[data-action="reset-session-list-filter"]').click();
+    assert.equal(root.querySelector('[data-action="open-session-list-filter"]').textContent.trim(), 'フィルター');
+    assert.equal(root.querySelectorAll('[data-session-card]').length, 2);
+
+    // 7. CSS 定量基準確認（3人入力グリッド・ツールバー折り返し・3列ウマ入力幅）
+    const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+    assert.match(cssSource, /\.inline-score-grid\.is-three-player\s*\{/);
+    assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    assert.match(cssSource, /\.form-grid-3\s+input\s*\{[^}]*width:\s*100%;[^}]*min-width:\s*0;/s);
+  });
+
+  it('3人セット固定(抜け番非表示)・5人回し・ポイント入力(2人入力→3人目自動入力)・同点優先(2人/3人同点)・トビ・焼き鳥を検証する', () => {
+    const { root, modalRoot } = mountTestApp((store) => {
+      seedFivePlayersWithSelf(store);
+      // 3人固定・席順優先・トビON・焼き鳥ONの3人用ルールを作成
+      store.addRule({
+        id: 'rule-sanma-full',
+        name: '三麻席順トビ焼鳥',
+        gameFormat: 'THREE_PLAYER',
+        startPoints: 35000,
+        returnPoints: 40000,
+        uma: [20, 0, -20, null],
+        roundingUnit: 1000,
+        roundingMethod: 'goshya',
+        tieRule: 'seat',
+        tobiEnabled: true,
+        tobiBonus: 10,
+        hakoshita: true,
+        yakitoriEnabled: true,
+        yakitoriPenalty: 10,
+        yakitoriMode: 'top',
+      });
+      // 3人固定セッション
+      store.createSession({
+        id: 'sess-3p-fixed',
+        date: '2026-08-16',
+        gameFormat: 'THREE_PLAYER',
+        ruleId: 'rule-sanma-full',
+        playerIds: ['p1', 'p2', 'p3'],
+        rate: 50,
+        chipPrice: 100,
+      });
+      // 5人回しセッション
+      store.createSession({
+        id: 'sess-3p-5rot',
+        date: '2026-08-17',
+        gameFormat: 'THREE_PLAYER',
+        ruleId: 'rule-sanma-0-20',
+        playerIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+        rate: 50,
+        chipPrice: 100,
+      });
+      // 3人ポイント入力セッション
+      store.createSession({
+        id: 'sess-3p-point',
+        date: '2026-08-18',
+        gameFormat: 'THREE_PLAYER',
+        inputMode: 'point',
+        ruleId: null,
+        playerIds: ['p1', 'p2', 'p3'],
+        rate: 50,
+        chipPrice: 0,
+      });
+    });
+
+    // 1. 3人固定セッション: 抜け番切替非表示・2人同点/3人同点優先・トビ・焼き鳥表示＆登録
+    root.querySelector('[data-action="open-session"][data-session-id="sess-3p-fixed"]').click();
+    root.querySelector('[data-action="open-new-game-modal"]').click();
+    assert.equal(modalRoot.querySelector('[data-participant-section]'), null, '3人固定では抜け番切替非表示');
+    assert.ok(modalRoot.querySelector('[data-yakitori-section]'), '焼き鳥ON時は焼き鳥欄表示');
+
+    const inputs = modalRoot.querySelectorAll('[data-inline-score]');
+    // 3人同点（350 / 350 / 350）→ ↑/↓ 操作付き同点優先セクション表示
+    inputs[0].value = '350';
+    inputs[0].dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    inputs[1].value = '350';
+    inputs[1].dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    assert.equal(inputs[2].value, '350');
+    assert.ok(modalRoot.querySelector('[data-tie-section]'));
+    assert.equal(modalRoot.querySelectorAll('[data-action="move-tie-player"]').length, 6);
+
+    // 2人同点（550 / 550 / -50）→ トビ飛ばし相手選択＆2人同点1タップ選択表示
+    inputs[0].value = '550';
+    inputs[0].dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    inputs[1].value = '550';
+    inputs[1].dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    assert.equal(inputs[2].value, '-50');
+    assert.ok(modalRoot.querySelector('[data-tobi-section]'), 'マイナス素点発生時は飛ばし相手選択表示');
+    assert.equal(modalRoot.querySelectorAll('[data-action="set-tie-winner"]').length, 2);
+    // p2を上位選択・飛ばし相手p1・焼き鳥p3を指定して確定
+    modalRoot.querySelector('[data-action="set-tie-winner"][data-player-id="p2"]').click();
+    const tobiSelect = modalRoot.querySelector('[data-action="change-busted-by"][data-player-id="p3"]');
+    tobiSelect.value = 'p1';
+    tobiSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+    modalRoot.querySelector('[data-action="toggle-inline-yakitori"][data-player-id="p3"]').click();
+    modalRoot.querySelector('[data-keypad-key="submit"]').click();
+    assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(root.querySelectorAll('.game-row').length, 1);
+
+    // 2. 5人回しセッション: 場代割り勘初期値「参加半荘数で按分」・半荘ポップアップに5人分の抜け番切替表示
+    root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
+    root.querySelector('[data-action="open-session"][data-session-id="sess-3p-5rot"]').click();
+    root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    assert.equal(root.querySelector('#fee-split-select').value, 'games');
+    root.querySelector('[data-action="switch-screen"][data-screen="00100"]').click();
+    root.querySelector('[data-action="open-new-game-modal"]').click();
+    assert.equal(modalRoot.querySelectorAll('[data-action="toggle-inline-participant"]').length, 5);
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 3. 3人ポイント入力セッション: 2人入力で3人目自動入力・合計 0.0pt で確定
+    root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
+    root.querySelector('[data-action="open-session"][data-session-id="sess-3p-point"]').click();
+    root.querySelector('[data-action="open-new-game-modal"]').click();
+    const ptInputs = modalRoot.querySelectorAll('[data-inline-score]');
+    assert.equal(ptInputs.length, 3);
+    ptInputs[0].value = '32.5';
+    ptInputs[0].dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    ptInputs[1].value = '-10.2';
+    ptInputs[1].dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    assert.equal(ptInputs[2].value, '-22.3');
+    modalRoot.querySelector('[data-keypad-key="submit"]').click();
+    assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(root.querySelector('[data-score-footer-points="p3"]').textContent, '-22.3');
+  });
+
+  it('00600 通算成績・00700 対戦相手別成績の形式切替・不一致ルール解除・連対率(1〜2着)・推移粒度/対象年再判定・年別/月別推移と相手別成績の形式分離を検証する', () => {
+    const { root, modalRoot } = mountTestApp((store) => {
+      seedFivePlayersWithSelf(store);
+      // 4人セット: 2025年と2026年の2年間（初期粒度「年別」）
+      store.createSession({
+        id: 'sess-4p-2025',
+        date: '2025-11-10',
+        gameFormat: 'FOUR_PLAYER',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 50,
+        chipPrice: 0,
+      });
+      store.addHalfGame('sess-4p-2025', {
+        id: 'g-4p-2025-1',
+        entries: [
+          { playerId: 'p1', seatOrder: 0, rawScore: 45000 },
+          { playerId: 'p2', seatOrder: 1, rawScore: 30000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 15000 },
+          { playerId: 'p4', seatOrder: 3, rawScore: 10000 },
+        ],
+      });
+      store.createSession({
+        id: 'sess-4p-2026',
+        date: '2026-02-10',
+        gameFormat: 'FOUR_PLAYER',
+        ruleId: 'rule-one-three',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 50,
+        chipPrice: 0,
+      });
+      store.addHalfGame('sess-4p-2026', {
+        id: 'g-4p-2026-1',
+        entries: [
+          { playerId: 'p1', seatOrder: 0, rawScore: 20000 },
+          { playerId: 'p2', seatOrder: 1, rawScore: 40000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 25000 },
+          { playerId: 'p4', seatOrder: 3, rawScore: 15000 },
+        ],
+      });
+
+      // 3人セット: 2026年のみ（1年間なので初期粒度「月別」）、p1は1着1回・2着1回・3着1回 → 連対率 66.7%、平均着順 2.00
+      store.createSession({
+        id: 'sess-3p-2026',
+        date: '2026-08-15',
+        gameFormat: 'THREE_PLAYER',
+        ruleId: 'rule-sanma-0-20',
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 50,
+        chipPrice: 0,
+      });
+      store.addHalfGame('sess-3p-2026', {
+        id: 'g-3p-1',
+        entries: [
+          { playerId: 'p1', seatOrder: 0, rawScore: 45000 },
+          { playerId: 'p2', seatOrder: 1, rawScore: 35000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 25000 },
+        ],
+      });
+      store.addHalfGame('sess-3p-2026', {
+        id: 'g-3p-2',
+        entries: [
+          { playerId: 'p2', seatOrder: 0, rawScore: 45000 },
+          { playerId: 'p1', seatOrder: 1, rawScore: 35000 },
+          { playerId: 'p3', seatOrder: 2, rawScore: 25000 },
+        ],
+      });
+      store.addHalfGame('sess-3p-2026', {
+        id: 'g-3p-3',
+        entries: [
+          { playerId: 'p2', seatOrder: 0, rawScore: 45000 },
+          { playerId: 'p3', seatOrder: 1, rawScore: 35000 },
+          { playerId: 'p1', seatOrder: 2, rawScore: 25000 },
+        ],
+      });
+    }, { referenceDate: '2026-08-20' });
+
+    // 1. 00600 初期表示（4人セット・2年間）→ 4人戦成績・年別推移（2025, 2026）
+    root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
+    assert.equal(root.querySelector('[data-career-stats-card-title]').textContent, '4人戦成績');
+    assert.equal(root.querySelectorAll('[data-career-rank-row]').length, 4);
+    assert.equal(
+      root.querySelector('[data-monthly-stats-card]').dataset.periodStatsGranularity,
+      'yearly'
+    );
+    assert.equal(root.querySelectorAll('[data-yearly-row]').length, 2);
+
+    // 4人用ルールで絞り込み後に 3人セット へ切替 → ルール自動解除・3人戦成績・連対率66.7%(1〜2着)・月別(2026年)へ自動再判定
+    root.querySelector('[data-action="open-stats-filter"]').click();
+    modalRoot.querySelector('#stats-filter-rule').value = 'rule-one-three';
+    modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.match(root.querySelector('[data-stats-filter-summary]').textContent, /定番ワンスリー/);
+
+    root.querySelector('[data-action="set-stats-game-format"][data-game-format="THREE_PLAYER"]').click();
+    assert.equal(root.querySelector('[data-career-stats-card-title]').textContent, '3人戦成績');
+    assert.equal(root.querySelectorAll('[data-career-rank-row]').length, 3);
+    assert.equal(root.querySelector('[data-career-rank-row="4"]'), null);
+    assert.equal(root.querySelector('[data-summary-field="gamesPlayed"]').textContent, '3回');
+    assert.equal(root.querySelector('[data-summary-field="rentaiRate"]').textContent, '66.7%');
+    assert.equal(root.querySelector('[data-summary-field="averageRank"]').textContent, '2.00');
+    assert.equal(root.querySelector('[data-stats-filter-meta]'), null);
+    assert.equal(
+      root.querySelector('[data-monthly-stats-card]').dataset.periodStatsGranularity,
+      'monthly'
+    );
+    assert.equal(root.querySelector('[data-monthly-target-year]').textContent, '2026年');
+    assert.equal(root.querySelectorAll('[data-monthly-row]').length, 1);
+    assert.equal(root.querySelector('[data-monthly-row]').dataset.monthlyRow, '2026-08');
+
+    // 2. 00700 対戦相手別成績へ遷移すると 3人セット が引き継がれ、抜け番の p4 は含まれず p2・p3 のみ表示
+    root.querySelector('[data-action="open-opponent-stats"]').click();
+    assert.equal(
+      root.querySelector('[data-action="set-stats-game-format"][data-game-format="THREE_PLAYER"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    const oppCards3p = root.querySelectorAll('[data-opponent-card]').map((el) => el.dataset.opponentCard);
+    assert.equal(oppCards3p.length, 2);
+    assert.equal(oppCards3p.includes('p4'), false);
+
+    // 3. 00700 上で 4人セット へ切り替えると p4 を含む3人表示になり、00600 へ戻っても 4人セット（年別）が引き継がれる
+    root.querySelector('[data-action="set-stats-game-format"][data-game-format="FOUR_PLAYER"]').click();
+    assert.equal(root.querySelectorAll('[data-opponent-card]').length, 3);
+    root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
+    assert.equal(root.querySelector('[data-career-stats-card-title]').textContent, '4人戦成績');
+    assert.equal(
+      root.querySelector('[data-monthly-stats-card]').dataset.periodStatsGranularity,
+      'yearly'
+    );
   });
 });

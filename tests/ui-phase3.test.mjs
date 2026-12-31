@@ -2295,17 +2295,20 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
     assert.equal(JSON.parse(env.storage.getItem('janbo_auto_state_v1')).sessions.length, 0);
     assert.match(env.root.querySelector('[data-cloud-notice]').textContent, /既に削除/);
 
-    // 3. CSS 定量基準確認（360px 横はみ出し抑止・タップ領域 44×44px 以上・URL 折り返し）
+    // 3. CSS 定量基準確認（360px 横はみ出し抑止・タップ領域 44×44px 以上・URL 折り返し・3人麻雀切替ボタン）
     const css = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
     assert.match(css, /\.sync-bar-btn\s*\{[^}]*min-height:\s*44px[^}]*min-width:\s*44px/s);
     assert.match(css, /\.public-share-actions\s+\.btn\s*\{[^}]*min-height:\s*44px[^}]*min-width:\s*44px/s);
     assert.match(css, /\.public-share-url-box\s*\{[^}]*max-width:\s*100%[^}]*overflow-wrap:\s*anywhere/s);
     assert.match(css, /\.public-share-rotate-confirm\s*\{[^}]*max-width:\s*100%/s);
+    assert.match(css, /\.rule-format-btn,\s*\.stats-format-btn\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/s);
+    assert.match(css, /\.session-format-badge\s*\{/s);
 
-    // 4. 単一HTMLビルド検証: SessionRoomConnection・閲覧共有モーダルが含まれ file: 環境でエラー・外部通信ゼロで動作
+    // 4. 単一HTMLビルド検証: GameFormat・SessionRoomConnection・閲覧共有モーダルが含まれ file: 環境でエラー・外部通信ゼロで動作
     const builder = new SingleFileHtmlBuilder(rootDir);
     const html = builder.buildHtmlString();
     assert.doesNotMatch(html, /<script[^>]+src\s*=/i);
+    assert.match(html, /class GameFormat/);
     assert.match(html, /class SessionRoomConnection/);
     assert.match(html, /renderPublicShareModalContent/);
     assert.match(html, /syncSessionRoomConnection/);
@@ -2320,5 +2323,158 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
       console,
     };
     vm.runInNewContext(bundle, sandbox);
+  });
+
+  it('3人麻雀セット (THREE_PLAYER) の共有対局でリアルタイム session_updated スナップショット反映と閲覧共有公開ONが整合動作する (SCN-MJA-021 / SCN-MJA-022)', async () => {
+    const sanmaRule = {
+      scoringRuleId: 'rule-sanma-0-20',
+      ruleName: '三麻定番 (0-20)',
+      gameFormatType: 'THREE_PLAYER',
+      isPreset: true,
+      startScoreAmount: 35000,
+      returnScoreAmount: 40000,
+      uma1stTenth: 200,
+      uma2ndTenth: 0,
+      uma3rdTenth: -200,
+      uma4thTenth: null,
+      roundingUnitAmount: 1000,
+      roundingMethodType: 'goshya',
+      tieRuleType: 'split',
+      tobiEnabled: true,
+      tobiBonusTenth: 100,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenaltyTenth: 0,
+      yakitoriModeType: 'top',
+      displayOrder: 0,
+      lockVersion: 1,
+    };
+    const initialSanmaSession = {
+      gameSessionId: 'sess-sanma-rt',
+      gameDate: '2026-08-12',
+      gameFormatType: 'THREE_PLAYER',
+      memoText: '三麻リアルタイム',
+      inputModeType: 'raw',
+      scoringRuleId: sanmaRule.scoringRuleId,
+      appliedRule: createAppliedRuleFromSpec(sanmaRule),
+      pointRateAmount: 50,
+      chipRateAmount: 100,
+      tableFeeSplitType: 'equal',
+      shareScopeType: 'SHARED',
+      sessionStatus: 'ACTIVE',
+      createdUserId: 'u-self',
+      lockVersion: 1,
+      participants: [
+        { slotNo: 1, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '自分', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 2, participantType: 'USER', userId: 'u-friend', ownerUserId: null, guestPlayerId: null, displayName: '花子', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 3, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-taro', displayName: '太郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+      ],
+      halfGames: [],
+      settledTransfers: [],
+      openInvites: [],
+      publicShare: null,
+    };
+
+    const sockets = [];
+    const env = mountPhase3TestApp(undefined, {
+      webSocketFactory: (url) => {
+        const ws = new FakeWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      fetch: async (url, init = {}) => {
+        const method = init.method ?? 'GET';
+        if (url === '/api/v1/auth/otp/request' && method === 'POST') {
+          return createJsonResponse(202, { challengeId: 'ch-3p', expiresAt: '2026-08-12T12:10:00.000Z' });
+        }
+        if (url === '/api/v1/auth/otp/verify' && method === 'POST') {
+          return createJsonResponse(200, {
+            accessToken: 'at-3p-rt',
+            accessTokenExpiresAt: '2026-08-12T12:15:00.000Z',
+            refreshToken: 'rt-3p-rt',
+            refreshTokenExpiresAt: '2026-09-11T12:00:00.000Z',
+            user: { userId: 'u-self', displayName: '自分', friendCode: 'SELF0001', userStatus: 'ACTIVE', lockVersion: 1 },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap' && method === 'GET') {
+          return createJsonResponse(
+            200,
+            createBootstrapPayload({
+              guests: [
+                { guestPlayerId: 'g-taro', playerName: '太郎', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+              ],
+              rules: [createSampleRule(), sanmaRule],
+              sessions: [initialSanmaSession],
+            })
+          );
+        }
+        if (url === '/api/v1/sessions/sess-sanma-rt/ws-ticket' && method === 'POST') {
+          return createJsonResponse(200, {
+            ticket: 'tk-sanma-rt',
+            expiresAt: '2026-08-12T12:01:00.000Z',
+            gameSessionId: 'sess-sanma-rt',
+          });
+        }
+        if (url === '/api/v1/sessions/sess-sanma-rt/public-share' && method === 'PUT') {
+          return createJsonResponse(200, {
+            publicShare: {
+              publicToken: 'tok-sanma-pub',
+              publicEnabled: true,
+              tokenRotatedDatetime: '2026-08-12T12:00:00.000Z',
+              expiresDatetime: null,
+              lockVersion: 1,
+            },
+            shareUrl: 'https://jantaku.app/s/tok-sanma-pub',
+          });
+        }
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      },
+    });
+
+    // ログインして 3人セット共有対局を開く
+    await loginViaEmailOtp(env);
+
+    env.root.querySelector('header [data-action="switch-screen"][data-screen="00500"]').click();
+    assert.equal(
+      env.root.querySelector('[data-session-card="sess-sanma-rt"] [data-session-format-badge="THREE_PLAYER"]').textContent,
+      '三麻'
+    );
+    env.root.querySelector('[data-action="open-session"][data-session-id="sess-sanma-rt"]').click();
+    await env.app.lastRoomConnectResult();
+    assert.equal(sockets.length, 1);
+    sockets[0].open();
+
+    // 他端末から 3人半荘1戦が追加された session_updated を受信
+    const updatedSanmaSession = {
+      ...initialSanmaSession,
+      lockVersion: 2,
+      halfGames: [
+        {
+          halfGameId: 'hg-sanma-rt-1',
+          halfGameNo: 1,
+          lockVersion: 1,
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 45000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 35000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 25000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+          ],
+        },
+      ],
+    };
+    sockets[0].receiveJson({
+      type: 'session_updated',
+      gameSessionId: 'sess-sanma-rt',
+      lockVersion: 2,
+      session: updatedSanmaSession,
+    });
+    assert.equal(env.root.querySelectorAll('.game-row').length, 1);
+    assert.equal(env.root.querySelector('[data-score-footer-points="u-self"]').textContent, '+40');
+
+    // 閲覧共有公開 ON が動作すること
+    env.root.querySelector('[data-action="open-public-share-modal"]').click();
+    env.modalRoot.querySelector('[data-action="toggle-public-share"]').click();
+    await env.app.lastCloudActionResult();
+    assert.match(env.modalRoot.textContent, /https:\/\/jantaku\.app\/s\/tok-sanma-pub/);
+    env.app.sessionRoomConnection().disconnect();
   });
 });
