@@ -17313,6 +17313,223 @@ class QrCodeSvg {
   }
 }
 
+// --- src/ui/AppleAuthBridge.js ---
+/**
+ * iOS Capacitor ネイティブプラグイン（`SignInWithApple`）および Web 版 Apple JS SDK（`AppleID.auth`）から
+ * Sign in with Apple の資格情報（`idToken`・`authorizationCode`・`displayName`）を取得するブリッジクラスである。
+ * 認証プロバイダが利用できない環境や必須トークン欠落時は暗黙補完せず明示エラーを送出する。
+ */
+class AppleAuthBridge {
+  /** @type {{ isNativePlatform?: Function, Plugins?: { SignInWithApple?: { authorize?: Function } }, nativePromise?: Function }|null} */
+  #capacitor;
+  /** @type {{ auth?: { signIn?: Function } }|null} */
+  #appleIdGlobal;
+  /** @type {string} */
+  #scopes;
+
+  /**
+   * Capacitor ブリッジと Web 用 AppleID グローバル参照を受け取り認証ブリッジを生成する。
+   * @param {{
+   *   capacitor?: { isNativePlatform?: Function, Plugins?: { SignInWithApple?: { authorize?: Function } }, nativePromise?: Function }|null,
+   *   appleIdGlobal?: { auth?: { signIn?: Function } }|null,
+   *   scopes?: string
+   * }} [options] 初期化オプション
+   */
+  constructor(options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('AppleAuthBridge の設定オプションはオブジェクトである必要がある');
+    }
+    const {
+      capacitor = typeof globalThis !== 'undefined' && globalThis.Capacitor
+        ? globalThis.Capacitor
+        : null,
+      appleIdGlobal = typeof globalThis !== 'undefined' && globalThis.AppleID
+        ? globalThis.AppleID
+        : null,
+      scopes = 'email name',
+    } = options;
+
+    if (typeof scopes !== 'string' || scopes.trim().length === 0) {
+      throw new Error('AppleAuthBridge の scopes は非空文字列である必要がある');
+    }
+
+    this.#capacitor = capacitor;
+    this.#appleIdGlobal = appleIdGlobal;
+    this.#scopes = scopes.trim();
+  }
+
+  /**
+   * 現在の実行環境が Capacitor ネイティブアプリ環境であるかを判定する。
+   * @returns {boolean} ネイティブ環境であれば `true`
+   */
+  isNativePlatform() {
+    return Boolean(
+      this.#capacitor &&
+        typeof this.#capacitor.isNativePlatform === 'function' &&
+        this.#capacitor.isNativePlatform() === true
+    );
+  }
+
+  /**
+   * Capacitor ネイティブの `SignInWithApple` プラグインが利用可能かを判定する。
+   * @returns {boolean} ネイティブプラグイン呼び出し可能であれば `true`
+   */
+  hasNativePlugin() {
+    if (!this.isNativePlatform()) {
+      return false;
+    }
+    const plugin = this.#capacitor?.Plugins?.SignInWithApple;
+    if (plugin && typeof plugin.authorize === 'function') {
+      return true;
+    }
+    return typeof this.#capacitor?.nativePromise === 'function';
+  }
+
+  /**
+   * Web 環境の `AppleID.auth.signIn` が利用可能かを判定する。
+   * @returns {boolean} Web Apple JS SDK が利用可能であれば `true`
+   */
+  hasWebAppleId() {
+    return Boolean(
+      !this.isNativePlatform() &&
+        this.#appleIdGlobal &&
+        typeof this.#appleIdGlobal === 'object' &&
+        this.#appleIdGlobal.auth &&
+        typeof this.#appleIdGlobal.auth.signIn === 'function'
+    );
+  }
+
+  /**
+   * いずれかの Sign in with Apple 実行手段が利用可能であるかを判定する。
+   * @returns {boolean} 利用可能であれば `true`
+   */
+  isAvailable() {
+    return this.hasNativePlugin() || this.hasWebAppleId();
+  }
+
+  /**
+   * `CloudSyncClient` の `appleAuthProvider` へ渡すコールバック関数を返す。
+   * 利用可能な実行手段が存在しない環境では `null` を返し、`CloudSyncClient` 側の未提供エラー契約を維持する。
+   * @returns {(() => Promise<{ idToken: string, authorizationCode: string, displayName: string|null }>)|null} 認証プロバイダ関数または `null`
+   */
+  toProviderFunction() {
+    if (!this.isAvailable()) {
+      return null;
+    }
+    return () => this.authorize();
+  }
+
+  /**
+   * 実行環境に応じた Sign in with Apple 認証を実行し、正規化済みの資格情報を返す。
+   * トークン欠落や不正応答を検知した場合は暗黙補完せず明示エラーを送出する。
+   * @returns {Promise<{ idToken: string, authorizationCode: string, displayName: string|null }>} 正規化済み Apple 資格情報
+   */
+  async authorize() {
+    if (this.hasNativePlugin()) {
+      const payload = { scopes: this.#scopes };
+      const plugin = this.#capacitor?.Plugins?.SignInWithApple;
+      const rawResult =
+        plugin && typeof plugin.authorize === 'function'
+          ? await plugin.authorize(payload)
+          : await this.#capacitor.nativePromise('SignInWithApple', 'authorize', payload);
+      return this.normalizeNativeResponse(rawResult);
+    }
+
+    if (this.hasWebAppleId()) {
+      const rawResult = await this.#appleIdGlobal.auth.signIn();
+      return this.normalizeWebResponse(rawResult);
+    }
+
+    throw new Error('Sign in with Apple はこの環境では利用できません（認証プロバイダ未設定）。');
+  }
+
+  /**
+   * Capacitor ネイティブプラグイン応答から `idToken`・`authorizationCode`・`displayName` を抽出・検証する。
+   * @param {unknown} rawResult ネイティブプラグイン応答
+   * @returns {{ idToken: string, authorizationCode: string, displayName: string|null }} 正規化済み資格情報
+   */
+  normalizeNativeResponse(rawResult) {
+    const body =
+      rawResult && typeof rawResult === 'object' && rawResult.response && typeof rawResult.response === 'object'
+        ? rawResult.response
+        : rawResult;
+    if (!body || typeof body !== 'object') {
+      throw new Error('Sign in with Apple から有効な認証応答を取得できませんでした。');
+    }
+    const idToken =
+      typeof body.identityToken === 'string' && body.identityToken.trim().length > 0
+        ? body.identityToken.trim()
+        : typeof body.idToken === 'string' && body.idToken.trim().length > 0
+          ? body.idToken.trim()
+          : '';
+    const authorizationCode =
+      typeof body.authorizationCode === 'string' && body.authorizationCode.trim().length > 0
+        ? body.authorizationCode.trim()
+        : '';
+    if (idToken.length === 0 || authorizationCode.length === 0) {
+      throw new Error('Sign in with Apple から有効な認証トークンを取得できませんでした。');
+    }
+    const displayName = this.buildDisplayName(body.familyName, body.givenName);
+    return {
+      idToken,
+      authorizationCode,
+      displayName,
+    };
+  }
+
+  /**
+   * Web Apple JS SDK 応答から `idToken`・`authorizationCode`・`displayName` を抽出・検証する。
+   * @param {unknown} rawResult AppleID.auth.signIn 応答
+   * @returns {{ idToken: string, authorizationCode: string, displayName: string|null }} 正規化済み資格情報
+   */
+  normalizeWebResponse(rawResult) {
+    const auth =
+      rawResult && typeof rawResult === 'object' && rawResult.authorization && typeof rawResult.authorization === 'object'
+        ? rawResult.authorization
+        : null;
+    if (!auth) {
+      throw new Error('Sign in with Apple から有効な認証応答を取得できませんでした。');
+    }
+    const idToken = typeof auth.id_token === 'string' ? auth.id_token.trim() : '';
+    const authorizationCode = typeof auth.code === 'string' ? auth.code.trim() : '';
+    if (idToken.length === 0 || authorizationCode.length === 0) {
+      throw new Error('Sign in with Apple から有効な認証トークンを取得できませんでした。');
+    }
+    const nameObj =
+      rawResult.user && typeof rawResult.user === 'object' && rawResult.user.name && typeof rawResult.user.name === 'object'
+        ? rawResult.user.name
+        : null;
+    const displayName = this.buildDisplayName(nameObj?.lastName, nameObj?.firstName);
+    return {
+      idToken,
+      authorizationCode,
+      displayName,
+    };
+  }
+
+  /**
+   * 姓・名の情報から初回ログイン時の既定表示名（前後空白除去・最大16文字）を組み立てる。
+   * 双方未提供の場合は `null` を返す。
+   * @param {unknown} familyName 姓
+   * @param {unknown} givenName 名
+   * @returns {string|null} 結合済み表示名または `null`
+   */
+  buildDisplayName(familyName, givenName) {
+    const parts = [];
+    if (typeof familyName === 'string' && familyName.trim().length > 0) {
+      parts.push(familyName.trim());
+    }
+    if (typeof givenName === 'string' && givenName.trim().length > 0) {
+      parts.push(givenName.trim());
+    }
+    if (parts.length === 0) {
+      return null;
+    }
+    const combined = parts.join(' ').trim();
+    return combined.length > 16 ? combined.slice(0, 16) : combined;
+  }
+}
+
 // --- src/ui/CloudSyncClient.js ---
 /**
  * 雀卓のクラウド認証・アカウント管理・台帳/対局/フレンド/引き継ぎ/招待 API 通信およびメタデータ同期を担うクライアントクラスである。
@@ -23246,8 +23463,9 @@ const PRIVACY_SUPPORT_GUIDE = Object.freeze({
   policyHeading: 'データ保存方針・クラウド共有時の取り扱い（プライバシーポリシー）',
   policyItems: Object.freeze([
     '未ログイン時（単一端末完結モードおよび file: 単一HTML実行時）は、プレイヤー台帳・計算ルール・対局記録・集計記録を含むすべてのデータを外部サーバーへ送信せず、当該端末内の保存領域（Web環境ではブラウザのローカルストレージ、iOSアプリ環境ではアプリ専用永続ファイル領域）のみに保存します。',
-    '任意ログインによるクラウド共有機能を利用する場合は、アカウント認証・複数端末同期・共有対局のため、メールアドレス・ユーザーID・表示名・フレンドコードおよび同期対象の対局データ（プレイヤー・計算ルール・対局・半荘・集計記録）をクラウドサーバーへ送信・保存します。',
-    '広告配信・行動追跡（トラッキング）は行わず、JSONバックアップファイルの出力またはOS標準共有シートの起動は利用者が明示的に操作したときにのみ実行されます。アカウントおよびクラウド保存データは「アカウント」タブのアカウント削除からいつでも削除できます。',
+    '任意ログインによるクラウド共有機能を利用する場合は、アカウント認証・複数端末同期・リアルタイム共同入力・閲覧共有のため、メールアドレス（Apple 非公開リレーメール含む）・ユーザーID・表示名・フレンドコードおよび同期対象の対局データ（プレイヤー・計算ルール・対局・半荘・集計記録）をクラウド基盤（Cloudflare）へ送信・保存します。初回ログイン時の端末データアップロードは確認画面で選択した場合に限り実行します。',
+    '広告配信・行動追跡（トラッキング）は行わず、クラウド機能の提供に必要な範囲に限り外部サービス（Cloudflare・Resend・Apple）を利用します。URL・QRコードによる閲覧共有は公開ONにした単一対局のみ閲覧専用で表示し、公開OFF・URL再発行・対局削除により旧URLを即時無効化します。',
+    'JSONバックアップファイルの出力またはOS標準共有シートの起動は利用者が明示的に操作したときにのみ実行されます。アカウントおよびクラウド保存データは「アカウント」タブのアカウント削除からいつでも削除でき、Apple 連携トークンの失効と単独対局・個人情報の即時削除を行います（他者参加の共有対局は参加時点表示名のみの退会済み枠へ変換します）。',
   ]),
   supportHeading: 'サポート・お問い合わせ連絡先',
   supportDescription: '不具合の報告やご質問は、以下のサポート窓口（GitHub Issues）にて受け付けています。',
@@ -23363,6 +23581,14 @@ class JanboApp {
   #cloudRestorePromise;
   /** @type {boolean} */
   #onlineSyncBound;
+  /** @type {boolean} */
+  #nativeAppUrlBound;
+  /** @type {{ remove?: Function }|Promise<{ remove?: Function }>|null} */
+  #nativeAppUrlListenerHandle;
+  /** @type {Promise<any>|null} */
+  #nativeLaunchUrlPromise;
+  /** @type {Promise<any>|null} */
+  #lastNativeAppUrlPromise;
   /** @type {() => Date|string} */
   #referenceDateResolver;
   /**
@@ -23549,6 +23775,10 @@ class JanboApp {
     } else if (typeof window !== 'undefined' && window.localStorage) {
       resolvedCloudTokenStorage = window.localStorage;
     }
+    const resolvedAppleAuthProvider =
+      options.appleAuthProvider !== undefined
+        ? options.appleAuthProvider
+        : new AppleAuthBridge({ capacitor: this.#capacitor }).toProviderFunction();
     this.#cloudClient =
       options.cloudClient instanceof CloudSyncClient
         ? options.cloudClient
@@ -23557,7 +23787,7 @@ class JanboApp {
             fetch: options.fetch,
             tokenStorage: resolvedCloudTokenStorage,
             location: this.#location,
-            appleAuthProvider: options.appleAuthProvider ?? null,
+            appleAuthProvider: resolvedAppleAuthProvider,
             deviceName:
               options.deviceName ??
               (this.isNativePlatform() ? 'iOS App' : 'Web Browser'),
@@ -23628,6 +23858,10 @@ class JanboApp {
     this.#lastSyncFlushPromise = null;
     this.#cloudRestorePromise = null;
     this.#onlineSyncBound = false;
+    this.#nativeAppUrlBound = false;
+    this.#nativeAppUrlListenerHandle = null;
+    this.#nativeLaunchUrlPromise = null;
+    this.#lastNativeAppUrlPromise = null;
     this.#referenceDateResolver =
       typeof options.referenceDate === 'function'
         ? options.referenceDate
@@ -23703,6 +23937,13 @@ class JanboApp {
     } else if (bootInviteToken !== null && this.#cloudClient.isAuthenticated()) {
       void this.openInviteReceiveModalWithToken(bootInviteToken);
     }
+    if (
+      this.#bootError === null &&
+      this.#cloudClient.isCloudAvailable() &&
+      this.isNativePlatform()
+    ) {
+      this.bindNativeAppUrlListener();
+    }
   }
 
   /**
@@ -23765,6 +24006,161 @@ class JanboApp {
   }
 
   /**
+   * ネイティブ起動時の Universal Links（`App.getLaunchUrl`）処理の完了 Promise を返す。
+   * @returns {Promise<any>|null} 起動URL処理 Promise
+   */
+  nativeLaunchUrlResult() {
+    return this.#nativeLaunchUrlPromise;
+  }
+
+  /**
+   * 直近のネイティブ `appUrlOpen` イベント処理の完了 Promise を返す。
+   * @returns {Promise<any>|null} 直近の appUrlOpen 処理 Promise
+   */
+  lastNativeAppUrlResult() {
+    return this.#lastNativeAppUrlPromise;
+  }
+
+  /**
+   * Universal Links 処理中の障害を握り潰さずエラーバナーおよびトーストへ明示通知する。
+   * @param {unknown} err 発生した例外
+   * @param {string} prefix エラーメッセージ接頭辞
+   * @returns {{ handled: false, token: null, error: Error }} 失敗結果
+   */
+  reportNativeAppUrlError(err, prefix) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    this.#inlineBannerError = `${prefix}: ${error.message}`;
+    this.showToast(this.#inlineBannerError, { isError: true });
+    this.render({ skipModal: true });
+    return { handled: false, token: null, error };
+  }
+
+  /**
+   * 任意の URL 文字列（`/invite/<token>` パスまたは `?invite=<token>` クエリ）から対局招待トークンを抽出する。
+   * 招待 URL に該当しない場合は `null` を返す。
+   * @param {unknown} rawUrl 受信 URL 文字列
+   * @returns {string|null} 抽出された平文招待トークンまたは `null`
+   */
+  extractInviteTokenFromUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
+      return null;
+    }
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(rawUrl.trim());
+    } catch {
+      return null;
+    }
+    const pathMatch = parsedUrl.pathname.match(/(?:^|\/)invite\/([^/?#]+)/);
+    if (pathMatch && pathMatch[1]) {
+      try {
+        const decoded = decodeURIComponent(pathMatch[1]).trim();
+        if (decoded.length > 0) {
+          return decoded;
+        }
+      } catch {
+        return null;
+      }
+    }
+    const fromQuery = String(parsedUrl.searchParams.get('invite') ?? '').trim();
+    return fromQuery.length > 0 ? fromQuery : null;
+  }
+
+  /**
+   * Capacitor Universal Links（`appUrlOpen`・`getLaunchUrl`）で受信した URL を解釈し、招待リンクであれば招待受取導線を起動する。
+   * @param {unknown} rawUrl 受信 URL 文字列
+   * @returns {Promise<{ handled: boolean, token: string|null }>} 処理結果
+   */
+  async handleIncomingAppUrl(rawUrl) {
+    if (this.#bootError !== null || !this.#cloudClient.isCloudAvailable()) {
+      return { handled: false, token: null };
+    }
+    const token = this.extractInviteTokenFromUrl(rawUrl);
+    if (token === null) {
+      return { handled: false, token: null };
+    }
+    if (
+      this.#activeModal?.type === 'inviteReceive' &&
+      this.#activeModal.token === token
+    ) {
+      return { handled: true, token };
+    }
+    this.#pendingInviteToken = token;
+    if (this.#cloudRestorePromise !== null && !this.#cloudClient.isAuthenticated()) {
+      await this.#cloudRestorePromise;
+    }
+    if (this.#pendingCloudInitialSync) {
+      return { handled: true, token };
+    }
+    if (this.#cloudClient.isAuthenticated()) {
+      if (
+        this.#activeModal?.type === 'inviteReceive' &&
+        this.#activeModal.token === token
+      ) {
+        return { handled: true, token };
+      }
+      await this.openInviteReceiveModalWithToken(token);
+      return { handled: true, token };
+    }
+    this.openModal({
+      type: 'inviteReceive',
+      step: 'loginRequired',
+      token,
+      errorMessage: null,
+    });
+    return { handled: true, token };
+  }
+
+  /**
+   * Capacitor `@capacitor/app` プラグインの `appUrlOpen` リスナ登録および起動 URL（`getLaunchUrl`）確認を1回のみ実行する。
+   */
+  bindNativeAppUrlListener() {
+    if (this.#nativeAppUrlBound) {
+      return;
+    }
+    const appPlugin = this.#capacitor?.Plugins?.App;
+    if (!appPlugin || typeof appPlugin !== 'object') {
+      return;
+    }
+    this.#nativeAppUrlBound = true;
+    if (typeof appPlugin.addListener === 'function') {
+      this.#nativeAppUrlListenerHandle = appPlugin.addListener('appUrlOpen', (event) => {
+        this.#lastNativeAppUrlPromise = this.handleIncomingAppUrl(event?.url).catch((err) =>
+          this.reportNativeAppUrlError(err, '招待リンクの処理に失敗しました')
+        );
+      });
+    }
+    if (typeof appPlugin.getLaunchUrl === 'function') {
+      this.#nativeLaunchUrlPromise = Promise.resolve()
+        .then(() => appPlugin.getLaunchUrl())
+        .then((launchInfo) => {
+          if (launchInfo && typeof launchInfo.url === 'string' && launchInfo.url.trim().length > 0) {
+            return this.handleIncomingAppUrl(launchInfo.url);
+          }
+          return { handled: false, token: null };
+        })
+        .catch((err) => this.reportNativeAppUrlError(err, '起動URLの取得に失敗しました'));
+    }
+  }
+
+  /**
+   * 登録済みの Capacitor `appUrlOpen` リスナを解除する。
+   * @returns {Promise<void>} 解除完了 Promise
+   */
+  async unbindNativeAppUrlListener() {
+    const handleOrPromise = this.#nativeAppUrlListenerHandle;
+    this.#nativeAppUrlListenerHandle = null;
+    this.#nativeAppUrlBound = false;
+    if (!handleOrPromise) {
+      return;
+    }
+    const resolved = await Promise.resolve(handleOrPromise);
+    if (resolved && typeof resolved.remove === 'function') {
+      await Promise.resolve(resolved.remove());
+    }
+  }
+
+  /**
    * クラウド同期（台帳・対局 CRUD・キュー送信・招待）を実行可能なログイン済みかつ初回統合完了状態かを判定する。
    * @returns {boolean} クラウド同期有効状態であれば `true`
    */
@@ -23785,36 +24181,24 @@ class JanboApp {
     return this.#navigator?.onLine !== false;
   }
 
-  /**
-   * 実行ロケーション（`/invite/<token>` パスまたは `?invite=<token>` クエリ）から対局招待トークンを抽出する。
-   * 該当しない場合は `null` を返す。
-   * @returns {string|null} 抽出された平文招待トークンまたは `null`
-   */
+    /**
+     * 実行ロケーション（`/invite/<token>` パスまたは `?invite=<token>` クエリ）から対局招待トークンを抽出する。
+     * 該当しない場合は `null` を返す。
+     * @returns {string|null} 抽出された平文招待トークンまたは `null`
+     */
   extractInviteTokenFromLocation() {
     if (!this.#location || typeof this.#location !== 'object') {
       return null;
     }
     const pathname = typeof this.#location.pathname === 'string' ? this.#location.pathname : '';
-    const pathMatch = pathname.match(/(?:^|\/)invite\/([^/?#]+)/);
-    if (pathMatch && pathMatch[1]) {
-      try {
-        const decoded = decodeURIComponent(pathMatch[1]).trim();
-        if (decoded.length > 0) {
-          return decoded;
-        }
-      } catch {
-        return null;
-      }
-    }
     const search = typeof this.#location.search === 'string' ? this.#location.search : '';
-    if (search.length > 0) {
-      const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-      const fromQuery = String(params.get('invite') ?? '').trim();
-      if (fromQuery.length > 0) {
-        return fromQuery;
-      }
+    if (pathname.length === 0 && search.length === 0) {
+      return null;
     }
-    return null;
+    const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
+    const normalizedSearch =
+      search.length === 0 ? '' : search.startsWith('?') ? search : `?${search}`;
+    return this.extractInviteTokenFromUrl(`https://local.invalid${normalizedPath}${normalizedSearch}`);
   }
 
   /**
@@ -36235,13 +36619,23 @@ class JanboApp {
   }
 }
 
-function mountJanboAppWithStorage(root, modalRoot, toastRoot, storage, capacitor, cloudTokenStorage, cloudQueueStorage) {
+const DEFAULT_NATIVE_CLOUD_API_BASE_URL = "https://jantaku.app";
+function resolveDefaultCloudApiBaseUrl(isNative, loc) {
+  const protocol = loc && typeof loc.protocol === "string" ? loc.protocol : "";
+  if (protocol === "file:") return "";
+  if (isNative || protocol === "capacitor:" || protocol === "ionic:") {
+    return DEFAULT_NATIVE_CLOUD_API_BASE_URL;
+  }
+  return "";
+}
+function mountJanboAppWithStorage(root, modalRoot, toastRoot, storage, capacitor, cloudTokenStorage, cloudQueueStorage, cloudApiBaseUrl) {
   const app = new JanboApp({
     root,
     modalRoot,
     toastRoot,
     storage,
     capacitor,
+    cloudApiBaseUrl,
     cloudTokenStorage,
     cloudQueueStorage,
     location: window.location,
@@ -36257,6 +36651,7 @@ function startJanboApp() {
   if (!root || !modalRoot || !toastRoot) return;
   const capacitor = typeof window !== "undefined" && window.Capacitor ? window.Capacitor : null;
   const isNative = Boolean(capacitor && typeof capacitor.isNativePlatform === "function" && capacitor.isNativePlatform() === true);
+  const cloudApiBaseUrl = resolveDefaultCloudApiBaseUrl(isNative, window.location);
   let localStore = null;
   let localStoreError = null;
   try {
@@ -36272,14 +36667,14 @@ function startJanboApp() {
     });
     void nativeStorage.initialize().then(
       () => {
-        mountJanboAppWithStorage(root, modalRoot, toastRoot, nativeStorage, capacitor, localStore, localStore);
+        mountJanboAppWithStorage(root, modalRoot, toastRoot, nativeStorage, capacitor, localStore, localStore, cloudApiBaseUrl);
       },
       (initErr) => {
         const failedStorage = {
           getItem() { throw initErr instanceof Error ? initErr : new Error(String(initErr)); },
           setItem() { throw initErr instanceof Error ? initErr : new Error(String(initErr)); },
         };
-        mountJanboAppWithStorage(root, modalRoot, toastRoot, failedStorage, capacitor, localStore, localStore);
+        mountJanboAppWithStorage(root, modalRoot, toastRoot, failedStorage, capacitor, localStore, localStore, cloudApiBaseUrl);
       }
     );
     return;
@@ -36290,7 +36685,7 @@ function startJanboApp() {
         setItem() { throw localStoreError; },
       }
     : localStore;
-  mountJanboAppWithStorage(root, modalRoot, toastRoot, webStorage, capacitor, localStore, localStore);
+  mountJanboAppWithStorage(root, modalRoot, toastRoot, webStorage, capacitor, localStore, localStore, cloudApiBaseUrl);
 }
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", startJanboApp);

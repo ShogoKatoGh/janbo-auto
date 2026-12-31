@@ -11,6 +11,7 @@ import {
 import { MahjongTile } from './MahjongTile.js';
 import { MahjongHandDiagram } from './MahjongHandDiagram.js';
 import { BackupFileExporter } from './BackupFileExporter.js';
+import { AppleAuthBridge } from './AppleAuthBridge.js';
 import { CloudSyncClient } from './CloudSyncClient.js';
 import { SessionRoomConnection } from './SessionRoomConnection.js';
 import { PendingMutationQueue } from './PendingMutationQueue.js';
@@ -465,8 +466,9 @@ const PRIVACY_SUPPORT_GUIDE = Object.freeze({
   policyHeading: 'データ保存方針・クラウド共有時の取り扱い（プライバシーポリシー）',
   policyItems: Object.freeze([
     '未ログイン時（単一端末完結モードおよび file: 単一HTML実行時）は、プレイヤー台帳・計算ルール・対局記録・集計記録を含むすべてのデータを外部サーバーへ送信せず、当該端末内の保存領域（Web環境ではブラウザのローカルストレージ、iOSアプリ環境ではアプリ専用永続ファイル領域）のみに保存します。',
-    '任意ログインによるクラウド共有機能を利用する場合は、アカウント認証・複数端末同期・共有対局のため、メールアドレス・ユーザーID・表示名・フレンドコードおよび同期対象の対局データ（プレイヤー・計算ルール・対局・半荘・集計記録）をクラウドサーバーへ送信・保存します。',
-    '広告配信・行動追跡（トラッキング）は行わず、JSONバックアップファイルの出力またはOS標準共有シートの起動は利用者が明示的に操作したときにのみ実行されます。アカウントおよびクラウド保存データは「アカウント」タブのアカウント削除からいつでも削除できます。',
+    '任意ログインによるクラウド共有機能を利用する場合は、アカウント認証・複数端末同期・リアルタイム共同入力・閲覧共有のため、メールアドレス（Apple 非公開リレーメール含む）・ユーザーID・表示名・フレンドコードおよび同期対象の対局データ（プレイヤー・計算ルール・対局・半荘・集計記録）をクラウド基盤（Cloudflare）へ送信・保存します。初回ログイン時の端末データアップロードは確認画面で選択した場合に限り実行します。',
+    '広告配信・行動追跡（トラッキング）は行わず、クラウド機能の提供に必要な範囲に限り外部サービス（Cloudflare・Resend・Apple）を利用します。URL・QRコードによる閲覧共有は公開ONにした単一対局のみ閲覧専用で表示し、公開OFF・URL再発行・対局削除により旧URLを即時無効化します。',
+    'JSONバックアップファイルの出力またはOS標準共有シートの起動は利用者が明示的に操作したときにのみ実行されます。アカウントおよびクラウド保存データは「アカウント」タブのアカウント削除からいつでも削除でき、Apple 連携トークンの失効と単独対局・個人情報の即時削除を行います（他者参加の共有対局は参加時点表示名のみの退会済み枠へ変換します）。',
   ]),
   supportHeading: 'サポート・お問い合わせ連絡先',
   supportDescription: '不具合の報告やご質問は、以下のサポート窓口（GitHub Issues）にて受け付けています。',
@@ -582,6 +584,14 @@ export class JanboApp {
   #cloudRestorePromise;
   /** @type {boolean} */
   #onlineSyncBound;
+  /** @type {boolean} */
+  #nativeAppUrlBound;
+  /** @type {{ remove?: Function }|Promise<{ remove?: Function }>|null} */
+  #nativeAppUrlListenerHandle;
+  /** @type {Promise<any>|null} */
+  #nativeLaunchUrlPromise;
+  /** @type {Promise<any>|null} */
+  #lastNativeAppUrlPromise;
   /** @type {() => Date|string} */
   #referenceDateResolver;
   /**
@@ -768,6 +778,10 @@ export class JanboApp {
     } else if (typeof window !== 'undefined' && window.localStorage) {
       resolvedCloudTokenStorage = window.localStorage;
     }
+    const resolvedAppleAuthProvider =
+      options.appleAuthProvider !== undefined
+        ? options.appleAuthProvider
+        : new AppleAuthBridge({ capacitor: this.#capacitor }).toProviderFunction();
     this.#cloudClient =
       options.cloudClient instanceof CloudSyncClient
         ? options.cloudClient
@@ -776,7 +790,7 @@ export class JanboApp {
             fetch: options.fetch,
             tokenStorage: resolvedCloudTokenStorage,
             location: this.#location,
-            appleAuthProvider: options.appleAuthProvider ?? null,
+            appleAuthProvider: resolvedAppleAuthProvider,
             deviceName:
               options.deviceName ??
               (this.isNativePlatform() ? 'iOS App' : 'Web Browser'),
@@ -847,6 +861,10 @@ export class JanboApp {
     this.#lastSyncFlushPromise = null;
     this.#cloudRestorePromise = null;
     this.#onlineSyncBound = false;
+    this.#nativeAppUrlBound = false;
+    this.#nativeAppUrlListenerHandle = null;
+    this.#nativeLaunchUrlPromise = null;
+    this.#lastNativeAppUrlPromise = null;
     this.#referenceDateResolver =
       typeof options.referenceDate === 'function'
         ? options.referenceDate
@@ -922,6 +940,13 @@ export class JanboApp {
     } else if (bootInviteToken !== null && this.#cloudClient.isAuthenticated()) {
       void this.openInviteReceiveModalWithToken(bootInviteToken);
     }
+    if (
+      this.#bootError === null &&
+      this.#cloudClient.isCloudAvailable() &&
+      this.isNativePlatform()
+    ) {
+      this.bindNativeAppUrlListener();
+    }
   }
 
   /**
@@ -984,6 +1009,161 @@ export class JanboApp {
   }
 
   /**
+   * ネイティブ起動時の Universal Links（`App.getLaunchUrl`）処理の完了 Promise を返す。
+   * @returns {Promise<any>|null} 起動URL処理 Promise
+   */
+  nativeLaunchUrlResult() {
+    return this.#nativeLaunchUrlPromise;
+  }
+
+  /**
+   * 直近のネイティブ `appUrlOpen` イベント処理の完了 Promise を返す。
+   * @returns {Promise<any>|null} 直近の appUrlOpen 処理 Promise
+   */
+  lastNativeAppUrlResult() {
+    return this.#lastNativeAppUrlPromise;
+  }
+
+  /**
+   * Universal Links 処理中の障害を握り潰さずエラーバナーおよびトーストへ明示通知する。
+   * @param {unknown} err 発生した例外
+   * @param {string} prefix エラーメッセージ接頭辞
+   * @returns {{ handled: false, token: null, error: Error }} 失敗結果
+   */
+  reportNativeAppUrlError(err, prefix) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    this.#inlineBannerError = `${prefix}: ${error.message}`;
+    this.showToast(this.#inlineBannerError, { isError: true });
+    this.render({ skipModal: true });
+    return { handled: false, token: null, error };
+  }
+
+  /**
+   * 任意の URL 文字列（`/invite/<token>` パスまたは `?invite=<token>` クエリ）から対局招待トークンを抽出する。
+   * 招待 URL に該当しない場合は `null` を返す。
+   * @param {unknown} rawUrl 受信 URL 文字列
+   * @returns {string|null} 抽出された平文招待トークンまたは `null`
+   */
+  extractInviteTokenFromUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
+      return null;
+    }
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(rawUrl.trim());
+    } catch {
+      return null;
+    }
+    const pathMatch = parsedUrl.pathname.match(/(?:^|\/)invite\/([^/?#]+)/);
+    if (pathMatch && pathMatch[1]) {
+      try {
+        const decoded = decodeURIComponent(pathMatch[1]).trim();
+        if (decoded.length > 0) {
+          return decoded;
+        }
+      } catch {
+        return null;
+      }
+    }
+    const fromQuery = String(parsedUrl.searchParams.get('invite') ?? '').trim();
+    return fromQuery.length > 0 ? fromQuery : null;
+  }
+
+  /**
+   * Capacitor Universal Links（`appUrlOpen`・`getLaunchUrl`）で受信した URL を解釈し、招待リンクであれば招待受取導線を起動する。
+   * @param {unknown} rawUrl 受信 URL 文字列
+   * @returns {Promise<{ handled: boolean, token: string|null }>} 処理結果
+   */
+  async handleIncomingAppUrl(rawUrl) {
+    if (this.#bootError !== null || !this.#cloudClient.isCloudAvailable()) {
+      return { handled: false, token: null };
+    }
+    const token = this.extractInviteTokenFromUrl(rawUrl);
+    if (token === null) {
+      return { handled: false, token: null };
+    }
+    if (
+      this.#activeModal?.type === 'inviteReceive' &&
+      this.#activeModal.token === token
+    ) {
+      return { handled: true, token };
+    }
+    this.#pendingInviteToken = token;
+    if (this.#cloudRestorePromise !== null && !this.#cloudClient.isAuthenticated()) {
+      await this.#cloudRestorePromise;
+    }
+    if (this.#pendingCloudInitialSync) {
+      return { handled: true, token };
+    }
+    if (this.#cloudClient.isAuthenticated()) {
+      if (
+        this.#activeModal?.type === 'inviteReceive' &&
+        this.#activeModal.token === token
+      ) {
+        return { handled: true, token };
+      }
+      await this.openInviteReceiveModalWithToken(token);
+      return { handled: true, token };
+    }
+    this.openModal({
+      type: 'inviteReceive',
+      step: 'loginRequired',
+      token,
+      errorMessage: null,
+    });
+    return { handled: true, token };
+  }
+
+  /**
+   * Capacitor `@capacitor/app` プラグインの `appUrlOpen` リスナ登録および起動 URL（`getLaunchUrl`）確認を1回のみ実行する。
+   */
+  bindNativeAppUrlListener() {
+    if (this.#nativeAppUrlBound) {
+      return;
+    }
+    const appPlugin = this.#capacitor?.Plugins?.App;
+    if (!appPlugin || typeof appPlugin !== 'object') {
+      return;
+    }
+    this.#nativeAppUrlBound = true;
+    if (typeof appPlugin.addListener === 'function') {
+      this.#nativeAppUrlListenerHandle = appPlugin.addListener('appUrlOpen', (event) => {
+        this.#lastNativeAppUrlPromise = this.handleIncomingAppUrl(event?.url).catch((err) =>
+          this.reportNativeAppUrlError(err, '招待リンクの処理に失敗しました')
+        );
+      });
+    }
+    if (typeof appPlugin.getLaunchUrl === 'function') {
+      this.#nativeLaunchUrlPromise = Promise.resolve()
+        .then(() => appPlugin.getLaunchUrl())
+        .then((launchInfo) => {
+          if (launchInfo && typeof launchInfo.url === 'string' && launchInfo.url.trim().length > 0) {
+            return this.handleIncomingAppUrl(launchInfo.url);
+          }
+          return { handled: false, token: null };
+        })
+        .catch((err) => this.reportNativeAppUrlError(err, '起動URLの取得に失敗しました'));
+    }
+  }
+
+  /**
+   * 登録済みの Capacitor `appUrlOpen` リスナを解除する。
+   * @returns {Promise<void>} 解除完了 Promise
+   */
+  async unbindNativeAppUrlListener() {
+    const handleOrPromise = this.#nativeAppUrlListenerHandle;
+    this.#nativeAppUrlListenerHandle = null;
+    this.#nativeAppUrlBound = false;
+    if (!handleOrPromise) {
+      return;
+    }
+    const resolved = await Promise.resolve(handleOrPromise);
+    if (resolved && typeof resolved.remove === 'function') {
+      await Promise.resolve(resolved.remove());
+    }
+  }
+
+  /**
    * クラウド同期（台帳・対局 CRUD・キュー送信・招待）を実行可能なログイン済みかつ初回統合完了状態かを判定する。
    * @returns {boolean} クラウド同期有効状態であれば `true`
    */
@@ -1004,36 +1184,24 @@ export class JanboApp {
     return this.#navigator?.onLine !== false;
   }
 
-  /**
-   * 実行ロケーション（`/invite/<token>` パスまたは `?invite=<token>` クエリ）から対局招待トークンを抽出する。
-   * 該当しない場合は `null` を返す。
-   * @returns {string|null} 抽出された平文招待トークンまたは `null`
-   */
+    /**
+     * 実行ロケーション（`/invite/<token>` パスまたは `?invite=<token>` クエリ）から対局招待トークンを抽出する。
+     * 該当しない場合は `null` を返す。
+     * @returns {string|null} 抽出された平文招待トークンまたは `null`
+     */
   extractInviteTokenFromLocation() {
     if (!this.#location || typeof this.#location !== 'object') {
       return null;
     }
     const pathname = typeof this.#location.pathname === 'string' ? this.#location.pathname : '';
-    const pathMatch = pathname.match(/(?:^|\/)invite\/([^/?#]+)/);
-    if (pathMatch && pathMatch[1]) {
-      try {
-        const decoded = decodeURIComponent(pathMatch[1]).trim();
-        if (decoded.length > 0) {
-          return decoded;
-        }
-      } catch {
-        return null;
-      }
-    }
     const search = typeof this.#location.search === 'string' ? this.#location.search : '';
-    if (search.length > 0) {
-      const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-      const fromQuery = String(params.get('invite') ?? '').trim();
-      if (fromQuery.length > 0) {
-        return fromQuery;
-      }
+    if (pathname.length === 0 && search.length === 0) {
+      return null;
     }
-    return null;
+    const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
+    const normalizedSearch =
+      search.length === 0 ? '' : search.startsWith('?') ? search : `?${search}`;
+    return this.extractInviteTokenFromUrl(`https://local.invalid${normalizedPath}${normalizedSearch}`);
   }
 
   /**
