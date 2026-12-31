@@ -287,32 +287,62 @@ button:focus-visible,
   letter-spacing: -0.02em;
 }
 
-.header-actions {
+.session-fixed-header-row {
+  gap: 8px;
+}
+
+.session-header-controls {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.nav-tabs.session-header-nav {
+  display: flex;
   align-items: center;
   gap: 8px;
+  border-top: none;
+  padding-top: 0;
+}
+
+.session-fixed-header-row .session-header-nav-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .session-header-info {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 10px;
+  gap: 8px;
   min-width: 0;
+  padding: 2px 2px;
 }
 
 .session-header-title {
-  font-size: 17px;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  font-size: 16px;
+  font-weight: 700;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .session-header-sub {
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
 }
 
 /* 共通フラット一覧（多重枠を排し1px水平区切り線で高密度表示） */
@@ -1011,14 +1041,14 @@ button:focus-visible,
   padding: 16px 8px;
 }
 
-/* 00100: スコア帳カード上部ツールバー（換算枠・チップ枠・＋ 半荘追加の3要素横1列） */
+/* 00100: スコア帳カード上部ツールバー（換算枠・チップ枠の2要素横2列） */
 .score-card {
   padding: 12px 10px;
 }
 
 .score-card-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   gap: 8px;
   min-width: 0;
@@ -1105,12 +1135,6 @@ button:focus-visible,
 
 .unit-price-input:focus-visible {
   outline: none;
-}
-
-.score-add-game-btn {
-  min-height: 44px;
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .app-shell.has-fee-paid-keypad,
@@ -3507,7 +3531,9 @@ button:focus-visible,
 body.is-modal-open .scroll-top-btn,
 body.is-modal-open .session-fab-btn,
 .app-shell.has-unit-price-keypad .scroll-top-btn,
-.app-shell.has-fee-paid-keypad .scroll-top-btn {
+.app-shell.has-unit-price-keypad .session-fab-btn,
+.app-shell.has-fee-paid-keypad .scroll-top-btn,
+.app-shell.has-fee-paid-keypad .session-fab-btn {
   display: none;
 }
 

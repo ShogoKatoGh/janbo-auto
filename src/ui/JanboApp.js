@@ -2756,23 +2756,30 @@ export class JanboApp {
         ? this.renderNumericKeypadHtml({ allowSign: true, isFeePaidDock: true })
         : '';
     const showSessionFab = this.#activeScreen === '00500';
+    const showScoreAddFab =
+      this.#activeScreen === '00100' && this.#store.currentSession() !== null;
+    const hasFloatingPrimaryFab = showSessionFab || showScoreAddFab;
     const hasFixedHeader =
       this.#activeScreen === '00500' ||
       this.#activeScreen === '00600' ||
       this.#activeScreen === '00400' ||
-      this.#activeScreen === '00700';
+      this.#activeScreen === '00700' ||
+      this.#activeScreen === '00100' ||
+      this.#activeScreen === '00200';
     const appShellClass = [
       'app-shell',
       hasFixedHeader ? 'has-fixed-header' : '',
       showUnitPriceKeypad ? 'has-unit-price-keypad' : '',
       showFeePaidKeypad ? 'has-fee-paid-keypad' : '',
-      showSessionFab ? 'has-session-fab' : '',
+      hasFloatingPrimaryFab ? 'has-session-fab' : '',
     ]
       .filter(Boolean)
       .join(' ');
     const sessionFabHtml = showSessionFab
       ? '<button type="button" class="btn btn-primary session-fab-btn" data-action="open-new-session" aria-label="新規対局を作成" title="新規対局">＋</button>'
-      : '';
+      : showScoreAddFab
+        ? '<button type="button" class="btn btn-primary session-fab-btn" data-action="open-new-game-modal" aria-label="半荘を追加" title="半荘追加">＋</button>'
+        : '';
 
     this.#root.innerHTML = `
       <div class="${appShellClass}">
@@ -2883,11 +2890,6 @@ export class JanboApp {
     if (!session) {
       throw new Error('選択中の対局セッションが存在しない状態で1日の対局ヘッダーを描画できない');
     }
-    const rule = session.resolveRule(this.#store.rules());
-    const headerModeLabel =
-      rule !== null
-        ? `${rule.name()}${session.hasRuleAdjustment() ? '（調整あり）' : ''}`
-        : 'ポイント入力';
 
     const navItems = [
       { id: '00100', label: 'スコア帳' },
@@ -2895,26 +2897,42 @@ export class JanboApp {
     ];
 
     return `
-      <header class="app-header">
-        <div class="header-top">
-          <button type="button" class="btn" data-action="switch-screen" data-screen="00500">← 対局一覧</button>
-          <div class="header-actions">
-            <button type="button" class="btn" data-action="open-edit-session">対局設定</button>
+      <header class="app-header app-header-first-tier app-header-fixed">
+        <div class="header-top header-first-tier-row session-fixed-header-row">
+          <button type="button" class="btn session-header-nav-btn" data-action="switch-screen" data-screen="00500">← 対局一覧</button>
+          <div class="session-header-controls">
+            <nav class="nav-tabs session-header-nav" aria-label="メインナビゲーション">
+              ${navItems
+                .map(
+                  (item) =>
+                    `<button type="button" class="tab-btn session-header-nav-btn" data-action="switch-screen" data-screen="${item.id}" ${this.#activeScreen === item.id ? 'aria-current="page"' : ''}>${item.label}</button>`
+                )
+                .join('')}
+            </nav>
+            <button type="button" class="btn session-header-nav-btn" data-action="open-edit-session">対局設定</button>
           </div>
         </div>
-        <div class="session-header-info">
-          <h1 class="app-title session-header-title num">${this.escapeHtml(session.date())}</h1>
-          <span class="muted num session-header-sub">${session.gameCount()}半荘 / ${this.escapeHtml(headerModeLabel)}</span>
-        </div>
-        <nav class="nav-tabs" aria-label="メインナビゲーション">
-          ${navItems
-            .map(
-              (item) =>
-                `<button type="button" class="tab-btn" data-action="switch-screen" data-screen="${item.id}" ${this.#activeScreen === item.id ? 'aria-current="page"' : ''}>${item.label}</button>`
-            )
-            .join('')}
-        </nav>
       </header>
+    `;
+  }
+
+  /**
+   * 1日の対局画面（`00100`・`00200`）の固定ヘッダー直下に配置する1行対局情報バーのHTMLを組み立てる。
+   * 左端に主見出し（`<h1>`）として対局日、右端に半荘数および適用ルール名または `ポイント入力` を表示する。
+   * @param {import('../domain/GameSession.js').GameSession} session 表示中の対局セッション
+   * @returns {string} 対局情報バーHTML
+   */
+  renderSessionInfoBarHtml(session) {
+    const rule = session.resolveRule(this.#store.rules());
+    const headerModeLabel =
+      rule !== null
+        ? `${rule.name()}${session.hasRuleAdjustment() ? '（調整あり）' : ''}`
+        : 'ポイント入力';
+    return `
+      <div class="session-header-info">
+        <h1 class="app-title session-header-title num">${this.escapeHtml(session.date())}</h1>
+        <span class="muted num session-header-sub">${session.gameCount()}半荘 / ${this.escapeHtml(headerModeLabel)}</span>
+      </div>
     `;
   }
 
@@ -4061,6 +4079,7 @@ export class JanboApp {
     const chipActiveClass = activeUnitField === 'chip-price' ? ' is-keypad-active' : '';
 
     return `
+      ${this.renderSessionInfoBarHtml(session)}
       <section class="card score-card" aria-label="対局スコア帳">
         <div class="score-card-toolbar" data-score-toolbar>
           <div class="unit-price-group" role="group" aria-label="換算・チップ設定" data-unit-price-card>
@@ -4103,7 +4122,6 @@ export class JanboApp {
               />
             </div>
           </div>
-          <button type="button" class="btn btn-primary score-add-game-btn" data-action="open-new-game-modal">＋ 半荘追加</button>
         </div>
         <div class="score-table-wrap">
           <table class="score-table">
@@ -4114,7 +4132,7 @@ export class JanboApp {
               </tr>
             </thead>
             <tbody>
-              ${gameRowsHtml || `<tr><td colspan="${participantIds.length + 1}" class="score-empty-row muted">「＋ 半荘追加」から記録してください</td></tr>`}
+              ${gameRowsHtml || `<tr><td colspan="${participantIds.length + 1}" class="score-empty-row muted">右下の「＋」ボタンから記録してください</td></tr>`}
             </tbody>
             <tfoot>
               <tr>
@@ -5012,6 +5030,7 @@ export class JanboApp {
       .join('');
 
     return `
+      ${this.renderSessionInfoBarHtml(session)}
       <section class="card" aria-label="場代立替・割り勘方法" data-fee-settings-card>
         <div class="card-header">
           <h2 class="card-title">場代立替・割り勘方法</h2>
