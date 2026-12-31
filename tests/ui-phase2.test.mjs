@@ -3308,21 +3308,21 @@ describe('UI検証: ログイン時プレイヤー台帳5種別バッジ・ア�
     assert.equal(guestRow.querySelector('[data-ledger-player-badge="guest"]').textContent, 'ゲスト');
     assert.ok(guestRow.querySelector('[data-action="open-edit-player"]'));
 
-    // ④ 非フレンドログイン利用者 & 他者所有ゲスト: 共有メンバーバッジのみ（読取専用）
+    // ④ 非フレンドログイン利用者 & 他者所有ゲスト: ゲストバッジのみ（読取専用）
     const strangerRow = env.root.querySelector('[data-ledger-player-row="u-stranger"]');
     assert.equal(strangerRow.getAttribute('data-ledger-player-kind'), 'sharedMember');
-    assert.equal(strangerRow.querySelector('[data-ledger-player-badge="sharedMember"]').textContent, '共有メンバー');
+    assert.equal(strangerRow.querySelector('[data-ledger-player-badge="sharedMember"]').textContent, 'ゲスト');
     assert.equal(strangerRow.querySelector('button'), null);
 
     const otherGuestRow = env.root.querySelector('[data-ledger-player-row="guest_u-alice_g-other-1"]');
     assert.equal(otherGuestRow.getAttribute('data-ledger-player-kind'), 'sharedMember');
-    assert.equal(otherGuestRow.querySelector('[data-ledger-player-badge="sharedMember"]').textContent, '共有メンバー');
+    assert.equal(otherGuestRow.querySelector('[data-ledger-player-badge="sharedMember"]').textContent, 'ゲスト');
     assert.equal(otherGuestRow.querySelector('button'), null);
 
-    // ⑤ 退会済み: 退会済みバッジのみ（読取専用）
+    // ⑤ 退会済み: ゲストバッジのみ（読取専用）
     const withdrawnRow = env.root.querySelector('[data-ledger-player-row="withdrawn_sess-5types_s5"]');
     assert.equal(withdrawnRow.getAttribute('data-ledger-player-kind'), 'withdrawn');
-    assert.equal(withdrawnRow.querySelector('[data-ledger-player-badge="withdrawn"]').textContent, '退会済み');
+    assert.equal(withdrawnRow.querySelector('[data-ledger-player-badge="withdrawn"]').textContent, 'ゲスト');
     assert.equal(withdrawnRow.querySelector('button'), null);
 
     // 本人行の「アカウント」ボタンでアカウントタブへ切替
@@ -3509,7 +3509,7 @@ describe('UI検証: ログイン時プレイヤー台帳5種別バッジ・ア�
       assert.ok(secondChild && secondChild.classList.contains('ledger-player-main'));
     }
     const cssText = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
-    assert.match(cssText, /\.ledger-player-badge\s*\{[\s\S]*?justify-content:\s*center[\s\S]*?width:\s*80px[\s\S]*?var\(--surface-subtle\)/);
+    assert.match(cssText, /\.ledger-player-badge\s*\{[\s\S]*?justify-content:\s*center[\s\S]*?width:\s*calc\(4em \+ 14px\)[\s\S]*?var\(--surface-subtle\)/);
     assert.match(cssText, /\.ledger-player-badge-self\s*\{[\s\S]*?var\(--fg\)/);
     assert.match(cssText, /\.ledger-player-main\s*\{[\s\S]*?min-width:\s*0/);
     assert.match(cssText, /\.friend-alias-meta\s*\{[\s\S]*?border-top:\s*1px solid var\(--border\)/);
