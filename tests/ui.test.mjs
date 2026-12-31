@@ -3089,7 +3089,7 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     // 30年分では初期表示「年別」・30本の棒と30個のドットが実スロット幅内に収まり重ならないこと
     const svgYearly = root.querySelector('svg[data-balance-combo-svg]');
     assert.equal(svgYearly.dataset.trendGranularity, 'yearly');
-    assert.equal(svgYearly.getAttribute('viewBox'), '0 0 360 248');
+    assert.equal(svgYearly.getAttribute('viewBox'), '0 0 360 284');
     const yearlyBars = svgYearly.querySelectorAll('rect[data-combo-bar]');
     const yearlyDots = svgYearly.querySelectorAll('circle[data-combo-dot]');
     assert.equal(yearlyBars.length, 30);
@@ -3142,6 +3142,9 @@ describe('UI検証: 通算成績画面(00600)のユーザ変更・開閉絞り�
     assert.match(stylesCss, /\.flat-breakdown-trigger:active\s*\{/);
     assert.match(stylesCss, /\.yearly-row-trigger:active\s*\{/);
     assert.match(stylesCss, /\.combo-detail-close\s*\{[\s\S]*?min-width:\s*44px;[\s\S]*?min-height:\s*44px;/);
+    assert.match(stylesCss, /\.stats-svg-wrap\s*\{[\s\S]*?margin-inline:\s*-8px;/);
+    assert.doesNotMatch(stylesCss, /\.combo-card-head\s*\{[^}]*margin-bottom:/);
+    assert.doesNotMatch(stylesCss, /\.trend-year-nav\s*\{[^}]*margin-bottom:/);
     assert.match(stylesCss, /\.svg-grid-line\s*\{/);
     assert.match(stylesCss, /\.svg-selected-band\s*\{/);
     assert.match(stylesCss, /\.svg-combo-hit:focus-visible\s*\{/);
