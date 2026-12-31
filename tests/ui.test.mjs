@@ -1024,8 +1024,8 @@ describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人�
     backupInput.files = [{ name: 'janbo-auto-backup-2026-05-20.json', text: async () => backupJsonForInitial }];
     backupInput.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(backupEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'JSONバックアップを上書き復元');
-    backupEnv.modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
+    assert.equal(backupEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'JSONバックアップをインポート');
+    backupEnv.modalRoot.querySelector('[data-action="confirm-backup-overwrite"]').click();
     assert.equal(backupEnv.modalRoot.querySelector('[role="dialog"]'), null);
     assert.equal(backupEnv.root.querySelector('.banner-error'), null);
     assert.equal(backupEnv.root.querySelector('h1').textContent, '点箱');
@@ -6124,10 +6124,12 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
     destEnv.modalRoot.querySelector('[data-action="confirm-session-import"][data-conflict-mode="overwrite"]').click();
     assert.match(destEnv.toastRoot.textContent, /上書きインポートしました/);
 
-    // 同じ 00400 インポート導線で全バックアップJSONを選んだときは全バックアップ復元確認モーダルが開く
+    // 同じ 00400 インポート導線で全バックアップJSONを選んだときはバックアップ取込確認モーダルが開き、上書き復元とマージを選択できる
     const fullBackupJson = srcEnv.storage.getItem('janbo_auto_state_v1');
     await dispatchImportFile(destEnv, '#ledger-json-import', 'janbo-auto-backup-2026-07-01.json', fullBackupJson);
-    assert.equal(destEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'JSONバックアップを上書き復元');
+    assert.equal(destEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'JSONバックアップをインポート');
+    assert.ok(destEnv.modalRoot.querySelector('[data-action="confirm-backup-overwrite"]'));
+    assert.ok(destEnv.modalRoot.querySelector('[data-action="confirm-batch-merge"]'));
     destEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
 
     // 不正な exportType のJSONはエラー通知してモーダルを開かない
@@ -6547,5 +6549,243 @@ describe('UI検証: 00200 場代立替アプリ内数値キーパッド・場代
     submitNewSession();
     assert.equal(env.root.querySelector('#rate-input').value, '0');
     assert.equal(env.root.querySelector('#chip-price-input').value, '0');
+  });
+});
+
+describe('UI検証: バックアップJSONマージ選択・複数ファイル同時選択一括マージ・衝突解決連動 (RULE-00400-006 / RULE-00400-012 / RULE-00500-003 / SCN-MJA-016)', () => {
+  it('00400および初回自分登録モーダルでのバックアップJSONマージ／上書き選択、複数ファイル同時選択一括マージ、衝突切替時の内訳即時連動、0件バックアップ非活性、および復旧画面の単一限定を検証する', async () => {
+    const dispatchMultipleFiles = async (env, inputSelector, files) => {
+      const input =
+        env.root.querySelector(inputSelector) || env.modalRoot.querySelector(inputSelector);
+      assert.ok(input, `ファイル入力が見つからない: ${inputSelector}`);
+      input.files = files.map((f) => ({
+        name: f.name,
+        text: async () => f.content,
+      }));
+      input.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    // 送り元データ: 2対局入りバックアップJSON（1件は既存衝突、1件は新規）と、独立対局JSON1件
+    const srcStore = new JanboStore();
+    srcStore.initializeEmpty({ confirmed: true });
+    srcStore.registerInitialSelfPlayer({ id: 'sp1', name: '祥吾' });
+    srcStore.addPlayer({ id: 'sp2', name: 'ふじ' });
+    srcStore.addPlayer({ id: 'sp3', name: '亀井' });
+    srcStore.addPlayer({ id: 'sp4', name: '山上理久' });
+    srcStore.addPlayer({ id: 'sp5', name: '衝突専用太郎' });
+    srcStore.addRule({
+      id: 'rule-conflict-only',
+      name: '衝突専用ルール',
+      startPoints: 25000,
+      returnPoints: 30000,
+      uma: [25, 10, -10, -25],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: false,
+      tobiBonus: 0,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    srcStore.createSession({
+      id: 'sess-conflict-ui',
+      date: '2026-12-29',
+      memo: '更新版衝突対局',
+      inputMode: 'raw',
+      ruleId: 'rule-conflict-only',
+      playerIds: ['sp1', 'sp2', 'sp3', 'sp5'],
+      rate: 100,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+    srcStore.addHalfGame('sess-conflict-ui', {
+      id: 'g-c-1',
+      entries: [
+        { playerId: 'sp1', seatOrder: 0, rawScore: 35000, bustedBy: null, yakitori: false },
+        { playerId: 'sp2', seatOrder: 1, rawScore: 30000, bustedBy: null, yakitori: false },
+        { playerId: 'sp3', seatOrder: 2, rawScore: 20000, bustedBy: null, yakitori: false },
+        { playerId: 'sp5', seatOrder: 3, rawScore: 15000, bustedBy: null, yakitori: false },
+      ],
+    });
+    srcStore.createSession({
+      id: 'sess-new-ui',
+      date: '2026-12-26',
+      memo: '追加対局1',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['sp1', 'sp2', 'sp3', 'sp4'],
+      rate: 100,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+    srcStore.addHalfGame('sess-new-ui', {
+      id: 'g-n-1',
+      entries: [
+        { playerId: 'sp1', seatOrder: 0, rawScore: null, directPoint: 30, bustedBy: null, yakitori: false },
+        { playerId: 'sp2', seatOrder: 1, rawScore: null, directPoint: 10, bustedBy: null, yakitori: false },
+        { playerId: 'sp3', seatOrder: 2, rawScore: null, directPoint: -10, bustedBy: null, yakitori: false },
+        { playerId: 'sp4', seatOrder: 3, rawScore: null, directPoint: -30, bustedBy: null, yakitori: false },
+      ],
+    });
+    const backupWithTwo = srcStore.exportJson();
+    const sessionFile1 = srcStore.exportSessionJson('sess-new-ui');
+
+    const srcExtra = new JanboStore();
+    srcExtra.initializeEmpty({ confirmed: true });
+    srcExtra.addPlayer({ id: 'ep1', name: '祥吾' });
+    srcExtra.addPlayer({ id: 'ep2', name: 'ふじ' });
+    srcExtra.addPlayer({ id: 'ep3', name: '亀井' });
+    srcExtra.addPlayer({ id: 'ep4', name: 'たくや' });
+    srcExtra.createSession({
+      id: 'sess-extra-ui',
+      date: '2026-11-23',
+      memo: '追加対局2',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['ep1', 'ep2', 'ep3', 'ep4'],
+      rate: 100,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+    const sessionFile2 = srcExtra.exportSessionJson('sess-extra-ui');
+
+    const emptyBackupStore = new JanboStore();
+    emptyBackupStore.initializeEmpty({ confirmed: true });
+    const emptyBackupJson = emptyBackupStore.exportJson();
+
+    // 受け取り先端末: 既存対局1件（sess-conflict-ui）＋「自分」=祥吾
+    const destEnv = mountTestApp((store) => {
+      store.load();
+      store.registerInitialSelfPlayer({ id: 'p1', name: '祥吾' });
+      store.addPlayer({ id: 'p2', name: 'ふじ' });
+      store.addPlayer({ id: 'p3', name: '亀井' });
+      store.addPlayer({ id: 'p4', name: '黒瀬' });
+      store.createSession({
+        id: 'sess-conflict-ui',
+        date: '2026-12-29',
+        memo: '既存版メモ',
+        inputMode: 'point',
+        ruleId: null,
+        playerIds: ['p1', 'p2', 'p3', 'p4'],
+        rate: 100,
+        chipPrice: 200,
+        feeSplitMode: 'equal',
+      });
+    }, { referenceDate: '2026-12-31' });
+
+    // 00400「データ・案内」タブへ移動し、multiple属性の存在を確認
+    destEnv.root.querySelector('header [data-action="switch-screen"][data-screen="00400"]').click();
+    destEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="data"]').click();
+    const ledgerInput = destEnv.root.querySelector('#ledger-json-import');
+    assert.ok(ledgerInput.hasAttribute('multiple'));
+
+    // 1. 対局0件のバックアップJSON選択時はマージボタン非活性・警告表示・上書きボタン活性
+    await dispatchMultipleFiles(destEnv, '#ledger-json-import', [
+      { name: 'empty-backup.json', content: emptyBackupJson },
+    ]);
+    assert.equal(destEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'JSONバックアップをインポート');
+    assert.ok(destEnv.modalRoot.querySelector('[data-batch-import-empty-sessions]'));
+    assert.equal(destEnv.modalRoot.querySelector('[data-action="confirm-batch-merge"]').hasAttribute('disabled'), true);
+    assert.equal(destEnv.modalRoot.querySelector('[data-action="confirm-backup-overwrite"]').hasAttribute('disabled'), false);
+    destEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 2. 2対局入りバックアップJSON（1件衝突・1件新規）選択時: 初期は skip、切替で内訳が即時連動する
+    await dispatchMultipleFiles(destEnv, '#ledger-json-import', [
+      { name: 'backup-two.json', content: backupWithTwo },
+    ]);
+    assert.equal(destEnv.modalRoot.querySelectorAll('.btn-primary').length, 1);
+    assert.ok(destEnv.modalRoot.querySelector('[data-batch-import-conflict]'));
+    assert.equal(
+      destEnv.modalRoot.querySelector('[data-action="select-batch-conflict-mode"][data-conflict-mode="skip"]').getAttribute('aria-checked'),
+      'true'
+    );
+    assert.match(destEnv.modalRoot.querySelector('[data-batch-import-counts]').textContent, /1対局 \/ 1半荘（重複 1対局をスキップ）/);
+    assert.match(destEnv.modalRoot.querySelector('[data-batch-import-new-players]').textContent, /山上理久（1人）/);
+    assert.doesNotMatch(destEnv.modalRoot.querySelector('[data-batch-import-new-players]').textContent, /衝突専用太郎/);
+    assert.equal(destEnv.modalRoot.querySelector('[data-batch-import-new-rules]').textContent, 'なし');
+
+    // overwrite へ切り替えると 2対局・衝突専用太郎・衝突専用ルール へ即時連動する
+    destEnv.modalRoot.querySelector('[data-action="select-batch-conflict-mode"][data-conflict-mode="overwrite"]').click();
+    assert.match(destEnv.modalRoot.querySelector('[data-batch-import-counts]').textContent, /2対局 \/ 2半荘（新規 1・上書き 1）/);
+    assert.match(destEnv.modalRoot.querySelector('[data-batch-import-new-players]').textContent, /衝突専用太郎/);
+    assert.match(destEnv.modalRoot.querySelector('[data-batch-import-new-rules]').textContent, /衝突専用ルール（1件）/);
+
+    // skip へ戻して「既存データへマージ」実行
+    destEnv.modalRoot.querySelector('[data-action="select-batch-conflict-mode"][data-conflict-mode="skip"]').click();
+    destEnv.modalRoot.querySelector('[data-action="confirm-batch-merge"]').click();
+    assert.equal(destEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.match(destEnv.toastRoot.textContent, /1件の対局をマージしました（重複1件スキップ）/);
+    const afterMergeState = JSON.parse(destEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(afterMergeState.sessions.length, 2);
+    assert.equal(afterMergeState.selfPlayerId, 'p1');
+    assert.equal(afterMergeState.players.some((p) => p.name === '衝突専用太郎'), false);
+    assert.equal(afterMergeState.players.some((p) => p.name === '山上理久'), true);
+
+    // 3. 複数ファイル同時選択（対局JSON 2件、うち1件重複・1件新規）の一括マージ
+    await dispatchMultipleFiles(destEnv, '#ledger-json-import', [
+      { name: 'sess-new.json', content: sessionFile1 },
+      { name: 'sess-extra.json', content: sessionFile2 },
+    ]);
+    assert.equal(destEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '複数JSONをまとめてインポート');
+    assert.equal(destEnv.modalRoot.querySelector('[data-batch-import-file-count]').textContent, '2件');
+    assert.equal(destEnv.modalRoot.querySelectorAll('.btn-primary').length, 1);
+    destEnv.modalRoot.querySelector('[data-action="confirm-batch-merge"]').click();
+    assert.match(destEnv.toastRoot.textContent, /1件の対局をマージしました（重複1件スキップ）/);
+    const afterMultiState = JSON.parse(destEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(afterMultiState.sessions.length, 3);
+    assert.equal(afterMultiState.players.some((p) => p.name === 'たくや'), true);
+
+    // 4. 複数ファイル内に同一対局ID重複がある場合はエラー停止し既存データを変更しない
+    await dispatchMultipleFiles(destEnv, '#ledger-json-import', [
+      { name: 'dup1.json', content: sessionFile2 },
+      { name: 'dup2.json', content: sessionFile2 },
+    ]);
+    assert.equal(destEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.match(destEnv.root.querySelector('.banner-error[role="alert"]').textContent, /同一の対局セッションIDが重複/);
+
+    // 5. 初回自分登録モーダルからも複数ファイル同時選択で一括マージでき、multiple属性がある
+    const initialEnv = mountTestApp(undefined, { referenceDate: '2026-12-31' });
+    const initialInput = initialEnv.modalRoot.querySelector('#initial-self-json-import');
+    assert.ok(initialInput.hasAttribute('multiple'));
+    await dispatchMultipleFiles(initialEnv, '#initial-self-json-import', [
+      { name: 's1.json', content: sessionFile1 },
+      { name: 's2.json', content: sessionFile2 },
+    ]);
+    assert.equal(initialEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '複数JSONをまとめてインポート');
+    initialEnv.modalRoot.querySelector('[data-action="confirm-batch-merge"]').click();
+    assert.equal(initialEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(initialEnv.root.querySelectorAll('[data-session-card]').length, 2);
+
+    // 6. 起動エラー復旧画面（#boot-json-import）は multiple なし、複数ファイル投入時はエラーで拒否される
+    const brokenStorage = new MemoryStorage();
+    brokenStorage.setItem('janbo_auto_state_v1', '{broken');
+    const brokenEnv = mountTestApp(null, { storage: brokenStorage, referenceDate: '2026-12-31' });
+    const bootInput = brokenEnv.root.querySelector('#boot-json-import');
+    assert.equal(bootInput.hasAttribute('multiple'), false);
+    await dispatchMultipleFiles(brokenEnv, '#boot-json-import', [
+      { name: 'b1.json', content: backupWithTwo },
+      { name: 'b2.json', content: sessionFile2 },
+    ]);
+    assert.equal(brokenEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.match(brokenEnv.toastRoot.textContent, /単一の全バックアップJSONファイルのみ/);
+
+    // 7. CSS定量基準: 衝突解決ラジオボタンの44px以上タップ領域・8px間隔・定義済みCSS変数（--fg / --surface-subtle）使用を確認
+    const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+    const optionBlock = cssSource.match(/\.import-conflict-option\s*\{([^}]*)\}/)?.[1] ?? '';
+    const optionsGroupBlock = cssSource.match(/\.import-conflict-options\s*\{([^}]*)\}/)?.[1] ?? '';
+    const selectedBlock = cssSource.match(/\.import-conflict-option\.is-selected\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.ok(Number(optionBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
+    assert.ok(Number(optionsGroupBlock.match(/gap:\s*(\d+)px;/)?.[1]) >= 8);
+    assert.match(selectedBlock, /var\(--surface-subtle\)/);
+    assert.match(selectedBlock, /border-color:\s*var\(--fg\)/);
+    assert.match(selectedBlock, /color:\s*var\(--fg\)/);
+    const referencedVars = [...selectedBlock.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]);
+    assert.ok(referencedVars.length > 0);
+    for (const varName of referencedVars) {
+      assert.match(cssSource, new RegExp(`${varName}\\s*:`), `未定義のCSS変数が参照されている: ${varName}`);
+    }
   });
 });

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import * as domainExports from '../src/domain/index.js';
 import {
   AverageRank,
+  BatchSessionImportPlan,
   EffectiveRank,
   GameDate,
   GameSession,
@@ -6490,5 +6491,530 @@ describe('負の場代立替・場代総額マイナス抑止・対局JSON互換
     assert.equal(saveCount, savesBeforeInvalid);
     assert.equal(session.feePaidOf('p1'), -3000);
     assert.equal(session.feePaidOf('p2'), 6000);
+  });
+});
+
+describe('複数対局一括マージ取込ルール (RULE-00400-012 / SCN-MJA-016)', () => {
+  it('RULE-00400-012: 全バックアップJSONからの一括マージでバッチ横断プレイヤー統合・新規ルール先頭群配置・未参照台帳除外・既存自分維持・1回保存を検証する', () => {
+    // 送り元端末: 素点2対局（新規カスタムルール2種＋既存プリセット1種、うち1種は既存ルールとID衝突・設定違い）＋ポイント1対局＋対局未参照の余剰プレイヤー・余剰ルール
+    const srcStore = new JanboStore();
+    srcStore.initializeEmpty({ confirmed: true });
+    srcStore.registerInitialSelfPlayer({ id: 'src-p1', name: '祥吾' });
+    srcStore.addPlayer({ id: 'src-p2', name: 'ふじ' });
+    srcStore.addPlayer({ id: 'src-p3', name: '山上理久' });
+    srcStore.addPlayer({ id: 'src-p4', name: '亀井' });
+    srcStore.addPlayer({ id: 'src-p5', name: 'たくや' });
+    srcStore.addPlayer({ id: 'src-unused', name: '未参加太郎' });
+
+    // 既存プリセット rule-one-three と同一IDだが設定違いにするため、カスタムルール2種と未参照ルール1種を登録
+    srcStore.addRule({
+      id: 'rule-batch-1',
+      name: 'セット独自ルールA',
+      startPoints: 25000,
+      returnPoints: 30000,
+      uma: [25, 5, -5, -25],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    srcStore.addRule({
+      id: 'rule-conflict-id',
+      name: 'セット独自ルールB',
+      startPoints: 30000,
+      returnPoints: 30000,
+      uma: [20, 10, -10, -20],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'seat',
+      tobiEnabled: false,
+      tobiBonus: 0,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    srcStore.addRule({
+      id: 'rule-unused',
+      name: '未使用ルール',
+      startPoints: 25000,
+      returnPoints: 30000,
+      uma: [40, 10, -10, -40],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: false,
+      tobiBonus: 0,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+
+    // 対局1: 素点入力（rule-batch-1、トビ相手あり＋移動完了チェックあり）
+    srcStore.createSession({
+      id: 'sess-b1',
+      date: '2026-08-01',
+      memo: '夏合宿1日目',
+      inputMode: 'raw',
+      ruleId: 'rule-batch-1',
+      playerIds: ['src-p1', 'src-p2', 'src-p3', 'src-p4'],
+      rate: 100,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+    srcStore.addHalfGame('sess-b1', {
+      id: 'g-b1-1',
+      entries: [
+        { playerId: 'src-p1', seatOrder: 0, rawScore: 45000, bustedBy: null, yakitori: false },
+        { playerId: 'src-p2', seatOrder: 1, rawScore: 35000, bustedBy: null, yakitori: false },
+        { playerId: 'src-p3', seatOrder: 2, rawScore: 25000, bustedBy: null, yakitori: false },
+        { playerId: 'src-p4', seatOrder: 3, rawScore: -5000, bustedBy: 'src-p1', yakitori: false },
+      ],
+    });
+    srcStore.updateSessionChips('sess-b1', { 'src-p1': 2, 'src-p2': 0, 'src-p3': 0, 'src-p4': -2 });
+    const srcB1Settle = srcStore.settleSession('sess-b1');
+    const firstTransfer = srcB1Settle.transferAt(0);
+    srcStore.toggleTransferSettled('sess-b1', firstTransfer.fromPlayerId(), firstTransfer.toPlayerId());
+
+    // 対局2: 素点入力（rule-conflict-id、新規プレイヤー src-p3 を再参照＋src-p5 新規追加、負の場代立替・場代総額<0Pを含む）
+    srcStore.createSession({
+      id: 'sess-b2',
+      date: '2026-08-02',
+      memo: '',
+      inputMode: 'raw',
+      ruleId: 'rule-conflict-id',
+      playerIds: ['src-p1', 'src-p3', 'src-p4', 'src-p5'],
+      rate: 50,
+      chipPrice: 100,
+      feeSplitMode: 'equal',
+    });
+    srcStore.addHalfGame('sess-b2', {
+      id: 'g-b2-1',
+      entries: [
+        { playerId: 'src-p1', seatOrder: 0, rawScore: 40000, bustedBy: null, yakitori: false },
+        { playerId: 'src-p3', seatOrder: 1, rawScore: 32000, bustedBy: null, yakitori: false },
+        { playerId: 'src-p4', seatOrder: 2, rawScore: 28000, bustedBy: null, yakitori: false },
+        { playerId: 'src-p5', seatOrder: 3, rawScore: 20000, bustedBy: null, yakitori: false },
+      ],
+    });
+    srcStore.updateSessionFeePayments('sess-b2', {
+      'src-p1': -500,
+      'src-p3': 0,
+      'src-p4': 0,
+      'src-p5': 0,
+    });
+
+    // 対局3: ポイント入力（rule-batch-1 の再参照はなし、src-p5 を再参照）
+    srcStore.createSession({
+      id: 'sess-b3',
+      date: '2026-08-03',
+      memo: 'ポイント記録',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['src-p1', 'src-p2', 'src-p3', 'src-p5'],
+      rate: 100,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+    srcStore.addHalfGame('sess-b3', {
+      id: 'g-b3-1',
+      entries: [
+        { playerId: 'src-p1', seatOrder: 0, rawScore: null, directPoint: 30, bustedBy: null, yakitori: false },
+        { playerId: 'src-p2', seatOrder: 1, rawScore: null, directPoint: 10, bustedBy: null, yakitori: false },
+        { playerId: 'src-p3', seatOrder: 2, rawScore: null, directPoint: -10, bustedBy: null, yakitori: false },
+        { playerId: 'src-p5', seatOrder: 3, rawScore: null, directPoint: -30, bustedBy: null, yakitori: false },
+      ],
+    });
+
+    const backupJson = srcStore.exportJson();
+
+    // 受け取り先端末: 既存プレイヤー3名（祥吾・ふじ・黒瀬、「自分」=黒瀬）、既存カスタムルール rule-conflict-id（設定違い）、既存1対局
+    let saveCount = 0;
+    const countingStorage = {
+      data: new Map(),
+      getItem(k) {
+        return this.data.has(k) ? this.data.get(k) : null;
+      },
+      setItem(k, v) {
+        saveCount += 1;
+        this.data.set(k, String(v));
+      },
+      removeItem(k) {
+        this.data.delete(k);
+      },
+    };
+    const destStore = new JanboStore({ storage: countingStorage });
+    destStore.initializeEmpty({ confirmed: true });
+    destStore.registerInitialSelfPlayer({ id: 'dest-self', name: '黒瀬' });
+    destStore.addPlayer({ id: 'dest-p1', name: '祥吾' });
+    destStore.addPlayer({ id: 'dest-p2', name: 'ふじ' });
+    destStore.addPlayer({ id: 'dest-p4', name: 'ぜに' });
+    destStore.addRule({
+      id: 'rule-conflict-id',
+      name: '既存側同名ID別設定ルール',
+      startPoints: 25000,
+      returnPoints: 30000,
+      uma: [15, 5, -5, -15],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: true,
+      tobiBonus: 10,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    destStore.createSession({
+      id: 'sess-existing',
+      date: '2026-07-01',
+      memo: '既存対局',
+      inputMode: 'raw',
+      ruleId: 'rule-one-three',
+      playerIds: ['dest-self', 'dest-p1', 'dest-p2', 'dest-p4'],
+      rate: 100,
+      chipPrice: 200,
+      feeSplitMode: 'equal',
+    });
+
+    // 事前計画（confirmed: false）は既存データを一切変更しない
+    const savesBeforePlan = saveCount;
+    const preview = destStore.importBatchSessions([backupJson], { confirmed: false });
+    assert.equal(preview.validated, true);
+    assert.equal(preview.imported, false);
+    assert.equal(preview.plan instanceof BatchSessionImportPlan, true);
+    assert.equal(preview.plan.sourceKind(), 'backup');
+    assert.equal(preview.plan.fileCount(), 1);
+    assert.equal(preview.plan.totalSessionCount(), 3);
+    assert.equal(preview.plan.totalGameCount(), 3);
+    assert.equal(preview.plan.hasAnyConflict(), false);
+    assert.equal(preview.plan.canMerge(), true);
+    assert.equal(saveCount, savesBeforePlan);
+
+    const resolvedPreview = preview.plan.resolveForMode('add');
+    assert.deepEqual(resolvedPreview.matchedPlayerNames, ['祥吾', 'ふじ']);
+    assert.deepEqual(
+      resolvedPreview.newPlayerSpecs.map((p) => p.name),
+      ['山上理久', '亀井', 'たくや']
+    );
+    assert.deepEqual(
+      resolvedPreview.newRuleCandidates.map((r) => r.name()),
+      ['セット独自ルールA', 'セット独自ルールB']
+    );
+
+    // 確定マージ実行（永続保存は1回のみ）
+    const result = destStore.importBatchSessions([backupJson], { confirmed: true, conflictMode: 'add' });
+    assert.equal(result.imported, true);
+    assert.equal(saveCount, savesBeforePlan + 1);
+    assert.deepEqual(result.importedSessionIds, ['sess-b1', 'sess-b2', 'sess-b3']);
+
+    // 既存の「自分」設定（黒瀬）は変更されない・未参照プレイヤー/未参照ルールは追加されない
+    assert.equal(destStore.selfPlayerId(), 'dest-self');
+    assert.equal(destStore.currentSessionId(), 'sess-b3');
+    assert.equal(destStore.players().count(), 7);
+    assert.equal(destStore.players().findByName('未参加太郎'), null);
+    assert.equal(destStore.sessions().count(), 4);
+
+    // 新規カスタムルール2種はバッチ内出現順で計算ルール台帳の先頭群（1件目・2件目）へ配置され、ID衝突ルールは別ID採番される
+    const destRuleList = [...destStore.rules()];
+    assert.equal(destRuleList[0].name(), 'セット独自ルールA');
+    assert.equal(destRuleList[0].isPreset(), false);
+    assert.equal(destRuleList[1].name(), 'セット独自ルールB');
+    assert.equal(destRuleList[1].isPreset(), false);
+    assert.notEqual(destRuleList[1].id(), 'rule-conflict-id');
+    assert.equal(destStore.rules().getById('rule-conflict-id').name(), '既存側同名ID別設定ルール');
+    assert.equal(destRuleList.some((r) => r.name() === '未使用ルール'), false);
+
+    // バッチ横断で同一新規プレイヤーIDへ統一され、飛ばし相手・移動完了状態・負の場代総額も整合復元されている
+    const rikuId = destStore.players().findByName('山上理久').id();
+    const kameiId = destStore.players().findByName('亀井').id();
+    const takuyaId = destStore.players().findByName('たくや').id();
+    const b1 = destStore.sessions().getById('sess-b1');
+    assert.equal(b1.hasParticipant('dest-p1'), true);
+    assert.equal(b1.hasParticipant('dest-p2'), true);
+    assert.equal(b1.hasParticipant(rikuId), true);
+    assert.equal(b1.hasParticipant(kameiId), true);
+    const b1Game = [...b1.gamesIterable()][0];
+    assert.equal(b1Game.entryFor(kameiId).bustedBy(), 'dest-p1');
+    const destB1Settle = destStore.settleSession('sess-b1');
+    assert.equal(destB1Settle.transferAt(0).isSettled(), true);
+    assert.equal(destStore.settleSession('sess-b2').hasNegativeTotalFee(), true);
+    assert.equal(destStore.sessions().getById('sess-b2').hasParticipant(rikuId), true);
+    assert.equal(destStore.sessions().getById('sess-b3').hasParticipant(takuyaId), true);
+    assert.equal(destStore.sessions().getById('sess-b3').isPointInput(), true);
+  });
+
+  it('RULE-00400-012: 複数ファイル混在選択時の衝突解決3方式（skip / overwrite / duplicate）、スキップ専用台帳非追加、全件スキップ、半荘ID衝突回避を検証する', () => {
+    const srcA = new JanboStore();
+    srcA.initializeEmpty({ confirmed: true });
+    srcA.addPlayer({ id: 'a1', name: '東家' });
+    srcA.addPlayer({ id: 'a2', name: '南家' });
+    srcA.addPlayer({ id: 'a3', name: '西家' });
+    srcA.addPlayer({ id: 'a4', name: 'スキップ専用太郎' });
+    srcA.addRule({
+      id: 'rule-skip-only',
+      name: 'スキップ専用ルール',
+      startPoints: 25000,
+      returnPoints: 30000,
+      uma: [35, 10, -10, -35],
+      roundingUnit: 1000,
+      roundingMethod: 'goshya',
+      tieRule: 'split',
+      tobiEnabled: false,
+      tobiBonus: 0,
+      hakoshita: true,
+      yakitoriEnabled: false,
+      yakitoriPenalty: 0,
+      yakitoriMode: 'top',
+    });
+    srcA.createSession({
+      id: 'sess-shared',
+      date: '2026-09-01',
+      memo: '更新版メモ',
+      inputMode: 'raw',
+      ruleId: 'rule-skip-only',
+      playerIds: ['a1', 'a2', 'a3', 'a4'],
+      rate: 100,
+      chipPrice: 100,
+      feeSplitMode: 'equal',
+    });
+    srcA.addHalfGame('sess-shared', {
+      id: 'g-collide-other',
+      entries: [
+        { playerId: 'a1', seatOrder: 0, rawScore: 40000, bustedBy: null, yakitori: false },
+        { playerId: 'a2', seatOrder: 1, rawScore: 30000, bustedBy: null, yakitori: false },
+        { playerId: 'a3', seatOrder: 2, rawScore: 20000, bustedBy: null, yakitori: false },
+        { playerId: 'a4', seatOrder: 3, rawScore: 10000, bustedBy: null, yakitori: false },
+      ],
+    });
+    const sessionJsonConflict = srcA.exportSessionJson('sess-shared');
+
+    const srcB = new JanboStore();
+    srcB.initializeEmpty({ confirmed: true });
+    srcB.addPlayer({ id: 'b1', name: '東家' });
+    srcB.addPlayer({ id: 'b2', name: '南家' });
+    srcB.addPlayer({ id: 'b3', name: '西家' });
+    srcB.addPlayer({ id: 'b4', name: '新規参加者' });
+    srcB.createSession({
+      id: 'sess-new-from-file',
+      date: '2026-09-02',
+      memo: '新規対局',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['b1', 'b2', 'b3', 'b4'],
+      rate: 50,
+      chipPrice: 100,
+      feeSplitMode: 'equal',
+    });
+    srcB.addHalfGame('sess-new-from-file', {
+      id: 'g-collide-other',
+      entries: [
+        { playerId: 'b1', seatOrder: 0, rawScore: null, directPoint: 20, bustedBy: null, yakitori: false },
+        { playerId: 'b2', seatOrder: 1, rawScore: null, directPoint: 10, bustedBy: null, yakitori: false },
+        { playerId: 'b3', seatOrder: 2, rawScore: null, directPoint: -10, bustedBy: null, yakitori: false },
+        { playerId: 'b4', seatOrder: 3, rawScore: null, directPoint: -20, bustedBy: null, yakitori: false },
+      ],
+    });
+    const backupJsonNew = srcB.exportJson();
+
+    const makeDestStore = () => {
+      const store = new JanboStore();
+      store.initializeEmpty({ confirmed: true });
+      store.registerInitialSelfPlayer({ id: 'd1', name: '東家' });
+      store.addPlayer({ id: 'd2', name: '南家' });
+      store.addPlayer({ id: 'd3', name: '西家' });
+      store.addPlayer({ id: 'd4', name: '北家' });
+      // 既存別セッションに g-collide-other を持たせて半荘ID衝突回避を検証
+      store.createSession({
+        id: 'sess-other',
+        date: '2026-08-20',
+        memo: '他セッション',
+        inputMode: 'point',
+        ruleId: null,
+        playerIds: ['d1', 'd2', 'd3', 'd4'],
+        rate: 50,
+        chipPrice: 100,
+        feeSplitMode: 'equal',
+      });
+      store.addHalfGame('sess-other', {
+        id: 'g-collide-other',
+        entries: [
+          { playerId: 'd1', seatOrder: 0, rawScore: null, directPoint: 10, bustedBy: null, yakitori: false },
+          { playerId: 'd2', seatOrder: 1, rawScore: null, directPoint: 0, bustedBy: null, yakitori: false },
+          { playerId: 'd3', seatOrder: 2, rawScore: null, directPoint: 0, bustedBy: null, yakitori: false },
+          { playerId: 'd4', seatOrder: 3, rawScore: null, directPoint: -10, bustedBy: null, yakitori: false },
+        ],
+      });
+      store.createSession({
+        id: 'sess-shared',
+        date: '2026-09-01',
+        memo: '既存版メモ',
+        inputMode: 'point',
+        ruleId: null,
+        playerIds: ['d1', 'd2', 'd3', 'd4'],
+        rate: 50,
+        chipPrice: 100,
+        feeSplitMode: 'equal',
+      });
+      return store;
+    };
+
+    // 1. skip: スキップされた対局専用のプレイヤー・ルールは追加されず、未衝突対局のみ追加・半荘ID重複回避される
+    const destSkip = makeDestStore();
+    const skipRes = destSkip.importBatchSessions([sessionJsonConflict, backupJsonNew], {
+      confirmed: true,
+      conflictMode: 'skip',
+    });
+    assert.equal(skipRes.resolved.skippedCount, 1);
+    assert.equal(skipRes.resolved.addedCount, 1);
+    assert.equal(skipRes.resolved.targetSessionCount, 1);
+    assert.equal(destSkip.sessions().getById('sess-shared').memo(), '既存版メモ');
+    assert.equal(destSkip.players().findByName('スキップ専用太郎'), null);
+    assert.equal([...destSkip.rules()].some((r) => r.name() === 'スキップ専用ルール'), false);
+    assert.ok(destSkip.players().findByName('新規参加者'));
+    const addedNewGameId = [...destSkip.sessions().getById('sess-new-from-file').gamesIterable()][0].id();
+    assert.notEqual(addedNewGameId, 'g-collide-other');
+
+    // 2. 全件衝突で skip: 既存データ無変更で正常終了
+    const destAllSkip = makeDestStore();
+    const beforeSnapshot = destAllSkip.exportJson();
+    const allSkipRes = destAllSkip.importBatchSessions([sessionJsonConflict], {
+      confirmed: true,
+      conflictMode: 'skip',
+      sourceKind: 'files',
+    });
+    assert.equal(allSkipRes.imported, true);
+    assert.equal(allSkipRes.resolved.targetSessionCount, 0);
+    assert.equal(allSkipRes.resolved.skippedCount, 1);
+    assert.deepEqual(allSkipRes.importedSessionIds, []);
+    assert.equal(destAllSkip.exportJson(), beforeSnapshot);
+
+    // 3. overwrite: 衝突対局を上書き＋未衝突対局を追加、全セッション横断で半荘IDが一意
+    const destOverwrite = makeDestStore();
+    const ovRes = destOverwrite.importBatchSessions([sessionJsonConflict, backupJsonNew], {
+      confirmed: true,
+      conflictMode: 'overwrite',
+    });
+    assert.equal(ovRes.resolved.overwrittenCount, 1);
+    assert.equal(ovRes.resolved.addedCount, 1);
+    assert.equal(destOverwrite.sessions().getById('sess-shared').memo(), '更新版メモ');
+    assert.ok(destOverwrite.players().findByName('スキップ専用太郎'));
+    assert.equal([...destOverwrite.rules()][0].name(), 'スキップ専用ルール');
+    const allGameIdsOv = [];
+    for (const s of destOverwrite.sessions()) {
+      for (const g of s.gamesIterable()) allGameIdsOv.push(g.id());
+    }
+    assert.equal(new Set(allGameIdsOv).size, allGameIdsOv.length);
+
+    // 4. duplicate: 衝突対局を新対局ID・新半荘IDで追加し既存対局は保持
+    const destDup = makeDestStore();
+    const dupRes = destDup.importBatchSessions([sessionJsonConflict, backupJsonNew], {
+      confirmed: true,
+      conflictMode: 'duplicate',
+    });
+    assert.equal(dupRes.resolved.duplicatedCount, 1);
+    assert.equal(dupRes.resolved.addedCount, 1);
+    assert.equal(destDup.sessions().count(), 4);
+    assert.equal(destDup.sessions().getById('sess-shared').memo(), '既存版メモ');
+    const duplicatedId = dupRes.importedSessionIds[0];
+    assert.notEqual(duplicatedId, 'sess-shared');
+    assert.equal(destDup.sessions().getById(duplicatedId).memo(), '更新版メモ');
+    const allGameIdsDup = [];
+    for (const s of destDup.sessions()) {
+      for (const g of s.gamesIterable()) allGameIdsDup.push(g.id());
+    }
+    assert.equal(new Set(allGameIdsDup).size, allGameIdsDup.length);
+  });
+
+  it('RULE-00400-012: 選択ファイル内ID重複・一部ファイル破損・0件対局・衝突解決方式不正で既存データを変更せず停止することを検証する', () => {
+    const src = new JanboStore();
+    src.initializeEmpty({ confirmed: true });
+    src.addPlayer({ id: 'p1', name: '東家' });
+    src.addPlayer({ id: 'p2', name: '南家' });
+    src.addPlayer({ id: 'p3', name: '西家' });
+    src.addPlayer({ id: 'p4', name: '北家' });
+    src.createSession({
+      id: 'sess-dup-check',
+      date: '2026-09-10',
+      memo: '',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 100,
+      feeSplitMode: 'equal',
+    });
+    const sessionJson = src.exportSessionJson('sess-dup-check');
+    const backupWithSession = src.exportJson();
+
+    const emptyStore = new JanboStore();
+    emptyStore.initializeEmpty({ confirmed: true });
+    const emptyBackupJson = emptyStore.exportJson();
+
+    const dest = new JanboStore();
+    dest.initializeEmpty({ confirmed: true });
+    dest.importJson(backupWithSession, { confirmed: true });
+    const snapshot = dest.exportJson();
+
+    // 複数ファイル内に同一対局IDが重複している場合はエラー停止
+    assert.throws(
+      () => dest.planBatchSessionImport([sessionJson, backupWithSession]),
+      /同一の対局セッションIDが重複/
+    );
+
+    // 複数ファイル中1件に不正JSONや未定義exportTypeが混在している場合はエラー停止
+    assert.throws(
+      () => dest.planBatchSessionImport([sessionJson, '{broken']),
+      /JSON構文が不正/
+    );
+    assert.throws(
+      () => dest.planBatchSessionImport([sessionJson, JSON.stringify({ exportType: 'unknown' })]),
+      /未定義のJSONエクスポート種別/
+    );
+
+    // 複数ファイル同時選択で抽出対局が0件の場合はエラー停止
+    assert.throws(
+      () => dest.planBatchSessionImport([emptyBackupJson, emptyBackupJson]),
+      /取り込み対象の対局が含まれていない/
+    );
+
+    // 単一バックアップで対局0件は canMerge()=false、確定マージ実行はエラー停止
+    const emptyPlan = dest.planBatchSessionImport([emptyBackupJson], { sourceKind: 'backup' });
+    assert.equal(emptyPlan.canMerge(), false);
+    assert.throws(
+      () => dest.importBatchSessions([emptyBackupJson], { confirmed: true, sourceKind: 'backup' }),
+      /取り込み対象の対局が0件/
+    );
+
+    // 衝突ありで conflictMode 未指定・add・未知値はエラー停止
+    assert.throws(
+      () => dest.importBatchSessions([sessionJson], { confirmed: true, sourceKind: 'files' }),
+      /衝突解決方式/
+    );
+    assert.throws(
+      () => dest.importBatchSessions([sessionJson], { confirmed: true, conflictMode: 'add', sourceKind: 'files' }),
+      /衝突解決方式/
+    );
+    assert.throws(
+      () => dest.importBatchSessions([sessionJson], { confirmed: true, conflictMode: 'invalid', sourceKind: 'files' }),
+      /衝突解決方式/
+    );
+
+    // 衝突なしで skip を指定した場合はエラー停止
+    const cleanDest = new JanboStore();
+    cleanDest.initializeEmpty({ confirmed: true });
+    assert.throws(
+      () => cleanDest.importBatchSessions([sessionJson], { confirmed: true, conflictMode: 'skip', sourceKind: 'files' }),
+      /未定義の衝突解決方式/
+    );
+
+    // いずれの異常系後も既存データは無傷である
+    assert.equal(dest.exportJson(), snapshot);
   });
 });
