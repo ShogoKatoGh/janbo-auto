@@ -434,17 +434,18 @@ button:focus-visible,
 }
 
 .nav-tabs.first-tier-nav {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
-  justify-content: flex-end;
   gap: 8px;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   border-top: none;
   padding-top: 0;
 }
 
 .first-tier-nav .first-tier-nav-btn {
+  width: 100%;
   min-height: 44px;
   min-width: 44px;
   padding: 6px 10px;
@@ -452,7 +453,6 @@ button:focus-visible,
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
-  flex: 0 0 auto;
 }
 
 /* 00500: 対局一覧画面（横並びツールバー［件数・フィルター・自分のみ］・余白縮小の高密度独立カード構成） */
