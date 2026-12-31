@@ -1332,14 +1332,23 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     assert.equal(chipPriceInput.value, '200');
     assert.equal(root.querySelector('[data-unit-price-keypad]'), null);
 
-    // 枠クリックでモーダルを開かず下部固定アプリ内数値キーパッドが起動し、±キーは無効であること
+    // 枠クリックでモーダルを開かず下部固定アプリ内数値キーパッドが起動し、カーソルが末尾へ移動し、±キーは無効であること
+    rateInput.selectionStart = 0;
     rateBox.click();
     assert.equal(modalRoot.innerHTML, '');
     const unitDock = root.querySelector('[data-unit-price-keypad]');
     assert.ok(unitDock);
     assert.equal(root.querySelector('[data-unit-price-box="rate"]').classList.contains('is-keypad-active'), true);
     assert.equal(root.ownerDocument.activeElement, root.querySelector('#rate-input'));
+    assert.equal(root.querySelector('#rate-input').selectionStart, 2);
     assert.equal(unitDock.querySelector('[data-keypad-key="sign"]').disabled, true);
+
+    // ▶移動でチップ枠へ移った際もカーソルが末尾へ来ること
+    root.querySelector('#chip-price-input').selectionStart = 0;
+    unitDock.querySelector('[data-keypad-key="next"]').click();
+    assert.equal(root.querySelector('#chip-price-input').selectionStart, 3);
+    unitDock.querySelector('[data-keypad-key="prev"]').click();
+    assert.equal(root.querySelector('#rate-input').selectionStart, 2);
 
     // 選択直後1打鍵上書き・2打鍵目以降追記・±無効・確定でレート100円へ反映されること
     const pressUnitKey = (key) => {
@@ -1871,6 +1880,15 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     pressKey('2');
     pressKey('3');
     assert.equal(inputOf('p1').value, '423');
+    assert.equal(inputOf('p1').selectionStart, 3);
+
+    // 選択中（1人目）の枠を再タップ・再フォーカスしても入力状態を壊さずキャレットが末尾へ復帰すること
+    inputOf('p1').selectionStart = 0;
+    wrapOf('p1').click();
+    assert.equal(inputOf('p1').selectionStart, 3);
+    inputOf('p1').selectionStart = 0;
+    inputOf('p1').focus();
+    assert.equal(inputOf('p1').selectionStart, 3);
 
     pressKey('next');
     assert.equal(wrapOf('p2').classList.contains('is-keypad-active'), true);
@@ -2021,8 +2039,19 @@ describe('UI検証: 半荘・チップポップアップのアプリ内数値キ
     pressKey('2');
     pressKey('sign');
     assert.equal(chipInputOf('p3').value, '-2');
+    assert.equal(chipInputOf('p3').selectionStart, 2);
+
+    // チップ入力モーダルで選択中枠を再タップ・再フォーカスした際もキャレットが末尾へ復帰すること
+    chipInputOf('p3').selectionStart = 0;
+    dialog.querySelector('[data-action="select-keypad-field"][data-player-id="p3"]').click();
+    assert.equal(chipInputOf('p3').selectionStart, 2);
+    chipInputOf('p3').selectionStart = 0;
+    chipInputOf('p3').focus();
+    assert.equal(chipInputOf('p3').selectionStart, 2);
+
     pressKey('next');
     assert.equal(chipInputOf('p4').value, '-3');
+    assert.equal(chipInputOf('p4').selectionStart, 2);
     assert.equal(sumLine.textContent, '');
 
     for (const inp of chipInputs) {
@@ -4656,7 +4685,8 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
 
     const unitPriceBoxBlock = cssSource.match(/\.unit-price-box\s*\{([^}]*)\}/)?.[1] ?? '';
     assert.match(unitPriceBoxBlock, /display:\s*flex;/);
-    assert.match(unitPriceBoxBlock, /flex-direction:\s*column;/);
+    assert.match(unitPriceBoxBlock, /flex-direction:\s*row;/);
+    assert.match(unitPriceBoxBlock, /align-items:\s*center;/);
     assert.ok(Number(unitPriceBoxBlock.match(/min-width:\s*(\d+)px;/)?.[1]) >= 44);
     assert.ok(Number(unitPriceBoxBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
     assert.match(unitPriceBoxBlock, /border-radius:\s*var\(--radius-md\);/);
@@ -4680,12 +4710,18 @@ describe('UI検証: 対局一覧画面 (00500) の対局カード横スワイプ
     assert.match(unitPriceUnitBlock, /font-size:\s*10px;/);
     assert.match(unitPriceUnitBlock, /white-space:\s*nowrap;/);
 
+    const sessionHeaderNavBlock =
+      cssSource.match(/\.nav-tabs\.session-header-nav\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(sessionHeaderNavBlock, /display:\s*grid;/);
+    assert.match(sessionHeaderNavBlock, /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/);
+
     const sessionHeaderNavBtnBlock =
       cssSource.match(/\.session-fixed-header-row\s+\.session-header-nav-btn\s*\{([^}]*)\}/)?.[1] ?? '';
     assert.ok(Number(sessionHeaderNavBtnBlock.match(/min-height:\s*(\d+)px;/)?.[1]) >= 44);
     assert.ok(Number(sessionHeaderNavBtnBlock.match(/min-width:\s*(\d+)px;/)?.[1]) >= 44);
     assert.match(sessionHeaderNavBtnBlock, /font-size:\s*14px;/);
     assert.match(sessionHeaderNavBtnBlock, /white-space:\s*nowrap;/);
+    assert.match(cssSource, /\.nav-tabs\.session-header-nav\s+\.session-header-nav-btn\s*\{[^}]*width:\s*100%;/s);
     assert.match(cssSource, /\.app-shell\.has-unit-price-keypad\s+\.session-fab-btn/);
     assert.match(cssSource, /\.app-shell\.has-fee-paid-keypad\s+\.session-fab-btn/);
 
@@ -6277,14 +6313,21 @@ describe('UI検証: 00200 場代立替アプリ内数値キーパッド・場代
     root.querySelector('[data-action="toggle-transfer-settled"]').click();
     assert.equal(JSON.parse(storage.getItem('janbo_auto_state_v1')).settledTransfers.length, 1);
 
-    // 1. 場代立替枠クリックでモーダルを開かず下部固定キーパッドが起動し、±キーが有効であること
+    // 1. 場代立替枠クリックでモーダルを開かず下部固定キーパッドが起動し、カーソルが末尾へ移動し、±キーが有効であること
+    root.querySelector('#fee-paid-p2').selectionStart = 0;
     root.querySelector('[data-fee-paid-row="p2"]').click();
     assert.equal(modalRoot.innerHTML, '');
     const feeDock = root.querySelector('[data-fee-paid-keypad]');
     assert.ok(feeDock);
     assert.equal(root.querySelector('.app-shell').classList.contains('has-fee-paid-keypad'), true);
     assert.equal(root.querySelector('[data-fee-paid-row="p2"]').classList.contains('is-keypad-active'), true);
+    assert.equal(root.querySelector('#fee-paid-p2').selectionStart, 1);
     assert.equal(feeDock.querySelector('[data-keypad-key="sign"]').disabled, false);
+
+    // 既にアクティブな場代立替欄を再フォーカスした際もキャレットが末尾へ来ること
+    root.querySelector('#fee-paid-p2').selectionStart = 0;
+    root.querySelector('#fee-paid-p2').focus();
+    assert.equal(root.querySelector('#fee-paid-p2').selectionStart, 1);
 
     const pressFeeKey = (key) => {
       const btn = root.querySelector(`[data-fee-paid-keypad] [data-keypad-key="${key}"]`);
