@@ -5,6 +5,7 @@ import {
   PointAmount,
   PointValue,
   RawScore,
+  RuleAdjustment,
   ScoringRule,
 } from '../domain/index.js';
 import { MahjongTile } from './MahjongTile.js';
@@ -541,6 +542,18 @@ export class JanboApp {
   #referenceDateResolver;
   /**
    * @type {{
+   *   memberQuery: string,
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string,
+   *   endDate: string,
+   *   ruleId: string,
+   *   startDateBadInput: boolean,
+   *   endDateBadInput: boolean
+   * }}
+   */
+  #sessionListFilter;
+  /**
+   * @type {{
    *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
    *   startDate: string,
    *   endDate: string,
@@ -685,6 +698,7 @@ export class JanboApp {
         : options.referenceDate !== undefined
           ? () => options.referenceDate
           : () => new Date();
+    this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
     this.#statsFilterOpen = false;
@@ -1191,12 +1205,21 @@ export class JanboApp {
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
-      this.#activeModal?.type === 'session' &&
-      target?.hasAttribute?.('data-inline-new-member')
+      this.#activeModal?.type === 'sessionMemberPicker' &&
+      target?.hasAttribute?.('data-session-member-search')
     ) {
-      event.preventDefault();
-      this.quickAddSessionMemberFromDom();
-      return;
+      const trimmed = String(target.value ?? '').trim();
+      if (trimmed.length > 0 && this.#store.players().findByName(trimmed) === null) {
+        event.preventDefault();
+        this.#activeModal.memberQuery = String(target.value ?? '');
+        try {
+          this.quickAddSessionMemberFromSearch();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.showToast(msg, { isError: true });
+        }
+        return;
+      }
     }
 
     const mode = target?.dataset?.numericMode;
@@ -1399,6 +1422,11 @@ export class JanboApp {
    */
   handleRootInput(event) {
     const target = event.target;
+    if (target?.dataset?.action === 'search-session-list-members') {
+      this.#sessionListFilter.memberQuery = String(target.value ?? '');
+      this.syncSessionListResultsDom();
+      return;
+    }
     if (target?.dataset?.action === 'search-ledger-players') {
       this.#playerLedgerQuery = String(target.value ?? '');
       this.#playerLedgerLimit = 20;
@@ -2349,11 +2377,20 @@ export class JanboApp {
   }
 
   /**
-   * 現在開いている共通モーダルを閉じ、キーパッド選択状態と背面ページのスクロール固定を解除する。
-   * キャンセル操作や `Escape` キー押下時に用いる。
-   * @param {{ deferPwaReload?: boolean }} [options] 閉鎖直後の保留中PWA再読み込みを抑止するオプション
+   * 現在開いている共通モーダルを閉じ、サブモーダル時は親の対局設定モーダルへ復帰する。
+   * ルートモーダル閉鎖時はキーパッド選択状態と背面ページのスクロール固定を解除する。
+   * @param {{ deferPwaReload?: boolean, closeAll?: boolean }} [options] 閉鎖直後の保留中PWA再読み込み抑止および強制全閉鎖オプション
    */
   closeModal(options = {}) {
+    if (
+      !options?.closeAll &&
+      this.#activeModal &&
+      this.#activeModal.parentSessionModal
+    ) {
+      this.#activeModal = this.#activeModal.parentSessionModal;
+      this.renderModal();
+      return;
+    }
     this.#activeModal = null;
     this.#keypadActivePlayerId = null;
     this.#keypadOverwriteNext = false;
@@ -2504,6 +2541,31 @@ export class JanboApp {
   }
 
   /**
+   * 対局一覧画面（`00500`）の常時絞り込みバーの初期状態を生成する。
+   * 通算成績画面（`00600`）の絞り込み状態とは独立して管理する。
+   * @returns {{
+   *   memberQuery: string,
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string,
+   *   endDate: string,
+   *   ruleId: string,
+   *   startDateBadInput: boolean,
+   *   endDateBadInput: boolean
+   * }} 対局一覧絞り込みの初期状態
+   */
+  createInitialSessionListFilter() {
+    return {
+      memberQuery: '',
+      period: 'all',
+      startDate: '',
+      endDate: '',
+      ruleId: '',
+      startDateBadInput: false,
+      endDateBadInput: false,
+    };
+  }
+
+  /**
    * 通算成績画面および対戦相手別成績画面で共有する対局セッション絞り込み条件の初期状態オブジェクトを生成して返す。
    * 初期表示時、条件リセット操作時、およびデータ一括初期化・復元時の共通初期値として用いる。
    * @returns {{
@@ -2535,6 +2597,7 @@ export class JanboApp {
    * 全データ初期化およびJSONバックアップ上書き復元時に呼び出す。
    */
   resetAllStatsState() {
+    this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
     this.#statsFilterOpen = false;
@@ -2787,11 +2850,6 @@ export class JanboApp {
           <div class="header-top">
             <h1 class="app-title">雀卓</h1>
             <div class="header-actions">
-              ${
-                this.#activeScreen === '00500'
-                  ? '<button type="button" class="btn btn-primary" data-action="open-new-session">＋ 新規対局</button>'
-                  : ''
-              }
               <button type="button" class="btn" data-action="switch-screen" data-screen="00400">設定</button>
             </div>
           </div>
@@ -2854,7 +2912,10 @@ export class JanboApp {
       throw new Error('選択中の対局セッションが存在しない状態で1日の対局ヘッダーを描画できない');
     }
     const rule = session.resolveRule(this.#store.rules());
-    const headerModeLabel = rule !== null ? rule.name() : 'ポイント入力';
+    const headerModeLabel =
+      rule !== null
+        ? `${rule.name()}${session.hasRuleAdjustment() ? '（調整あり）' : ''}`
+        : 'ポイント入力';
 
     const navItems = [
       { id: '00100', label: 'スコア帳' },
@@ -2886,11 +2947,59 @@ export class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）のHTMLを1対局1独立カード一覧と参加対局別の「自分」成績表示または案内導線で組み立てる。
-   * 同日複数対局を含め1対局ごとに独立カードとして新しい日付順・同日は新しい登録順で並べ、登録0人時は初回自分登録モーダルの再起動案内、1人以上で「自分」未設定時は設定画面を開く単一案内導線を表示する。
-   * @returns {string} 画面 `00500` HTML
+   * 対局一覧画面（`00500`）の絞り込み条件が初期値から変更されているかを判定する。
+   * 条件解除ボタンおよび絞り込み結果件数表示の制御に用いる。
+   * @returns {boolean} 絞り込み条件が1つ以上適用されていれば `true`
    */
-  renderSessionListScreen() {
+  hasActiveSessionListFilter() {
+    return (
+      this.#sessionListFilter.memberQuery.trim().length > 0 ||
+      this.#sessionListFilter.period !== 'all' ||
+      this.#sessionListFilter.ruleId !== ''
+    );
+  }
+
+  /**
+   * 対局一覧画面（`00500`）の常時絞り込みバー入力値から `JanboStore.filterSessions` 用の条件オブジェクトを組み立てる。
+   * `期間指定` の日付入力欄にブラウザの不正入力状態がある場合は入力検証エラーを送出する。
+   * @returns {{
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string|null,
+   *   endDate: string|null,
+   *   ruleId: string|null,
+   *   memberQuery: string,
+   *   referenceDate: Date|string
+   * }} 対局一覧絞り込み条件
+   */
+  buildSessionListFilterCriteria() {
+    if (
+      this.#sessionListFilter.period === 'custom' &&
+      (this.#sessionListFilter.startDateBadInput || this.#sessionListFilter.endDateBadInput)
+    ) {
+      throw new Error('期間指定の日付入力が不正です。実在する日付を指定してください。');
+    }
+    return {
+      period: this.#sessionListFilter.period,
+      startDate:
+        this.#sessionListFilter.period === 'custom' && this.#sessionListFilter.startDate !== ''
+          ? this.#sessionListFilter.startDate
+          : null,
+      endDate:
+        this.#sessionListFilter.period === 'custom' && this.#sessionListFilter.endDate !== ''
+          ? this.#sessionListFilter.endDate
+          : null,
+      ruleId: this.#sessionListFilter.ruleId !== '' ? this.#sessionListFilter.ruleId : null,
+      memberQuery: this.#sessionListFilter.memberQuery,
+      referenceDate: this.#referenceDateResolver(),
+    };
+  }
+
+  /**
+   * 対局一覧画面（`00500`）の絞り込み結果リスト領域HTML（案内バナー・件数表示・高密度対局カード一覧・空状態・エラー）を生成する。
+   * 検索語入力時のDOM差分更新と全体描画の双方から共通利用する。
+   * @returns {string} 対局一覧結果HTML
+   */
+  renderSessionListResultsHtml() {
     if (
       this.#openSwipeSessionId !== null &&
       !this.#store.sessions().has(this.#openSwipeSessionId)
@@ -2899,7 +3008,8 @@ export class JanboApp {
     }
     const playerCount = this.#store.players().count();
     const selfPlayer = this.#store.selfPlayer();
-    const sortedSessions = this.#store.sessions().sortByDateDesc();
+    const totalCount = this.#store.sessions().count();
+    const hasFilter = this.hasActiveSessionListFilter();
 
     let unsetGuideHtml = '';
     if (playerCount === 0) {
@@ -2918,7 +3028,7 @@ export class JanboApp {
       `;
     }
 
-    if (sortedSessions.count() === 0) {
+    if (totalCount === 0) {
       return `
         ${unsetGuideHtml}
         <section class="empty-state">
@@ -2928,16 +3038,156 @@ export class JanboApp {
       `;
     }
 
+    let sortedSessions;
+    try {
+      const criteria = this.buildSessionListFilterCriteria();
+      sortedSessions = this.#store.filterSessions(criteria).sortByDateDesc();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return `
+        ${unsetGuideHtml}
+        <div class="banner banner-error" role="alert" data-session-list-filter-error>
+          <span>${this.escapeHtml(msg)}</span>
+          <button type="button" class="btn flat-row-btn" data-action="reset-session-list-filter">絞り込み解除</button>
+        </div>
+      `;
+    }
+
+    const filterMetaHtml = hasFilter
+      ? `
+        <div class="session-filter-meta" data-session-list-filter-meta>
+          <span class="muted num">絞り込み結果: ${sortedSessions.count()} / ${totalCount}件</span>
+          <button type="button" class="btn flat-row-btn" data-action="reset-session-list-filter">絞り込み解除</button>
+        </div>
+      `
+      : '';
+
+    if (sortedSessions.count() === 0) {
+      return `
+        ${unsetGuideHtml}
+        ${filterMetaHtml}
+        <section class="empty-state" data-session-list-empty-filtered>
+          <h2 class="card-title">条件に一致する対局がありません</h2>
+          <button type="button" class="btn" data-action="reset-session-list-filter">絞り込みを解除</button>
+        </section>
+      `;
+    }
+
     const sessionsHtml = [...sortedSessions]
       .map((session) => this.renderSessionCardHtml(session))
       .join('');
 
-    return `${unsetGuideHtml}${sessionsHtml}`;
+    return `${unsetGuideHtml}${filterMetaHtml}${sessionsHtml}`;
   }
 
   /**
-   * 対局一覧画面（`00500`）の1対局分の独立カードHTMLを背面スワイプ削除ボタン付きで組み立てる。
-   * 背面に非露出時は誤Tabフォーカスを抑止した `44x44px` 以上の `削除` ボタンを配置し、前面本体の上部に対局日、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・場代を含まない合計P、右カラムに半荘数と自分参加時の縦4行着順獲得回数）を描画する。
+   * 対局一覧画面（`00500`）の検索語入力時に一覧結果領域とクリアボタンのみをDOM差分更新する。
+   * 画面全体の再描画を避け、検索入力欄のフォーカスおよびIME入力状態を維持する。
+   */
+  syncSessionListResultsDom() {
+    const resultsEl = this.#root.querySelector('[data-session-list-results]');
+    if (resultsEl) {
+      resultsEl.innerHTML = this.renderSessionListResultsHtml();
+      this.syncAllSwipeCardsDom();
+    }
+    const clearBtn = this.#root.querySelector('[data-action="clear-session-list-member-search"]');
+    if (clearBtn) {
+      clearBtn.disabled = this.#sessionListFilter.memberQuery.trim().length === 0;
+    }
+  }
+
+  /**
+   * 対局一覧画面（`00500`）のHTMLをタブ直下の `＋ 新規対局` ボタン・常時表示コンパクト絞り込みバー・高密度対局カード一覧で組み立てる。
+   * 同日複数対局を含め1対局ごとに余白を縮小した独立カードとして新しい日付順・同日は新しい登録順で並べる。
+   * @returns {string} 画面 `00500` HTML
+   */
+  renderSessionListScreen() {
+    const periods = [
+      { id: 'all', label: '日付: すべて' },
+      { id: 'thisMonth', label: '日付: 今月' },
+      { id: 'lastMonth', label: '日付: 先月' },
+      { id: 'thisYear', label: '日付: 今年' },
+      { id: 'custom', label: '日付: 期間指定' },
+    ];
+    const ruleOptionsHtml = [
+      `<option value="" ${this.#sessionListFilter.ruleId === '' ? 'selected' : ''}>ルール: すべて</option>`,
+      ...[...this.#store.rules()].map(
+        (r) =>
+          `<option value="${this.escapeHtml(r.id())}" ${this.#sessionListFilter.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+      ),
+      `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${this.#sessionListFilter.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
+    ].join('');
+
+    const customDatesHtml =
+      this.#sessionListFilter.period === 'custom'
+        ? `
+          <div class="form-grid form-grid-2 session-filter-custom-dates" data-session-list-custom-dates>
+            <div class="field">
+              <label for="session-list-start-date" class="field-label">開始日</label>
+              <input
+                id="session-list-start-date"
+                type="date"
+                data-action="change-session-list-start-date"
+                value="${this.escapeHtml(this.#sessionListFilter.startDate)}"
+              />
+            </div>
+            <div class="field">
+              <label for="session-list-end-date" class="field-label">終了日</label>
+              <input
+                id="session-list-end-date"
+                type="date"
+                data-action="change-session-list-end-date"
+                value="${this.escapeHtml(this.#sessionListFilter.endDate)}"
+              />
+            </div>
+          </div>
+        `
+        : '';
+
+    return `
+      <div class="session-list-top-action">
+        <button type="button" class="btn btn-primary session-list-new-btn" data-action="open-new-session">＋ 新規対局</button>
+      </div>
+      <section class="session-filter-bar" data-session-list-filter aria-label="対局一覧の絞り込み">
+        <div class="session-filter-search-row">
+          <label for="session-list-member-search" class="sr-only">メンバーで検索</label>
+          <input
+            id="session-list-member-search"
+            type="search"
+            data-action="search-session-list-members"
+            value="${this.escapeHtml(this.#sessionListFilter.memberQuery)}"
+            placeholder="メンバーで検索"
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            class="btn flat-row-btn"
+            data-action="clear-session-list-member-search"
+            ${this.#sessionListFilter.memberQuery.trim().length === 0 ? 'disabled' : ''}
+          >クリア</button>
+        </div>
+        <div class="session-filter-select-row">
+          <select id="session-list-period" data-action="change-session-list-period" aria-label="日付で絞り込み">
+            ${periods
+              .map(
+                (p) =>
+                  `<option value="${p.id}" ${this.#sessionListFilter.period === p.id ? 'selected' : ''}>${p.label}</option>`
+              )
+              .join('')}
+          </select>
+          <select id="session-list-rule" data-action="change-session-list-rule" aria-label="ルールで絞り込み">${ruleOptionsHtml}</select>
+        </div>
+        ${customDatesHtml}
+      </section>
+      <div class="session-card-list" data-session-list-results>
+        ${this.renderSessionListResultsHtml()}
+      </div>
+    `;
+  }
+
+  /**
+   * 対局一覧画面（`00500`）の1対局分の高密度独立カードHTMLを背面スワイプ削除ボタン付きで組み立てる。
+   * 背面に非露出時は誤Tabフォーカスを抑止した `44x44px` 以上の `削除` ボタンを配置し、前面本体の上部1行に対局日と半荘数を左右配置、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・場代を含まない合計P、右カラムに自分参加時の縦4行着順獲得回数）を描画する。
    * @param {import('../domain/GameSession.js').GameSession} session 描画対象の対局セッション
    * @returns {string} 1対局独立カードのHTML
    */
@@ -2997,7 +3247,9 @@ export class JanboApp {
         .join('');
 
       rightSelfHtml = `
-        <span class="session-self-ranks" data-session-self-ranks>${rankRowsHtml}</span>
+        <span class="session-card-right">
+          <span class="session-self-ranks" data-session-self-ranks>${rankRowsHtml}</span>
+        </span>
       `;
     }
 
@@ -3027,16 +3279,16 @@ export class JanboApp {
           data-action="open-session"
           data-session-id="${this.escapeHtml(sessionId)}"
         >
-          <span class="session-card-date num" data-session-date>${this.escapeHtml(session.date())}</span>
-          <span class="session-card-columns">
+          <span class="session-card-head">
+            <span class="session-card-date num" data-session-date>${this.escapeHtml(session.date())}</span>
+            <span class="session-card-games"><strong class="session-card-games-num num ${gamesTone}">${gameCount}</strong><span class="session-card-games-unit muted">半荘</span></span>
+          </span>
+          <span class="session-card-columns${selfStat === null ? ' is-compact-only' : ''}">
             <span class="session-card-left">
               <span class="session-card-members ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</span>
               ${leftSelfHtml}
             </span>
-            <span class="session-card-right">
-              <span class="session-card-games"><strong class="session-card-games-num num ${gamesTone}">${gameCount}</strong><span class="session-card-games-unit muted">半荘</span></span>
-              ${rightSelfHtml}
-            </span>
+            ${rightSelfHtml}
           </span>
         </button>
       </article>
@@ -5369,6 +5621,10 @@ export class JanboApp {
       `;
     } else if (modal.type === 'session') {
       innerHtml = this.renderSessionModalContent(modal);
+    } else if (modal.type === 'sessionRuleAdjust') {
+      innerHtml = this.renderSessionRuleAdjustModalContent(modal);
+    } else if (modal.type === 'sessionMemberPicker') {
+      innerHtml = this.renderSessionMemberPickerModalContent(modal);
     } else if (modal.type === 'rule') {
       innerHtml = this.renderRuleModalContent(modal);
     } else if (modal.type === 'halfGame') {
@@ -5384,9 +5640,14 @@ export class JanboApp {
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
+    const isStickyModal =
+      modal.type === 'session' ||
+      modal.type === 'sessionRuleAdjust' ||
+      modal.type === 'sessionMemberPicker';
     const panelClass = [
       'modal-panel',
       isInputModal ? 'modal-panel-input' : '',
+      isStickyModal ? 'modal-panel-sticky' : '',
       modal.type === 'halfGame' ? 'modal-panel-halfgame' : '',
       modal.type === 'chip' ? 'modal-panel-chip' : '',
       modal.type === 'fuGuide' || modal.type === 'yakuGuide' ? 'modal-panel-guide' : '',
@@ -6326,7 +6587,7 @@ export class JanboApp {
 
     const candidatesHtml =
       result.players.count() === 0
-        ? `<p class="muted member-picker-empty">${result.isQueryEmpty ? '登録済みのメンバーがいません。下の新規メンバー追加から登録してください。' : '一致するメンバーがいません。'}</p>`
+        ? `<p class="muted member-picker-empty">${result.isQueryEmpty ? '登録済みのメンバーがいません。上の検索欄に名前を入力して追加してください。' : '一致するメンバーがいません。'}</p>`
         : `
           <div class="preset-row">
             ${[...result.players]
@@ -6349,12 +6610,37 @@ export class JanboApp {
   }
 
   /**
-   * 対局設定モーダル内の選択済みメンバー・件数・検索候補のみをDOM差分更新する。
+   * 参加メンバー選択モーダル内の検索語から未登録名の即時登録ボタンHTMLを生成する。
+   * 前後空白除去後の検索語が空でなく、かつ既存プレイヤー台帳に完全一致する名前が存在しない場合のみ1タップ追加ボタンを表示する。
+   * @param {object} modal 参加メンバー選択モーダル状態
+   * @returns {string} 即時登録エリアHTML
+   */
+  renderSessionQuickAddFromSearchHtml(modal) {
+    const trimmed = String(modal.memberQuery ?? '').trim();
+    if (trimmed.length === 0) {
+      return '';
+    }
+    if (this.#store.players().findByName(trimmed) !== null) {
+      return '';
+    }
+    return `
+      <div class="session-quick-add-row">
+        <button
+          type="button"
+          class="btn session-quick-add-btn"
+          data-action="quick-add-member-from-search"
+        >＋「${this.escapeHtml(trimmed)}」を新規登録して選択</button>
+      </div>
+    `;
+  }
+
+  /**
+   * 対局設定モーダルおよび参加メンバー選択モーダル内の選択済みメンバー・件数・検索候補・即時登録ボタンのみをDOM差分更新する。
    * モーダル全体の再描画を避け、検索入力欄のフォーカスおよび他フォーム項目の入力状態を維持する。
    */
   syncSessionMemberPickerDom() {
     const modal = this.#activeModal;
-    if (!modal || modal.type !== 'session') return;
+    if (!modal || (modal.type !== 'session' && modal.type !== 'sessionMemberPicker')) return;
 
     const countEl = this.#modalRoot.querySelector('[data-session-selected-count]');
     if (countEl) {
@@ -6364,25 +6650,55 @@ export class JanboApp {
     if (selectedEl) {
       selectedEl.innerHTML = this.renderSessionSelectedMembersHtml(modal);
     }
-    const candidateEl = this.#modalRoot.querySelector('[data-session-candidate-area]');
-    if (candidateEl) {
-      candidateEl.innerHTML = this.renderSessionCandidateAreaHtml(modal);
-    }
-    const clearBtn = this.#modalRoot.querySelector('[data-action="clear-session-member-search"]');
-    if (clearBtn) {
-      clearBtn.disabled = String(modal.memberQuery ?? '').trim().length === 0;
+    if (modal.type === 'sessionMemberPicker') {
+      const quickAddEl = this.#modalRoot.querySelector('[data-session-quick-add-area]');
+      if (quickAddEl) {
+        quickAddEl.innerHTML = this.renderSessionQuickAddFromSearchHtml(modal);
+      }
+      const candidateEl = this.#modalRoot.querySelector('[data-session-candidate-area]');
+      if (candidateEl) {
+        candidateEl.innerHTML = this.renderSessionCandidateAreaHtml(modal);
+      }
+      const clearBtn = this.#modalRoot.querySelector('[data-action="clear-session-member-search"]');
+      if (clearBtn) {
+        clearBtn.disabled = String(modal.memberQuery ?? '').trim().length === 0;
+      }
+      const applyBtn = this.#modalRoot.querySelector('[data-picker-apply-btn]');
+      if (applyBtn) {
+        applyBtn.textContent = `決定（${modal.playerIds.length}人）`;
+      }
     }
   }
 
   /**
+   * 対局セッションモーダル内の計算ルール要約行HTML（焼き鳥・飛び賞・同点処理・端数の計算単位）を生成する。
+   * ベース計算ルールへ対局別ルール調整を適用した実効設定を1行で表示し、調整あり時は明示ラベルを添える。
+   * @param {object} modal セッションモーダル状態
+   * @returns {string} ルール要約HTML
+   */
+  renderSessionRuleSummaryHtml(modal) {
+    if (modal.inputMode !== 'raw' || !modal.ruleId || !this.#store.rules().has(modal.ruleId)) {
+      return '';
+    }
+    const baseRule = this.#store.rules().getById(modal.ruleId);
+    const adjustment = modal.ruleAdjustment instanceof RuleAdjustment ? modal.ruleAdjustment : null;
+    const effectiveRule = adjustment !== null ? adjustment.applyTo(baseRule) : baseRule;
+    const summaryText = effectiveRule.formatAdjustmentSummary();
+    const adjustedBadgeHtml =
+      adjustment !== null
+        ? '<span class="rule-adjusted-tag" data-session-rule-adjusted>調整あり</span>'
+        : '';
+    return `${adjustedBadgeHtml}<span class="muted">${this.escapeHtml(summaryText)}</span>`;
+  }
+
+  /**
    * 対局セッション新規作成・設定編集モーダルの内部HTMLを組み立てる。
-   * 日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、換算（P/pt）・チップ（P/枚）設定は対局スコア帳画面（`00100`）へ集約する。
+   * ヘッダーと下部フッター（作成／保存ボタン）を常時固定表示し、ルール調整と参加メンバー検索・新規登録を別モーダルへ分離して1画面へすっきり収める。
    * @param {object} modal セッションモーダル状態
    * @returns {string} モーダル内部HTML
    */
   renderSessionModalContent(modal) {
     const isEdit = modal.mode === 'edit';
-    const memberQuery = modal.memberQuery ?? '';
     const inputMode = modal.inputMode;
     if (inputMode !== 'raw' && inputMode !== 'point') {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
@@ -6402,7 +6718,11 @@ export class JanboApp {
         ? `
           <div class="field" data-session-rule-field>
             <label for="session-rule-input" class="field-label">計算ルール</label>
-            <select id="session-rule-input" name="ruleId">${ruleOptions}</select>
+            <div class="session-rule-row">
+              <select id="session-rule-input" name="ruleId" data-action="change-session-rule">${ruleOptions}</select>
+              <button type="button" class="btn session-rule-adjust-btn" data-action="open-session-rule-adjust">ルール調整</button>
+            </div>
+            <div class="session-rule-summary" data-session-rule-summary>${this.renderSessionRuleSummaryHtml(modal)}</div>
           </div>
         `
         : '';
@@ -6412,89 +6732,253 @@ export class JanboApp {
       : '';
 
     return `
-      <form data-modal-form="session" class="form-grid">
-        <div class="modal-header">
+      <form data-modal-form="session" class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
           <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定' : '新規対局'}</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
-        <div class="field">
-          <span class="field-label">入力方式</span>
-          <div class="input-mode-choice-row" role="group" aria-label="入力方式" data-session-input-mode-group>
-            <button
-              type="button"
-              class="btn input-mode-choice-btn"
-              data-action="select-session-input-mode"
-              data-input-mode="raw"
-              aria-pressed="${inputMode === 'raw' ? 'true' : 'false'}"
-              ${lockDisabledAttr}
-            >素点入力</button>
-            <button
-              type="button"
-              class="btn input-mode-choice-btn"
-              data-action="select-session-input-mode"
-              data-input-mode="point"
-              aria-pressed="${inputMode === 'point' ? 'true' : 'false'}"
-              ${lockDisabledAttr}
-            >ポイント入力</button>
+        <div class="modal-scroll-body">
+          <div class="field">
+            <span class="field-label">入力方式</span>
+            <div class="input-mode-choice-row" role="group" aria-label="入力方式" data-session-input-mode-group>
+              <button
+                type="button"
+                class="btn input-mode-choice-btn"
+                data-action="select-session-input-mode"
+                data-input-mode="raw"
+                aria-pressed="${inputMode === 'raw' ? 'true' : 'false'}"
+                ${lockDisabledAttr}
+              >素点入力</button>
+              <button
+                type="button"
+                class="btn input-mode-choice-btn"
+                data-action="select-session-input-mode"
+                data-input-mode="point"
+                aria-pressed="${inputMode === 'point' ? 'true' : 'false'}"
+                ${lockDisabledAttr}
+              >ポイント入力</button>
+            </div>
+            ${lockNoteHtml}
           </div>
-          ${lockNoteHtml}
-        </div>
-        <div class="form-grid ${inputMode === 'raw' ? 'form-grid-2' : ''}">
           <div class="field">
             <label for="session-date-input" class="field-label">対局日</label>
             <input id="session-date-input" name="date" type="date" value="${this.escapeHtml(modal.date)}" required />
           </div>
           ${ruleFieldHtml}
-        </div>
-        <div class="field">
-          <span class="field-label" data-session-selected-count>参加メンバー（${modal.playerIds.length}人）</span>
-          <div class="member-picker-selected" data-session-selected-list>
-            ${this.renderSessionSelectedMembersHtml(modal)}
+          <div class="field">
+            <div class="session-member-head-row">
+              <span class="field-label" data-session-selected-count>参加メンバー（${modal.playerIds.length}人）</span>
+              <button type="button" class="btn flat-row-btn" data-action="open-session-member-picker">変更・追加</button>
+            </div>
+            <div class="member-picker-selected" data-session-selected-list>
+              ${this.renderSessionSelectedMembersHtml(modal)}
+            </div>
           </div>
           <div class="field">
-            <label for="session-member-search" class="field-label">メンバー検索</label>
+            <label for="session-memo-input" class="field-label">メモ</label>
+            <input id="session-memo-input" name="memo" type="text" placeholder="メモ（任意）" value="${this.escapeHtml(modal.memo)}" />
+          </div>
+          ${
+            isEdit
+              ? `
+                <div class="session-export-row">
+                  <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局データを出力</button>
+                </div>
+              `
+              : ''
+          }
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          ${isEdit ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>対局を削除</button>` : ''}
+          <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+          <button type="submit" class="btn btn-primary${isEdit ? '' : ' modal-footer-submit'}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>${isEdit ? '保存' : '対局を作成'}</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
+   * 対局別ルール調整サブモーダル（焼き鳥設定・飛び賞・同点処理・何点まで使うか［端数の計算単位］）の内部HTMLを組み立てる。
+   * 計算ルール台帳へ新規ルールを増やさず、対象対局専用の調整値のみを設定して親モーダルへ反映する。
+   * @param {{ parentSessionModal: object, baseRuleId: string, draft: object }} modal ルール調整サブモーダル状態
+   * @returns {string} サブモーダル内部HTML
+   */
+  renderSessionRuleAdjustModalContent(modal) {
+    const baseRule = this.#store.rules().getById(modal.baseRuleId);
+    const d = modal.draft;
+    const yakiNum = Number(d.yakitoriPenalty);
+    const tobiNum = Number(d.tobiBonus);
+    const roundingUnits = [
+      { value: 100, label: '100点まで（丸めなし）' },
+      { value: 500, label: '500点単位' },
+      { value: 1000, label: '1,000点単位' },
+      { value: 5000, label: '5,000点単位' },
+      { value: 10000, label: '10,000点単位' },
+    ];
+    const roundingMethods = [
+      { value: 'goshya', label: '五捨六入' },
+      { value: 'round', label: '四捨五入' },
+      { value: 'floor', label: '切り捨て' },
+      { value: 'ceil', label: '切り上げ' },
+    ];
+
+    return `
+      <form data-modal-form="session-rule-adjust" class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <div class="modal-title-group">
+            <h2 id="janbo-modal-title" class="modal-title">ルール調整</h2>
+            <span class="modal-subtitle muted ellipsis-text">${this.escapeHtml(baseRule.name())}</span>
+          </div>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="戻る">✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          <div class="field" data-rule-adjust-group="yakitori">
+            <span class="field-label">焼き鳥設定</span>
+            <div class="adjust-choice-row" role="group" aria-label="焼き鳥設定">
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-yakitori" data-yakitori-preset="off" aria-pressed="${!d.yakitoriEnabled ? 'true' : 'false'}">なし</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-yakitori" data-yakitori-preset="10" aria-pressed="${d.yakitoriEnabled && yakiNum === 10 ? 'true' : 'false'}">あり (10pt)</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-yakitori" data-yakitori-preset="20" aria-pressed="${d.yakitoriEnabled && yakiNum === 20 ? 'true' : 'false'}">あり (20pt)</button>
+            </div>
+            ${
+              d.yakitoriEnabled
+                ? `
+                  <div class="form-grid form-grid-2 adjust-detail-row">
+                    <div class="field">
+                      <label for="adjust-yakitori-penalty" class="field-label">ペナルティ (pt)</label>
+                      <input id="adjust-yakitori-penalty" name="yakitoriPenalty" type="number" min="0" step="0.1" class="num" value="${this.escapeHtml(d.yakitoriPenalty)}" required />
+                    </div>
+                    <div class="field">
+                      <label for="adjust-yakitori-mode" class="field-label">分配方式</label>
+                      <select id="adjust-yakitori-mode" name="yakitoriMode">
+                        <option value="top" ${d.yakitoriMode === 'top' ? 'selected' : ''}>トップ総取り</option>
+                        <option value="split" ${d.yakitoriMode === 'split' ? 'selected' : ''}>非焼き鳥山分け</option>
+                      </select>
+                    </div>
+                  </div>
+                `
+                : ''
+            }
+          </div>
+          <div class="field" data-rule-adjust-group="tobi">
+            <span class="field-label">飛び賞</span>
+            <div class="adjust-choice-row" role="group" aria-label="飛び賞">
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tobi" data-tobi-preset="off" aria-pressed="${!d.tobiEnabled ? 'true' : 'false'}">なし</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tobi" data-tobi-preset="10" aria-pressed="${d.tobiEnabled && tobiNum === 10 ? 'true' : 'false'}">あり (10pt)</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tobi" data-tobi-preset="20" aria-pressed="${d.tobiEnabled && tobiNum === 20 ? 'true' : 'false'}">あり (20pt)</button>
+            </div>
+            ${
+              d.tobiEnabled
+                ? `
+                  <div class="form-grid form-grid-2 adjust-detail-row">
+                    <div class="field">
+                      <label for="adjust-tobi-bonus" class="field-label">トビ賞 (pt)</label>
+                      <input id="adjust-tobi-bonus" name="tobiBonus" type="number" min="0" step="0.1" class="num" value="${this.escapeHtml(d.tobiBonus)}" required />
+                    </div>
+                    <div class="field">
+                      <label for="adjust-hakoshita" class="field-label">箱下清算</label>
+                      <select id="adjust-hakoshita" name="hakoshita">
+                        <option value="true" ${d.hakoshita ? 'selected' : ''}>箱下あり</option>
+                        <option value="false" ${!d.hakoshita ? 'selected' : ''}>箱下なし（0点止め）</option>
+                      </select>
+                    </div>
+                  </div>
+                `
+                : ''
+            }
+          </div>
+          <div class="field" data-rule-adjust-group="tie">
+            <span class="field-label">同点処理</span>
+            <div class="adjust-choice-row adjust-choice-row-2" role="group" aria-label="同点処理">
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tie" data-tie-rule="seat" aria-pressed="${d.tieRule === 'seat' ? 'true' : 'false'}">席順優先</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tie" data-tie-rule="split" aria-pressed="${d.tieRule === 'split' ? 'true' : 'false'}">同点折半</button>
+            </div>
+          </div>
+          <div class="field" data-rule-adjust-group="rounding">
+            <span class="field-label">何点まで使うか（端数の計算単位）</span>
+            <div class="adjust-choice-wrap" role="group" aria-label="端数の計算単位">
+              ${roundingUnits
+                .map(
+                  (u) =>
+                    `<button type="button" class="btn adjust-choice-btn" data-action="set-adjust-rounding-unit" data-rounding-unit="${u.value}" aria-pressed="${Number(d.roundingUnit) === u.value ? 'true' : 'false'}">${u.label}</button>`
+                )
+                .join('')}
+            </div>
+            ${
+              Number(d.roundingUnit) !== 100
+                ? `
+                  <div class="field adjust-detail-row">
+                    <span class="field-label">端数丸め方式</span>
+                    <div class="adjust-choice-row adjust-choice-row-2" role="group" aria-label="端数丸め方式">
+                      ${roundingMethods
+                        .map(
+                          (m) =>
+                            `<button type="button" class="btn adjust-choice-btn" data-action="set-adjust-rounding-method" data-rounding-method="${m.value}" aria-pressed="${d.roundingMethod === m.value ? 'true' : 'false'}">${m.label}</button>`
+                        )
+                        .join('')}
+                    </div>
+                  </div>
+                `
+                : ''
+            }
+          </div>
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          <button type="button" class="btn modal-footer-danger" data-action="reset-rule-adjust">初期値に戻す</button>
+          <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+          <button type="submit" class="btn btn-primary">適用</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
+   * 参加メンバー選択・新規登録サブモーダルの内部HTMLを組み立てる。
+   * 選択済みメンバー固定表示・検索と未登録名の1タップ新規登録・直近参加メンバー優先候補を備え、下部固定の決定ボタンで親の対局設定モーダルへ戻る。
+   * @param {{ parentSessionModal: object, playerIds: string[], memberQuery: string }} modal 参加メンバー選択モーダル状態
+   * @returns {string} サブモーダル内部HTML
+   */
+  renderSessionMemberPickerModalContent(modal) {
+    const memberQuery = modal.memberQuery ?? '';
+    return `
+      <div class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">参加メンバー選択</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="戻る">✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          <div class="field">
+            <span class="field-label" data-session-selected-count>参加メンバー（${modal.playerIds.length}人）</span>
+            <div class="member-picker-selected" data-session-selected-list>
+              ${this.renderSessionSelectedMembersHtml(modal)}
+            </div>
+          </div>
+          <div class="field">
+            <label for="session-member-search" class="field-label">名前で検索・新規追加</label>
             <div class="member-picker-search-row">
               <input
                 id="session-member-search"
                 type="search"
                 data-session-member-search
                 value="${this.escapeHtml(memberQuery)}"
-                placeholder="名前で検索"
+                placeholder="名前を入力（未登録ならその場で追加）"
+                maxlength="16"
                 autocomplete="off"
               />
               <button type="button" class="btn" data-action="clear-session-member-search" ${memberQuery.trim().length === 0 ? 'disabled' : ''}>クリア</button>
             </div>
           </div>
+          <div data-session-quick-add-area>
+            ${this.renderSessionQuickAddFromSearchHtml(modal)}
+          </div>
           <div class="member-picker-candidates" data-session-candidate-area>
             ${this.renderSessionCandidateAreaHtml(modal)}
           </div>
-          <div class="field">
-            <label for="session-quick-add-member" class="field-label">新規メンバー追加</label>
-            <div class="preset-row">
-              <input id="session-quick-add-member" type="text" data-inline-new-member maxlength="16" placeholder="例: 山田" />
-              <button type="button" class="btn" data-action="quick-add-member">追加</button>
-            </div>
-          </div>
         </div>
-        <div class="field">
-          <label for="session-memo-input" class="field-label">メモ</label>
-          <textarea id="session-memo-input" name="memo" rows="2">${this.escapeHtml(modal.memo)}</textarea>
-        </div>
-        ${
-          isEdit
-            ? `
-              <div class="session-export-row">
-                <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局データを出力</button>
-              </div>
-            `
-            : ''
-        }
-        <div class="modal-footer">
-          ${isEdit ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>対局を削除</button>` : ''}
+        <div class="modal-footer modal-sticky-footer">
           <button type="button" class="btn" data-action="close-modal">キャンセル</button>
-          <button type="submit" class="btn btn-primary" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>${isEdit ? '保存' : '作成'}</button>
+          <button type="button" class="btn btn-primary modal-footer-submit" data-action="apply-session-member-picker" data-picker-apply-btn>決定（${modal.playerIds.length}人）</button>
         </div>
-      </form>
+      </div>
     `;
   }
 
@@ -7265,14 +7749,25 @@ export class JanboApp {
           return;
         }
         this.openConfirmDeleteSessionModal(sessionId);
+      } else if (action === 'clear-session-list-member-search') {
+        this.#sessionListFilter.memberQuery = '';
+        const searchInput = this.#root.querySelector('#session-list-member-search');
+        if (searchInput) {
+          searchInput.value = '';
+          searchInput.focus();
+        }
+        this.syncSessionListResultsDom();
+      } else if (action === 'reset-session-list-filter') {
+        this.#sessionListFilter = this.createInitialSessionListFilter();
+        this.render();
       } else if (action === 'open-new-session') {
         const draft = this.#store.createDefaultSessionDraft(this.#referenceDateResolver());
         this.openModal({
           type: 'session',
           mode: 'create',
           sessionId: null,
-          memberQuery: '',
           inputModeLocked: false,
+          ruleAdjustment: null,
           ...draft,
         });
       } else if (action === 'open-edit-session') {
@@ -7282,12 +7777,12 @@ export class JanboApp {
           type: 'session',
           mode: 'edit',
           sessionId: session.id(),
-          memberQuery: '',
           date: session.date(),
           memo: session.memo(),
           inputMode: session.inputMode(),
           inputModeLocked: !session.canChangeInputMode(),
           ruleId: session.ruleId(),
+          ruleAdjustment: session.ruleAdjustment(),
           playerIds: [...session.participantIdsIterable()],
         });
       } else if (action === 'open-new-game-modal') {
@@ -7433,7 +7928,33 @@ export class JanboApp {
       this.#inlineBannerError = null;
       const session = this.#store.currentSession();
 
-      if (action === 'change-stats-period') {
+      if (action === 'change-session-list-period') {
+        const nextPeriod = String(target.value ?? '');
+        if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(nextPeriod)) {
+          throw new Error(`未定義の期間区分である: ${nextPeriod}`);
+        }
+        this.#sessionListFilter.period = nextPeriod;
+        if (nextPeriod !== 'custom') {
+          this.#sessionListFilter.startDateBadInput = false;
+          this.#sessionListFilter.endDateBadInput = false;
+        }
+        this.render();
+      } else if (action === 'change-session-list-start-date') {
+        this.#sessionListFilter.startDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#sessionListFilter.startDate = String(target.value ?? '').trim();
+        this.render();
+      } else if (action === 'change-session-list-end-date') {
+        this.#sessionListFilter.endDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#sessionListFilter.endDate = String(target.value ?? '').trim();
+        this.render();
+      } else if (action === 'change-session-list-rule') {
+        const nextRuleId = String(target.value ?? '').trim();
+        if (nextRuleId !== '' && nextRuleId !== GameSession.POINT_INPUT_FILTER_ID) {
+          this.#store.rules().getById(nextRuleId);
+        }
+        this.#sessionListFilter.ruleId = nextRuleId;
+        this.render();
+      } else if (action === 'change-stats-period') {
         const nextPeriod = String(target.value ?? '');
         if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(nextPeriod)) {
           throw new Error(`未定義の期間区分である: ${nextPeriod}`);
@@ -7817,25 +8338,57 @@ export class JanboApp {
   }
 
   /**
-   * 新規対局または対局設定モーダル内の入力欄から新規メンバーを台帳登録し、参加メンバー選択へ追加する。
-   * 追加ボタン押下および入力欄での `Enter` キー押下の双方から共通実行する。
+   * 参加メンバー選択モーダルの検索語から新規メンバーを台帳登録し、選択済みメンバーへ追加する。
+   * 未登録名の即時追加ボタン押下および検索欄での `Enter` キー押下の双方から共通実行する。
    */
-  quickAddSessionMemberFromDom() {
-    if (!this.#activeModal || this.#activeModal.type !== 'session') return;
-    const input = this.#modalRoot.querySelector('[data-inline-new-member]');
-    const name = input ? input.value : '';
+  quickAddSessionMemberFromSearch() {
+    if (!this.#activeModal || this.#activeModal.type !== 'sessionMemberPicker') return;
+    const name = String(this.#activeModal.memberQuery ?? '').trim();
     const added = this.#store.addPlayer({
       id: this.generateId('p'),
       name,
     });
     if (this.#activeModal.playerIds.length < 6) {
       this.#activeModal.playerIds.push(added.id());
+    } else {
+      this.showToast(`「${added.name()}」を台帳へ追加しました（参加メンバーは6人まで選択可能です）。`);
+      this.#activeModal.memberQuery = '';
+      const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
+      if (searchInput) {
+        searchInput.value = '';
+      }
+      this.syncSessionMemberPickerDom();
+      return;
     }
-    if (input) {
-      input.value = '';
+    this.#activeModal.memberQuery = '';
+    const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
+    if (searchInput) {
+      searchInput.value = '';
+      searchInput.focus();
     }
     this.showToast(`「${added.name()}」を追加しました。`);
     this.syncSessionMemberPickerDom();
+  }
+
+  /**
+   * ベース計算ルールと任意の対局別ルール調整からルール調整サブモーダル用のドラフト状態を生成する。
+   * @param {ScoringRule} baseRule ベース計算ルール
+   * @param {RuleAdjustment|null} adjustment 現在の対局別ルール調整
+   * @returns {object} ルール調整ドラフト
+   */
+  createRuleAdjustDraft(baseRule, adjustment) {
+    const effective = adjustment instanceof RuleAdjustment ? adjustment.applyTo(baseRule) : baseRule;
+    return {
+      yakitoriEnabled: effective.yakitoriEnabled(),
+      yakitoriPenalty: String(effective.yakitoriPenalty().value()),
+      yakitoriMode: effective.yakitoriMode(),
+      tobiEnabled: effective.tobiEnabled(),
+      tobiBonus: String(effective.tobiBonus().value()),
+      hakoshita: effective.hakoshita(),
+      tieRule: effective.tieRule(),
+      roundingUnit: effective.roundingUnit(),
+      roundingMethod: effective.roundingMethod(),
+    };
   }
 
   /**
@@ -8055,14 +8608,120 @@ export class JanboApp {
         }
         this.syncSessionModalFieldsFromDom();
         this.#activeModal.inputMode = nextMode;
-        if (
-          nextMode === 'raw' &&
-          (!this.#activeModal.ruleId || !this.#store.rules().has(this.#activeModal.ruleId))
+        if (nextMode === 'point') {
+          this.#activeModal.ruleAdjustment = null;
+        } else if (
+          !this.#activeModal.ruleId ||
+          !this.#store.rules().has(this.#activeModal.ruleId)
         ) {
           this.#activeModal.ruleId = this.#store.defaultRuleIdForRawInput();
+          this.#activeModal.ruleAdjustment = null;
         }
         this.renderModal();
-      } else if (action === 'clear-session-member-search' && this.#activeModal.type === 'session') {
+      } else if (action === 'open-session-rule-adjust' && this.#activeModal.type === 'session') {
+        if (this.#activeModal.inputMode !== 'raw') return;
+        this.syncSessionModalFieldsFromDom();
+        const baseRule = this.#store.rules().getById(this.#activeModal.ruleId);
+        const parentSessionModal = this.#activeModal;
+        this.#activeModal = {
+          type: 'sessionRuleAdjust',
+          parentSessionModal,
+          baseRuleId: baseRule.id(),
+          draft: this.createRuleAdjustDraft(baseRule, parentSessionModal.ruleAdjustment),
+        };
+        this.renderModal();
+      } else if (action === 'open-session-member-picker' && this.#activeModal.type === 'session') {
+        this.syncSessionModalFieldsFromDom();
+        const parentSessionModal = this.#activeModal;
+        this.#activeModal = {
+          type: 'sessionMemberPicker',
+          parentSessionModal,
+          playerIds: [...parentSessionModal.playerIds],
+          memberQuery: '',
+        };
+        this.renderModal();
+      } else if (
+        action === 'apply-session-member-picker' &&
+        this.#activeModal.type === 'sessionMemberPicker'
+      ) {
+        const parentSessionModal = this.#activeModal.parentSessionModal;
+        parentSessionModal.playerIds = [...this.#activeModal.playerIds];
+        this.#activeModal = parentSessionModal;
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-yakitori' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const preset = target.dataset.yakitoriPreset;
+        if (preset === 'off') {
+          this.#activeModal.draft.yakitoriEnabled = false;
+        } else if (preset === '10' || preset === '20') {
+          this.#activeModal.draft.yakitoriEnabled = true;
+          this.#activeModal.draft.yakitoriPenalty = preset;
+        } else {
+          throw new Error(`未定義の焼き鳥プリセットである: ${String(preset)}`);
+        }
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-tobi' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const preset = target.dataset.tobiPreset;
+        if (preset === 'off') {
+          this.#activeModal.draft.tobiEnabled = false;
+        } else if (preset === '10' || preset === '20') {
+          this.#activeModal.draft.tobiEnabled = true;
+          this.#activeModal.draft.tobiBonus = preset;
+        } else {
+          throw new Error(`未定義の飛び賞プリセットである: ${String(preset)}`);
+        }
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-tie' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const tieRule = target.dataset.tieRule;
+        if (tieRule !== 'seat' && tieRule !== 'split') {
+          throw new Error(`未定義の同点処理区分である: ${String(tieRule)}`);
+        }
+        this.#activeModal.draft.tieRule = tieRule;
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-rounding-unit' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const unit = Number(target.dataset.roundingUnit);
+        if (![100, 500, 1000, 5000, 10000].includes(unit)) {
+          throw new Error(`未定義の端数対象位である: ${String(target.dataset.roundingUnit)}`);
+        }
+        this.#activeModal.draft.roundingUnit = unit;
+        if (unit === 100) {
+          this.#activeModal.draft.roundingMethod = 'none';
+        } else if (this.#activeModal.draft.roundingMethod === 'none') {
+          this.#activeModal.draft.roundingMethod = 'goshya';
+        }
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-rounding-method' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const method = target.dataset.roundingMethod;
+        if (!['goshya', 'round', 'floor', 'ceil'].includes(method)) {
+          throw new Error(`未定義の端数丸め方式である: ${String(method)}`);
+        }
+        this.#activeModal.draft.roundingMethod = method;
+        this.renderModal();
+      } else if (
+        action === 'reset-rule-adjust' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const baseRule = this.#store.rules().getById(this.#activeModal.baseRuleId);
+        this.#activeModal.draft = this.createRuleAdjustDraft(baseRule, null);
+        this.renderModal();
+      } else if (
+        action === 'clear-session-member-search' &&
+        this.#activeModal.type === 'sessionMemberPicker'
+      ) {
         this.#activeModal.memberQuery = '';
         const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
         if (searchInput) {
@@ -8070,7 +8729,10 @@ export class JanboApp {
           searchInput.focus();
         }
         this.syncSessionMemberPickerDom();
-      } else if (action === 'toggle-modal-player' && this.#activeModal.type === 'session') {
+      } else if (
+        action === 'toggle-modal-player' &&
+        (this.#activeModal.type === 'session' || this.#activeModal.type === 'sessionMemberPicker')
+      ) {
         const pid = target.dataset.playerId;
         const idx = this.#activeModal.playerIds.indexOf(pid);
         if (idx !== -1) {
@@ -8083,8 +8745,11 @@ export class JanboApp {
           this.#activeModal.playerIds.push(pid);
         }
         this.syncSessionMemberPickerDom();
-      } else if (action === 'quick-add-member' && this.#activeModal.type === 'session') {
-        this.quickAddSessionMemberFromDom();
+      } else if (
+        action === 'quick-add-member-from-search' &&
+        this.#activeModal.type === 'sessionMemberPicker'
+      ) {
+        this.quickAddSessionMemberFromSearch();
       } else if (
         action === 'export-session-json' &&
         this.#activeModal.type === 'session' &&
@@ -8153,6 +8818,9 @@ export class JanboApp {
         if (this.#statsFilter.ruleId === rule.id()) {
           this.#statsFilter.ruleId = '';
         }
+        if (this.#sessionListFilter.ruleId === rule.id()) {
+          this.#sessionListFilter.ruleId = '';
+        }
         this.showToast(`「${rule.name()}」を削除しました。`);
         this.render();
       },
@@ -8169,7 +8837,11 @@ export class JanboApp {
     const fd = new FormData(form);
     this.#activeModal.date = String(fd.get('date') ?? '');
     if (form.querySelector('#session-rule-input')) {
-      this.#activeModal.ruleId = String(fd.get('ruleId') ?? '');
+      const nextRuleId = String(fd.get('ruleId') ?? '');
+      if (nextRuleId !== this.#activeModal.ruleId) {
+        this.#activeModal.ruleId = nextRuleId;
+        this.#activeModal.ruleAdjustment = null;
+      }
     }
     this.#activeModal.memo = String(fd.get('memo') ?? '');
   }
@@ -8198,9 +8870,33 @@ export class JanboApp {
       this.syncCareerUserModalDom();
       return;
     }
-    if (this.#activeModal?.type === 'session' && target?.hasAttribute?.('data-session-member-search')) {
+    if (this.#activeModal?.type === 'session' && target?.dataset?.action === 'change-session-rule') {
+      const nextRuleId = String(target.value ?? '');
+      if (nextRuleId !== this.#activeModal.ruleId) {
+        this.#activeModal.ruleId = nextRuleId;
+        this.#activeModal.ruleAdjustment = null;
+        const summaryEl = this.#modalRoot.querySelector('[data-session-rule-summary]');
+        if (summaryEl) {
+          summaryEl.innerHTML = this.renderSessionRuleSummaryHtml(this.#activeModal);
+        }
+      }
+      return;
+    }
+    if (this.#activeModal?.type === 'sessionMemberPicker' && target?.hasAttribute?.('data-session-member-search')) {
       this.#activeModal.memberQuery = String(target.value ?? '');
       this.syncSessionMemberPickerDom();
+      return;
+    }
+    if (this.#activeModal?.type === 'sessionRuleAdjust') {
+      if (target?.name === 'yakitoriPenalty') {
+        this.#activeModal.draft.yakitoriPenalty = String(target.value ?? '');
+      } else if (target?.name === 'yakitoriMode') {
+        this.#activeModal.draft.yakitoriMode = String(target.value ?? '');
+      } else if (target?.name === 'tobiBonus') {
+        this.#activeModal.draft.tobiBonus = String(target.value ?? '');
+      } else if (target?.name === 'hakoshita') {
+        this.#activeModal.draft.hakoshita = String(target.value) === 'true';
+      }
       return;
     }
     if (this.#activeModal?.type === 'rule' && target.closest('form[data-modal-form="rule"]')) {
@@ -8290,6 +8986,42 @@ export class JanboApp {
         this.closeModal({ deferPwaReload: true });
         this.showToast('プレイヤー名を変更しました。');
         this.render();
+      } else if (formType === 'session-rule-adjust' && this.#activeModal.type === 'sessionRuleAdjust') {
+        const modal = this.#activeModal;
+        const baseRule = this.#store.rules().getById(modal.baseRuleId);
+        const d = modal.draft;
+        const parseAdjustNum = (inputName, fallbackStr) => {
+          const el = form.elements.namedItem(inputName);
+          if (el) {
+            if (el.validity && el.validity.badInput) return NaN;
+            const raw = String(el.value ?? '').trim();
+            return raw === '' ? NaN : Number(raw);
+          }
+          const raw = String(fallbackStr ?? '').trim();
+          return raw === '' ? NaN : Number(raw);
+        };
+        const yakitoriPenalty = d.yakitoriEnabled
+          ? parseAdjustNum('yakitoriPenalty', d.yakitoriPenalty)
+          : baseRule.yakitoriPenalty().value();
+        const tobiBonus = d.tobiEnabled
+          ? parseAdjustNum('tobiBonus', d.tobiBonus)
+          : baseRule.tobiBonus().value();
+        const candidateAdjustment = new RuleAdjustment({
+          roundingUnit: Number(d.roundingUnit),
+          roundingMethod: Number(d.roundingUnit) === 100 ? 'none' : d.roundingMethod,
+          tieRule: d.tieRule,
+          tobiEnabled: Boolean(d.tobiEnabled),
+          tobiBonus,
+          hakoshita: d.tobiEnabled ? Boolean(d.hakoshita) : baseRule.hakoshita(),
+          yakitoriEnabled: Boolean(d.yakitoriEnabled),
+          yakitoriPenalty,
+          yakitoriMode: d.yakitoriEnabled ? d.yakitoriMode : baseRule.yakitoriMode(),
+        });
+        const adjustment = candidateAdjustment.normalizeFor(baseRule);
+        modal.parentSessionModal.ruleAdjustment = adjustment;
+        this.#isSubmitting = false;
+        this.#activeModal = modal.parentSessionModal;
+        this.renderModal();
       } else if (formType === 'session') {
         this.syncSessionModalFieldsFromDom();
         const modal = this.#activeModal;
@@ -8302,6 +9034,7 @@ export class JanboApp {
           memo: modal.memo,
           inputMode,
           ruleId: inputMode === 'point' ? null : modal.ruleId,
+          ruleAdjustment: inputMode === 'point' ? null : modal.ruleAdjustment,
           playerIds: [...modal.playerIds],
         };
         if (modal.mode === 'create') {
@@ -8314,14 +9047,14 @@ export class JanboApp {
           this.#isSubmitting = false;
           this.resetInlineDraftForCurrentSession();
           this.setActiveScreen('00100');
-          this.closeModal({ deferPwaReload: true });
+          this.closeModal({ deferPwaReload: true, closeAll: true });
           this.showToast('新しい対局セッションを作成しました。');
           this.render();
         } else {
           this.#store.updateSessionSettings(modal.sessionId, basePayload);
           this.#isSubmitting = false;
           this.resetInlineDraftForCurrentSession();
-          this.closeModal({ deferPwaReload: true });
+          this.closeModal({ deferPwaReload: true, closeAll: true });
           this.showToast('対局設定を更新しました。');
           this.render();
         }

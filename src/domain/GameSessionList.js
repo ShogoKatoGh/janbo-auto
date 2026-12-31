@@ -178,7 +178,8 @@ export class GameSessionList {
   syncSettledTransfersForRule(rule) {
     for (const session of this.#sessions) {
       if (session.ruleId() === rule.id()) {
-        session.syncSettledTransfers(rule);
+        const effectiveRule = session.hasRuleAdjustment() ? session.ruleAdjustment().applyTo(rule) : rule;
+        session.syncSettledTransfers(effectiveRule);
       }
     }
   }
@@ -271,6 +272,7 @@ export class GameSessionList {
    *   endDate?: string|Date|GameDate|null,
    *   ruleId?: string|null,
    *   participantIds?: string[],
+   *   memberQuery?: string,
    *   referenceDate?: string|Date|GameDate
    * }} [criteria] 対局セッション共通絞り込み条件
    * @param {{
@@ -300,8 +302,17 @@ export class GameSessionList {
       endDate = null,
       ruleId = null,
       participantIds = [],
+      memberQuery = '',
       referenceDate = new Date(),
     } = criteria;
+    if (typeof memberQuery !== 'string') {
+      throw new Error('メンバー検索語は文字列である必要がある');
+    }
+    const queryTokens = memberQuery
+      .trim()
+      .split(/[\s\u3000]+/)
+      .filter((token) => token.length > 0)
+      .map((token) => token.toLowerCase());
 
     const baseDate = new GameDate(referenceDate);
     const range = baseDate.resolvePeriodRange({ period, startDate, endDate });
@@ -344,6 +355,17 @@ export class GameSessionList {
       for (const pid of normalizedParticipantIds) {
         if (!session.hasParticipant(pid)) {
           return false;
+        }
+      }
+      if (queryTokens.length > 0) {
+        const participantNames = [];
+        for (const pid of session.participantIdsIterable()) {
+          participantNames.push(players.getById(pid).name().toLowerCase());
+        }
+        for (const token of queryTokens) {
+          if (!participantNames.some((name) => name.includes(token))) {
+            return false;
+          }
         }
       }
       return true;

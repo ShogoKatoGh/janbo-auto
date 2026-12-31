@@ -13,6 +13,7 @@ export { RankCounts } from './RankCounts.js';
 export { Player } from './Player.js';
 export { PlayerList } from './PlayerList.js';
 export { ScoringRule } from './ScoringRule.js';
+export { RuleAdjustment } from './RuleAdjustment.js';
 export { ScoringRuleList } from './ScoringRuleList.js';
 export { HalfGameEntry } from './HalfGameEntry.js';
 export { HalfGame } from './HalfGame.js';

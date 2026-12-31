@@ -503,6 +503,37 @@ export class ScoringRule {
   }
 
   /**
+   * 焼き鳥設定・飛び賞（トビ・箱下）・同点処理・端数対象位と丸め方式の4項目を画面要約用の1行文字列へ整形して返す。
+   * 新規対局モーダルおよび対局設定モーダルでの適用ルール確認表示に用いる。
+   * @returns {string} 4項目の要約文字列
+   */
+  formatAdjustmentSummary() {
+    const methodLabels = {
+      none: '丸めなし',
+      goshya: '五捨六入',
+      round: '四捨五入',
+      floor: '切り捨て',
+      ceil: '切り上げ',
+    };
+    const methodLabel = methodLabels[this.#roundingMethod];
+    if (!methodLabel) {
+      throw new Error(`未定義の端数丸め方式である: ${String(this.#roundingMethod)}`);
+    }
+    const yakiText = this.#yakitoriEnabled
+      ? `${this.#yakitoriPenalty.format({ signed: false })}pt`
+      : 'なし';
+    const tobiText = this.#tobiEnabled
+      ? `${this.#tobiBonus.format({ signed: false })}pt${this.#hakoshita ? '' : '・箱下なし'}`
+      : 'なし';
+    const tieText = this.#tieRule === 'seat' ? '席順優先' : '同点折半';
+    const roundingText =
+      this.#roundingUnit === 100
+        ? '100点まで'
+        : `${this.#roundingUnit.toLocaleString('en-US')}点・${methodLabel}`;
+    return `焼鳥:${yakiText} / 飛賞:${tobiText} / 同点:${tieText} / ${roundingText}`;
+  }
+
+  /**
    * 永続化およびJSON出力用の計算ルールレコードへ変換する。
    * 計算ルール台帳ストアの1レコード構造を返す。
    * @returns {object} 計算ルールレコード

@@ -31,6 +31,7 @@ export class SingleFileHtmlBuilder {
       'src/domain/Player.js',
       'src/domain/PlayerList.js',
       'src/domain/ScoringRule.js',
+      'src/domain/RuleAdjustment.js',
       'src/domain/ScoringRuleList.js',
       'src/domain/HalfGameEntry.js',
       'src/domain/HalfGame.js',

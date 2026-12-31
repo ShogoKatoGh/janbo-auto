@@ -5,6 +5,7 @@ import { HalfGame } from './HalfGame.js';
 import { HalfGameEntry } from './HalfGameEntry.js';
 import { PlayerList } from './PlayerList.js';
 import { PlayerCareerDetail } from './PlayerCareerDetail.js';
+import { RuleAdjustment } from './RuleAdjustment.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
 import { SessionImportPlan } from './SessionImportPlan.js';
@@ -367,7 +368,25 @@ export class JanboStore {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
     if (inputMode === 'raw') {
-      this.#rules.getById(params.ruleId);
+      const baseRule = this.#rules.getById(params.ruleId);
+      const rawAdjustment = params.ruleAdjustment;
+      const candidateAdjustment =
+        rawAdjustment === null || rawAdjustment === undefined
+          ? null
+          : rawAdjustment instanceof RuleAdjustment
+            ? rawAdjustment
+            : new RuleAdjustment(rawAdjustment);
+      const normalizedAdjustment =
+        candidateAdjustment !== null ? candidateAdjustment.normalizeFor(baseRule) : null;
+      this.#players.selectByIds(params.playerIds);
+      const session = new GameSession({
+        ...params,
+        ruleAdjustment: normalizedAdjustment,
+      });
+      this.#sessions.add(session);
+      this.#currentSessionId = session.id();
+      this.save();
+      return session;
     }
     this.#players.selectByIds(params.playerIds);
     const session = new GameSession(params);
@@ -728,7 +747,7 @@ export class JanboStore {
     for (const pid of session.participantIdsIterable()) {
       players.push(this.#players.getById(pid).toRecord());
     }
-    const rule = session.isPointInput() ? null : session.resolveRule(this.#rules).toRecord();
+    const rule = session.isPointInput() ? null : this.#rules.getById(session.ruleId()).toRecord();
     const payload = {
       exportType: 'session',
       version: 1,
@@ -1043,12 +1062,23 @@ export class JanboStore {
         })
     );
 
+    const rawRuleAdjustment = Object.prototype.hasOwnProperty.call(sessionRec, 'ruleAdjustment')
+      ? sessionRec.ruleAdjustment
+      : null;
+    const normalizedRuleAdjustment =
+      resolvedInputMode === 'raw' && rawRuleAdjustment !== null && rawRuleAdjustment !== undefined
+        ? (rawRuleAdjustment instanceof RuleAdjustment
+            ? rawRuleAdjustment
+            : new RuleAdjustment(rawRuleAdjustment)
+          ).normalizeFor(sourceRule)
+        : rawRuleAdjustment;
     const validatedSession = new GameSession({
       id: sid,
       date: sessionRec.date,
       memo: sessionRec.memo,
       inputMode: resolvedInputMode,
       ruleId: resolvedInputMode === 'point' ? null : sourceRule.id(),
+      ruleAdjustment: normalizedRuleAdjustment,
       playerIds,
       rate: sessionRec.rate,
       chipPrice: sessionRec.chipPrice,
@@ -1060,8 +1090,13 @@ export class JanboStore {
       settledTransfers: [],
     });
 
+    const effectiveRule =
+      sourceRule !== null && validatedSession.hasRuleAdjustment()
+        ? validatedSession.ruleAdjustment().applyTo(sourceRule)
+        : sourceRule;
+
     for (const game of validatedSession.gamesIterable()) {
-      game.calculate(sourceRule);
+      game.calculate(effectiveRule);
     }
 
     const activeTransfers = [];
@@ -1078,7 +1113,7 @@ export class JanboStore {
       }
     }
     validatedSession.restoreSettledTransfers(activeTransfers);
-    validatedSession.settle(sourceRule);
+    validatedSession.settle(effectiveRule);
 
     return { validatedSession, sourcePlayers, sourceRule };
   }
@@ -1241,17 +1276,21 @@ export class JanboStore {
       },
     });
 
-    const resolvedRule =
+    const resolvedBaseRule =
       plan.ruleAction() === 'none'
         ? null
         : plan.ruleAction() === 'new'
           ? plan.newRuleCandidate()
           : this.#rules.getById(plan.resolvedRuleId());
+    const effectiveRule =
+      resolvedBaseRule !== null && targetSession.hasRuleAdjustment()
+        ? targetSession.ruleAdjustment().applyTo(resolvedBaseRule)
+        : resolvedBaseRule;
 
     for (const game of targetSession.gamesIterable()) {
-      game.calculate(resolvedRule);
+      game.calculate(effectiveRule);
     }
-    targetSession.settle(resolvedRule);
+    targetSession.settle(effectiveRule);
 
     for (const spec of plan.newPlayerSpecsIterable()) {
       this.#players.add(spec);
@@ -1325,7 +1364,7 @@ export class JanboStore {
         for (const session of nextSessions) {
           const participantIds = [...session.participantIdsIterable()];
           const sourcePlayers = nextPlayers.selectByIds(participantIds);
-          const sourceRule = session.resolveRule(nextRules);
+          const sourceRule = session.isPointInput() ? null : nextRules.getById(session.ruleId());
           const existingConflictSession = this.#sessions.has(session.id())
             ? this.#sessions.getById(session.id())
             : null;
@@ -1421,14 +1460,18 @@ export class JanboStore {
     }
 
     for (const target of builtTargets) {
-      const rule = target.ruleId === null ? null : ruleMapForValidation.get(target.ruleId);
-      if (target.ruleId !== null && !rule) {
+      const baseRule = target.ruleId === null ? null : ruleMapForValidation.get(target.ruleId);
+      if (target.ruleId !== null && !baseRule) {
         throw new Error(`解決先の計算ルールが存在しない: ${target.ruleId}`);
       }
+      const effectiveRule =
+        baseRule !== null && target.session.hasRuleAdjustment()
+          ? target.session.ruleAdjustment().applyTo(baseRule)
+          : baseRule;
       for (const game of target.session.gamesIterable()) {
-        game.calculate(rule);
+        game.calculate(effectiveRule);
       }
-      target.session.settle(rule);
+      target.session.settle(effectiveRule);
     }
 
     for (const spec of resolved.newPlayerSpecs) {
@@ -1712,12 +1755,23 @@ export class JanboStore {
           })
       );
 
+      const rawRuleAdjustment = Object.prototype.hasOwnProperty.call(sessionRec, 'ruleAdjustment')
+        ? sessionRec.ruleAdjustment
+        : null;
+      const normalizedRuleAdjustment =
+        inputMode === 'raw' && rawRuleAdjustment !== null && rawRuleAdjustment !== undefined
+          ? (rawRuleAdjustment instanceof RuleAdjustment
+              ? rawRuleAdjustment
+              : new RuleAdjustment(rawRuleAdjustment)
+            ).normalizeFor(nextRules.getById(sessionRec.ruleId))
+          : rawRuleAdjustment;
       const session = new GameSession({
         id: sid,
         date: sessionRec.date,
         memo: sessionRec.memo ?? '',
         inputMode,
         ruleId: inputMode === 'point' ? null : sessionRec.ruleId,
+        ruleAdjustment: normalizedRuleAdjustment,
         playerIds,
         rate: sessionRec.rate,
         chipPrice: sessionRec.chipPrice,
