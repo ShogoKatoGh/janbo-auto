@@ -5,12 +5,14 @@ import { HalfGame } from './HalfGame.js';
 import { HalfGameEntry } from './HalfGameEntry.js';
 import { PlayerList } from './PlayerList.js';
 import { PlayerCareerDetail } from './PlayerCareerDetail.js';
+import { RuleAdjustment } from './RuleAdjustment.js';
 import { ScoringRule } from './ScoringRule.js';
 import { ScoringRuleList } from './ScoringRuleList.js';
 import { SessionImportPlan } from './SessionImportPlan.js';
+import { BatchSessionImportPlan } from './BatchSessionImportPlan.js';
 
 /**
- * 点箱の7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
+ * 雀卓の7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
  * ローカルストレージ読込・即時保存、横断参照整合性保護、初回自分登録、JSON一括検証復元、および全データ初期化を担う。
  */
 export class JanboStore {
@@ -366,7 +368,25 @@ export class JanboStore {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
     if (inputMode === 'raw') {
-      this.#rules.getById(params.ruleId);
+      const baseRule = this.#rules.getById(params.ruleId);
+      const rawAdjustment = params.ruleAdjustment;
+      const candidateAdjustment =
+        rawAdjustment === null || rawAdjustment === undefined
+          ? null
+          : rawAdjustment instanceof RuleAdjustment
+            ? rawAdjustment
+            : new RuleAdjustment(rawAdjustment);
+      const normalizedAdjustment =
+        candidateAdjustment !== null ? candidateAdjustment.normalizeFor(baseRule) : null;
+      this.#players.selectByIds(params.playerIds);
+      const session = new GameSession({
+        ...params,
+        ruleAdjustment: normalizedAdjustment,
+      });
+      this.#sessions.add(session);
+      this.#currentSessionId = session.id();
+      this.save();
+      return session;
     }
     this.#players.selectByIds(params.playerIds);
     const session = new GameSession(params);
@@ -727,7 +747,7 @@ export class JanboStore {
     for (const pid of session.participantIdsIterable()) {
       players.push(this.#players.getById(pid).toRecord());
     }
-    const rule = session.isPointInput() ? null : session.resolveRule(this.#rules).toRecord();
+    const rule = session.isPointInput() ? null : this.#rules.getById(session.ruleId()).toRecord();
     const payload = {
       exportType: 'session',
       version: 1,
@@ -777,7 +797,7 @@ export class JanboStore {
    * @param {{
    *   preferredId?: string|null,
    *   forceRegenerate?: boolean,
-   *   excludeSessionId?: string|null,
+   *   excludeSessionId?: string|Set<string>|null,
    *   reservedIds?: Set<string>|null,
    *   idGenerator?: ((prefix: string) => string)|null
    * }} [options] 採番オプション
@@ -835,21 +855,12 @@ export class JanboStore {
   }
 
   /**
-   * 対局JSON文字列を2段階検証し、現行台帳へのプレイヤー名前一致紐付け・計算ルール一致紐付け・未登録自動追加・同一対局ID衝突有無を解決した `SessionImportPlan` を返す。
-   * 既存データを一切変更せず、構文不正・未対応バージョン・名前制約違反・参照不整合・計算不整合を1箇所でも検知した場合は即座にエラーを送出して中止する。
-   * @param {string} jsonText 取込対象の対局JSON文字列
-   * @param {{ idGenerator?: ((prefix: string) => string)|null }} [options] 衝突時ID採番オプション
-   * @returns {SessionImportPlan} 検証・解決済みの対局インポート計画
+   * 単一対局JSON文字列を2段階検証し、検証済みの対局セッション・参加プレイヤー一覧・適用計算ルールを抽出して返す。
+   * 単一対局インポート計画（`planSessionImport`）および複数対局一括マージ計画（`planBatchSessionImport`）の共通検証基盤として用いる。
+   * @param {string} jsonText 検証対象の対局JSON文字列
+   * @returns {{ validatedSession: GameSession, sourcePlayers: PlayerList, sourceRule: ScoringRule|null }} 検証済み対局データ一式
    */
-  planSessionImport(jsonText, options = {}) {
-    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-      throw new Error('対局インポート計画オプションはオブジェクトである必要がある');
-    }
-    const { idGenerator = null } = options;
-    if (idGenerator !== null && typeof idGenerator !== 'function') {
-      throw new Error('ID採番関数は関数または null である必要がある');
-    }
-
+  parseValidatedSessionJson(jsonText) {
     const detectedType = this.detectImportJsonType(jsonText);
     if (detectedType !== 'session') {
       throw new Error(`対局JSONではないファイルが指定された: exportType=${detectedType}`);
@@ -1051,12 +1062,23 @@ export class JanboStore {
         })
     );
 
+    const rawRuleAdjustment = Object.prototype.hasOwnProperty.call(sessionRec, 'ruleAdjustment')
+      ? sessionRec.ruleAdjustment
+      : null;
+    const normalizedRuleAdjustment =
+      resolvedInputMode === 'raw' && rawRuleAdjustment !== null && rawRuleAdjustment !== undefined
+        ? (rawRuleAdjustment instanceof RuleAdjustment
+            ? rawRuleAdjustment
+            : new RuleAdjustment(rawRuleAdjustment)
+          ).normalizeFor(sourceRule)
+        : rawRuleAdjustment;
     const validatedSession = new GameSession({
       id: sid,
       date: sessionRec.date,
       memo: sessionRec.memo,
       inputMode: resolvedInputMode,
       ruleId: resolvedInputMode === 'point' ? null : sourceRule.id(),
+      ruleAdjustment: normalizedRuleAdjustment,
       playerIds,
       rate: sessionRec.rate,
       chipPrice: sessionRec.chipPrice,
@@ -1068,8 +1090,13 @@ export class JanboStore {
       settledTransfers: [],
     });
 
+    const effectiveRule =
+      sourceRule !== null && validatedSession.hasRuleAdjustment()
+        ? validatedSession.ruleAdjustment().applyTo(sourceRule)
+        : sourceRule;
+
     for (const game of validatedSession.gamesIterable()) {
-      game.calculate(sourceRule);
+      game.calculate(effectiveRule);
     }
 
     const activeTransfers = [];
@@ -1086,7 +1113,28 @@ export class JanboStore {
       }
     }
     validatedSession.restoreSettledTransfers(activeTransfers);
-    validatedSession.settle(sourceRule);
+    validatedSession.settle(effectiveRule);
+
+    return { validatedSession, sourcePlayers, sourceRule };
+  }
+
+  /**
+   * 対局JSON文字列を2段階検証し、現行台帳へのプレイヤー名前一致紐付け・計算ルール一致紐付け・未登録自動追加・同一対局ID衝突有無を解決した `SessionImportPlan` を返す。
+   * 既存データを一切変更せず、構文不正・未対応バージョン・名前制約違反・参照不整合・計算不整合を1箇所でも検知した場合は即座にエラーを送出して中止する。
+   * @param {string} jsonText 取込対象の対局JSON文字列
+   * @param {{ idGenerator?: ((prefix: string) => string)|null }} [options] 衝突時ID採番オプション
+   * @returns {SessionImportPlan} 検証・解決済みの対局インポート計画
+   */
+  planSessionImport(jsonText, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('対局インポート計画オプションはオブジェクトである必要がある');
+    }
+    const { idGenerator = null } = options;
+    if (idGenerator !== null && typeof idGenerator !== 'function') {
+      throw new Error('ID採番関数は関数または null である必要がある');
+    }
+
+    const { validatedSession, sourcePlayers, sourceRule } = this.parseValidatedSessionJson(jsonText);
 
     const matchedPlayers = [];
     const newPlayers = [];
@@ -1228,17 +1276,21 @@ export class JanboStore {
       },
     });
 
-    const resolvedRule =
+    const resolvedBaseRule =
       plan.ruleAction() === 'none'
         ? null
         : plan.ruleAction() === 'new'
           ? plan.newRuleCandidate()
           : this.#rules.getById(plan.resolvedRuleId());
+    const effectiveRule =
+      resolvedBaseRule !== null && targetSession.hasRuleAdjustment()
+        ? targetSession.ruleAdjustment().applyTo(resolvedBaseRule)
+        : resolvedBaseRule;
 
     for (const game of targetSession.gamesIterable()) {
-      game.calculate(resolvedRule);
+      game.calculate(effectiveRule);
     }
-    targetSession.settle(resolvedRule);
+    targetSession.settle(effectiveRule);
 
     for (const spec of plan.newPlayerSpecsIterable()) {
       this.#players.add(spec);
@@ -1260,6 +1312,190 @@ export class JanboStore {
       plan,
       sessionId: targetSession.id(),
       action: isOverwrite ? 'overwritten' : isDuplicate ? 'duplicated' : 'added',
+    };
+  }
+
+  /**
+   * 1件以上のJSON文字列（単一バックアップJSONまたは複数JSONファイル）を2段階検証し、選択ファイル順・各ファイル内の対局配列順で抽出した複数対局一括マージ計画（`BatchSessionImportPlan`）を返す。
+   * 既存データを変更せず、構文不正・未定義の `exportType`・整合性検証エラー・選択ファイル内での同一対局ID重複・複数ファイル選択時の抽出対局0件を検知した場合は直ちにエラーを送出して中止する。
+   * @param {string[]} jsonTexts 取込対象のJSON文字列配列（選択ファイル順）
+   * @param {{
+   *   sourceKind?: 'backup'|'files',
+   *   idGenerator?: ((prefix: string) => string)|null
+   * }} [options] 入力元種別・衝突時ID採番オプション
+   * @returns {BatchSessionImportPlan} 検証・解決済みの複数対局一括マージ計画
+   */
+  planBatchSessionImport(jsonTexts, options = {}) {
+    if (!Array.isArray(jsonTexts) || jsonTexts.length === 0) {
+      throw new Error('一括マージ対象のJSONデータ配列には1件以上の文字列が必要である');
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('複数対局インポート計画オプションはオブジェクトである必要がある');
+    }
+    const { sourceKind, idGenerator = null } = options;
+    if (idGenerator !== null && typeof idGenerator !== 'function') {
+      throw new Error('ID採番関数は関数または null である必要がある');
+    }
+    if (sourceKind !== undefined && sourceKind !== 'backup' && sourceKind !== 'files') {
+      throw new Error(`未定義の複数対局インポート元種別である: ${String(sourceKind)}`);
+    }
+
+    const detectedTypes = jsonTexts.map((jsonText) => this.detectImportJsonType(jsonText));
+    const resolvedSourceKind =
+      sourceKind ?? (jsonTexts.length === 1 && detectedTypes[0] === 'backup' ? 'backup' : 'files');
+
+    const entries = [];
+    for (let idx = 0; idx < jsonTexts.length; idx += 1) {
+      const jsonText = jsonTexts[idx];
+      const detectedType = detectedTypes[idx];
+      if (detectedType === 'session') {
+        const { validatedSession, sourcePlayers, sourceRule } = this.parseValidatedSessionJson(jsonText);
+        const existingConflictSession = this.#sessions.has(validatedSession.id())
+          ? this.#sessions.getById(validatedSession.id())
+          : null;
+        entries.push({
+          session: validatedSession,
+          sourcePlayers,
+          sourceRule,
+          existingConflictSession,
+        });
+      } else {
+        const { nextPlayers, nextRules, nextSessions } = this.parseValidatedBackupJson(jsonText);
+        for (const session of nextSessions) {
+          const participantIds = [...session.participantIdsIterable()];
+          const sourcePlayers = nextPlayers.selectByIds(participantIds);
+          const sourceRule = session.isPointInput() ? null : nextRules.getById(session.ruleId());
+          const existingConflictSession = this.#sessions.has(session.id())
+            ? this.#sessions.getById(session.id())
+            : null;
+          entries.push({
+            session,
+            sourcePlayers,
+            sourceRule,
+            existingConflictSession,
+          });
+        }
+      }
+    }
+
+    if (resolvedSourceKind === 'files' && entries.length === 0) {
+      throw new Error('選択されたファイルに取り込み対象の対局が含まれていない');
+    }
+
+    return new BatchSessionImportPlan({
+      sourceKind: resolvedSourceKind,
+      fileCount: jsonTexts.length,
+      entries,
+      existingPlayers: this.#players,
+      existingRules: this.#rules,
+      allocateUniqueId: (kind, allocOpts) => this.allocateUniqueId(kind, allocOpts),
+      idGenerator,
+    });
+  }
+
+  /**
+   * 複数対局（単一バックアップJSONのマージまたは複数JSONファイル同時選択）を検証し、承認時のみ実取込対象対局のプレイヤー・カスタムルール・対局を一括反映して1回保存する。
+   * 既存の `自分` プレイヤー指定は維持し、重複スキップ時はスキップ対象対局のみに登場するプレイヤー・ルールを追加しない。全件検算通過後にのみ台帳を更新するため、1件でも異常がある場合は既存データを変更せず停止する。
+   * @param {string[]} jsonTexts 取込対象のJSON文字列配列（選択ファイル順）
+   * @param {{
+   *   confirmed?: boolean,
+   *   conflictMode?: 'add'|'skip'|'overwrite'|'duplicate'|null,
+   *   sourceKind?: 'backup'|'files',
+   *   idGenerator?: ((prefix: string) => string)|null
+   * }} [options] 承認・衝突解決・種別・ID採番オプション
+   * @returns {{
+   *   validated: boolean,
+   *   imported: boolean,
+   *   plan: BatchSessionImportPlan,
+   *   resolved: ReturnType<BatchSessionImportPlan['resolveForMode']>|null,
+   *   importedSessionIds: string[]
+   * }} 検証・一括マージ結果
+   */
+  importBatchSessions(jsonTexts, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('複数対局インポートオプションはオブジェクトである必要がある');
+    }
+    const {
+      confirmed = false,
+      conflictMode = null,
+      sourceKind,
+      idGenerator = null,
+    } = options;
+    const plan = this.planBatchSessionImport(jsonTexts, { sourceKind, idGenerator });
+
+    if (!confirmed) {
+      return {
+        validated: true,
+        imported: false,
+        plan,
+        resolved: null,
+        importedSessionIds: [],
+      };
+    }
+
+    if (!plan.canMerge()) {
+      throw new Error('取り込み対象の対局が0件のためマージできない');
+    }
+
+    const resolved = plan.resolveForMode(conflictMode);
+    if (resolved.targetSessionCount === 0) {
+      return {
+        validated: true,
+        imported: true,
+        plan,
+        resolved,
+        importedSessionIds: [],
+      };
+    }
+
+    const builtTargets = resolved.buildTargetSessions();
+
+    /** @type {Map<string, ScoringRule>} 反映前検算用の計算ルール参照マップ */
+    const ruleMapForValidation = new Map();
+    for (const existingRule of this.#rules) {
+      ruleMapForValidation.set(existingRule.id(), existingRule);
+    }
+    for (const newRule of resolved.newRuleCandidates) {
+      ruleMapForValidation.set(newRule.id(), newRule);
+    }
+
+    for (const target of builtTargets) {
+      const baseRule = target.ruleId === null ? null : ruleMapForValidation.get(target.ruleId);
+      if (target.ruleId !== null && !baseRule) {
+        throw new Error(`解決先の計算ルールが存在しない: ${target.ruleId}`);
+      }
+      const effectiveRule =
+        baseRule !== null && target.session.hasRuleAdjustment()
+          ? target.session.ruleAdjustment().applyTo(baseRule)
+          : baseRule;
+      for (const game of target.session.gamesIterable()) {
+        game.calculate(effectiveRule);
+      }
+      target.session.settle(effectiveRule);
+    }
+
+    for (const spec of resolved.newPlayerSpecs) {
+      this.#players.add(spec);
+    }
+    for (let idx = resolved.newRuleCandidates.length - 1; idx >= 0; idx -= 1) {
+      this.#rules.add(resolved.newRuleCandidates[idx]);
+    }
+    for (const target of builtTargets) {
+      if (target.action === 'overwrite') {
+        this.#sessions.replace(target.session);
+      } else {
+        this.#sessions.add(target.session);
+      }
+    }
+    this.#currentSessionId = builtTargets[builtTargets.length - 1].targetSessionId;
+    this.save();
+
+    return {
+      validated: true,
+      imported: true,
+      plan,
+      resolved,
+      importedSessionIds: builtTargets.map((target) => target.targetSessionId),
     };
   }
 
@@ -1286,14 +1522,12 @@ export class JanboStore {
   }
 
   /**
-   * JSON文字列を2段階検証（第1段階: 構文・7論理データストア構造・区分値・参照整合性・半荘素点合計一致、第2段階: 廃止区分除外後の同一セッション内移動ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
-   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
-   * @param {string} jsonText 取込対象のJSON文字列
-   * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
-   * @returns {{ validated: boolean, restored: boolean }} 検証・復元結果
+   * 全バックアップJSON文字列を2段階検証（第1段階: 構文・`exportType`・7論理データストア構造・プレイヤー名制約・区分値・参照整合性・半荘合計一致、第2段階: 廃止区分除外後の同一セッション内移動ペア一意性）し、復元済みデータストア一式を返す。
+   * 全バックアップ上書き復元（`importJson`）およびバックアップJSONからの複数対局マージ（`planBatchSessionImport`）の共通検証基盤として用いる。
+   * @param {string} jsonText 検証対象の全バックアップJSON文字列
+   * @returns {{ nextPlayers: PlayerList, nextRules: ScoringRuleList, nextSessions: GameSessionList, nextCurrentSessionId: string|null }} 検証済み論理データストア一式
    */
-  importJson(jsonText, options = {}) {
-    const { confirmed = false } = options;
+  parseValidatedBackupJson(jsonText) {
     if (typeof jsonText !== 'string' || jsonText.trim().length === 0) {
       throw new Error('JSONデータが空または文字列ではない');
     }
@@ -1521,12 +1755,23 @@ export class JanboStore {
           })
       );
 
+      const rawRuleAdjustment = Object.prototype.hasOwnProperty.call(sessionRec, 'ruleAdjustment')
+        ? sessionRec.ruleAdjustment
+        : null;
+      const normalizedRuleAdjustment =
+        inputMode === 'raw' && rawRuleAdjustment !== null && rawRuleAdjustment !== undefined
+          ? (rawRuleAdjustment instanceof RuleAdjustment
+              ? rawRuleAdjustment
+              : new RuleAdjustment(rawRuleAdjustment)
+            ).normalizeFor(nextRules.getById(sessionRec.ruleId))
+          : rawRuleAdjustment;
       const session = new GameSession({
         id: sid,
         date: sessionRec.date,
         memo: sessionRec.memo ?? '',
         inputMode,
         ruleId: inputMode === 'point' ? null : sessionRec.ruleId,
+        ruleAdjustment: normalizedRuleAdjustment,
         playerIds,
         rate: sessionRec.rate,
         chipPrice: sessionRec.chipPrice,
@@ -1580,6 +1825,21 @@ export class JanboStore {
     } else if (nextSessions.count() > 0) {
       nextCurrentSessionId = nextSessions.firstOrNull().id();
     }
+
+    return { nextPlayers, nextRules, nextSessions, nextCurrentSessionId };
+  }
+
+  /**
+   * JSON文字列を2段階検証（第1段階: 構文・7論理データストア構造・区分値・参照整合性・半荘素点合計一致、第2段階: 廃止区分除外後の同一セッション内移動ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
+   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
+   * @param {string} jsonText 取込対象のJSON文字列
+   * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
+   * @returns {{ validated: boolean, restored: boolean }} 検証・復元結果
+   */
+  importJson(jsonText, options = {}) {
+    const { confirmed = false } = options;
+    const { nextPlayers, nextRules, nextSessions, nextCurrentSessionId } =
+      this.parseValidatedBackupJson(jsonText);
 
     if (!confirmed) {
       return { validated: true, restored: false };

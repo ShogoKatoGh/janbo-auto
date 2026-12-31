@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "麻雀スコア・集計アプリ 点箱",
+  "description": "麻雀スコア・集計アプリ 雀卓",
   "scripts": {
     "test": "node --test tests/domain.test.mjs tests/ui.test.mjs",
     "build": "node scripts/build-index.mjs",

@@ -9,14 +9,14 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="点箱" />
+  <meta name="apple-mobile-web-app-title" content="雀卓" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>点箱 — 麻雀スコア・集計スコア帳</title>
+  <link rel="icon" href="./icon.png" type="image/png" />
+  <link rel="apple-touch-icon" href="./icon.png" />
+  <title>雀卓 — 麻雀スコア・集計スコア帳</title>
   <style id="janbo-app-styles">
 /* ==========================================================================
-   点箱 帳簿調スタイルシート（外部CDN非依存・ライト/ダーク対応）
+   雀卓 帳簿調スタイルシート（外部CDN非依存・ライト/ダーク対応）
    ========================================================================== */
 
 :root {
@@ -343,7 +343,74 @@ button:focus-visible,
   width: 100%;
 }
 
-/* 00500: 対局一覧画面（1対局1独立カード・上部対局日・下部左右2カラム・多重枠なし水平区切り線構成） */
+/* 00500: 対局一覧画面（タブ直下の新規対局ボタン・常時絞り込みバー・余白縮小の高密度独立カード構成） */
+.session-list-top-action {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.session-list-new-btn {
+  width: 100%;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.session-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.session-filter-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.session-filter-search-row input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.session-filter-select-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.session-filter-select-row select {
+  width: 100%;
+  min-width: 0;
+}
+
+.session-filter-custom-dates {
+  padding-top: 2px;
+}
+
+.session-filter-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.session-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .self-unset-banner {
   background: var(--surface);
 }
@@ -436,8 +503,8 @@ button:focus-visible,
   position: relative;
   z-index: 1;
   width: 100%;
-  min-height: 64px;
-  padding: 12px 14px;
+  min-height: 52px;
+  padding: 8px 12px;
   border: none;
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -446,7 +513,7 @@ button:focus-visible,
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
   max-width: 100%;
   touch-action: pan-y;
@@ -464,45 +531,58 @@ button:focus-visible,
   background: var(--surface-hover);
 }
 
+.session-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
 .session-card-date {
   display: block;
-  padding-bottom: 6px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.25;
   color: var(--muted);
-  border-bottom: 1px solid var(--border);
 }
 
 .session-card-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 16px;
+  column-gap: 12px;
   align-content: center;
   align-items: stretch;
   min-width: 0;
   max-width: 100%;
 }
 
+.session-card-columns.is-compact-only {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .session-card-left {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   min-width: 0;
 }
 
 .session-card-right {
   display: flex;
   flex-direction: column;
-  min-width: 84px;
+  justify-content: center;
+  min-width: 72px;
   flex-shrink: 0;
 }
 
 .session-card-members {
   display: block;
-  height: 24px;
-  line-height: 24px;
-  font-size: 14px;
-  font-weight: 600;
+  line-height: 1.3;
+  font-size: 13px;
+  font-weight: 700;
   color: var(--fg);
   max-width: 100%;
 }
@@ -512,55 +592,48 @@ button:focus-visible,
   align-items: baseline;
   justify-content: flex-end;
   gap: 2px;
-  height: 24px;
   white-space: nowrap;
   text-align: right;
+  flex-shrink: 0;
 }
 
 .session-card-games-num {
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 800;
   line-height: 1;
 }
 
 .session-card-games-unit {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
 }
 
 .session-self-metrics {
-  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  margin-top: 6px;
+  margin-top: 3px;
   min-width: 0;
 }
 
 .session-self-metric-row {
-  flex: 1 1 0;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 0;
-  border-top: 1px solid var(--border);
+  padding: 2px 0;
   min-width: 0;
 }
 
-.session-self-metric-row:last-child {
-  padding-bottom: 2px;
-}
-
 .session-self-label {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .session-self-value {
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 800;
   line-height: 1.2;
   text-align: right;
@@ -574,11 +647,8 @@ button:focus-visible,
   display: grid;
   grid-template-columns: auto minmax(2ch, 1fr) auto;
   column-gap: 4px;
-  row-gap: 2px;
+  row-gap: 1px;
   align-items: baseline;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
   min-width: 0;
 }
 
@@ -587,17 +657,17 @@ button:focus-visible,
 }
 
 .session-rank-label {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.2;
   text-align: left;
   white-space: nowrap;
 }
 
 .session-rank-count {
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.2;
   text-align: right;
   white-space: nowrap;
 }
@@ -607,9 +677,9 @@ button:focus-visible,
 }
 
 .session-rank-unit {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
@@ -2573,6 +2643,174 @@ button:focus-visible,
   margin-right: auto;
 }
 
+/* ヘッダー・フッター固定モーダル（新規対局・対局設定・ルール調整・参加メンバー選択） */
+.modal-panel-sticky {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.modal-sticky-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: inherit;
+  width: 100%;
+  min-width: 0;
+}
+
+.modal-sticky-header {
+  flex-shrink: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.modal-title-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.modal-subtitle {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.modal-scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal-sticky-footer {
+  flex-shrink: 0;
+  padding: 10px 16px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.modal-footer-submit {
+  flex: 1 1 auto;
+}
+
+.session-rule-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.session-rule-row select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.session-rule-adjust-btn {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.session-rule-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.rule-adjusted-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--primary);
+  color: var(--primary-fg);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.session-member-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.session-quick-add-row {
+  display: flex;
+  min-width: 0;
+}
+
+.session-quick-add-btn {
+  width: 100%;
+  justify-content: flex-start;
+  border-style: dashed;
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--surface);
+  white-space: normal;
+  text-align: left;
+}
+
+.adjust-choice-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.adjust-choice-row-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.adjust-choice-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.adjust-choice-btn {
+  min-height: 44px;
+  padding: 8px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.adjust-choice-row .adjust-choice-btn {
+  width: 100%;
+  min-width: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.adjust-choice-btn[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
+}
+
+.adjust-choice-btn[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.adjust-detail-row {
+  padding-top: 6px;
+}
+
 .session-export-row {
   display: flex;
   flex-wrap: wrap;
@@ -2635,6 +2873,28 @@ button:focus-visible,
   word-break: break-word;
   text-align: right;
   flex: 1 1 160px;
+}
+
+.import-conflict-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.import-conflict-option {
+  width: 100%;
+  min-height: 44px;
+  justify-content: flex-start;
+  text-align: left;
+  font-weight: 500;
+}
+
+.import-conflict-option.is-selected {
+  border-color: var(--fg);
+  background: var(--surface-subtle);
+  color: var(--fg);
+  font-weight: 700;
 }
 
 .toast-root {
@@ -5708,6 +5968,37 @@ class ScoringRule {
   }
 
   /**
+   * 焼き鳥設定・飛び賞（トビ・箱下）・同点処理・端数対象位と丸め方式の4項目を画面要約用の1行文字列へ整形して返す。
+   * 新規対局モーダルおよび対局設定モーダルでの適用ルール確認表示に用いる。
+   * @returns {string} 4項目の要約文字列
+   */
+  formatAdjustmentSummary() {
+    const methodLabels = {
+      none: '丸めなし',
+      goshya: '五捨六入',
+      round: '四捨五入',
+      floor: '切り捨て',
+      ceil: '切り上げ',
+    };
+    const methodLabel = methodLabels[this.#roundingMethod];
+    if (!methodLabel) {
+      throw new Error(`未定義の端数丸め方式である: ${String(this.#roundingMethod)}`);
+    }
+    const yakiText = this.#yakitoriEnabled
+      ? `${this.#yakitoriPenalty.format({ signed: false })}pt`
+      : 'なし';
+    const tobiText = this.#tobiEnabled
+      ? `${this.#tobiBonus.format({ signed: false })}pt${this.#hakoshita ? '' : '・箱下なし'}`
+      : 'なし';
+    const tieText = this.#tieRule === 'seat' ? '席順優先' : '同点折半';
+    const roundingText =
+      this.#roundingUnit === 100
+        ? '100点まで'
+        : `${this.#roundingUnit.toLocaleString('en-US')}点・${methodLabel}`;
+    return `焼鳥:${yakiText} / 飛賞:${tobiText} / 同点:${tieText} / ${roundingText}`;
+  }
+
+  /**
    * 永続化およびJSON出力用の計算ルールレコードへ変換する。
    * 計算ルール台帳ストアの1レコード構造を返す。
    * @returns {object} 計算ルールレコード
@@ -5730,6 +6021,262 @@ class ScoringRule {
       yakitoriPenalty: this.#yakitoriPenalty.value(),
       yakitoriMode: this.#yakitoriMode,
     };
+  }
+}
+
+// --- src/domain/RuleAdjustment.js ---
+const ALLOWED_ADJUSTMENT_KEYS = Object.freeze([
+  'roundingUnit',
+  'roundingMethod',
+  'tieRule',
+  'tobiEnabled',
+  'tobiBonus',
+  'hakoshita',
+  'yakitoriEnabled',
+  'yakitoriPenalty',
+  'yakitoriMode',
+]);
+
+/**
+ * 対局セッション固有の計算ルール調整（焼き鳥設定・飛び賞・同点処理・端数対象位と丸め方式）を保持する不変小粒クラスである。
+ * 計算ルール台帳へ新規ルールを増やさず、ベース計算ルールに対する当該対局専用の差分設定を検証・正規化・適用・シリアライズする。
+ */
+class RuleAdjustment {
+  /** @type {number|undefined} */
+  #roundingUnit;
+  /** @type {'none'|'goshya'|'round'|'floor'|'ceil'|undefined} */
+  #roundingMethod;
+  /** @type {'split'|'seat'|undefined} */
+  #tieRule;
+  /** @type {boolean|undefined} */
+  #tobiEnabled;
+  /** @type {PointValue|undefined} */
+  #tobiBonus;
+  /** @type {boolean|undefined} */
+  #hakoshita;
+  /** @type {boolean|undefined} */
+  #yakitoriEnabled;
+  /** @type {PointValue|undefined} */
+  #yakitoriPenalty;
+  /** @type {'top'|'split'|undefined} */
+  #yakitoriMode;
+
+  /**
+   * 対局別ルール調整の差分項目を検証して不変オブジェクトを生成する。
+   * 許可された4群9項目以外のキー、空オブジェクト、端数単位と丸め方式の片側欠落、および不正値・範囲外値は例外を送出して拒否する。
+   * @param {{
+   *   roundingUnit?: number,
+   *   roundingMethod?: 'none'|'goshya'|'round'|'floor'|'ceil',
+   *   tieRule?: 'split'|'seat',
+   *   tobiEnabled?: boolean,
+   *   tobiBonus?: number|PointValue,
+   *   hakoshita?: boolean,
+   *   yakitoriEnabled?: boolean,
+   *   yakitoriPenalty?: number|PointValue,
+   *   yakitoriMode?: 'top'|'split'
+   * }} params 対局別ルール調整の差分定義
+   */
+  constructor(params) {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('対局別ルール調整定義はオブジェクトである必要がある');
+    }
+
+    const definedKeys = [];
+    for (const key of Object.keys(params)) {
+      if (!ALLOWED_ADJUSTMENT_KEYS.includes(key)) {
+        throw new Error(`対局別ルール調整で許可されていない項目である: ${key}`);
+      }
+      if (params[key] !== undefined) {
+        definedKeys.push(key);
+      }
+    }
+    if (definedKeys.length === 0) {
+      throw new Error('対局別ルール調整には1項目以上の差分指定が必要である');
+    }
+
+    const hasRoundingUnit = params.roundingUnit !== undefined;
+    const hasRoundingMethod = params.roundingMethod !== undefined;
+    if (hasRoundingUnit !== hasRoundingMethod) {
+      throw new Error('端数対象位と端数丸め方式は両方まとめて指定する必要がある');
+    }
+    if (hasRoundingUnit && hasRoundingMethod) {
+      new RawScore(0).round(params.roundingUnit, params.roundingMethod);
+      this.#roundingUnit = params.roundingUnit;
+      this.#roundingMethod = params.roundingMethod;
+    }
+
+    if (params.tieRule !== undefined) {
+      if (params.tieRule !== 'split' && params.tieRule !== 'seat') {
+        throw new Error(`未定義の同点処理区分である: ${String(params.tieRule)}`);
+      }
+      this.#tieRule = params.tieRule;
+    }
+
+    if (params.tobiEnabled !== undefined) {
+      if (typeof params.tobiEnabled !== 'boolean') {
+        throw new Error('トビ設定は真偽値である必要がある');
+      }
+      this.#tobiEnabled = params.tobiEnabled;
+    }
+    if (params.tobiBonus !== undefined) {
+      const bonus = params.tobiBonus instanceof PointValue ? params.tobiBonus : new PointValue(params.tobiBonus);
+      if (bonus.isNegative()) {
+        throw new Error(`トビ賞ptは0以上である必要がある: ${bonus.value()}`);
+      }
+      this.#tobiBonus = bonus;
+    }
+    if (params.hakoshita !== undefined) {
+      if (typeof params.hakoshita !== 'boolean') {
+        throw new Error('箱下清算設定は真偽値である必要がある');
+      }
+      this.#hakoshita = params.hakoshita;
+    }
+
+    if (params.yakitoriEnabled !== undefined) {
+      if (typeof params.yakitoriEnabled !== 'boolean') {
+        throw new Error('焼き鳥設定は真偽値である必要がある');
+      }
+      this.#yakitoriEnabled = params.yakitoriEnabled;
+    }
+    if (params.yakitoriPenalty !== undefined) {
+      const penalty =
+        params.yakitoriPenalty instanceof PointValue
+          ? params.yakitoriPenalty
+          : new PointValue(params.yakitoriPenalty);
+      if (penalty.isNegative()) {
+        throw new Error(`焼き鳥ペナルティptは0以上である必要がある: ${penalty.value()}`);
+      }
+      this.#yakitoriPenalty = penalty;
+    }
+    if (params.yakitoriMode !== undefined) {
+      if (params.yakitoriMode !== 'top' && params.yakitoriMode !== 'split') {
+        throw new Error(`未定義の焼き鳥分配方式である: ${String(params.yakitoriMode)}`);
+      }
+      this.#yakitoriMode = params.yakitoriMode;
+    }
+
+    Object.freeze(this);
+  }
+
+  /**
+   * 指定されたベース計算ルールへ本調整の差分項目を上書き適用した実効 `ScoringRule` を生成して返す。
+   * ベース計算ルールのID・名称・持ち点・返し点・ウマは維持しつつ、調整された設定で検証済みルールを構築する。
+   * @param {ScoringRule} baseRule ベース計算ルール
+   * @returns {ScoringRule} 調整適用後の実効計算ルール
+   */
+  applyTo(baseRule) {
+    if (!(baseRule instanceof ScoringRule)) {
+      throw new Error('適用先のベース計算ルールは ScoringRule インスタンスである必要がある');
+    }
+    return new ScoringRule({
+      id: baseRule.id(),
+      name: baseRule.name(),
+      isPreset: baseRule.isPreset(),
+      startPoints: baseRule.startPoints(),
+      returnPoints: baseRule.returnPoints(),
+      uma: [baseRule.umaAt(0), baseRule.umaAt(1), baseRule.umaAt(2), baseRule.umaAt(3)],
+      roundingUnit: this.#roundingUnit ?? baseRule.roundingUnit(),
+      roundingMethod: this.#roundingMethod ?? baseRule.roundingMethod(),
+      tieRule: this.#tieRule ?? baseRule.tieRule(),
+      tobiEnabled: this.#tobiEnabled ?? baseRule.tobiEnabled(),
+      tobiBonus: this.#tobiBonus ?? baseRule.tobiBonus(),
+      hakoshita: this.#hakoshita ?? baseRule.hakoshita(),
+      yakitoriEnabled: this.#yakitoriEnabled ?? baseRule.yakitoriEnabled(),
+      yakitoriPenalty: this.#yakitoriPenalty ?? baseRule.yakitoriPenalty(),
+      yakitoriMode: this.#yakitoriMode ?? baseRule.yakitoriMode(),
+    });
+  }
+
+  /**
+   * ベース計算ルールと比較して差分のある設定群のみを抽出した正規化済み `RuleAdjustment` を返す。
+   * 適用結果の全4群がベース計算ルールと一致する場合は調整なしとして `null` を返し、差分がある群のみベースルール編集後も整合を維持する群単位で保持する。
+   * @param {ScoringRule} baseRule 比較対象のベース計算ルール
+   * @returns {RuleAdjustment|null} 差分がある場合は正規化済み `RuleAdjustment`、ベースと一致時は `null`
+   */
+  normalizeFor(baseRule) {
+    const candidateRule = this.applyTo(baseRule);
+    const diff = {};
+
+    if (
+      candidateRule.roundingUnit() !== baseRule.roundingUnit() ||
+      candidateRule.roundingMethod() !== baseRule.roundingMethod()
+    ) {
+      diff.roundingUnit = candidateRule.roundingUnit();
+      diff.roundingMethod = candidateRule.roundingMethod();
+    }
+    if (candidateRule.tieRule() !== baseRule.tieRule()) {
+      diff.tieRule = candidateRule.tieRule();
+    }
+    if (
+      candidateRule.tobiEnabled() !== baseRule.tobiEnabled() ||
+      !candidateRule.tobiBonus().equals(baseRule.tobiBonus()) ||
+      candidateRule.hakoshita() !== baseRule.hakoshita()
+    ) {
+      diff.tobiEnabled = candidateRule.tobiEnabled();
+      diff.tobiBonus = candidateRule.tobiBonus();
+      diff.hakoshita = candidateRule.hakoshita();
+    }
+    if (
+      candidateRule.yakitoriEnabled() !== baseRule.yakitoriEnabled() ||
+      !candidateRule.yakitoriPenalty().equals(baseRule.yakitoriPenalty()) ||
+      candidateRule.yakitoriMode() !== baseRule.yakitoriMode()
+    ) {
+      diff.yakitoriEnabled = candidateRule.yakitoriEnabled();
+      diff.yakitoriPenalty = candidateRule.yakitoriPenalty();
+      diff.yakitoriMode = candidateRule.yakitoriMode();
+    }
+
+    if (Object.keys(diff).length === 0) {
+      return null;
+    }
+    return new RuleAdjustment(diff);
+  }
+
+  /**
+   * 別の `RuleAdjustment` と保持する全差分項目が完全一致するかを判定する。
+   * @param {RuleAdjustment|null} other 比較対象
+   * @returns {boolean} 完全一致すれば `true`
+   */
+  equals(other) {
+    if (!(other instanceof RuleAdjustment)) {
+      return false;
+    }
+    return JSON.stringify(this.toRecord()) === JSON.stringify(other.toRecord());
+  }
+
+  /**
+   * 永続化およびJSON出力用のプレーンオブジェクトへ変換する。
+   * 設定された差分項目のみを出力し、外部からの改変を防ぐ新しいオブジェクトを返す。
+   * @returns {object} 差分レコードオブジェクト
+   */
+  toRecord() {
+    const record = {};
+    if (this.#roundingUnit !== undefined) {
+      record.roundingUnit = this.#roundingUnit;
+      record.roundingMethod = this.#roundingMethod;
+    }
+    if (this.#tieRule !== undefined) {
+      record.tieRule = this.#tieRule;
+    }
+    if (this.#tobiEnabled !== undefined) {
+      record.tobiEnabled = this.#tobiEnabled;
+    }
+    if (this.#tobiBonus !== undefined) {
+      record.tobiBonus = this.#tobiBonus.value();
+    }
+    if (this.#hakoshita !== undefined) {
+      record.hakoshita = this.#hakoshita;
+    }
+    if (this.#yakitoriEnabled !== undefined) {
+      record.yakitoriEnabled = this.#yakitoriEnabled;
+    }
+    if (this.#yakitoriPenalty !== undefined) {
+      record.yakitoriPenalty = this.#yakitoriPenalty.value();
+    }
+    if (this.#yakitoriMode !== undefined) {
+      record.yakitoriMode = this.#yakitoriMode;
+    }
+    return record;
   }
 }
 
@@ -7663,7 +8210,7 @@ class SettlementResult {
     if (this.#transfersSuppressed) {
       throw new Error(`不一致が未解消のため集計テキストを出力できない: ${this.warningMessage()}`);
     }
-    const lines = [`【点箱 集計】${this.#sessionDate}`, '■ ポイント移動リスト'];
+    const lines = [`【雀卓 集計】${this.#sessionDate}`, '■ ポイント移動リスト'];
     if (this.#transfers.length === 0) {
       lines.push('・移動なし');
     } else {
@@ -7702,6 +8249,8 @@ class GameSession {
   #inputMode;
   /** @type {string|null} */
   #ruleId;
+  /** @type {RuleAdjustment|null} */
+  #ruleAdjustment;
   /** @type {string[]} */
   #playerIds;
   /** @type {PointAmount} */
@@ -7730,6 +8279,7 @@ class GameSession {
    *   memo?: string,
    *   inputMode?: 'raw'|'point',
    *   ruleId?: string|null,
+   *   ruleAdjustment?: RuleAdjustment|object|null,
    *   playerIds: string[],
    *   rate: number|PointAmount,
    *   chipPrice: number|PointAmount,
@@ -7751,6 +8301,7 @@ class GameSession {
       memo = '',
       inputMode = 'raw',
       ruleId = null,
+      ruleAdjustment = null,
       playerIds,
       rate,
       chipPrice,
@@ -7773,13 +8324,26 @@ class GameSession {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
     let resolvedRuleId = null;
+    /** @type {RuleAdjustment|null} */
+    let resolvedRuleAdjustment = null;
     if (inputMode === 'raw') {
       if (typeof ruleId !== 'string' || ruleId.trim().length === 0) {
         throw new Error('適用計算ルールIDは非空文字列である必要がある');
       }
       resolvedRuleId = ruleId.trim();
-    } else if (ruleId !== null && ruleId !== undefined) {
-      throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(ruleId)}`);
+      resolvedRuleAdjustment =
+        ruleAdjustment === null || ruleAdjustment === undefined
+          ? null
+          : ruleAdjustment instanceof RuleAdjustment
+            ? ruleAdjustment
+            : new RuleAdjustment(ruleAdjustment);
+    } else {
+      if (ruleId !== null && ruleId !== undefined) {
+        throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(ruleId)}`);
+      }
+      if (ruleAdjustment !== null && ruleAdjustment !== undefined) {
+        throw new Error('ポイント入力の対局セッションに対局別ルール調整は指定できない');
+      }
     }
     if (!Array.isArray(playerIds) || playerIds.length < 4 || playerIds.length > 6) {
       throw new Error(
@@ -7819,6 +8383,7 @@ class GameSession {
     this.#memo = memo;
     this.#inputMode = inputMode;
     this.#ruleId = resolvedRuleId;
+    this.#ruleAdjustment = resolvedRuleAdjustment;
     this.#playerIds = uniquePlayerIds;
     this.#rate = rateAmount;
     this.#chipPrice = chipPriceAmount;
@@ -7961,16 +8526,35 @@ class GameSession {
   }
 
   /**
-   * 計算ルール台帳から本セッションに適用すべき計算ルールを解決して返す。
-   * ポイント入力時は `null` を返し、素点入力時は台帳から該当ルールを取得して不在時はエラーを送出する。
+   * 本対局セッション固有のルール調整オブジェクトを返す。
+   * ポイント入力時またはベース計算ルールそのままの未調整時は `null` を返す。
+   * @returns {RuleAdjustment|null} 対局別ルール調整または `null`
+   */
+  ruleAdjustment() {
+    return this.#ruleAdjustment;
+  }
+
+  /**
+   * 本対局セッションに対局別ルール調整が設定されているかを判定する。
+   * ヘッダーの「（調整あり）」表示および実効ルール解決に用いる。
+   * @returns {boolean} 対局別ルール調整があれば `true`
+   */
+  hasRuleAdjustment() {
+    return this.#ruleAdjustment !== null;
+  }
+
+  /**
+   * 計算ルール台帳から本セッションに適用すべき実効計算ルールを解決して返す。
+   * ポイント入力時は `null` を返し、素点入力時は台帳から取得したベースルールへ対局別ルール調整を適用して返す。
    * @param {import('./ScoringRuleList.js').ScoringRuleList} ruleList 計算ルール台帳
-   * @returns {ScoringRule|null} 適用計算ルールまたは `null`
+   * @returns {ScoringRule|null} 実効計算ルールまたは `null`
    */
   resolveRule(ruleList) {
     if (this.#inputMode === 'point') {
       return null;
     }
-    return ruleList.getById(this.#ruleId);
+    const baseRule = ruleList.getById(this.#ruleId);
+    return this.#ruleAdjustment !== null ? this.#ruleAdjustment.applyTo(baseRule) : baseRule;
   }
 
   /**
@@ -8759,6 +9343,7 @@ class GameSession {
    *   memo?: string,
    *   inputMode?: 'raw'|'point',
    *   ruleId?: string|null,
+   *   ruleAdjustment?: RuleAdjustment|object|null,
    *   playerIds: string[]
    * }} params 更新パラメータ
    * @param {import('./ScoringRuleList.js').ScoringRuleList} ruleList 計算ルール台帳
@@ -8775,19 +9360,40 @@ class GameSession {
 
     let nextRule = null;
     let nextRuleId = null;
+    let nextRuleAdjustment = null;
     if (nextInputMode === 'raw') {
-      nextRule = ruleList.getById(params.ruleId);
-      nextRuleId = nextRule.id();
+      const nextBaseRule = ruleList.getById(params.ruleId);
+      nextRuleId = nextBaseRule.id();
       if (this.#games.length > 0) {
         const currentRule = ruleList.getById(this.#ruleId);
-        if (!currentRule.hasSameStartPoints(nextRule)) {
+        if (!currentRule.hasSameStartPoints(nextBaseRule)) {
           throw new Error(
-            `半荘登録済みセッションでは持ち点が異なる計算ルールへ変更できない: 現在=${currentRule.startPoints().value()}, 変更先=${nextRule.startPoints().value()}`
+            `半荘登録済みセッションでは持ち点が異なる計算ルールへ変更できない: 現在=${currentRule.startPoints().value()}, 変更先=${nextBaseRule.startPoints().value()}`
           );
         }
       }
-    } else if (params.ruleId !== undefined && params.ruleId !== null) {
-      throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(params.ruleId)}`);
+      const rawAdjustment =
+        params.ruleAdjustment === undefined
+          ? nextRuleId === this.#ruleId
+            ? this.#ruleAdjustment
+            : null
+          : params.ruleAdjustment;
+      const candidateAdjustment =
+        rawAdjustment === null || rawAdjustment === undefined
+          ? null
+          : rawAdjustment instanceof RuleAdjustment
+            ? rawAdjustment
+            : new RuleAdjustment(rawAdjustment);
+      nextRuleAdjustment =
+        candidateAdjustment !== null ? candidateAdjustment.normalizeFor(nextBaseRule) : null;
+      nextRule = nextRuleAdjustment !== null ? nextRuleAdjustment.applyTo(nextBaseRule) : nextBaseRule;
+    } else {
+      if (params.ruleId !== undefined && params.ruleId !== null) {
+        throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(params.ruleId)}`);
+      }
+      if (params.ruleAdjustment !== undefined && params.ruleAdjustment !== null) {
+        throw new Error('ポイント入力の対局セッションに対局別ルール調整は指定できない');
+      }
     }
 
     if (!Array.isArray(params.playerIds) || params.playerIds.length < 4 || params.playerIds.length > 6) {
@@ -8808,6 +9414,7 @@ class GameSession {
       memo: params.memo ?? '',
       inputMode: nextInputMode,
       ruleId: nextRuleId,
+      ruleAdjustment: nextRuleAdjustment,
       playerIds: params.playerIds,
       rate: this.#rate,
       chipPrice: this.#chipPrice,
@@ -8818,6 +9425,7 @@ class GameSession {
     this.#memo = validated.memo();
     this.#inputMode = validated.inputMode();
     this.#ruleId = validated.ruleId();
+    this.#ruleAdjustment = validated.ruleAdjustment();
 
     const nextChips = new Map();
     const nextFees = new Map();
@@ -9339,6 +9947,7 @@ class GameSession {
       memo: this.#memo,
       inputMode: this.#inputMode,
       ruleId: this.#ruleId,
+      ruleAdjustment: this.#ruleAdjustment !== null ? this.#ruleAdjustment.toRecord() : null,
       rate: this.#rate.value(),
       chipPrice: this.#chipPrice.value(),
       feeSplitMode: this.#feeSplitMode,
@@ -9477,15 +10086,20 @@ class GameSessionList {
 
   /**
    * 指定IDの半荘がいずれかの対局セッション（除外指定セッションを除く）に存在するかを判定する。
-   * 対局JSONインポート時に全セッション横断での半荘ID一意性を維持するための衝突判定に用いる。
+   * 対局JSONインポートおよび複数対局一括マージ時に全セッション横断での半荘ID一意性を維持するための衝突判定に用いる。
    * @param {string} gameId 半荘ID
-   * @param {string|null} [excludeSessionId=null] 判定から除外するセッションID（上書き対象セッション等）
+   * @param {string|Set<string>|null} [excludeSessionId=null] 判定から除外するセッションIDまたはID集合（上書き対象セッション等）
    * @returns {boolean} 既存セッションに同一半荘IDが存在すれば `true`
    */
   hasHalfGameId(gameId, excludeSessionId = null) {
-    return this.#sessions.some(
-      (session) => session.id() !== excludeSessionId && session.hasGameId(gameId)
-    );
+    return this.#sessions.some((session) => {
+      if (excludeSessionId instanceof Set) {
+        if (excludeSessionId.has(session.id())) return false;
+      } else if (session.id() === excludeSessionId) {
+        return false;
+      }
+      return session.hasGameId(gameId);
+    });
   }
 
   /**
@@ -9539,7 +10153,8 @@ class GameSessionList {
   syncSettledTransfersForRule(rule) {
     for (const session of this.#sessions) {
       if (session.ruleId() === rule.id()) {
-        session.syncSettledTransfers(rule);
+        const effectiveRule = session.hasRuleAdjustment() ? session.ruleAdjustment().applyTo(rule) : rule;
+        session.syncSettledTransfers(effectiveRule);
       }
     }
   }
@@ -9632,6 +10247,7 @@ class GameSessionList {
    *   endDate?: string|Date|GameDate|null,
    *   ruleId?: string|null,
    *   participantIds?: string[],
+   *   memberQuery?: string,
    *   referenceDate?: string|Date|GameDate
    * }} [criteria] 対局セッション共通絞り込み条件
    * @param {{
@@ -9661,8 +10277,17 @@ class GameSessionList {
       endDate = null,
       ruleId = null,
       participantIds = [],
+      memberQuery = '',
       referenceDate = new Date(),
     } = criteria;
+    if (typeof memberQuery !== 'string') {
+      throw new Error('メンバー検索語は文字列である必要がある');
+    }
+    const queryTokens = memberQuery
+      .trim()
+      .split(/[\s\u3000]+/)
+      .filter((token) => token.length > 0)
+      .map((token) => token.toLowerCase());
 
     const baseDate = new GameDate(referenceDate);
     const range = baseDate.resolvePeriodRange({ period, startDate, endDate });
@@ -9705,6 +10330,17 @@ class GameSessionList {
       for (const pid of normalizedParticipantIds) {
         if (!session.hasParticipant(pid)) {
           return false;
+        }
+      }
+      if (queryTokens.length > 0) {
+        const participantNames = [];
+        for (const pid of session.participantIdsIterable()) {
+          participantNames.push(players.getById(pid).name().toLowerCase());
+        }
+        for (const token of queryTokens) {
+          if (!participantNames.some((name) => name.includes(token))) {
+            return false;
+          }
         }
       }
       return true;
@@ -10153,6 +10789,7 @@ class SessionImportPlan {
       memo: src.memo(),
       inputMode: src.inputMode(),
       ruleId: this.#resolvedRuleId,
+      ruleAdjustment: src.ruleAdjustment(),
       playerIds: mappedPlayerIds,
       rate: src.rate(),
       chipPrice: src.chipPrice(),
@@ -10162,6 +10799,469 @@ class SessionImportPlan {
       manualFeeShares: mappedManualFeeShares,
       games: mappedGames,
       settledTransfers: mappedTransfers,
+    });
+  }
+}
+
+// --- src/domain/BatchSessionImportPlan.js ---
+/**
+ * 複数対局セッション（バックアップJSONからのマージまたは複数JSONファイルの同時選択）の一括検証結果と解決計画を保持する結果クラスである。
+ * 選択ファイル順・各ファイル内の対局配列順で検証済み対局群を保持し、衝突解決方式（`add` / `skip` / `overwrite` / `duplicate`）に応じた実取込対象のプレイヤー・計算ルール・対局セッションおよび重複回避済みIDの再構築を一元的に担う。
+ */
+class BatchSessionImportPlan {
+  /** @type {'backup'|'files'} */
+  #sourceKind;
+  /** @type {number} */
+  #fileCount;
+  /** @type {Array<{ session: GameSession, sourcePlayers: PlayerList, sourceRule: ScoringRule|null, existingConflictSession: GameSession|null }>} */
+  #entries;
+  /** @type {PlayerList} */
+  #existingPlayers;
+  /** @type {ScoringRuleList} */
+  #existingRules;
+  /** @type {(kind: 'player'|'rule'|'session'|'game', options?: object) => string} */
+  #allocateUniqueId;
+  /** @type {((prefix: string) => string)|null} */
+  #idGenerator;
+  /** @type {number} */
+  #totalGameCount;
+  /** @type {number} */
+  #conflictSessionCount;
+
+  /**
+   * 検証済み複数対局の抽出結果と現行台帳スナップショットを受け取り、一括マージ計画オブジェクトを生成する。
+   * 引数の型・整合性およびバッチ内対局セッションIDの一意性を検証し、外部からの不変参照を保証する。
+   * @param {{
+   *   sourceKind: 'backup'|'files',
+   *   fileCount: number,
+   *   entries: Array<{
+   *     session: GameSession,
+   *     sourcePlayers: PlayerList,
+   *     sourceRule: ScoringRule|null,
+   *     existingConflictSession?: GameSession|null
+   *   }>,
+   *   existingPlayers: PlayerList,
+   *   existingRules: ScoringRuleList,
+   *   allocateUniqueId: (kind: 'player'|'rule'|'session'|'game', options?: object) => string,
+   *   idGenerator?: ((prefix: string) => string)|null
+   * }} params 一括マージ計画パラメータ
+   */
+  constructor(params) {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('複数対局インポート計画パラメータが必須である');
+    }
+    const {
+      sourceKind,
+      fileCount,
+      entries,
+      existingPlayers,
+      existingRules,
+      allocateUniqueId,
+      idGenerator = null,
+    } = params;
+
+    if (sourceKind !== 'backup' && sourceKind !== 'files') {
+      throw new Error(`未定義の複数対局インポート元種別である: ${String(sourceKind)}`);
+    }
+    if (typeof fileCount !== 'number' || !Number.isSafeInteger(fileCount) || fileCount < 1) {
+      throw new Error(`インポート対象ファイル数が不正である: ${String(fileCount)}`);
+    }
+    if (!Array.isArray(entries)) {
+      throw new Error('検証済み対局一覧は配列である必要がある');
+    }
+    if (!(existingPlayers instanceof PlayerList)) {
+      throw new Error('既存プレイヤー台帳は PlayerList インスタンスである必要がある');
+    }
+    if (!(existingRules instanceof ScoringRuleList)) {
+      throw new Error('既存計算ルール台帳は ScoringRuleList インスタンスである必要がある');
+    }
+    if (typeof allocateUniqueId !== 'function') {
+      throw new Error('一意ID採番関数が必須である');
+    }
+    if (idGenerator !== null && typeof idGenerator !== 'function') {
+      throw new Error('ID採番関数は関数または null である必要がある');
+    }
+
+    const seenSourceSessionIds = new Set();
+    let totalGameCount = 0;
+    let conflictSessionCount = 0;
+    const frozenEntries = entries.map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new Error('複数対局インポート計画の対局要素が不正である');
+      }
+      const {
+        session,
+        sourcePlayers,
+        sourceRule = null,
+        existingConflictSession = null,
+      } = entry;
+      if (!(session instanceof GameSession)) {
+        throw new Error('検証済み対局セッションは GameSession インスタンスである必要がある');
+      }
+      if (!(sourcePlayers instanceof PlayerList)) {
+        throw new Error('元対局のプレイヤー一覧は PlayerList インスタンスである必要がある');
+      }
+      if (session.isPointInput()) {
+        if (sourceRule !== null) {
+          throw new Error('ポイント入力の対局に計算ルールは設定できない');
+        }
+      } else if (!(sourceRule instanceof ScoringRule)) {
+        throw new Error('素点入力の対局には計算ルール ScoringRule が必須である');
+      }
+      if (existingConflictSession !== null && !(existingConflictSession instanceof GameSession)) {
+        throw new Error('衝突先の既存対局セッションは GameSession または null である必要がある');
+      }
+      if (seenSourceSessionIds.has(session.id())) {
+        throw new Error(`選択されたファイル内に同一の対局セッションIDが重複している: ${session.id()}`);
+      }
+      seenSourceSessionIds.add(session.id());
+      totalGameCount += session.gameCount();
+      if (existingConflictSession !== null) {
+        conflictSessionCount += 1;
+      }
+      return Object.freeze({
+        session,
+        sourcePlayers,
+        sourceRule,
+        existingConflictSession,
+      });
+    });
+
+    this.#sourceKind = sourceKind;
+    this.#fileCount = fileCount;
+    this.#entries = frozenEntries;
+    this.#existingPlayers = existingPlayers;
+    this.#existingRules = existingRules;
+    this.#allocateUniqueId = allocateUniqueId;
+    this.#idGenerator = idGenerator;
+    this.#totalGameCount = totalGameCount;
+    this.#conflictSessionCount = conflictSessionCount;
+    Object.freeze(this);
+  }
+
+  /**
+   * 複数対局インポートの入力元種別（`backup`: 単一バックアップJSON / `files`: 複数ファイル同時選択）を返す。
+   * 確認モーダルの見出しおよび操作ボタン構成の切替に用いる。
+   * @returns {'backup'|'files'} 入力元種別
+   */
+  sourceKind() {
+    return this.#sourceKind;
+  }
+
+  /**
+   * 検証対象として読み込んだJSONファイル件数を返す。
+   * 確認モーダルの対象ファイル数表示に用いる。
+   * @returns {number} 入力ファイル件数
+   */
+  fileCount() {
+    return this.#fileCount;
+  }
+
+  /**
+   * 選択ファイル群から抽出された総対局セッション件数を返す。
+   * 確認モーダルの概要表示およびマージ可否判定に用いる。
+   * @returns {number} 抽出総対局件数
+   */
+  totalSessionCount() {
+    return this.#entries.length;
+  }
+
+  /**
+   * 抽出された全対局セッションに含まれる合計半荘数を返す。
+   * 確認モーダルの概要表示に用いる。
+   * @returns {number} 抽出合計半荘数
+   */
+  totalGameCount() {
+    return this.#totalGameCount;
+  }
+
+  /**
+   * 端末内の既存対局セッション一覧と同一対局IDが衝突している対局件数を返す。
+   * 確認モーダルの重複案内および衝突解決方式選択の表示判定に用いる。
+   * @returns {number} 衝突対局件数
+   */
+  conflictSessionCount() {
+    return this.#conflictSessionCount;
+  }
+
+  /**
+   * 既存対局IDと衝突しない新規対局件数を返す。
+   * 確認モーダルの内訳表示に用いる。
+   * @returns {number} 新規対局件数
+   */
+  newSessionCount() {
+    return this.#entries.length - this.#conflictSessionCount;
+  }
+
+  /**
+   * 既存対局IDと衝突する対局が1件以上存在するかを返す。
+   * 衝突解決方式の必須チェックおよびUI表示切替に用いる。
+   * @returns {boolean} 衝突対局が1件以上あれば `true`
+   */
+  hasAnyConflict() {
+    return this.#conflictSessionCount > 0;
+  }
+
+  /**
+   * マージ対象の対局が1件以上存在し、マージ実行可能であるかを返す。
+   * 単一バックアップJSONに対局が0件のときのマージボタン非活性判定および実行前検証に用いる。
+   * @returns {boolean} 対局が1件以上あれば `true`
+   */
+  canMerge() {
+    return this.#entries.length > 0;
+  }
+
+  /**
+   * 既存対局と同一IDで衝突する対局の概要一覧をバッチ内出現順で走査する反復子を返す。
+   * 確認モーダルでの重複一覧確認および検証テストに用いる。
+   * @returns {Iterator<{ sessionId: string, date: string, gameCount: number, existingDate: string, existingGameCount: number }>} 衝突概要反復子
+   */
+  conflictSummariesIterable() {
+    return this.#entries
+      .filter((entry) => entry.existingConflictSession !== null)
+      .map((entry) =>
+        Object.freeze({
+          sessionId: entry.session.id(),
+          date: entry.session.date(),
+          gameCount: entry.session.gameCount(),
+          existingDate: entry.existingConflictSession.date(),
+          existingGameCount: entry.existingConflictSession.gameCount(),
+        })
+      )[Symbol.iterator]();
+  }
+
+  /**
+   * 指定された衝突解決方式（衝突あり時は `skip` / `overwrite` / `duplicate`、衝突なし時は `add` または未指定）に基づき、実取込対象対局のみからプレイヤー・計算ルール・対局ID・半荘IDの解決内訳と再構築実行関数を算出して返す。
+   * 確認モーダルでの解決内訳プレビュー（衝突方式切替時の即時連動）と統合ストアでの一括マージ反映の双方で同一の解決規則を共用する。
+   * @param {'add'|'skip'|'overwrite'|'duplicate'|null} [conflictMode=null] 衝突解決方式
+   * @returns {{
+   *   conflictMode: 'add'|'skip'|'overwrite'|'duplicate',
+   *   targetSessionCount: number,
+   *   targetGameCount: number,
+   *   addedCount: number,
+   *   overwrittenCount: number,
+   *   duplicatedCount: number,
+   *   skippedCount: number,
+   *   matchedPlayerNames: string[],
+   *   newPlayerSpecs: Array<{ id: string, name: string }>,
+   *   matchedRuleNames: string[],
+   *   newRuleCandidates: ScoringRule[],
+   *   buildTargetSessions: () => Array<{ action: 'add'|'overwrite'|'duplicate', targetSessionId: string, ruleId: string|null, session: GameSession }>
+   * }} 衝突解決方式ごとの解決結果
+   */
+  resolveForMode(conflictMode = null) {
+    /** @type {'add'|'skip'|'overwrite'|'duplicate'} */
+    let normalizedMode;
+    if (this.hasAnyConflict()) {
+      if (conflictMode !== 'skip' && conflictMode !== 'overwrite' && conflictMode !== 'duplicate') {
+        throw new Error(
+          `同一対局IDが既に存在するため、衝突解決方式（skip / overwrite / duplicate）の指定が必須である: ${String(conflictMode)}`
+        );
+      }
+      normalizedMode = conflictMode;
+    } else {
+      if (conflictMode !== null && conflictMode !== undefined && conflictMode !== 'add') {
+        throw new Error(`衝突なしの一括マージに対して未定義の衝突解決方式が指定された: ${String(conflictMode)}`);
+      }
+      normalizedMode = 'add';
+    }
+
+    /** @type {Map<string, string>} 既存一致プレイヤー（id -> name、出現順） */
+    const matchedPlayerNamesById = new Map();
+    /** @type {Map<string, { id: string, name: string }>} バッチ内新規プレイヤー（正規化名 -> spec、出現順） */
+    const newPlayerByName = new Map();
+    const reservedPlayerIds = new Set();
+
+    /** @type {Map<string, string>} 既存一致ルール（id -> name、出現順） */
+    const matchedRuleNamesById = new Map();
+    /** @type {ScoringRule[]} バッチ内新規カスタムルール候補（出現順） */
+    const newRuleCandidates = [];
+    const newRuleLookup = new ScoringRuleList();
+    const reservedRuleIds = new Set();
+
+    /** @type {Set<string>} バッチ内の全元対局IDおよび重複追加採番済み対局IDの予約集合 */
+    const reservedSessionIds = new Set(this.#entries.map((entry) => entry.session.id()));
+    /** @type {Set<string>} 上書き対象となる既存セッションID集合 */
+    const overwrittenSessionIds = new Set();
+
+    let addedCount = 0;
+    let overwrittenCount = 0;
+    let duplicatedCount = 0;
+    let skippedCount = 0;
+    let targetGameCount = 0;
+
+    /** @type {Array<{ action: 'add'|'overwrite'|'duplicate', targetSessionId: string, ruleId: string|null, sessionPlan: SessionImportPlan }>} */
+    const resolvedSessionItems = [];
+
+    for (const entry of this.#entries) {
+      const isConflict = entry.existingConflictSession !== null;
+      if (isConflict && normalizedMode === 'skip') {
+        skippedCount += 1;
+        continue;
+      }
+
+      /** @type {'add'|'overwrite'|'duplicate'} */
+      let action = 'add';
+      let targetSessionId = entry.session.id();
+      if (isConflict && normalizedMode === 'overwrite') {
+        action = 'overwrite';
+        overwrittenCount += 1;
+        overwrittenSessionIds.add(targetSessionId);
+      } else if (isConflict && normalizedMode === 'duplicate') {
+        action = 'duplicate';
+        duplicatedCount += 1;
+        targetSessionId = this.#allocateUniqueId('session', {
+          forceRegenerate: true,
+          reservedIds: reservedSessionIds,
+          idGenerator: this.#idGenerator,
+        });
+        reservedSessionIds.add(targetSessionId);
+      } else {
+        addedCount += 1;
+      }
+
+      const itemMatchedPlayers = [];
+      const itemNewPlayers = [];
+      for (const srcPid of entry.session.participantIdsIterable()) {
+        const srcPlayer = entry.sourcePlayers.getById(srcPid);
+        const trimmedName = srcPlayer.name();
+        const existingPlayer = this.#existingPlayers.findByName(trimmedName);
+        if (existingPlayer !== null) {
+          matchedPlayerNamesById.set(existingPlayer.id(), existingPlayer.name());
+          itemMatchedPlayers.push({
+            sourceId: srcPlayer.id(),
+            resolvedId: existingPlayer.id(),
+            name: existingPlayer.name(),
+          });
+        } else if (newPlayerByName.has(trimmedName)) {
+          const batchNew = newPlayerByName.get(trimmedName);
+          itemMatchedPlayers.push({
+            sourceId: srcPlayer.id(),
+            resolvedId: batchNew.id,
+            name: batchNew.name,
+          });
+        } else {
+          const resolvedId = this.#allocateUniqueId('player', {
+            preferredId: srcPlayer.id(),
+            reservedIds: reservedPlayerIds,
+            idGenerator: this.#idGenerator,
+          });
+          reservedPlayerIds.add(resolvedId);
+          const spec = Object.freeze({ id: resolvedId, name: trimmedName });
+          newPlayerByName.set(trimmedName, spec);
+          itemNewPlayers.push({
+            sourceId: srcPlayer.id(),
+            resolvedId,
+            name: trimmedName,
+          });
+        }
+      }
+
+      /** @type {'none'|'existing'|'new'} */
+      let ruleAction = 'none';
+      /** @type {string|null} */
+      let resolvedRuleId = null;
+      /** @type {string|null} */
+      let resolvedRuleName = null;
+      /** @type {ScoringRule|null} */
+      let newRuleCandidate = null;
+      if (entry.sourceRule !== null) {
+        const existingRule = this.#existingRules.findMatchingRule(entry.sourceRule);
+        if (existingRule !== null) {
+          ruleAction = 'existing';
+          resolvedRuleId = existingRule.id();
+          resolvedRuleName = existingRule.name();
+          matchedRuleNamesById.set(existingRule.id(), existingRule.name());
+        } else {
+          const batchNewRule = newRuleLookup.findMatchingRule(entry.sourceRule);
+          if (batchNewRule !== null) {
+            ruleAction = 'existing';
+            resolvedRuleId = batchNewRule.id();
+            resolvedRuleName = batchNewRule.name();
+          } else {
+            ruleAction = 'new';
+            resolvedRuleId = this.#allocateUniqueId('rule', {
+              preferredId: entry.sourceRule.id(),
+              reservedIds: reservedRuleIds,
+              idGenerator: this.#idGenerator,
+            });
+            reservedRuleIds.add(resolvedRuleId);
+            resolvedRuleName = entry.sourceRule.name();
+            newRuleCandidate = new ScoringRule({
+              ...entry.sourceRule.toRecord(),
+              id: resolvedRuleId,
+              isPreset: false,
+            });
+            newRuleCandidates.push(newRuleCandidate);
+            newRuleLookup.add(newRuleCandidate);
+          }
+        }
+      }
+
+      const sessionPlan = new SessionImportPlan({
+        validatedSourceSession: entry.session,
+        matchedPlayers: itemMatchedPlayers,
+        newPlayers: itemNewPlayers,
+        ruleAction,
+        resolvedRuleId,
+        resolvedRuleName,
+        newRuleCandidate,
+        existingConflictSession: entry.existingConflictSession,
+      });
+
+      targetGameCount += entry.session.gameCount();
+      resolvedSessionItems.push({
+        action,
+        targetSessionId,
+        ruleId: resolvedRuleId,
+        sessionPlan,
+      });
+    }
+
+    const allocateUniqueId = this.#allocateUniqueId;
+    const idGenerator = this.#idGenerator;
+
+    const buildTargetSessions = () => {
+      const allocatedGameIds = new Set();
+      const excludeSessionIds = overwrittenSessionIds.size > 0 ? overwrittenSessionIds : null;
+      return resolvedSessionItems.map((item) => {
+        const forceRegenerateGames = item.action === 'duplicate';
+        const builtSession = item.sessionPlan.buildTargetSession({
+          targetSessionId: item.targetSessionId,
+          allocateHalfGameId: (srcGameId) => {
+            const nextId = allocateUniqueId('game', {
+              preferredId: srcGameId,
+              forceRegenerate: forceRegenerateGames,
+              excludeSessionId: excludeSessionIds,
+              reservedIds: allocatedGameIds,
+              idGenerator,
+            });
+            allocatedGameIds.add(nextId);
+            return nextId;
+          },
+        });
+        return Object.freeze({
+          action: item.action,
+          targetSessionId: item.targetSessionId,
+          ruleId: item.ruleId,
+          session: builtSession,
+        });
+      });
+    };
+
+    return Object.freeze({
+      conflictMode: normalizedMode,
+      targetSessionCount: resolvedSessionItems.length,
+      targetGameCount,
+      addedCount,
+      overwrittenCount,
+      duplicatedCount,
+      skippedCount,
+      matchedPlayerNames: Object.freeze([...matchedPlayerNamesById.values()]),
+      newPlayerSpecs: Object.freeze([...newPlayerByName.values()]),
+      matchedRuleNames: Object.freeze([...matchedRuleNamesById.values()]),
+      newRuleCandidates: Object.freeze([...newRuleCandidates]),
+      buildTargetSessions,
     });
   }
 }
@@ -11823,7 +12923,7 @@ class PlayerCareerDetail {
 
 // --- src/domain/JanboStore.js ---
 /**
- * 点箱の7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
+ * 雀卓の7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
  * ローカルストレージ読込・即時保存、横断参照整合性保護、初回自分登録、JSON一括検証復元、および全データ初期化を担う。
  */
 class JanboStore {
@@ -12179,7 +13279,25 @@ class JanboStore {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
     if (inputMode === 'raw') {
-      this.#rules.getById(params.ruleId);
+      const baseRule = this.#rules.getById(params.ruleId);
+      const rawAdjustment = params.ruleAdjustment;
+      const candidateAdjustment =
+        rawAdjustment === null || rawAdjustment === undefined
+          ? null
+          : rawAdjustment instanceof RuleAdjustment
+            ? rawAdjustment
+            : new RuleAdjustment(rawAdjustment);
+      const normalizedAdjustment =
+        candidateAdjustment !== null ? candidateAdjustment.normalizeFor(baseRule) : null;
+      this.#players.selectByIds(params.playerIds);
+      const session = new GameSession({
+        ...params,
+        ruleAdjustment: normalizedAdjustment,
+      });
+      this.#sessions.add(session);
+      this.#currentSessionId = session.id();
+      this.save();
+      return session;
     }
     this.#players.selectByIds(params.playerIds);
     const session = new GameSession(params);
@@ -12540,7 +13658,7 @@ class JanboStore {
     for (const pid of session.participantIdsIterable()) {
       players.push(this.#players.getById(pid).toRecord());
     }
-    const rule = session.isPointInput() ? null : session.resolveRule(this.#rules).toRecord();
+    const rule = session.isPointInput() ? null : this.#rules.getById(session.ruleId()).toRecord();
     const payload = {
       exportType: 'session',
       version: 1,
@@ -12590,7 +13708,7 @@ class JanboStore {
    * @param {{
    *   preferredId?: string|null,
    *   forceRegenerate?: boolean,
-   *   excludeSessionId?: string|null,
+   *   excludeSessionId?: string|Set<string>|null,
    *   reservedIds?: Set<string>|null,
    *   idGenerator?: ((prefix: string) => string)|null
    * }} [options] 採番オプション
@@ -12648,21 +13766,12 @@ class JanboStore {
   }
 
   /**
-   * 対局JSON文字列を2段階検証し、現行台帳へのプレイヤー名前一致紐付け・計算ルール一致紐付け・未登録自動追加・同一対局ID衝突有無を解決した `SessionImportPlan` を返す。
-   * 既存データを一切変更せず、構文不正・未対応バージョン・名前制約違反・参照不整合・計算不整合を1箇所でも検知した場合は即座にエラーを送出して中止する。
-   * @param {string} jsonText 取込対象の対局JSON文字列
-   * @param {{ idGenerator?: ((prefix: string) => string)|null }} [options] 衝突時ID採番オプション
-   * @returns {SessionImportPlan} 検証・解決済みの対局インポート計画
+   * 単一対局JSON文字列を2段階検証し、検証済みの対局セッション・参加プレイヤー一覧・適用計算ルールを抽出して返す。
+   * 単一対局インポート計画（`planSessionImport`）および複数対局一括マージ計画（`planBatchSessionImport`）の共通検証基盤として用いる。
+   * @param {string} jsonText 検証対象の対局JSON文字列
+   * @returns {{ validatedSession: GameSession, sourcePlayers: PlayerList, sourceRule: ScoringRule|null }} 検証済み対局データ一式
    */
-  planSessionImport(jsonText, options = {}) {
-    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-      throw new Error('対局インポート計画オプションはオブジェクトである必要がある');
-    }
-    const { idGenerator = null } = options;
-    if (idGenerator !== null && typeof idGenerator !== 'function') {
-      throw new Error('ID採番関数は関数または null である必要がある');
-    }
-
+  parseValidatedSessionJson(jsonText) {
     const detectedType = this.detectImportJsonType(jsonText);
     if (detectedType !== 'session') {
       throw new Error(`対局JSONではないファイルが指定された: exportType=${detectedType}`);
@@ -12864,12 +13973,23 @@ class JanboStore {
         })
     );
 
+    const rawRuleAdjustment = Object.prototype.hasOwnProperty.call(sessionRec, 'ruleAdjustment')
+      ? sessionRec.ruleAdjustment
+      : null;
+    const normalizedRuleAdjustment =
+      resolvedInputMode === 'raw' && rawRuleAdjustment !== null && rawRuleAdjustment !== undefined
+        ? (rawRuleAdjustment instanceof RuleAdjustment
+            ? rawRuleAdjustment
+            : new RuleAdjustment(rawRuleAdjustment)
+          ).normalizeFor(sourceRule)
+        : rawRuleAdjustment;
     const validatedSession = new GameSession({
       id: sid,
       date: sessionRec.date,
       memo: sessionRec.memo,
       inputMode: resolvedInputMode,
       ruleId: resolvedInputMode === 'point' ? null : sourceRule.id(),
+      ruleAdjustment: normalizedRuleAdjustment,
       playerIds,
       rate: sessionRec.rate,
       chipPrice: sessionRec.chipPrice,
@@ -12881,8 +14001,13 @@ class JanboStore {
       settledTransfers: [],
     });
 
+    const effectiveRule =
+      sourceRule !== null && validatedSession.hasRuleAdjustment()
+        ? validatedSession.ruleAdjustment().applyTo(sourceRule)
+        : sourceRule;
+
     for (const game of validatedSession.gamesIterable()) {
-      game.calculate(sourceRule);
+      game.calculate(effectiveRule);
     }
 
     const activeTransfers = [];
@@ -12899,7 +14024,28 @@ class JanboStore {
       }
     }
     validatedSession.restoreSettledTransfers(activeTransfers);
-    validatedSession.settle(sourceRule);
+    validatedSession.settle(effectiveRule);
+
+    return { validatedSession, sourcePlayers, sourceRule };
+  }
+
+  /**
+   * 対局JSON文字列を2段階検証し、現行台帳へのプレイヤー名前一致紐付け・計算ルール一致紐付け・未登録自動追加・同一対局ID衝突有無を解決した `SessionImportPlan` を返す。
+   * 既存データを一切変更せず、構文不正・未対応バージョン・名前制約違反・参照不整合・計算不整合を1箇所でも検知した場合は即座にエラーを送出して中止する。
+   * @param {string} jsonText 取込対象の対局JSON文字列
+   * @param {{ idGenerator?: ((prefix: string) => string)|null }} [options] 衝突時ID採番オプション
+   * @returns {SessionImportPlan} 検証・解決済みの対局インポート計画
+   */
+  planSessionImport(jsonText, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('対局インポート計画オプションはオブジェクトである必要がある');
+    }
+    const { idGenerator = null } = options;
+    if (idGenerator !== null && typeof idGenerator !== 'function') {
+      throw new Error('ID採番関数は関数または null である必要がある');
+    }
+
+    const { validatedSession, sourcePlayers, sourceRule } = this.parseValidatedSessionJson(jsonText);
 
     const matchedPlayers = [];
     const newPlayers = [];
@@ -13041,17 +14187,21 @@ class JanboStore {
       },
     });
 
-    const resolvedRule =
+    const resolvedBaseRule =
       plan.ruleAction() === 'none'
         ? null
         : plan.ruleAction() === 'new'
           ? plan.newRuleCandidate()
           : this.#rules.getById(plan.resolvedRuleId());
+    const effectiveRule =
+      resolvedBaseRule !== null && targetSession.hasRuleAdjustment()
+        ? targetSession.ruleAdjustment().applyTo(resolvedBaseRule)
+        : resolvedBaseRule;
 
     for (const game of targetSession.gamesIterable()) {
-      game.calculate(resolvedRule);
+      game.calculate(effectiveRule);
     }
-    targetSession.settle(resolvedRule);
+    targetSession.settle(effectiveRule);
 
     for (const spec of plan.newPlayerSpecsIterable()) {
       this.#players.add(spec);
@@ -13073,6 +14223,190 @@ class JanboStore {
       plan,
       sessionId: targetSession.id(),
       action: isOverwrite ? 'overwritten' : isDuplicate ? 'duplicated' : 'added',
+    };
+  }
+
+  /**
+   * 1件以上のJSON文字列（単一バックアップJSONまたは複数JSONファイル）を2段階検証し、選択ファイル順・各ファイル内の対局配列順で抽出した複数対局一括マージ計画（`BatchSessionImportPlan`）を返す。
+   * 既存データを変更せず、構文不正・未定義の `exportType`・整合性検証エラー・選択ファイル内での同一対局ID重複・複数ファイル選択時の抽出対局0件を検知した場合は直ちにエラーを送出して中止する。
+   * @param {string[]} jsonTexts 取込対象のJSON文字列配列（選択ファイル順）
+   * @param {{
+   *   sourceKind?: 'backup'|'files',
+   *   idGenerator?: ((prefix: string) => string)|null
+   * }} [options] 入力元種別・衝突時ID採番オプション
+   * @returns {BatchSessionImportPlan} 検証・解決済みの複数対局一括マージ計画
+   */
+  planBatchSessionImport(jsonTexts, options = {}) {
+    if (!Array.isArray(jsonTexts) || jsonTexts.length === 0) {
+      throw new Error('一括マージ対象のJSONデータ配列には1件以上の文字列が必要である');
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('複数対局インポート計画オプションはオブジェクトである必要がある');
+    }
+    const { sourceKind, idGenerator = null } = options;
+    if (idGenerator !== null && typeof idGenerator !== 'function') {
+      throw new Error('ID採番関数は関数または null である必要がある');
+    }
+    if (sourceKind !== undefined && sourceKind !== 'backup' && sourceKind !== 'files') {
+      throw new Error(`未定義の複数対局インポート元種別である: ${String(sourceKind)}`);
+    }
+
+    const detectedTypes = jsonTexts.map((jsonText) => this.detectImportJsonType(jsonText));
+    const resolvedSourceKind =
+      sourceKind ?? (jsonTexts.length === 1 && detectedTypes[0] === 'backup' ? 'backup' : 'files');
+
+    const entries = [];
+    for (let idx = 0; idx < jsonTexts.length; idx += 1) {
+      const jsonText = jsonTexts[idx];
+      const detectedType = detectedTypes[idx];
+      if (detectedType === 'session') {
+        const { validatedSession, sourcePlayers, sourceRule } = this.parseValidatedSessionJson(jsonText);
+        const existingConflictSession = this.#sessions.has(validatedSession.id())
+          ? this.#sessions.getById(validatedSession.id())
+          : null;
+        entries.push({
+          session: validatedSession,
+          sourcePlayers,
+          sourceRule,
+          existingConflictSession,
+        });
+      } else {
+        const { nextPlayers, nextRules, nextSessions } = this.parseValidatedBackupJson(jsonText);
+        for (const session of nextSessions) {
+          const participantIds = [...session.participantIdsIterable()];
+          const sourcePlayers = nextPlayers.selectByIds(participantIds);
+          const sourceRule = session.isPointInput() ? null : nextRules.getById(session.ruleId());
+          const existingConflictSession = this.#sessions.has(session.id())
+            ? this.#sessions.getById(session.id())
+            : null;
+          entries.push({
+            session,
+            sourcePlayers,
+            sourceRule,
+            existingConflictSession,
+          });
+        }
+      }
+    }
+
+    if (resolvedSourceKind === 'files' && entries.length === 0) {
+      throw new Error('選択されたファイルに取り込み対象の対局が含まれていない');
+    }
+
+    return new BatchSessionImportPlan({
+      sourceKind: resolvedSourceKind,
+      fileCount: jsonTexts.length,
+      entries,
+      existingPlayers: this.#players,
+      existingRules: this.#rules,
+      allocateUniqueId: (kind, allocOpts) => this.allocateUniqueId(kind, allocOpts),
+      idGenerator,
+    });
+  }
+
+  /**
+   * 複数対局（単一バックアップJSONのマージまたは複数JSONファイル同時選択）を検証し、承認時のみ実取込対象対局のプレイヤー・カスタムルール・対局を一括反映して1回保存する。
+   * 既存の `自分` プレイヤー指定は維持し、重複スキップ時はスキップ対象対局のみに登場するプレイヤー・ルールを追加しない。全件検算通過後にのみ台帳を更新するため、1件でも異常がある場合は既存データを変更せず停止する。
+   * @param {string[]} jsonTexts 取込対象のJSON文字列配列（選択ファイル順）
+   * @param {{
+   *   confirmed?: boolean,
+   *   conflictMode?: 'add'|'skip'|'overwrite'|'duplicate'|null,
+   *   sourceKind?: 'backup'|'files',
+   *   idGenerator?: ((prefix: string) => string)|null
+   * }} [options] 承認・衝突解決・種別・ID採番オプション
+   * @returns {{
+   *   validated: boolean,
+   *   imported: boolean,
+   *   plan: BatchSessionImportPlan,
+   *   resolved: ReturnType<BatchSessionImportPlan['resolveForMode']>|null,
+   *   importedSessionIds: string[]
+   * }} 検証・一括マージ結果
+   */
+  importBatchSessions(jsonTexts, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('複数対局インポートオプションはオブジェクトである必要がある');
+    }
+    const {
+      confirmed = false,
+      conflictMode = null,
+      sourceKind,
+      idGenerator = null,
+    } = options;
+    const plan = this.planBatchSessionImport(jsonTexts, { sourceKind, idGenerator });
+
+    if (!confirmed) {
+      return {
+        validated: true,
+        imported: false,
+        plan,
+        resolved: null,
+        importedSessionIds: [],
+      };
+    }
+
+    if (!plan.canMerge()) {
+      throw new Error('取り込み対象の対局が0件のためマージできない');
+    }
+
+    const resolved = plan.resolveForMode(conflictMode);
+    if (resolved.targetSessionCount === 0) {
+      return {
+        validated: true,
+        imported: true,
+        plan,
+        resolved,
+        importedSessionIds: [],
+      };
+    }
+
+    const builtTargets = resolved.buildTargetSessions();
+
+    /** @type {Map<string, ScoringRule>} 反映前検算用の計算ルール参照マップ */
+    const ruleMapForValidation = new Map();
+    for (const existingRule of this.#rules) {
+      ruleMapForValidation.set(existingRule.id(), existingRule);
+    }
+    for (const newRule of resolved.newRuleCandidates) {
+      ruleMapForValidation.set(newRule.id(), newRule);
+    }
+
+    for (const target of builtTargets) {
+      const baseRule = target.ruleId === null ? null : ruleMapForValidation.get(target.ruleId);
+      if (target.ruleId !== null && !baseRule) {
+        throw new Error(`解決先の計算ルールが存在しない: ${target.ruleId}`);
+      }
+      const effectiveRule =
+        baseRule !== null && target.session.hasRuleAdjustment()
+          ? target.session.ruleAdjustment().applyTo(baseRule)
+          : baseRule;
+      for (const game of target.session.gamesIterable()) {
+        game.calculate(effectiveRule);
+      }
+      target.session.settle(effectiveRule);
+    }
+
+    for (const spec of resolved.newPlayerSpecs) {
+      this.#players.add(spec);
+    }
+    for (let idx = resolved.newRuleCandidates.length - 1; idx >= 0; idx -= 1) {
+      this.#rules.add(resolved.newRuleCandidates[idx]);
+    }
+    for (const target of builtTargets) {
+      if (target.action === 'overwrite') {
+        this.#sessions.replace(target.session);
+      } else {
+        this.#sessions.add(target.session);
+      }
+    }
+    this.#currentSessionId = builtTargets[builtTargets.length - 1].targetSessionId;
+    this.save();
+
+    return {
+      validated: true,
+      imported: true,
+      plan,
+      resolved,
+      importedSessionIds: builtTargets.map((target) => target.targetSessionId),
     };
   }
 
@@ -13099,14 +14433,12 @@ class JanboStore {
   }
 
   /**
-   * JSON文字列を2段階検証（第1段階: 構文・7論理データストア構造・区分値・参照整合性・半荘素点合計一致、第2段階: 廃止区分除外後の同一セッション内移動ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
-   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
-   * @param {string} jsonText 取込対象のJSON文字列
-   * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
-   * @returns {{ validated: boolean, restored: boolean }} 検証・復元結果
+   * 全バックアップJSON文字列を2段階検証（第1段階: 構文・`exportType`・7論理データストア構造・プレイヤー名制約・区分値・参照整合性・半荘合計一致、第2段階: 廃止区分除外後の同一セッション内移動ペア一意性）し、復元済みデータストア一式を返す。
+   * 全バックアップ上書き復元（`importJson`）およびバックアップJSONからの複数対局マージ（`planBatchSessionImport`）の共通検証基盤として用いる。
+   * @param {string} jsonText 検証対象の全バックアップJSON文字列
+   * @returns {{ nextPlayers: PlayerList, nextRules: ScoringRuleList, nextSessions: GameSessionList, nextCurrentSessionId: string|null }} 検証済み論理データストア一式
    */
-  importJson(jsonText, options = {}) {
-    const { confirmed = false } = options;
+  parseValidatedBackupJson(jsonText) {
     if (typeof jsonText !== 'string' || jsonText.trim().length === 0) {
       throw new Error('JSONデータが空または文字列ではない');
     }
@@ -13334,12 +14666,23 @@ class JanboStore {
           })
       );
 
+      const rawRuleAdjustment = Object.prototype.hasOwnProperty.call(sessionRec, 'ruleAdjustment')
+        ? sessionRec.ruleAdjustment
+        : null;
+      const normalizedRuleAdjustment =
+        inputMode === 'raw' && rawRuleAdjustment !== null && rawRuleAdjustment !== undefined
+          ? (rawRuleAdjustment instanceof RuleAdjustment
+              ? rawRuleAdjustment
+              : new RuleAdjustment(rawRuleAdjustment)
+            ).normalizeFor(nextRules.getById(sessionRec.ruleId))
+          : rawRuleAdjustment;
       const session = new GameSession({
         id: sid,
         date: sessionRec.date,
         memo: sessionRec.memo ?? '',
         inputMode,
         ruleId: inputMode === 'point' ? null : sessionRec.ruleId,
+        ruleAdjustment: normalizedRuleAdjustment,
         playerIds,
         rate: sessionRec.rate,
         chipPrice: sessionRec.chipPrice,
@@ -13393,6 +14736,21 @@ class JanboStore {
     } else if (nextSessions.count() > 0) {
       nextCurrentSessionId = nextSessions.firstOrNull().id();
     }
+
+    return { nextPlayers, nextRules, nextSessions, nextCurrentSessionId };
+  }
+
+  /**
+   * JSON文字列を2段階検証（第1段階: 構文・7論理データストア構造・区分値・参照整合性・半荘素点合計一致、第2段階: 廃止区分除外後の同一セッション内移動ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
+   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
+   * @param {string} jsonText 取込対象のJSON文字列
+   * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
+   * @returns {{ validated: boolean, restored: boolean }} 検証・復元結果
+   */
+  importJson(jsonText, options = {}) {
+    const { confirmed = false } = options;
+    const { nextPlayers, nextRules, nextSessions, nextCurrentSessionId } =
+      this.parseValidatedBackupJson(jsonText);
 
     if (!confirmed) {
       return { validated: true, restored: false };
@@ -15003,7 +16361,7 @@ const SWIPE_CARD_CONFIG = Object.freeze({
 });
 
 /**
- * 点箱の2階層画面（対局一覧・通算成績・対戦相手別成績・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
+ * 雀卓の2階層画面（対局一覧・通算成績・対戦相手別成績・1日の対局・設定）と共通モーダル・トーストを統括する単独完結UIクラスである。
  * ドメインモデルへ全計算と検証を委譲し、帳簿調シンプルUI・初回自分登録・外部依存ゼロの単月合計P/累積合計P複合SVGグラフ・固定高さアプリ内数値キーパッドによるポップアップ入力を提供する。
  */
 class JanboApp {
@@ -15053,6 +16411,18 @@ class JanboApp {
   #activeLedgerTab;
   /** @type {() => Date|string} */
   #referenceDateResolver;
+  /**
+   * @type {{
+   *   memberQuery: string,
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string,
+   *   endDate: string,
+   *   ruleId: string,
+   *   startDateBadInput: boolean,
+   *   endDateBadInput: boolean
+   * }}
+   */
+  #sessionListFilter;
   /**
    * @type {{
    *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
@@ -15199,6 +16569,7 @@ class JanboApp {
         : options.referenceDate !== undefined
           ? () => options.referenceDate
           : () => new Date();
+    this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
     this.#statsFilterOpen = false;
@@ -15705,12 +17076,21 @@ class JanboApp {
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
-      this.#activeModal?.type === 'session' &&
-      target?.hasAttribute?.('data-inline-new-member')
+      this.#activeModal?.type === 'sessionMemberPicker' &&
+      target?.hasAttribute?.('data-session-member-search')
     ) {
-      event.preventDefault();
-      this.quickAddSessionMemberFromDom();
-      return;
+      const trimmed = String(target.value ?? '').trim();
+      if (trimmed.length > 0 && this.#store.players().findByName(trimmed) === null) {
+        event.preventDefault();
+        this.#activeModal.memberQuery = String(target.value ?? '');
+        try {
+          this.quickAddSessionMemberFromSearch();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.showToast(msg, { isError: true });
+        }
+        return;
+      }
     }
 
     const mode = target?.dataset?.numericMode;
@@ -15913,6 +17293,11 @@ class JanboApp {
    */
   handleRootInput(event) {
     const target = event.target;
+    if (target?.dataset?.action === 'search-session-list-members') {
+      this.#sessionListFilter.memberQuery = String(target.value ?? '');
+      this.syncSessionListResultsDom();
+      return;
+    }
     if (target?.dataset?.action === 'search-ledger-players') {
       this.#playerLedgerQuery = String(target.value ?? '');
       this.#playerLedgerLimit = 20;
@@ -16863,11 +18248,20 @@ class JanboApp {
   }
 
   /**
-   * 現在開いている共通モーダルを閉じ、キーパッド選択状態と背面ページのスクロール固定を解除する。
-   * キャンセル操作や `Escape` キー押下時に用いる。
-   * @param {{ deferPwaReload?: boolean }} [options] 閉鎖直後の保留中PWA再読み込みを抑止するオプション
+   * 現在開いている共通モーダルを閉じ、サブモーダル時は親の対局設定モーダルへ復帰する。
+   * ルートモーダル閉鎖時はキーパッド選択状態と背面ページのスクロール固定を解除する。
+   * @param {{ deferPwaReload?: boolean, closeAll?: boolean }} [options] 閉鎖直後の保留中PWA再読み込み抑止および強制全閉鎖オプション
    */
   closeModal(options = {}) {
+    if (
+      !options?.closeAll &&
+      this.#activeModal &&
+      this.#activeModal.parentSessionModal
+    ) {
+      this.#activeModal = this.#activeModal.parentSessionModal;
+      this.renderModal();
+      return;
+    }
     this.#activeModal = null;
     this.#keypadActivePlayerId = null;
     this.#keypadOverwriteNext = false;
@@ -17018,6 +18412,31 @@ class JanboApp {
   }
 
   /**
+   * 対局一覧画面（`00500`）の常時絞り込みバーの初期状態を生成する。
+   * 通算成績画面（`00600`）の絞り込み状態とは独立して管理する。
+   * @returns {{
+   *   memberQuery: string,
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string,
+   *   endDate: string,
+   *   ruleId: string,
+   *   startDateBadInput: boolean,
+   *   endDateBadInput: boolean
+   * }} 対局一覧絞り込みの初期状態
+   */
+  createInitialSessionListFilter() {
+    return {
+      memberQuery: '',
+      period: 'all',
+      startDate: '',
+      endDate: '',
+      ruleId: '',
+      startDateBadInput: false,
+      endDateBadInput: false,
+    };
+  }
+
+  /**
    * 通算成績画面および対戦相手別成績画面で共有する対局セッション絞り込み条件の初期状態オブジェクトを生成して返す。
    * 初期表示時、条件リセット操作時、およびデータ一括初期化・復元時の共通初期値として用いる。
    * @returns {{
@@ -17049,6 +18468,7 @@ class JanboApp {
    * 全データ初期化およびJSONバックアップ上書き復元時に呼び出す。
    */
   resetAllStatsState() {
+    this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
     this.#statsFilterOpen = false;
@@ -17261,7 +18681,7 @@ class JanboApp {
       <div class="app-shell">
         <header class="app-header">
           <div class="header-top">
-            <h1 class="app-title">点箱</h1>
+            <h1 class="app-title">雀卓</h1>
           </div>
         </header>
         <main class="main-content">
@@ -17299,13 +18719,8 @@ class JanboApp {
       return `
         <header class="app-header">
           <div class="header-top">
-            <h1 class="app-title">点箱</h1>
+            <h1 class="app-title">雀卓</h1>
             <div class="header-actions">
-              ${
-                this.#activeScreen === '00500'
-                  ? '<button type="button" class="btn btn-primary" data-action="open-new-session">＋ 新規対局</button>'
-                  : ''
-              }
               <button type="button" class="btn" data-action="switch-screen" data-screen="00400">設定</button>
             </div>
           </div>
@@ -17368,7 +18783,10 @@ class JanboApp {
       throw new Error('選択中の対局セッションが存在しない状態で1日の対局ヘッダーを描画できない');
     }
     const rule = session.resolveRule(this.#store.rules());
-    const headerModeLabel = rule !== null ? rule.name() : 'ポイント入力';
+    const headerModeLabel =
+      rule !== null
+        ? `${rule.name()}${session.hasRuleAdjustment() ? '（調整あり）' : ''}`
+        : 'ポイント入力';
 
     const navItems = [
       { id: '00100', label: 'スコア帳' },
@@ -17400,11 +18818,59 @@ class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）のHTMLを1対局1独立カード一覧と参加対局別の「自分」成績表示または案内導線で組み立てる。
-   * 同日複数対局を含め1対局ごとに独立カードとして新しい日付順・同日は新しい登録順で並べ、登録0人時は初回自分登録モーダルの再起動案内、1人以上で「自分」未設定時は設定画面を開く単一案内導線を表示する。
-   * @returns {string} 画面 `00500` HTML
+   * 対局一覧画面（`00500`）の絞り込み条件が初期値から変更されているかを判定する。
+   * 条件解除ボタンおよび絞り込み結果件数表示の制御に用いる。
+   * @returns {boolean} 絞り込み条件が1つ以上適用されていれば `true`
    */
-  renderSessionListScreen() {
+  hasActiveSessionListFilter() {
+    return (
+      this.#sessionListFilter.memberQuery.trim().length > 0 ||
+      this.#sessionListFilter.period !== 'all' ||
+      this.#sessionListFilter.ruleId !== ''
+    );
+  }
+
+  /**
+   * 対局一覧画面（`00500`）の常時絞り込みバー入力値から `JanboStore.filterSessions` 用の条件オブジェクトを組み立てる。
+   * `期間指定` の日付入力欄にブラウザの不正入力状態がある場合は入力検証エラーを送出する。
+   * @returns {{
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string|null,
+   *   endDate: string|null,
+   *   ruleId: string|null,
+   *   memberQuery: string,
+   *   referenceDate: Date|string
+   * }} 対局一覧絞り込み条件
+   */
+  buildSessionListFilterCriteria() {
+    if (
+      this.#sessionListFilter.period === 'custom' &&
+      (this.#sessionListFilter.startDateBadInput || this.#sessionListFilter.endDateBadInput)
+    ) {
+      throw new Error('期間指定の日付入力が不正です。実在する日付を指定してください。');
+    }
+    return {
+      period: this.#sessionListFilter.period,
+      startDate:
+        this.#sessionListFilter.period === 'custom' && this.#sessionListFilter.startDate !== ''
+          ? this.#sessionListFilter.startDate
+          : null,
+      endDate:
+        this.#sessionListFilter.period === 'custom' && this.#sessionListFilter.endDate !== ''
+          ? this.#sessionListFilter.endDate
+          : null,
+      ruleId: this.#sessionListFilter.ruleId !== '' ? this.#sessionListFilter.ruleId : null,
+      memberQuery: this.#sessionListFilter.memberQuery,
+      referenceDate: this.#referenceDateResolver(),
+    };
+  }
+
+  /**
+   * 対局一覧画面（`00500`）の絞り込み結果リスト領域HTML（案内バナー・件数表示・高密度対局カード一覧・空状態・エラー）を生成する。
+   * 検索語入力時のDOM差分更新と全体描画の双方から共通利用する。
+   * @returns {string} 対局一覧結果HTML
+   */
+  renderSessionListResultsHtml() {
     if (
       this.#openSwipeSessionId !== null &&
       !this.#store.sessions().has(this.#openSwipeSessionId)
@@ -17413,7 +18879,8 @@ class JanboApp {
     }
     const playerCount = this.#store.players().count();
     const selfPlayer = this.#store.selfPlayer();
-    const sortedSessions = this.#store.sessions().sortByDateDesc();
+    const totalCount = this.#store.sessions().count();
+    const hasFilter = this.hasActiveSessionListFilter();
 
     let unsetGuideHtml = '';
     if (playerCount === 0) {
@@ -17432,7 +18899,7 @@ class JanboApp {
       `;
     }
 
-    if (sortedSessions.count() === 0) {
+    if (totalCount === 0) {
       return `
         ${unsetGuideHtml}
         <section class="empty-state">
@@ -17442,16 +18909,156 @@ class JanboApp {
       `;
     }
 
+    let sortedSessions;
+    try {
+      const criteria = this.buildSessionListFilterCriteria();
+      sortedSessions = this.#store.filterSessions(criteria).sortByDateDesc();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return `
+        ${unsetGuideHtml}
+        <div class="banner banner-error" role="alert" data-session-list-filter-error>
+          <span>${this.escapeHtml(msg)}</span>
+          <button type="button" class="btn flat-row-btn" data-action="reset-session-list-filter">絞り込み解除</button>
+        </div>
+      `;
+    }
+
+    const filterMetaHtml = hasFilter
+      ? `
+        <div class="session-filter-meta" data-session-list-filter-meta>
+          <span class="muted num">絞り込み結果: ${sortedSessions.count()} / ${totalCount}件</span>
+          <button type="button" class="btn flat-row-btn" data-action="reset-session-list-filter">絞り込み解除</button>
+        </div>
+      `
+      : '';
+
+    if (sortedSessions.count() === 0) {
+      return `
+        ${unsetGuideHtml}
+        ${filterMetaHtml}
+        <section class="empty-state" data-session-list-empty-filtered>
+          <h2 class="card-title">条件に一致する対局がありません</h2>
+          <button type="button" class="btn" data-action="reset-session-list-filter">絞り込みを解除</button>
+        </section>
+      `;
+    }
+
     const sessionsHtml = [...sortedSessions]
       .map((session) => this.renderSessionCardHtml(session))
       .join('');
 
-    return `${unsetGuideHtml}${sessionsHtml}`;
+    return `${unsetGuideHtml}${filterMetaHtml}${sessionsHtml}`;
   }
 
   /**
-   * 対局一覧画面（`00500`）の1対局分の独立カードHTMLを背面スワイプ削除ボタン付きで組み立てる。
-   * 背面に非露出時は誤Tabフォーカスを抑止した `44x44px` 以上の `削除` ボタンを配置し、前面本体の上部に対局日、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・場代を含まない合計P、右カラムに半荘数と自分参加時の縦4行着順獲得回数）を描画する。
+   * 対局一覧画面（`00500`）の検索語入力時に一覧結果領域とクリアボタンのみをDOM差分更新する。
+   * 画面全体の再描画を避け、検索入力欄のフォーカスおよびIME入力状態を維持する。
+   */
+  syncSessionListResultsDom() {
+    const resultsEl = this.#root.querySelector('[data-session-list-results]');
+    if (resultsEl) {
+      resultsEl.innerHTML = this.renderSessionListResultsHtml();
+      this.syncAllSwipeCardsDom();
+    }
+    const clearBtn = this.#root.querySelector('[data-action="clear-session-list-member-search"]');
+    if (clearBtn) {
+      clearBtn.disabled = this.#sessionListFilter.memberQuery.trim().length === 0;
+    }
+  }
+
+  /**
+   * 対局一覧画面（`00500`）のHTMLをタブ直下の `＋ 新規対局` ボタン・常時表示コンパクト絞り込みバー・高密度対局カード一覧で組み立てる。
+   * 同日複数対局を含め1対局ごとに余白を縮小した独立カードとして新しい日付順・同日は新しい登録順で並べる。
+   * @returns {string} 画面 `00500` HTML
+   */
+  renderSessionListScreen() {
+    const periods = [
+      { id: 'all', label: '日付: すべて' },
+      { id: 'thisMonth', label: '日付: 今月' },
+      { id: 'lastMonth', label: '日付: 先月' },
+      { id: 'thisYear', label: '日付: 今年' },
+      { id: 'custom', label: '日付: 期間指定' },
+    ];
+    const ruleOptionsHtml = [
+      `<option value="" ${this.#sessionListFilter.ruleId === '' ? 'selected' : ''}>ルール: すべて</option>`,
+      ...[...this.#store.rules()].map(
+        (r) =>
+          `<option value="${this.escapeHtml(r.id())}" ${this.#sessionListFilter.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+      ),
+      `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${this.#sessionListFilter.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
+    ].join('');
+
+    const customDatesHtml =
+      this.#sessionListFilter.period === 'custom'
+        ? `
+          <div class="form-grid form-grid-2 session-filter-custom-dates" data-session-list-custom-dates>
+            <div class="field">
+              <label for="session-list-start-date" class="field-label">開始日</label>
+              <input
+                id="session-list-start-date"
+                type="date"
+                data-action="change-session-list-start-date"
+                value="${this.escapeHtml(this.#sessionListFilter.startDate)}"
+              />
+            </div>
+            <div class="field">
+              <label for="session-list-end-date" class="field-label">終了日</label>
+              <input
+                id="session-list-end-date"
+                type="date"
+                data-action="change-session-list-end-date"
+                value="${this.escapeHtml(this.#sessionListFilter.endDate)}"
+              />
+            </div>
+          </div>
+        `
+        : '';
+
+    return `
+      <div class="session-list-top-action">
+        <button type="button" class="btn btn-primary session-list-new-btn" data-action="open-new-session">＋ 新規対局</button>
+      </div>
+      <section class="session-filter-bar" data-session-list-filter aria-label="対局一覧の絞り込み">
+        <div class="session-filter-search-row">
+          <label for="session-list-member-search" class="sr-only">メンバーで検索</label>
+          <input
+            id="session-list-member-search"
+            type="search"
+            data-action="search-session-list-members"
+            value="${this.escapeHtml(this.#sessionListFilter.memberQuery)}"
+            placeholder="メンバーで検索"
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            class="btn flat-row-btn"
+            data-action="clear-session-list-member-search"
+            ${this.#sessionListFilter.memberQuery.trim().length === 0 ? 'disabled' : ''}
+          >クリア</button>
+        </div>
+        <div class="session-filter-select-row">
+          <select id="session-list-period" data-action="change-session-list-period" aria-label="日付で絞り込み">
+            ${periods
+              .map(
+                (p) =>
+                  `<option value="${p.id}" ${this.#sessionListFilter.period === p.id ? 'selected' : ''}>${p.label}</option>`
+              )
+              .join('')}
+          </select>
+          <select id="session-list-rule" data-action="change-session-list-rule" aria-label="ルールで絞り込み">${ruleOptionsHtml}</select>
+        </div>
+        ${customDatesHtml}
+      </section>
+      <div class="session-card-list" data-session-list-results>
+        ${this.renderSessionListResultsHtml()}
+      </div>
+    `;
+  }
+
+  /**
+   * 対局一覧画面（`00500`）の1対局分の高密度独立カードHTMLを背面スワイプ削除ボタン付きで組み立てる。
+   * 背面に非露出時は誤Tabフォーカスを抑止した `44x44px` 以上の `削除` ボタンを配置し、前面本体の上部1行に対局日と半荘数を左右配置、下部に多重枠なしの左右2カラム（左カラムに参加メンバー名と自分参加時の平均着順・場代を含まない合計P、右カラムに自分参加時の縦4行着順獲得回数）を描画する。
    * @param {import('../domain/GameSession.js').GameSession} session 描画対象の対局セッション
    * @returns {string} 1対局独立カードのHTML
    */
@@ -17511,7 +19118,9 @@ class JanboApp {
         .join('');
 
       rightSelfHtml = `
-        <span class="session-self-ranks" data-session-self-ranks>${rankRowsHtml}</span>
+        <span class="session-card-right">
+          <span class="session-self-ranks" data-session-self-ranks>${rankRowsHtml}</span>
+        </span>
       `;
     }
 
@@ -17541,16 +19150,16 @@ class JanboApp {
           data-action="open-session"
           data-session-id="${this.escapeHtml(sessionId)}"
         >
-          <span class="session-card-date num" data-session-date>${this.escapeHtml(session.date())}</span>
-          <span class="session-card-columns">
+          <span class="session-card-head">
+            <span class="session-card-date num" data-session-date>${this.escapeHtml(session.date())}</span>
+            <span class="session-card-games"><strong class="session-card-games-num num ${gamesTone}">${gameCount}</strong><span class="session-card-games-unit muted">半荘</span></span>
+          </span>
+          <span class="session-card-columns${selfStat === null ? ' is-compact-only' : ''}">
             <span class="session-card-left">
               <span class="session-card-members ellipsis-text" title="${this.escapeHtml(memberNames)}">${this.escapeHtml(memberNames)}</span>
               ${leftSelfHtml}
             </span>
-            <span class="session-card-right">
-              <span class="session-card-games"><strong class="session-card-games-num num ${gamesTone}">${gameCount}</strong><span class="session-card-games-unit muted">半荘</span></span>
-              ${rightSelfHtml}
-            </span>
+            ${rightSelfHtml}
           </span>
         </button>
       </article>
@@ -19627,7 +21236,7 @@ class JanboApp {
             <div class="data-action-grid">
               <button type="button" class="btn" data-action="export-json" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>バックアップ出力</button>
               <label class="btn" for="ledger-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>データ取込</label>
-              <input id="ledger-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
+              <input id="ledger-json-import" type="file" accept=".json,application/json" multiple class="sr-only" data-action="import-json-file" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''} />
             </div>
             <div class="data-danger-row">
               <button type="button" class="btn btn-danger" data-action="open-confirm-init" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>全データ初期化</button>
@@ -19679,7 +21288,7 @@ class JanboApp {
         </div>
         <div class="initial-self-restore-row">
           <label class="btn" for="initial-self-json-import" ${this.#isSubmitting ? 'aria-disabled="true" aria-busy="true"' : ''}>JSONデータ取込</label>
-          <input id="initial-self-json-import" type="file" accept=".json,application/json" class="sr-only" data-action="import-json-file" ${submitBusyAttr} />
+          <input id="initial-self-json-import" type="file" accept=".json,application/json" multiple class="sr-only" data-action="import-json-file" ${submitBusyAttr} />
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-action="close-modal">閉じる</button>
@@ -19843,6 +21452,8 @@ class JanboApp {
       `;
     } else if (modal.type === 'confirmSessionImport') {
       innerHtml = this.renderSessionImportModalContent(modal);
+    } else if (modal.type === 'confirmBatchImport') {
+      innerHtml = this.renderBatchImportModalContent(modal);
     } else if (modal.type === 'copyText') {
       innerHtml = `
         <div class="modal-header">
@@ -19881,6 +21492,10 @@ class JanboApp {
       `;
     } else if (modal.type === 'session') {
       innerHtml = this.renderSessionModalContent(modal);
+    } else if (modal.type === 'sessionRuleAdjust') {
+      innerHtml = this.renderSessionRuleAdjustModalContent(modal);
+    } else if (modal.type === 'sessionMemberPicker') {
+      innerHtml = this.renderSessionMemberPickerModalContent(modal);
     } else if (modal.type === 'rule') {
       innerHtml = this.renderRuleModalContent(modal);
     } else if (modal.type === 'halfGame') {
@@ -19896,9 +21511,14 @@ class JanboApp {
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
+    const isStickyModal =
+      modal.type === 'session' ||
+      modal.type === 'sessionRuleAdjust' ||
+      modal.type === 'sessionMemberPicker';
     const panelClass = [
       'modal-panel',
       isInputModal ? 'modal-panel-input' : '',
+      isStickyModal ? 'modal-panel-sticky' : '',
       modal.type === 'halfGame' ? 'modal-panel-halfgame' : '',
       modal.type === 'chip' ? 'modal-panel-chip' : '',
       modal.type === 'fuGuide' || modal.type === 'yakuGuide' ? 'modal-panel-guide' : '',
@@ -20838,7 +22458,7 @@ class JanboApp {
 
     const candidatesHtml =
       result.players.count() === 0
-        ? `<p class="muted member-picker-empty">${result.isQueryEmpty ? '登録済みのメンバーがいません。下の新規メンバー追加から登録してください。' : '一致するメンバーがいません。'}</p>`
+        ? `<p class="muted member-picker-empty">${result.isQueryEmpty ? '登録済みのメンバーがいません。上の検索欄に名前を入力して追加してください。' : '一致するメンバーがいません。'}</p>`
         : `
           <div class="preset-row">
             ${[...result.players]
@@ -20861,12 +22481,37 @@ class JanboApp {
   }
 
   /**
-   * 対局設定モーダル内の選択済みメンバー・件数・検索候補のみをDOM差分更新する。
+   * 参加メンバー選択モーダル内の検索語から未登録名の即時登録ボタンHTMLを生成する。
+   * 前後空白除去後の検索語が空でなく、かつ既存プレイヤー台帳に完全一致する名前が存在しない場合のみ1タップ追加ボタンを表示する。
+   * @param {object} modal 参加メンバー選択モーダル状態
+   * @returns {string} 即時登録エリアHTML
+   */
+  renderSessionQuickAddFromSearchHtml(modal) {
+    const trimmed = String(modal.memberQuery ?? '').trim();
+    if (trimmed.length === 0) {
+      return '';
+    }
+    if (this.#store.players().findByName(trimmed) !== null) {
+      return '';
+    }
+    return `
+      <div class="session-quick-add-row">
+        <button
+          type="button"
+          class="btn session-quick-add-btn"
+          data-action="quick-add-member-from-search"
+        >＋「${this.escapeHtml(trimmed)}」を新規登録して選択</button>
+      </div>
+    `;
+  }
+
+  /**
+   * 対局設定モーダルおよび参加メンバー選択モーダル内の選択済みメンバー・件数・検索候補・即時登録ボタンのみをDOM差分更新する。
    * モーダル全体の再描画を避け、検索入力欄のフォーカスおよび他フォーム項目の入力状態を維持する。
    */
   syncSessionMemberPickerDom() {
     const modal = this.#activeModal;
-    if (!modal || modal.type !== 'session') return;
+    if (!modal || (modal.type !== 'session' && modal.type !== 'sessionMemberPicker')) return;
 
     const countEl = this.#modalRoot.querySelector('[data-session-selected-count]');
     if (countEl) {
@@ -20876,25 +22521,55 @@ class JanboApp {
     if (selectedEl) {
       selectedEl.innerHTML = this.renderSessionSelectedMembersHtml(modal);
     }
-    const candidateEl = this.#modalRoot.querySelector('[data-session-candidate-area]');
-    if (candidateEl) {
-      candidateEl.innerHTML = this.renderSessionCandidateAreaHtml(modal);
-    }
-    const clearBtn = this.#modalRoot.querySelector('[data-action="clear-session-member-search"]');
-    if (clearBtn) {
-      clearBtn.disabled = String(modal.memberQuery ?? '').trim().length === 0;
+    if (modal.type === 'sessionMemberPicker') {
+      const quickAddEl = this.#modalRoot.querySelector('[data-session-quick-add-area]');
+      if (quickAddEl) {
+        quickAddEl.innerHTML = this.renderSessionQuickAddFromSearchHtml(modal);
+      }
+      const candidateEl = this.#modalRoot.querySelector('[data-session-candidate-area]');
+      if (candidateEl) {
+        candidateEl.innerHTML = this.renderSessionCandidateAreaHtml(modal);
+      }
+      const clearBtn = this.#modalRoot.querySelector('[data-action="clear-session-member-search"]');
+      if (clearBtn) {
+        clearBtn.disabled = String(modal.memberQuery ?? '').trim().length === 0;
+      }
+      const applyBtn = this.#modalRoot.querySelector('[data-picker-apply-btn]');
+      if (applyBtn) {
+        applyBtn.textContent = `決定（${modal.playerIds.length}人）`;
+      }
     }
   }
 
   /**
+   * 対局セッションモーダル内の計算ルール要約行HTML（焼き鳥・飛び賞・同点処理・端数の計算単位）を生成する。
+   * ベース計算ルールへ対局別ルール調整を適用した実効設定を1行で表示し、調整あり時は明示ラベルを添える。
+   * @param {object} modal セッションモーダル状態
+   * @returns {string} ルール要約HTML
+   */
+  renderSessionRuleSummaryHtml(modal) {
+    if (modal.inputMode !== 'raw' || !modal.ruleId || !this.#store.rules().has(modal.ruleId)) {
+      return '';
+    }
+    const baseRule = this.#store.rules().getById(modal.ruleId);
+    const adjustment = modal.ruleAdjustment instanceof RuleAdjustment ? modal.ruleAdjustment : null;
+    const effectiveRule = adjustment !== null ? adjustment.applyTo(baseRule) : baseRule;
+    const summaryText = effectiveRule.formatAdjustmentSummary();
+    const adjustedBadgeHtml =
+      adjustment !== null
+        ? '<span class="rule-adjusted-tag" data-session-rule-adjusted>調整あり</span>'
+        : '';
+    return `${adjustedBadgeHtml}<span class="muted">${this.escapeHtml(summaryText)}</span>`;
+  }
+
+  /**
    * 対局セッション新規作成・設定編集モーダルの内部HTMLを組み立てる。
-   * 日付・計算ルール・参加メンバー選択（検索・直近候補・即時追加）・メモおよび編集時の対局削除を提供し、換算（P/pt）・チップ（P/枚）設定は対局スコア帳画面（`00100`）へ集約する。
+   * ヘッダーと下部フッター（作成／保存ボタン）を常時固定表示し、ルール調整と参加メンバー検索・新規登録を別モーダルへ分離して1画面へすっきり収める。
    * @param {object} modal セッションモーダル状態
    * @returns {string} モーダル内部HTML
    */
   renderSessionModalContent(modal) {
     const isEdit = modal.mode === 'edit';
-    const memberQuery = modal.memberQuery ?? '';
     const inputMode = modal.inputMode;
     if (inputMode !== 'raw' && inputMode !== 'point') {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
@@ -20914,7 +22589,11 @@ class JanboApp {
         ? `
           <div class="field" data-session-rule-field>
             <label for="session-rule-input" class="field-label">計算ルール</label>
-            <select id="session-rule-input" name="ruleId">${ruleOptions}</select>
+            <div class="session-rule-row">
+              <select id="session-rule-input" name="ruleId" data-action="change-session-rule">${ruleOptions}</select>
+              <button type="button" class="btn session-rule-adjust-btn" data-action="open-session-rule-adjust">ルール調整</button>
+            </div>
+            <div class="session-rule-summary" data-session-rule-summary>${this.renderSessionRuleSummaryHtml(modal)}</div>
           </div>
         `
         : '';
@@ -20924,89 +22603,253 @@ class JanboApp {
       : '';
 
     return `
-      <form data-modal-form="session" class="form-grid">
-        <div class="modal-header">
+      <form data-modal-form="session" class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
           <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定' : '新規対局'}</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
-        <div class="field">
-          <span class="field-label">入力方式</span>
-          <div class="input-mode-choice-row" role="group" aria-label="入力方式" data-session-input-mode-group>
-            <button
-              type="button"
-              class="btn input-mode-choice-btn"
-              data-action="select-session-input-mode"
-              data-input-mode="raw"
-              aria-pressed="${inputMode === 'raw' ? 'true' : 'false'}"
-              ${lockDisabledAttr}
-            >素点入力</button>
-            <button
-              type="button"
-              class="btn input-mode-choice-btn"
-              data-action="select-session-input-mode"
-              data-input-mode="point"
-              aria-pressed="${inputMode === 'point' ? 'true' : 'false'}"
-              ${lockDisabledAttr}
-            >ポイント入力</button>
+        <div class="modal-scroll-body">
+          <div class="field">
+            <span class="field-label">入力方式</span>
+            <div class="input-mode-choice-row" role="group" aria-label="入力方式" data-session-input-mode-group>
+              <button
+                type="button"
+                class="btn input-mode-choice-btn"
+                data-action="select-session-input-mode"
+                data-input-mode="raw"
+                aria-pressed="${inputMode === 'raw' ? 'true' : 'false'}"
+                ${lockDisabledAttr}
+              >素点入力</button>
+              <button
+                type="button"
+                class="btn input-mode-choice-btn"
+                data-action="select-session-input-mode"
+                data-input-mode="point"
+                aria-pressed="${inputMode === 'point' ? 'true' : 'false'}"
+                ${lockDisabledAttr}
+              >ポイント入力</button>
+            </div>
+            ${lockNoteHtml}
           </div>
-          ${lockNoteHtml}
-        </div>
-        <div class="form-grid ${inputMode === 'raw' ? 'form-grid-2' : ''}">
           <div class="field">
             <label for="session-date-input" class="field-label">対局日</label>
             <input id="session-date-input" name="date" type="date" value="${this.escapeHtml(modal.date)}" required />
           </div>
           ${ruleFieldHtml}
-        </div>
-        <div class="field">
-          <span class="field-label" data-session-selected-count>参加メンバー（${modal.playerIds.length}人）</span>
-          <div class="member-picker-selected" data-session-selected-list>
-            ${this.renderSessionSelectedMembersHtml(modal)}
+          <div class="field">
+            <div class="session-member-head-row">
+              <span class="field-label" data-session-selected-count>参加メンバー（${modal.playerIds.length}人）</span>
+              <button type="button" class="btn flat-row-btn" data-action="open-session-member-picker">変更・追加</button>
+            </div>
+            <div class="member-picker-selected" data-session-selected-list>
+              ${this.renderSessionSelectedMembersHtml(modal)}
+            </div>
           </div>
           <div class="field">
-            <label for="session-member-search" class="field-label">メンバー検索</label>
+            <label for="session-memo-input" class="field-label">メモ</label>
+            <input id="session-memo-input" name="memo" type="text" placeholder="メモ（任意）" value="${this.escapeHtml(modal.memo)}" />
+          </div>
+          ${
+            isEdit
+              ? `
+                <div class="session-export-row">
+                  <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局データを出力</button>
+                </div>
+              `
+              : ''
+          }
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          ${isEdit ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>対局を削除</button>` : ''}
+          <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+          <button type="submit" class="btn btn-primary${isEdit ? '' : ' modal-footer-submit'}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>${isEdit ? '保存' : '対局を作成'}</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
+   * 対局別ルール調整サブモーダル（焼き鳥設定・飛び賞・同点処理・何点まで使うか［端数の計算単位］）の内部HTMLを組み立てる。
+   * 計算ルール台帳へ新規ルールを増やさず、対象対局専用の調整値のみを設定して親モーダルへ反映する。
+   * @param {{ parentSessionModal: object, baseRuleId: string, draft: object }} modal ルール調整サブモーダル状態
+   * @returns {string} サブモーダル内部HTML
+   */
+  renderSessionRuleAdjustModalContent(modal) {
+    const baseRule = this.#store.rules().getById(modal.baseRuleId);
+    const d = modal.draft;
+    const yakiNum = Number(d.yakitoriPenalty);
+    const tobiNum = Number(d.tobiBonus);
+    const roundingUnits = [
+      { value: 100, label: '100点まで（丸めなし）' },
+      { value: 500, label: '500点単位' },
+      { value: 1000, label: '1,000点単位' },
+      { value: 5000, label: '5,000点単位' },
+      { value: 10000, label: '10,000点単位' },
+    ];
+    const roundingMethods = [
+      { value: 'goshya', label: '五捨六入' },
+      { value: 'round', label: '四捨五入' },
+      { value: 'floor', label: '切り捨て' },
+      { value: 'ceil', label: '切り上げ' },
+    ];
+
+    return `
+      <form data-modal-form="session-rule-adjust" class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <div class="modal-title-group">
+            <h2 id="janbo-modal-title" class="modal-title">ルール調整</h2>
+            <span class="modal-subtitle muted ellipsis-text">${this.escapeHtml(baseRule.name())}</span>
+          </div>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="戻る">✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          <div class="field" data-rule-adjust-group="yakitori">
+            <span class="field-label">焼き鳥設定</span>
+            <div class="adjust-choice-row" role="group" aria-label="焼き鳥設定">
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-yakitori" data-yakitori-preset="off" aria-pressed="${!d.yakitoriEnabled ? 'true' : 'false'}">なし</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-yakitori" data-yakitori-preset="10" aria-pressed="${d.yakitoriEnabled && yakiNum === 10 ? 'true' : 'false'}">あり (10pt)</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-yakitori" data-yakitori-preset="20" aria-pressed="${d.yakitoriEnabled && yakiNum === 20 ? 'true' : 'false'}">あり (20pt)</button>
+            </div>
+            ${
+              d.yakitoriEnabled
+                ? `
+                  <div class="form-grid form-grid-2 adjust-detail-row">
+                    <div class="field">
+                      <label for="adjust-yakitori-penalty" class="field-label">ペナルティ (pt)</label>
+                      <input id="adjust-yakitori-penalty" name="yakitoriPenalty" type="number" min="0" step="0.1" class="num" value="${this.escapeHtml(d.yakitoriPenalty)}" required />
+                    </div>
+                    <div class="field">
+                      <label for="adjust-yakitori-mode" class="field-label">分配方式</label>
+                      <select id="adjust-yakitori-mode" name="yakitoriMode">
+                        <option value="top" ${d.yakitoriMode === 'top' ? 'selected' : ''}>トップ総取り</option>
+                        <option value="split" ${d.yakitoriMode === 'split' ? 'selected' : ''}>非焼き鳥山分け</option>
+                      </select>
+                    </div>
+                  </div>
+                `
+                : ''
+            }
+          </div>
+          <div class="field" data-rule-adjust-group="tobi">
+            <span class="field-label">飛び賞</span>
+            <div class="adjust-choice-row" role="group" aria-label="飛び賞">
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tobi" data-tobi-preset="off" aria-pressed="${!d.tobiEnabled ? 'true' : 'false'}">なし</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tobi" data-tobi-preset="10" aria-pressed="${d.tobiEnabled && tobiNum === 10 ? 'true' : 'false'}">あり (10pt)</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tobi" data-tobi-preset="20" aria-pressed="${d.tobiEnabled && tobiNum === 20 ? 'true' : 'false'}">あり (20pt)</button>
+            </div>
+            ${
+              d.tobiEnabled
+                ? `
+                  <div class="form-grid form-grid-2 adjust-detail-row">
+                    <div class="field">
+                      <label for="adjust-tobi-bonus" class="field-label">トビ賞 (pt)</label>
+                      <input id="adjust-tobi-bonus" name="tobiBonus" type="number" min="0" step="0.1" class="num" value="${this.escapeHtml(d.tobiBonus)}" required />
+                    </div>
+                    <div class="field">
+                      <label for="adjust-hakoshita" class="field-label">箱下清算</label>
+                      <select id="adjust-hakoshita" name="hakoshita">
+                        <option value="true" ${d.hakoshita ? 'selected' : ''}>箱下あり</option>
+                        <option value="false" ${!d.hakoshita ? 'selected' : ''}>箱下なし（0点止め）</option>
+                      </select>
+                    </div>
+                  </div>
+                `
+                : ''
+            }
+          </div>
+          <div class="field" data-rule-adjust-group="tie">
+            <span class="field-label">同点処理</span>
+            <div class="adjust-choice-row adjust-choice-row-2" role="group" aria-label="同点処理">
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tie" data-tie-rule="seat" aria-pressed="${d.tieRule === 'seat' ? 'true' : 'false'}">席順優先</button>
+              <button type="button" class="btn adjust-choice-btn" data-action="set-adjust-tie" data-tie-rule="split" aria-pressed="${d.tieRule === 'split' ? 'true' : 'false'}">同点折半</button>
+            </div>
+          </div>
+          <div class="field" data-rule-adjust-group="rounding">
+            <span class="field-label">何点まで使うか（端数の計算単位）</span>
+            <div class="adjust-choice-wrap" role="group" aria-label="端数の計算単位">
+              ${roundingUnits
+                .map(
+                  (u) =>
+                    `<button type="button" class="btn adjust-choice-btn" data-action="set-adjust-rounding-unit" data-rounding-unit="${u.value}" aria-pressed="${Number(d.roundingUnit) === u.value ? 'true' : 'false'}">${u.label}</button>`
+                )
+                .join('')}
+            </div>
+            ${
+              Number(d.roundingUnit) !== 100
+                ? `
+                  <div class="field adjust-detail-row">
+                    <span class="field-label">端数丸め方式</span>
+                    <div class="adjust-choice-row adjust-choice-row-2" role="group" aria-label="端数丸め方式">
+                      ${roundingMethods
+                        .map(
+                          (m) =>
+                            `<button type="button" class="btn adjust-choice-btn" data-action="set-adjust-rounding-method" data-rounding-method="${m.value}" aria-pressed="${d.roundingMethod === m.value ? 'true' : 'false'}">${m.label}</button>`
+                        )
+                        .join('')}
+                    </div>
+                  </div>
+                `
+                : ''
+            }
+          </div>
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          <button type="button" class="btn modal-footer-danger" data-action="reset-rule-adjust">初期値に戻す</button>
+          <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+          <button type="submit" class="btn btn-primary">適用</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
+   * 参加メンバー選択・新規登録サブモーダルの内部HTMLを組み立てる。
+   * 選択済みメンバー固定表示・検索と未登録名の1タップ新規登録・直近参加メンバー優先候補を備え、下部固定の決定ボタンで親の対局設定モーダルへ戻る。
+   * @param {{ parentSessionModal: object, playerIds: string[], memberQuery: string }} modal 参加メンバー選択モーダル状態
+   * @returns {string} サブモーダル内部HTML
+   */
+  renderSessionMemberPickerModalContent(modal) {
+    const memberQuery = modal.memberQuery ?? '';
+    return `
+      <div class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">参加メンバー選択</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="戻る">✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          <div class="field">
+            <span class="field-label" data-session-selected-count>参加メンバー（${modal.playerIds.length}人）</span>
+            <div class="member-picker-selected" data-session-selected-list>
+              ${this.renderSessionSelectedMembersHtml(modal)}
+            </div>
+          </div>
+          <div class="field">
+            <label for="session-member-search" class="field-label">名前で検索・新規追加</label>
             <div class="member-picker-search-row">
               <input
                 id="session-member-search"
                 type="search"
                 data-session-member-search
                 value="${this.escapeHtml(memberQuery)}"
-                placeholder="名前で検索"
+                placeholder="名前を入力（未登録ならその場で追加）"
+                maxlength="16"
                 autocomplete="off"
               />
               <button type="button" class="btn" data-action="clear-session-member-search" ${memberQuery.trim().length === 0 ? 'disabled' : ''}>クリア</button>
             </div>
           </div>
+          <div data-session-quick-add-area>
+            ${this.renderSessionQuickAddFromSearchHtml(modal)}
+          </div>
           <div class="member-picker-candidates" data-session-candidate-area>
             ${this.renderSessionCandidateAreaHtml(modal)}
           </div>
-          <div class="field">
-            <label for="session-quick-add-member" class="field-label">新規メンバー追加</label>
-            <div class="preset-row">
-              <input id="session-quick-add-member" type="text" data-inline-new-member maxlength="16" placeholder="例: 山田" />
-              <button type="button" class="btn" data-action="quick-add-member">追加</button>
-            </div>
-          </div>
         </div>
-        <div class="field">
-          <label for="session-memo-input" class="field-label">メモ</label>
-          <textarea id="session-memo-input" name="memo" rows="2">${this.escapeHtml(modal.memo)}</textarea>
-        </div>
-        ${
-          isEdit
-            ? `
-              <div class="session-export-row">
-                <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局データを出力</button>
-              </div>
-            `
-            : ''
-        }
-        <div class="modal-footer">
-          ${isEdit ? `<button type="button" class="btn btn-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>対局を削除</button>` : ''}
+        <div class="modal-footer modal-sticky-footer">
           <button type="button" class="btn" data-action="close-modal">キャンセル</button>
-          <button type="submit" class="btn btn-primary" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>${isEdit ? '保存' : '作成'}</button>
+          <button type="button" class="btn btn-primary modal-footer-submit" data-action="apply-session-member-picker" data-picker-apply-btn>決定（${modal.playerIds.length}人）</button>
         </div>
-      </form>
+      </div>
     `;
   }
 
@@ -21083,6 +22926,143 @@ class JanboApp {
         <div class="import-summary-row">
           <span class="import-summary-label">新規追加するプレイヤー</span>
           <span class="import-summary-value" data-session-import-new-players>${newNames.length > 0 ? this.escapeHtml(`${newNames.join('、')}（${newNames.length}人）`) : 'なし'}</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        ${footerButtonsHtml}
+      </div>
+    `;
+  }
+
+  /**
+   * 全バックアップJSONの取込方式選択（既存データへマージ／上書き復元）および複数JSONファイル同時選択による一括マージの確認モーダル内部HTMLを組み立てる。
+   * 選択中の衝突解決方式（`skip` / `overwrite` / `duplicate`）に応じて実取込対象の対局数・半荘数・プレイヤー紐付け／新規追加内訳・新規計算ルール内訳を即時連動表示する。
+   * @param {{
+   *   sourceKind: 'backup'|'files',
+   *   fileNames: string[],
+   *   jsonTexts: string[],
+   *   plan: import('../domain/BatchSessionImportPlan.js').BatchSessionImportPlan,
+   *   selectedConflictMode: 'add'|'skip'|'overwrite'|'duplicate'
+   * }} modal 一括マージ確認モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderBatchImportModalContent(modal) {
+    const plan = modal.plan;
+    const isBackup = modal.sourceKind === 'backup';
+    const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const conflictMode = plan.hasAnyConflict() ? modal.selectedConflictMode : 'add';
+    const resolved = plan.canMerge() ? plan.resolveForMode(conflictMode) : null;
+
+    const titleText = isBackup ? 'JSONバックアップをインポート' : '複数JSONをまとめてインポート';
+    const leadMessage = isBackup
+      ? `ファイル「${modal.fileNames[0]}」の検証に成功しました。既存データへマージするか、上書き復元するかを選択してください。`
+      : `${modal.fileNames.length}件のファイルの検証に成功しました。内容を確認のうえ既存データへまとめてマージします。`;
+
+    const emptySessionsBannerHtml =
+      isBackup && !plan.canMerge()
+        ? `
+          <div class="banner banner-warning" role="alert" data-batch-import-empty-sessions>
+            <span>マージ対象の対局が0件のため、上書き復元のみ実行できます。</span>
+          </div>
+        `
+        : '';
+
+    const conflictOptions = [
+      { mode: 'skip', label: '重複をスキップ（既存を保持）' },
+      { mode: 'overwrite', label: '重複対局を上書き' },
+      { mode: 'duplicate', label: '別対局として追加' },
+    ];
+    const conflictSectionHtml = plan.hasAnyConflict()
+      ? `
+        <div class="banner banner-warning" role="alert" data-batch-import-conflict>
+          <div>
+            <strong>同一対局IDが ${plan.conflictSessionCount()}件 存在します:</strong> マージ時の重複対局の扱いを選択してください。
+          </div>
+        </div>
+        <div class="import-conflict-options" role="radiogroup" aria-label="重複対局の扱い">
+          ${conflictOptions
+            .map((opt) => {
+              const isSelected = conflictMode === opt.mode;
+              return `
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked="${isSelected ? 'true' : 'false'}"
+                  class="btn import-conflict-option${isSelected ? ' is-selected' : ''}"
+                  data-action="select-batch-conflict-mode"
+                  data-conflict-mode="${opt.mode}"
+                  ${submitBusyAttr}
+                >${this.escapeHtml(opt.label)}</button>
+              `;
+            })
+            .join('')}
+        </div>
+      `
+      : '';
+
+    let countsText = '0対局 / 0半荘';
+    if (resolved !== null) {
+      countsText = `${resolved.targetSessionCount}対局 / ${resolved.targetGameCount}半荘`;
+      if (plan.hasAnyConflict()) {
+        if (resolved.conflictMode === 'skip') {
+          countsText += `（重複 ${resolved.skippedCount}対局をスキップ）`;
+        } else if (resolved.conflictMode === 'overwrite') {
+          countsText += `（新規 ${resolved.addedCount}・上書き ${resolved.overwrittenCount}）`;
+        } else if (resolved.conflictMode === 'duplicate') {
+          countsText += `（新規 ${resolved.addedCount}・別対局追加 ${resolved.duplicatedCount}）`;
+        }
+      }
+    }
+
+    const matchedNames = resolved ? resolved.matchedPlayerNames : [];
+    const newPlayerNames = resolved ? resolved.newPlayerSpecs.map((spec) => spec.name) : [];
+    const newRuleNames = resolved ? resolved.newRuleCandidates.map((rule) => rule.name()) : [];
+
+    const fileCountRowHtml = !isBackup
+      ? `
+        <div class="import-summary-row">
+          <span class="import-summary-label">対象ファイル数</span>
+          <span class="import-summary-value num" data-batch-import-file-count>${plan.fileCount()}件</span>
+        </div>
+      `
+      : '';
+
+    const footerButtonsHtml = isBackup
+      ? `
+        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <button type="button" class="btn btn-danger" data-action="confirm-backup-overwrite" ${submitBusyAttr}>上書き復元する</button>
+        <button type="button" class="btn btn-primary" data-action="confirm-batch-merge" ${!plan.canMerge() || this.#isSubmitting ? 'disabled' : ''} ${this.#isSubmitting ? 'aria-busy="true"' : ''}>既存データへマージ</button>
+      `
+      : `
+        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <button type="button" class="btn btn-primary" data-action="confirm-batch-merge" ${submitBusyAttr}>まとめてマージする</button>
+      `;
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">${this.escapeHtml(titleText)}</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+      </div>
+      <p class="modal-message">${this.escapeHtml(leadMessage)}</p>
+      ${emptySessionsBannerHtml}
+      ${conflictSectionHtml}
+      <div class="import-summary-list" data-batch-import-summary>
+        ${fileCountRowHtml}
+        <div class="import-summary-row">
+          <span class="import-summary-label">マージ対象対局 / 半荘数</span>
+          <span class="import-summary-value num" data-batch-import-counts>${this.escapeHtml(countsText)}</span>
+        </div>
+        <div class="import-summary-row">
+          <span class="import-summary-label">既存プレイヤーへ紐付け</span>
+          <span class="import-summary-value" data-batch-import-matched-players>${matchedNames.length > 0 ? this.escapeHtml(`${matchedNames.join('、')}（${matchedNames.length}人）`) : 'なし'}</span>
+        </div>
+        <div class="import-summary-row">
+          <span class="import-summary-label">新規追加するプレイヤー</span>
+          <span class="import-summary-value" data-batch-import-new-players>${newPlayerNames.length > 0 ? this.escapeHtml(`${newPlayerNames.join('、')}（${newPlayerNames.length}人）`) : 'なし'}</span>
+        </div>
+        <div class="import-summary-row">
+          <span class="import-summary-label">新規追加する計算ルール</span>
+          <span class="import-summary-value" data-batch-import-new-rules>${newRuleNames.length > 0 ? this.escapeHtml(`${newRuleNames.join('、')}（${newRuleNames.length}件）`) : 'なし'}</span>
         </div>
       </div>
       <div class="modal-footer">
@@ -21480,7 +23460,7 @@ class JanboApp {
         return {
           fileName: backup.fileName,
           content: backup.content,
-          title: `点箱 バックアップ (${backup.fileName})`,
+          title: `雀卓 バックアップ (${backup.fileName})`,
         };
       },
       errorPrefix: 'JSONエクスポート失敗',
@@ -21500,7 +23480,7 @@ class JanboApp {
         return {
           fileName: exported.fileName,
           content: exported.content,
-          title: `点箱 対局データ (${exported.fileName})`,
+          title: `雀卓 対局データ (${exported.fileName})`,
         };
       },
       errorPrefix: '対局JSONエクスポート失敗',
@@ -21640,14 +23620,25 @@ class JanboApp {
           return;
         }
         this.openConfirmDeleteSessionModal(sessionId);
+      } else if (action === 'clear-session-list-member-search') {
+        this.#sessionListFilter.memberQuery = '';
+        const searchInput = this.#root.querySelector('#session-list-member-search');
+        if (searchInput) {
+          searchInput.value = '';
+          searchInput.focus();
+        }
+        this.syncSessionListResultsDom();
+      } else if (action === 'reset-session-list-filter') {
+        this.#sessionListFilter = this.createInitialSessionListFilter();
+        this.render();
       } else if (action === 'open-new-session') {
         const draft = this.#store.createDefaultSessionDraft(this.#referenceDateResolver());
         this.openModal({
           type: 'session',
           mode: 'create',
           sessionId: null,
-          memberQuery: '',
           inputModeLocked: false,
+          ruleAdjustment: null,
           ...draft,
         });
       } else if (action === 'open-edit-session') {
@@ -21657,12 +23648,12 @@ class JanboApp {
           type: 'session',
           mode: 'edit',
           sessionId: session.id(),
-          memberQuery: '',
           date: session.date(),
           memo: session.memo(),
           inputMode: session.inputMode(),
           inputModeLocked: !session.canChangeInputMode(),
           ruleId: session.ruleId(),
+          ruleAdjustment: session.ruleAdjustment(),
           playerIds: [...session.participantIdsIterable()],
         });
       } else if (action === 'open-new-game-modal') {
@@ -21808,7 +23799,33 @@ class JanboApp {
       this.#inlineBannerError = null;
       const session = this.#store.currentSession();
 
-      if (action === 'change-stats-period') {
+      if (action === 'change-session-list-period') {
+        const nextPeriod = String(target.value ?? '');
+        if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(nextPeriod)) {
+          throw new Error(`未定義の期間区分である: ${nextPeriod}`);
+        }
+        this.#sessionListFilter.period = nextPeriod;
+        if (nextPeriod !== 'custom') {
+          this.#sessionListFilter.startDateBadInput = false;
+          this.#sessionListFilter.endDateBadInput = false;
+        }
+        this.render();
+      } else if (action === 'change-session-list-start-date') {
+        this.#sessionListFilter.startDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#sessionListFilter.startDate = String(target.value ?? '').trim();
+        this.render();
+      } else if (action === 'change-session-list-end-date') {
+        this.#sessionListFilter.endDateBadInput = Boolean(target.validity && target.validity.badInput);
+        this.#sessionListFilter.endDate = String(target.value ?? '').trim();
+        this.render();
+      } else if (action === 'change-session-list-rule') {
+        const nextRuleId = String(target.value ?? '').trim();
+        if (nextRuleId !== '' && nextRuleId !== GameSession.POINT_INPUT_FILTER_ID) {
+          this.#store.rules().getById(nextRuleId);
+        }
+        this.#sessionListFilter.ruleId = nextRuleId;
+        this.render();
+      } else if (action === 'change-stats-period') {
         const nextPeriod = String(target.value ?? '');
         if (!['all', 'thisMonth', 'lastMonth', 'thisYear', 'custom'].includes(nextPeriod)) {
           throw new Error(`未定義の期間区分である: ${nextPeriod}`);
@@ -21860,63 +23877,94 @@ class JanboApp {
   }
 
   /**
-   * 選択されたJSONファイルを読み込み、種別自動判別（全バックアップJSON／対局JSON）と整合性検証のうえ確認モーダルを開く。
-   * 設定画面 `00400` の `データ・案内` タブ、起動エラー復旧画面、および初回自分登録モーダルの全取込導線で共用し、失敗時は既存データを変更せずエラーを表示する。
+   * 選択された単一または複数のJSONファイルを読み込み、種別自動判別（全バックアップJSON／対局JSON／複数ファイル一括マージ）と整合性検証のうえ確認モーダルを開く。
+   * 設定画面 `00400` の `データ・案内` タブおよび初回自分登録モーダルでは単一・複数選択とマージ／上書き復元に対応し、起動エラー復旧画面では単一全バックアップJSONによる上書き復元のみを受け付ける。
    * @param {HTMLInputElement} target ファイル入力要素
    */
   handleImportJsonFile(target) {
     if (this.#isSubmitting) return;
-    const file = target.files && target.files[0];
+    const files = target.files ? Array.from(target.files) : [];
     const isBootRecovery = target.id === 'boot-json-import';
     target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
     this.#inlineBannerError = null;
     if (this.#activeModal?.type === 'initialSelf') {
       this.#activeModal.errorMessage = null;
     }
     this.#isSubmitting = true;
     this.render();
-    file
-      .text()
-      .then((jsonText) => {
-        const jsonType = isBootRecovery ? 'backup' : this.#store.detectImportJsonType(jsonText);
-        if (jsonType === 'session') {
-          const plan = this.#store.planSessionImport(jsonText, {
-            idGenerator: (prefix) => this.generateId(prefix),
-          });
+    Promise.resolve()
+      .then(() => {
+        if (isBootRecovery && files.length > 1) {
+          throw new Error('起動エラー復旧画面では単一の全バックアップJSONファイルのみ取り込める');
+        }
+        return Promise.all(files.map((file) => file.text()));
+      })
+      .then((jsonTexts) => {
+        if (isBootRecovery) {
+          const jsonText = jsonTexts[0];
+          this.#store.importJson(jsonText, { confirmed: false });
           this.#isSubmitting = false;
           this.openModal({
-            type: 'confirmSessionImport',
-            fileName: file.name,
-            jsonText,
-            plan,
+            type: 'confirm',
+            title: 'JSONバックアップを上書き復元',
+            message: `ファイル「${files[0].name}」の検証に成功しました。現在のローカルデータを上書きして復元しますか？`,
+            confirmLabel: '上書き復元する',
+            danger: true,
+            onConfirm: () => {
+              this.executeBackupOverwriteRestore(jsonText);
+            },
           });
           this.render({ skipModal: true });
           return;
         }
-        this.#store.importJson(jsonText, { confirmed: false });
+
+        if (files.length === 1) {
+          const jsonText = jsonTexts[0];
+          const jsonType = this.#store.detectImportJsonType(jsonText);
+          if (jsonType === 'session') {
+            const plan = this.#store.planSessionImport(jsonText, {
+              idGenerator: (prefix) => this.generateId(prefix),
+            });
+            this.#isSubmitting = false;
+            this.openModal({
+              type: 'confirmSessionImport',
+              fileName: files[0].name,
+              jsonText,
+              plan,
+            });
+            this.render({ skipModal: true });
+            return;
+          }
+          const plan = this.#store.planBatchSessionImport(jsonTexts, {
+            sourceKind: 'backup',
+            idGenerator: (prefix) => this.generateId(prefix),
+          });
+          this.#isSubmitting = false;
+          this.openModal({
+            type: 'confirmBatchImport',
+            sourceKind: 'backup',
+            fileNames: [files[0].name],
+            jsonTexts,
+            plan,
+            selectedConflictMode: plan.hasAnyConflict() ? 'skip' : 'add',
+          });
+          this.render({ skipModal: true });
+          return;
+        }
+
+        const plan = this.#store.planBatchSessionImport(jsonTexts, {
+          sourceKind: 'files',
+          idGenerator: (prefix) => this.generateId(prefix),
+        });
         this.#isSubmitting = false;
         this.openModal({
-          type: 'confirm',
-          title: 'JSONバックアップを上書き復元',
-          message: `ファイル「${file.name}」の検証に成功しました。現在のローカルデータを上書きして復元しますか？`,
-          confirmLabel: '上書き復元する',
-          danger: true,
-          onConfirm: () => {
-            const wasBootError = this.#bootError !== null;
-            this.#store.importJson(jsonText, { confirmed: true });
-            this.#bootError = null;
-            this.#playerLedgerQuery = '';
-            this.#playerLedgerLimit = 20;
-            this.resetAllStatsState();
-            this.resetInlineDraftForCurrentSession();
-            if (wasBootError) {
-              this.setActiveScreen('00500');
-            }
-            this.prepareInitialSelfModalIfEmpty();
-            this.showToast('JSONバックアップを復元しました。');
-            this.render();
-          },
+          type: 'confirmBatchImport',
+          sourceKind: 'files',
+          fileNames: files.map((file) => file.name),
+          jsonTexts,
+          plan,
+          selectedConflictMode: plan.hasAnyConflict() ? 'skip' : 'add',
         });
         this.render({ skipModal: true });
       })
@@ -21932,6 +23980,27 @@ class JanboApp {
         this.render();
         this.applyPendingPwaReloadIfSafe();
       });
+  }
+
+  /**
+   * 検証済みの全バックアップJSONで端末内のローカルデータを一括上書き復元し、画面状態と統計絞り込みを初期化する。
+   * 起動エラー復旧画面の確認モーダルおよび単一バックアップJSON取込確認モーダルの `上書き復元する` 操作で共用する。
+   * @param {string} jsonText 復元対象の全バックアップJSON文字列
+   */
+  executeBackupOverwriteRestore(jsonText) {
+    const wasBootError = this.#bootError !== null;
+    this.#store.importJson(jsonText, { confirmed: true });
+    this.#bootError = null;
+    this.#playerLedgerQuery = '';
+    this.#playerLedgerLimit = 20;
+    this.resetAllStatsState();
+    this.resetInlineDraftForCurrentSession();
+    if (wasBootError) {
+      this.setActiveScreen('00500');
+    }
+    this.prepareInitialSelfModalIfEmpty();
+    this.showToast('JSONバックアップを復元しました。');
+    this.render();
   }
 
   /**
@@ -22140,25 +24209,57 @@ class JanboApp {
   }
 
   /**
-   * 新規対局または対局設定モーダル内の入力欄から新規メンバーを台帳登録し、参加メンバー選択へ追加する。
-   * 追加ボタン押下および入力欄での `Enter` キー押下の双方から共通実行する。
+   * 参加メンバー選択モーダルの検索語から新規メンバーを台帳登録し、選択済みメンバーへ追加する。
+   * 未登録名の即時追加ボタン押下および検索欄での `Enter` キー押下の双方から共通実行する。
    */
-  quickAddSessionMemberFromDom() {
-    if (!this.#activeModal || this.#activeModal.type !== 'session') return;
-    const input = this.#modalRoot.querySelector('[data-inline-new-member]');
-    const name = input ? input.value : '';
+  quickAddSessionMemberFromSearch() {
+    if (!this.#activeModal || this.#activeModal.type !== 'sessionMemberPicker') return;
+    const name = String(this.#activeModal.memberQuery ?? '').trim();
     const added = this.#store.addPlayer({
       id: this.generateId('p'),
       name,
     });
     if (this.#activeModal.playerIds.length < 6) {
       this.#activeModal.playerIds.push(added.id());
+    } else {
+      this.showToast(`「${added.name()}」を台帳へ追加しました（参加メンバーは6人まで選択可能です）。`);
+      this.#activeModal.memberQuery = '';
+      const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
+      if (searchInput) {
+        searchInput.value = '';
+      }
+      this.syncSessionMemberPickerDom();
+      return;
     }
-    if (input) {
-      input.value = '';
+    this.#activeModal.memberQuery = '';
+    const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
+    if (searchInput) {
+      searchInput.value = '';
+      searchInput.focus();
     }
     this.showToast(`「${added.name()}」を追加しました。`);
     this.syncSessionMemberPickerDom();
+  }
+
+  /**
+   * ベース計算ルールと任意の対局別ルール調整からルール調整サブモーダル用のドラフト状態を生成する。
+   * @param {ScoringRule} baseRule ベース計算ルール
+   * @param {RuleAdjustment|null} adjustment 現在の対局別ルール調整
+   * @returns {object} ルール調整ドラフト
+   */
+  createRuleAdjustDraft(baseRule, adjustment) {
+    const effective = adjustment instanceof RuleAdjustment ? adjustment.applyTo(baseRule) : baseRule;
+    return {
+      yakitoriEnabled: effective.yakitoriEnabled(),
+      yakitoriPenalty: String(effective.yakitoriPenalty().value()),
+      yakitoriMode: effective.yakitoriMode(),
+      tobiEnabled: effective.tobiEnabled(),
+      tobiBonus: String(effective.tobiBonus().value()),
+      hakoshita: effective.hakoshita(),
+      tieRule: effective.tieRule(),
+      roundingUnit: effective.roundingUnit(),
+      roundingMethod: effective.roundingMethod(),
+    };
   }
 
   /**
@@ -22234,6 +24335,48 @@ class JanboApp {
             : result.action === 'duplicated'
               ? `${result.plan.date()} の対局を別対局としてインポートしました。`
               : `${result.plan.date()} の対局をインポートしました。`;
+        this.showToast(toastMsg);
+        this.render();
+        this.applyPendingPwaReloadIfSafe();
+      } else if (action === 'select-batch-conflict-mode' && this.#activeModal.type === 'confirmBatchImport') {
+        const nextMode = target.dataset.conflictMode;
+        if (!['skip', 'overwrite', 'duplicate'].includes(nextMode)) {
+          throw new Error(`未定義の重複対局解決方式である: ${String(nextMode)}`);
+        }
+        this.#activeModal.selectedConflictMode = nextMode;
+        this.renderModal();
+      } else if (action === 'confirm-backup-overwrite' && this.#activeModal.type === 'confirmBatchImport') {
+        if (this.#isSubmitting) return;
+        const jsonText = this.#activeModal.jsonTexts[0];
+        this.closeModal({ deferPwaReload: true });
+        this.executeBackupOverwriteRestore(jsonText);
+        this.applyPendingPwaReloadIfSafe();
+      } else if (action === 'confirm-batch-merge' && this.#activeModal.type === 'confirmBatchImport') {
+        if (this.#isSubmitting) return;
+        const modal = this.#activeModal;
+        const conflictMode = modal.plan.hasAnyConflict() ? modal.selectedConflictMode : 'add';
+        const result = this.#store.importBatchSessions(modal.jsonTexts, {
+          confirmed: true,
+          conflictMode,
+          sourceKind: modal.sourceKind,
+          idGenerator: (prefix) => this.generateId(prefix),
+        });
+        this.resetInlineDraftForCurrentSession();
+        this.closeModal({ deferPwaReload: true });
+        this.prepareInitialSelfModalIfEmpty();
+        const r = result.resolved;
+        let toastMsg;
+        if (r.targetSessionCount === 0) {
+          toastMsg = `重複する${r.skippedCount}件の対局をスキップしました（新規追加なし）。`;
+        } else if (r.skippedCount > 0) {
+          toastMsg = `${r.targetSessionCount}件の対局をマージしました（重複${r.skippedCount}件スキップ）。`;
+        } else if (r.overwrittenCount > 0) {
+          toastMsg = `${r.targetSessionCount}件の対局をマージしました（上書き${r.overwrittenCount}件）。`;
+        } else if (r.duplicatedCount > 0) {
+          toastMsg = `${r.targetSessionCount}件の対局をマージしました（別対局追加${r.duplicatedCount}件）。`;
+        } else {
+          toastMsg = `${r.targetSessionCount}件の対局をマージしました。`;
+        }
         this.showToast(toastMsg);
         this.render();
         this.applyPendingPwaReloadIfSafe();
@@ -22336,14 +24479,120 @@ class JanboApp {
         }
         this.syncSessionModalFieldsFromDom();
         this.#activeModal.inputMode = nextMode;
-        if (
-          nextMode === 'raw' &&
-          (!this.#activeModal.ruleId || !this.#store.rules().has(this.#activeModal.ruleId))
+        if (nextMode === 'point') {
+          this.#activeModal.ruleAdjustment = null;
+        } else if (
+          !this.#activeModal.ruleId ||
+          !this.#store.rules().has(this.#activeModal.ruleId)
         ) {
           this.#activeModal.ruleId = this.#store.defaultRuleIdForRawInput();
+          this.#activeModal.ruleAdjustment = null;
         }
         this.renderModal();
-      } else if (action === 'clear-session-member-search' && this.#activeModal.type === 'session') {
+      } else if (action === 'open-session-rule-adjust' && this.#activeModal.type === 'session') {
+        if (this.#activeModal.inputMode !== 'raw') return;
+        this.syncSessionModalFieldsFromDom();
+        const baseRule = this.#store.rules().getById(this.#activeModal.ruleId);
+        const parentSessionModal = this.#activeModal;
+        this.#activeModal = {
+          type: 'sessionRuleAdjust',
+          parentSessionModal,
+          baseRuleId: baseRule.id(),
+          draft: this.createRuleAdjustDraft(baseRule, parentSessionModal.ruleAdjustment),
+        };
+        this.renderModal();
+      } else if (action === 'open-session-member-picker' && this.#activeModal.type === 'session') {
+        this.syncSessionModalFieldsFromDom();
+        const parentSessionModal = this.#activeModal;
+        this.#activeModal = {
+          type: 'sessionMemberPicker',
+          parentSessionModal,
+          playerIds: [...parentSessionModal.playerIds],
+          memberQuery: '',
+        };
+        this.renderModal();
+      } else if (
+        action === 'apply-session-member-picker' &&
+        this.#activeModal.type === 'sessionMemberPicker'
+      ) {
+        const parentSessionModal = this.#activeModal.parentSessionModal;
+        parentSessionModal.playerIds = [...this.#activeModal.playerIds];
+        this.#activeModal = parentSessionModal;
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-yakitori' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const preset = target.dataset.yakitoriPreset;
+        if (preset === 'off') {
+          this.#activeModal.draft.yakitoriEnabled = false;
+        } else if (preset === '10' || preset === '20') {
+          this.#activeModal.draft.yakitoriEnabled = true;
+          this.#activeModal.draft.yakitoriPenalty = preset;
+        } else {
+          throw new Error(`未定義の焼き鳥プリセットである: ${String(preset)}`);
+        }
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-tobi' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const preset = target.dataset.tobiPreset;
+        if (preset === 'off') {
+          this.#activeModal.draft.tobiEnabled = false;
+        } else if (preset === '10' || preset === '20') {
+          this.#activeModal.draft.tobiEnabled = true;
+          this.#activeModal.draft.tobiBonus = preset;
+        } else {
+          throw new Error(`未定義の飛び賞プリセットである: ${String(preset)}`);
+        }
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-tie' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const tieRule = target.dataset.tieRule;
+        if (tieRule !== 'seat' && tieRule !== 'split') {
+          throw new Error(`未定義の同点処理区分である: ${String(tieRule)}`);
+        }
+        this.#activeModal.draft.tieRule = tieRule;
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-rounding-unit' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const unit = Number(target.dataset.roundingUnit);
+        if (![100, 500, 1000, 5000, 10000].includes(unit)) {
+          throw new Error(`未定義の端数対象位である: ${String(target.dataset.roundingUnit)}`);
+        }
+        this.#activeModal.draft.roundingUnit = unit;
+        if (unit === 100) {
+          this.#activeModal.draft.roundingMethod = 'none';
+        } else if (this.#activeModal.draft.roundingMethod === 'none') {
+          this.#activeModal.draft.roundingMethod = 'goshya';
+        }
+        this.renderModal();
+      } else if (
+        action === 'set-adjust-rounding-method' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const method = target.dataset.roundingMethod;
+        if (!['goshya', 'round', 'floor', 'ceil'].includes(method)) {
+          throw new Error(`未定義の端数丸め方式である: ${String(method)}`);
+        }
+        this.#activeModal.draft.roundingMethod = method;
+        this.renderModal();
+      } else if (
+        action === 'reset-rule-adjust' &&
+        this.#activeModal.type === 'sessionRuleAdjust'
+      ) {
+        const baseRule = this.#store.rules().getById(this.#activeModal.baseRuleId);
+        this.#activeModal.draft = this.createRuleAdjustDraft(baseRule, null);
+        this.renderModal();
+      } else if (
+        action === 'clear-session-member-search' &&
+        this.#activeModal.type === 'sessionMemberPicker'
+      ) {
         this.#activeModal.memberQuery = '';
         const searchInput = this.#modalRoot.querySelector('[data-session-member-search]');
         if (searchInput) {
@@ -22351,7 +24600,10 @@ class JanboApp {
           searchInput.focus();
         }
         this.syncSessionMemberPickerDom();
-      } else if (action === 'toggle-modal-player' && this.#activeModal.type === 'session') {
+      } else if (
+        action === 'toggle-modal-player' &&
+        (this.#activeModal.type === 'session' || this.#activeModal.type === 'sessionMemberPicker')
+      ) {
         const pid = target.dataset.playerId;
         const idx = this.#activeModal.playerIds.indexOf(pid);
         if (idx !== -1) {
@@ -22364,8 +24616,11 @@ class JanboApp {
           this.#activeModal.playerIds.push(pid);
         }
         this.syncSessionMemberPickerDom();
-      } else if (action === 'quick-add-member' && this.#activeModal.type === 'session') {
-        this.quickAddSessionMemberFromDom();
+      } else if (
+        action === 'quick-add-member-from-search' &&
+        this.#activeModal.type === 'sessionMemberPicker'
+      ) {
+        this.quickAddSessionMemberFromSearch();
       } else if (
         action === 'export-session-json' &&
         this.#activeModal.type === 'session' &&
@@ -22434,6 +24689,9 @@ class JanboApp {
         if (this.#statsFilter.ruleId === rule.id()) {
           this.#statsFilter.ruleId = '';
         }
+        if (this.#sessionListFilter.ruleId === rule.id()) {
+          this.#sessionListFilter.ruleId = '';
+        }
         this.showToast(`「${rule.name()}」を削除しました。`);
         this.render();
       },
@@ -22450,7 +24708,11 @@ class JanboApp {
     const fd = new FormData(form);
     this.#activeModal.date = String(fd.get('date') ?? '');
     if (form.querySelector('#session-rule-input')) {
-      this.#activeModal.ruleId = String(fd.get('ruleId') ?? '');
+      const nextRuleId = String(fd.get('ruleId') ?? '');
+      if (nextRuleId !== this.#activeModal.ruleId) {
+        this.#activeModal.ruleId = nextRuleId;
+        this.#activeModal.ruleAdjustment = null;
+      }
     }
     this.#activeModal.memo = String(fd.get('memo') ?? '');
   }
@@ -22479,9 +24741,33 @@ class JanboApp {
       this.syncCareerUserModalDom();
       return;
     }
-    if (this.#activeModal?.type === 'session' && target?.hasAttribute?.('data-session-member-search')) {
+    if (this.#activeModal?.type === 'session' && target?.dataset?.action === 'change-session-rule') {
+      const nextRuleId = String(target.value ?? '');
+      if (nextRuleId !== this.#activeModal.ruleId) {
+        this.#activeModal.ruleId = nextRuleId;
+        this.#activeModal.ruleAdjustment = null;
+        const summaryEl = this.#modalRoot.querySelector('[data-session-rule-summary]');
+        if (summaryEl) {
+          summaryEl.innerHTML = this.renderSessionRuleSummaryHtml(this.#activeModal);
+        }
+      }
+      return;
+    }
+    if (this.#activeModal?.type === 'sessionMemberPicker' && target?.hasAttribute?.('data-session-member-search')) {
       this.#activeModal.memberQuery = String(target.value ?? '');
       this.syncSessionMemberPickerDom();
+      return;
+    }
+    if (this.#activeModal?.type === 'sessionRuleAdjust') {
+      if (target?.name === 'yakitoriPenalty') {
+        this.#activeModal.draft.yakitoriPenalty = String(target.value ?? '');
+      } else if (target?.name === 'yakitoriMode') {
+        this.#activeModal.draft.yakitoriMode = String(target.value ?? '');
+      } else if (target?.name === 'tobiBonus') {
+        this.#activeModal.draft.tobiBonus = String(target.value ?? '');
+      } else if (target?.name === 'hakoshita') {
+        this.#activeModal.draft.hakoshita = String(target.value) === 'true';
+      }
       return;
     }
     if (this.#activeModal?.type === 'rule' && target.closest('form[data-modal-form="rule"]')) {
@@ -22571,6 +24857,42 @@ class JanboApp {
         this.closeModal({ deferPwaReload: true });
         this.showToast('プレイヤー名を変更しました。');
         this.render();
+      } else if (formType === 'session-rule-adjust' && this.#activeModal.type === 'sessionRuleAdjust') {
+        const modal = this.#activeModal;
+        const baseRule = this.#store.rules().getById(modal.baseRuleId);
+        const d = modal.draft;
+        const parseAdjustNum = (inputName, fallbackStr) => {
+          const el = form.elements.namedItem(inputName);
+          if (el) {
+            if (el.validity && el.validity.badInput) return NaN;
+            const raw = String(el.value ?? '').trim();
+            return raw === '' ? NaN : Number(raw);
+          }
+          const raw = String(fallbackStr ?? '').trim();
+          return raw === '' ? NaN : Number(raw);
+        };
+        const yakitoriPenalty = d.yakitoriEnabled
+          ? parseAdjustNum('yakitoriPenalty', d.yakitoriPenalty)
+          : baseRule.yakitoriPenalty().value();
+        const tobiBonus = d.tobiEnabled
+          ? parseAdjustNum('tobiBonus', d.tobiBonus)
+          : baseRule.tobiBonus().value();
+        const candidateAdjustment = new RuleAdjustment({
+          roundingUnit: Number(d.roundingUnit),
+          roundingMethod: Number(d.roundingUnit) === 100 ? 'none' : d.roundingMethod,
+          tieRule: d.tieRule,
+          tobiEnabled: Boolean(d.tobiEnabled),
+          tobiBonus,
+          hakoshita: d.tobiEnabled ? Boolean(d.hakoshita) : baseRule.hakoshita(),
+          yakitoriEnabled: Boolean(d.yakitoriEnabled),
+          yakitoriPenalty,
+          yakitoriMode: d.yakitoriEnabled ? d.yakitoriMode : baseRule.yakitoriMode(),
+        });
+        const adjustment = candidateAdjustment.normalizeFor(baseRule);
+        modal.parentSessionModal.ruleAdjustment = adjustment;
+        this.#isSubmitting = false;
+        this.#activeModal = modal.parentSessionModal;
+        this.renderModal();
       } else if (formType === 'session') {
         this.syncSessionModalFieldsFromDom();
         const modal = this.#activeModal;
@@ -22583,6 +24905,7 @@ class JanboApp {
           memo: modal.memo,
           inputMode,
           ruleId: inputMode === 'point' ? null : modal.ruleId,
+          ruleAdjustment: inputMode === 'point' ? null : modal.ruleAdjustment,
           playerIds: [...modal.playerIds],
         };
         if (modal.mode === 'create') {
@@ -22595,14 +24918,14 @@ class JanboApp {
           this.#isSubmitting = false;
           this.resetInlineDraftForCurrentSession();
           this.setActiveScreen('00100');
-          this.closeModal({ deferPwaReload: true });
+          this.closeModal({ deferPwaReload: true, closeAll: true });
           this.showToast('新しい対局セッションを作成しました。');
           this.render();
         } else {
           this.#store.updateSessionSettings(modal.sessionId, basePayload);
           this.#isSubmitting = false;
           this.resetInlineDraftForCurrentSession();
-          this.closeModal({ deferPwaReload: true });
+          this.closeModal({ deferPwaReload: true, closeAll: true });
           this.showToast('対局設定を更新しました。');
           this.render();
         }

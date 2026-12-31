@@ -406,6 +406,7 @@ export class SessionImportPlan {
       memo: src.memo(),
       inputMode: src.inputMode(),
       ruleId: this.#resolvedRuleId,
+      ruleAdjustment: src.ruleAdjustment(),
       playerIds: mappedPlayerIds,
       rate: src.rate(),
       chipPrice: src.chipPrice(),

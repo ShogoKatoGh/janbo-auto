@@ -1,5 +1,5 @@
 /**
- * 点箱ドメインモデルの集約エクスポートモジュールである。
+ * 雀卓ドメインモデルの集約エクスポートモジュールである。
  * すべてのドメイン小粒クラス・物クラス・結果クラス・一覧クラス・統合ストアを一括公開する。
  */
 export { GameDate } from './GameDate.js';
@@ -13,6 +13,7 @@ export { RankCounts } from './RankCounts.js';
 export { Player } from './Player.js';
 export { PlayerList } from './PlayerList.js';
 export { ScoringRule } from './ScoringRule.js';
+export { RuleAdjustment } from './RuleAdjustment.js';
 export { ScoringRuleList } from './ScoringRuleList.js';
 export { HalfGameEntry } from './HalfGameEntry.js';
 export { HalfGame } from './HalfGame.js';
@@ -21,6 +22,7 @@ export { SettlementResult } from './SettlementResult.js';
 export { GameSession } from './GameSession.js';
 export { GameSessionList } from './GameSessionList.js';
 export { SessionImportPlan } from './SessionImportPlan.js';
+export { BatchSessionImportPlan } from './BatchSessionImportPlan.js';
 export { MonthlyPlayerStat } from './MonthlyPlayerStat.js';
 export { MonthlyPlayerStatList } from './MonthlyPlayerStatList.js';
 export { OpponentStat } from './OpponentStat.js';

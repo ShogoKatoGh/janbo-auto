@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync, inflateSync } from 'node:zlib';
 
 /**
- * 外部画像ライブラリを使わず `node:zlib` のみで `icon.svg` 準拠の非透過24-bit RGB (`colorType === 2`) iOSアセットPNGを生成・検証するジェネレータである。
+ * 外部画像ライブラリを使わず `node:zlib` のみで正本 `icon.png`（`1024x1024` 非透過24-bit RGB PNG）から
+ * iOSアセットPNG（`colorType === 2`）を生成・検証するジェネレータである。
  * App Store審査要件を満たす `1024x1024` アプリアイコンおよび `2732x2732` スプラッシュ画像3枚を決定論的に出力する。
  */
 export class IosAssetGenerator {
@@ -59,130 +60,10 @@ export class IosAssetGenerator {
     const trimmed = String(hex ?? '').trim();
     const match = trimmed.match(/^#([0-9a-fA-F]{6})$/);
     if (!match) {
-      throw new Error(`未対応のSVGカラー形式である: ${trimmed}`);
+      throw new Error(`未対応のカラー形式である: ${trimmed}`);
     }
     const num = Number.parseInt(match[1], 16);
     return [(num >> 16) & 0xff, (num >> 8) & 0xff, num & 0xff];
-  }
-
-  /**
-   * 正本 `icon.svg` を読み込み、`viewBox` 寸法と全描画プリミティブ（`rect`・`circle`・`line`）を抽出する。
-   * ファイル不在や未知要素・必須属性欠落がある場合は暗黙補完せず例外を送出する。
-   * @returns {{
-   *   viewWidth: number,
-   *   viewHeight: number,
-   *   backgroundColor: [number, number, number],
-   *   shapes: Array<
-   *     | { kind: 'rect', x: number, y: number, width: number, height: number, rx: number, color: [number, number, number] }
-   *     | { kind: 'circle', cx: number, cy: number, r: number, color: [number, number, number] }
-   *   >
-   * }} パース済みベクター図形定義
-   */
-  loadIconVectorSpec() {
-    const svgPath = resolve(this.#rootDir, 'icon.svg');
-    if (!existsSync(svgPath)) {
-      throw new Error(`正本アイコンファイルが存在しない: ${svgPath}`);
-    }
-    const svgText = readFileSync(svgPath, 'utf8');
-    const viewBoxMatch = svgText.match(/viewBox="\s*0\s+0\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*"/);
-    if (!viewBoxMatch) {
-      throw new Error('icon.svg に有効な viewBox="0 0 W H" が定義されていない');
-    }
-    const viewWidth = Number(viewBoxMatch[1]);
-    const viewHeight = Number(viewBoxMatch[2]);
-    if (!(viewWidth > 0 && viewHeight > 0)) {
-      throw new Error('icon.svg の viewBox 寸法が不正である');
-    }
-
-    const shapes = [];
-    const elementRegex = /<(rect|circle|line)\b([^>]*)\/>/g;
-    let match;
-    while ((match = elementRegex.exec(svgText)) !== null) {
-      const tag = match[1];
-      const rawAttrs = match[2];
-      /** @type {Record<string, string>} */
-      const attrs = {};
-      const attrRegex = /([a-zA-Z0-9-]+)\s*=\s*"([^"]*)"/g;
-      let attrMatch;
-      while ((attrMatch = attrRegex.exec(rawAttrs)) !== null) {
-        attrs[attrMatch[1]] = attrMatch[2];
-      }
-
-      if (tag === 'rect') {
-        const x = attrs.x !== undefined ? Number(attrs.x) : 0;
-        const y = attrs.y !== undefined ? Number(attrs.y) : 0;
-        const width = Number(attrs.width);
-        const height = Number(attrs.height);
-        const rx = attrs.rx !== undefined ? Number(attrs.rx) : 0;
-        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
-          throw new Error('icon.svg の rect 寸法が不正である');
-        }
-        shapes.push({
-          kind: 'rect',
-          x,
-          y,
-          width,
-          height,
-          rx: Math.max(0, rx),
-          color: this.parseHexColor(attrs.fill),
-        });
-      } else if (tag === 'circle') {
-        const cx = Number(attrs.cx);
-        const cy = Number(attrs.cy);
-        const r = Number(attrs.r);
-        if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || r <= 0) {
-          throw new Error('icon.svg の circle 属性が不正である');
-        }
-        shapes.push({
-          kind: 'circle',
-          cx,
-          cy,
-          r,
-          color: this.parseHexColor(attrs.fill),
-        });
-      } else if (tag === 'line') {
-        const x1 = Number(attrs.x1);
-        const y1 = Number(attrs.y1);
-        const x2 = Number(attrs.x2);
-        const y2 = Number(attrs.y2);
-        const strokeWidth = Number(attrs['stroke-width']);
-        if (
-          !Number.isFinite(x1) ||
-          !Number.isFinite(y1) ||
-          !Number.isFinite(x2) ||
-          !Number.isFinite(y2) ||
-          !Number.isFinite(strokeWidth) ||
-          strokeWidth <= 0
-        ) {
-          throw new Error('icon.svg の line 属性が不正である');
-        }
-        const half = strokeWidth / 2;
-        const minX = Math.min(x1, x2) - (y1 === y2 ? 0 : half);
-        const maxX = Math.max(x1, x2) + (y1 === y2 ? 0 : half);
-        const minY = Math.min(y1, y2) - (x1 === x2 ? 0 : half);
-        const maxY = Math.max(y1, y2) + (x1 === x2 ? 0 : half);
-        shapes.push({
-          kind: 'rect',
-          x: minX,
-          y: minY,
-          width: maxX - minX,
-          height: maxY - minY,
-          rx: 0,
-          color: this.parseHexColor(attrs.stroke),
-        });
-      }
-    }
-
-    if (shapes.length === 0 || shapes[0].kind !== 'rect') {
-      throw new Error('icon.svg に背景矩形を含む有効な図形定義が存在しない');
-    }
-
-    return {
-      viewWidth,
-      viewHeight,
-      backgroundColor: shapes[0].color,
-      shapes,
-    };
   }
 
   /**
@@ -210,129 +91,170 @@ export class IosAssetGenerator {
   }
 
   /**
-   * 指定座標 `(sx, sy)` が図形（角丸矩形または円）の内側に含まれるかを厳密判定する。
-   * 同一境界を持つ重ね塗り図形（カード本体とヘッダー帯）で下層の白縁が透けないよう、前面優先のサブピクセル判定に用いる。
-   * @param {number} sx X座標（キャンバスpx）
-   * @param {number} sy Y座標（キャンバスpx）
-   * @param {{ kind: 'rect', x: number, y: number, width: number, height: number, rx: number, color: [number, number, number] } | { kind: 'circle', cx: number, cy: number, r: number, color: [number, number, number] }} shape 判定対象図形
-   * @returns {boolean} 図形内側であれば `true`
+   * PNGのPaeth予測子を計算する（フィルタ種別4の逆変換用）。
+   * @param {number} a 左隣接バイト
+   * @param {number} b 上隣接バイト
+   * @param {number} c 左上隣接バイト
+   * @returns {number} 予測値
    */
-  hitTestScaledShape(sx, sy, shape) {
-    if (shape.kind === 'circle') {
-      const dx = sx - shape.cx;
-      const dy = sy - shape.cy;
-      return dx * dx + dy * dy <= shape.r * shape.r;
+  paethPredictor(a, b, c) {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+  }
+
+  /**
+   * 検証済み24-bit RGB PNGバッファからフィルタ解除済みの連続RGBピクセル配列（`width * height * 3` バイト）を展開する。
+   * @param {Buffer} pngBuffer 検査対象の非透過24-bit RGB PNGバッファ
+   * @returns {{ width: number, height: number, rgbPixels: Buffer }} 展開済みRGBデータ
+   */
+  decodeRgb24Png(pngBuffer) {
+    const meta = this.inspectPng(pngBuffer);
+    let offset = 8;
+    const idatParts = [];
+    while (offset < pngBuffer.length) {
+      const length = pngBuffer.readUInt32BE(offset);
+      const type = pngBuffer.subarray(offset + 4, offset + 8).toString('ascii');
+      if (type === 'IDAT') {
+        idatParts.push(pngBuffer.subarray(offset + 8, offset + 8 + length));
+      } else if (type === 'IEND') {
+        break;
+      }
+      offset += 12 + length;
     }
-    if (sx < shape.x || sx > shape.x + shape.width || sy < shape.y || sy > shape.y + shape.height) {
-      return false;
+
+    const decompressed = inflateSync(Buffer.concat(idatParts));
+    const rowBytes = meta.width * 3;
+    const scanlineStride = 1 + rowBytes;
+    const rgbPixels = Buffer.allocUnsafe(rowBytes * meta.height);
+    const bpp = 3;
+
+    for (let y = 0; y < meta.height; y += 1) {
+      const srcRow = y * scanlineStride;
+      const dstRow = y * rowBytes;
+      const prevRow = (y - 1) * rowBytes;
+      const filterType = decompressed[srcRow];
+
+      for (let i = 0; i < rowBytes; i += 1) {
+        const raw = decompressed[srcRow + 1 + i];
+        const a = i >= bpp ? rgbPixels[dstRow + i - bpp] : 0;
+        const b = y > 0 ? rgbPixels[prevRow + i] : 0;
+        const c = y > 0 && i >= bpp ? rgbPixels[prevRow + i - bpp] : 0;
+        let recon;
+        if (filterType === 0) {
+          recon = raw;
+        } else if (filterType === 1) {
+          recon = (raw + a) & 0xff;
+        } else if (filterType === 2) {
+          recon = (raw + b) & 0xff;
+        } else if (filterType === 3) {
+          recon = (raw + ((a + b) >>> 1)) & 0xff;
+        } else if (filterType === 4) {
+          recon = (raw + this.paethPredictor(a, b, c)) & 0xff;
+        } else {
+          throw new Error(`未対応のPNGスキャンラインフィルタ種別である: ${filterType}`);
+        }
+        rgbPixels[dstRow + i] = recon;
+      }
     }
-    if (shape.rx <= 0) {
-      return true;
+
+    return {
+      width: meta.width,
+      height: meta.height,
+      rgbPixels,
+    };
+  }
+
+  /**
+   * 正本 `icon.png` を読み込み、非透過24-bit RGB・`1024x1024` であることを検証のうえRGBピクセル配列を返す。
+   * ファイル不在や規格・寸法違反がある場合は暗黙補完せず例外を送出する。
+   * @returns {{ width: number, height: number, rgbPixels: Buffer }} 検証済みの正本アイコンRGBデータ
+   */
+  loadSourceIconRgb() {
+    const iconPath = resolve(this.#rootDir, 'icon.png');
+    if (!existsSync(iconPath)) {
+      throw new Error(`正本アイコンファイルが存在しない: ${iconPath}`);
     }
-    const hx = shape.width / 2;
-    const hy = shape.height / 2;
-    const r = Math.min(shape.rx, hx, hy);
-    const qx = Math.abs(sx - (shape.x + hx)) - (hx - r);
-    const qy = Math.abs(sy - (shape.y + hy)) - (hy - r);
-    if (qx <= 0 || qy <= 0) {
-      return true;
+    const decoded = this.decodeRgb24Png(readFileSync(iconPath));
+    if (decoded.width !== 1024 || decoded.height !== 1024) {
+      throw new Error(
+        `正本 icon.png の寸法は 1024x1024 である必要がある: ${decoded.width}x${decoded.height}`
+      );
     }
+    return decoded;
+  }
+
+  /**
+   * 指定座標 `(sx, sy)` が角丸矩形の内側に含まれるかを厳密判定する。
+   * @param {number} sx X座標（emblemローカルpx）
+   * @param {number} sy Y座標（emblemローカルpx）
+   * @param {number} size 正方形サイズ（px）
+   * @param {number} radius 角丸半径（px）
+   * @returns {boolean} 角丸矩形の内側であれば `true`
+   */
+  isInsideRoundedSquare(sx, sy, size, radius) {
+    if (sx < 0 || sx > size || sy < 0 || sy > size) return false;
+    const half = size / 2;
+    const r = Math.min(radius, half);
+    const qx = Math.abs(sx - half) - (half - r);
+    const qy = Math.abs(sy - half) - (half - r);
+    if (qx <= 0 || qy <= 0) return true;
     return qx * qx + qy * qy <= r * r;
   }
 
   /**
-   * 抽出した `icon.svg` の図形リストを指定位置・指定倍率でRGBキャンバスへ前面優先4×4スーパーサンプリング描画する。
-   * 重なり合う同一角丸境界での下層色のにじみを防ぎ、透過チャンネルなしの24-bit RGB上で滑らかなアンチエイリアスを得る。
+   * `1024x1024` のRGBアイコンを `512x512` へ2×2エリア平均縮小し、角丸マスクの4×4スーパーサンプリングでキャンバス中央へ合成する。
    * @param {Buffer} canvas 描画先RGBバッファ
    * @param {number} canvasWidth キャンバス幅（px）
-   * @param {number} canvasHeight キャンバス高さ（px）
-   * @param {ReturnType<IosAssetGenerator['loadIconVectorSpec']>} spec アイコン図形定義
-   * @param {{ offsetX: number, offsetY: number, scale: number, skipOuterRect: boolean, baseColor: [number, number, number] }} transform 配置変換条件
+   * @param {Buffer} srcRgb `1024x1024` 正本アイコンRGBバッファ
+   * @param {{ offsetX: number, offsetY: number, emblemSize: number, cornerRadius: number, baseColor: [number, number, number] }} options 合成設定
    */
-  renderIconShapes(canvas, canvasWidth, canvasHeight, spec, transform) {
-    const startIndex = transform.skipOuterRect ? 1 : 0;
-    const scaledShapes = [];
-    let minBoxX = canvasWidth;
-    let minBoxY = canvasHeight;
-    let maxBoxX = 0;
-    let maxBoxY = 0;
-
-    for (let i = startIndex; i < spec.shapes.length; i += 1) {
-      const s = spec.shapes[i];
-      if (s.kind === 'rect') {
-        const x = transform.offsetX + s.x * transform.scale;
-        const y = transform.offsetY + s.y * transform.scale;
-        const width = s.width * transform.scale;
-        const height = s.height * transform.scale;
-        const rx = s.rx * transform.scale;
-        scaledShapes.push({ kind: 'rect', x, y, width, height, rx, color: s.color });
-        minBoxX = Math.min(minBoxX, Math.floor(x - 1));
-        minBoxY = Math.min(minBoxY, Math.floor(y - 1));
-        maxBoxX = Math.max(maxBoxX, Math.ceil(x + width + 1));
-        maxBoxY = Math.max(maxBoxY, Math.ceil(y + height + 1));
-      } else if (s.kind === 'circle') {
-        const cx = transform.offsetX + s.cx * transform.scale;
-        const cy = transform.offsetY + s.cy * transform.scale;
-        const r = s.r * transform.scale;
-        scaledShapes.push({ kind: 'circle', cx, cy, r, color: s.color });
-        minBoxX = Math.min(minBoxX, Math.floor(cx - r - 1));
-        minBoxY = Math.min(minBoxY, Math.floor(cy - r - 1));
-        maxBoxX = Math.max(maxBoxX, Math.ceil(cx + r + 1));
-        maxBoxY = Math.max(maxBoxY, Math.ceil(cy + r + 1));
-      }
-    }
-
-    const startPx = Math.max(0, minBoxX);
-    const endPx = Math.min(canvasWidth - 1, maxBoxX);
-    const startPy = Math.max(0, minBoxY);
-    const endPy = Math.min(canvasHeight - 1, maxBoxY);
-    const [bgR, bgG, bgB] = transform.baseColor;
+  compositeRoundedEmblem(canvas, canvasWidth, srcRgb, options) {
+    const { offsetX, offsetY, emblemSize, cornerRadius, baseColor } = options;
+    const [bgR, bgG, bgB] = baseColor;
+    const srcSize = 1024;
+    const scale = srcSize / emblemSize;
     const grid = 4;
     const invSamples = 1 / (grid * grid);
 
-    for (let py = startPy; py <= endPy; py += 1) {
-      const rowShapes = [];
-      for (let i = scaledShapes.length - 1; i >= 0; i -= 1) {
-        const sh = scaledShapes[i];
-        const top = sh.kind === 'circle' ? sh.cy - sh.r : sh.y;
-        const bottom = sh.kind === 'circle' ? sh.cy + sh.r : sh.y + sh.height;
-        if (py + 1 >= top && py <= bottom) {
-          rowShapes.push(sh);
-        }
-      }
-      if (rowShapes.length === 0) continue;
+    for (let dy = 0; dy < emblemSize; dy += 1) {
+      const sy0 = Math.floor(dy * scale);
+      const sy1 = Math.min(srcSize - 1, sy0 + 1);
+      const dstRowOffset = (offsetY + dy) * canvasWidth * 3;
 
-      const rowOffset = py * canvasWidth * 3;
-      for (let px = startPx; px <= endPx; px += 1) {
-        let sumR = 0;
-        let sumG = 0;
-        let sumB = 0;
+      for (let dx = 0; dx < emblemSize; dx += 1) {
+        const sx0 = Math.floor(dx * scale);
+        const sx1 = Math.min(srcSize - 1, sx0 + 1);
+
+        // 2x2 エリア平均で縮小色を取得
+        const p00 = (sy0 * srcSize + sx0) * 3;
+        const p10 = (sy0 * srcSize + sx1) * 3;
+        const p01 = (sy1 * srcSize + sx0) * 3;
+        const p11 = (sy1 * srcSize + sx1) * 3;
+        const fgR = (srcRgb[p00] + srcRgb[p10] + srcRgb[p01] + srcRgb[p11]) * 0.25;
+        const fgG = (srcRgb[p00 + 1] + srcRgb[p10 + 1] + srcRgb[p01 + 1] + srcRgb[p11 + 1]) * 0.25;
+        const fgB = (srcRgb[p00 + 2] + srcRgb[p10 + 2] + srcRgb[p01 + 2] + srcRgb[p11 + 2]) * 0.25;
+
+        // 4x4 スーパーサンプリングで角丸エッジのカバレッジを算出
+        let covered = 0;
         for (let gy = 0; gy < grid; gy += 1) {
-          const sy = py + (gy + 0.5) / grid;
+          const sampleY = dy + (gy + 0.5) / grid;
           for (let gx = 0; gx < grid; gx += 1) {
-            const sx = px + (gx + 0.5) / grid;
-            let hitColor = null;
-            for (let k = 0; k < rowShapes.length; k += 1) {
-              if (this.hitTestScaledShape(sx, sy, rowShapes[k])) {
-                hitColor = rowShapes[k].color;
-                break;
-              }
-            }
-            if (hitColor !== null) {
-              sumR += hitColor[0];
-              sumG += hitColor[1];
-              sumB += hitColor[2];
-            } else {
-              sumR += bgR;
-              sumG += bgG;
-              sumB += bgB;
+            const sampleX = dx + (gx + 0.5) / grid;
+            if (this.isInsideRoundedSquare(sampleX, sampleY, emblemSize, cornerRadius)) {
+              covered += 1;
             }
           }
         }
-        const idx = rowOffset + px * 3;
-        canvas[idx] = Math.round(sumR * invSamples);
-        canvas[idx + 1] = Math.round(sumG * invSamples);
-        canvas[idx + 2] = Math.round(sumB * invSamples);
+        const alpha = covered * invSamples;
+        const dstIdx = dstRowOffset + (offsetX + dx) * 3;
+        canvas[dstIdx] = Math.round(fgR * alpha + bgR * (1 - alpha));
+        canvas[dstIdx + 1] = Math.round(fgG * alpha + bgG * (1 - alpha));
+        canvas[dstIdx + 2] = Math.round(fgB * alpha + bgB * (1 - alpha));
       }
     }
   }
@@ -512,22 +434,13 @@ export class IosAssetGenerator {
   }
 
   /**
-   * `1024x1024` の非透過アプリアイコンPNGバッファを `icon.svg` から生成してバイナリ検証する。
-   * iOSマスク角の外側にも透過や白縁が生じないよう、全面を `#14171c` 背景色で満たした上に `2x` スケールで帳簿モチーフを描画する。
+   * `1024x1024` の非透過アプリアイコンPNGバッファを正本 `icon.png` から生成してバイナリ検証する。
+   * iOSマスク角の外側にも透過や白縁が生じない全面塗りつぶし非透過24-bit RGB PNGとして出力する。
    * @returns {Buffer} 検証済みの `1024x1024` PNGバッファ
    */
   buildAppIconPngBuffer() {
-    const spec = this.loadIconVectorSpec();
-    const size = 1024;
-    const canvas = this.createSolidRgbCanvas(size, size, spec.backgroundColor);
-    this.renderIconShapes(canvas, size, size, spec, {
-      offsetX: 0,
-      offsetY: 0,
-      scale: size / spec.viewWidth,
-      skipOuterRect: true,
-      baseColor: spec.backgroundColor,
-    });
-    const png = this.encodeRgb24Png(size, size, canvas);
+    const source = this.loadSourceIconRgb();
+    const png = this.encodeRgb24Png(source.width, source.height, source.rgbPixels);
     const meta = this.inspectPng(png);
     if (meta.width !== 1024 || meta.height !== 1024) {
       throw new Error('生成されたアプリアイコン寸法が 1024x1024 ではない');
@@ -536,22 +449,22 @@ export class IosAssetGenerator {
   }
 
   /**
-   * `2732x2732` の非透過スプラッシュ画面PNGバッファを `icon.svg` から生成してバイナリ検証する。
-   * 縦横いずれの `scaleAspectFill` トリミングでも見切れない中央セーフ領域に `icon.svg` エンブレムを配置する。
+   * `2732x2732` の非透過スプラッシュ画面PNGバッファを正本 `icon.png` から生成してバイナリ検証する。
+   * 縦横いずれの `scaleAspectFill` トリミングでも見切れない中央セーフ領域に `icon.png` の角丸エンブレムを配置する。
    * @returns {Buffer} 検証済みの `2732x2732` PNGバッファ
    */
   buildSplashPngBuffer() {
-    const spec = this.loadIconVectorSpec();
+    const source = this.loadSourceIconRgb();
     const size = 2732;
     const splashBg = this.parseHexColor('#f5f6f8');
     const canvas = this.createSolidRgbCanvas(size, size, splashBg);
     const emblemSize = 512;
     const offset = Math.round((size - emblemSize) / 2);
-    this.renderIconShapes(canvas, size, size, spec, {
+    this.compositeRoundedEmblem(canvas, size, source.rgbPixels, {
       offsetX: offset,
       offsetY: offset,
-      scale: emblemSize / spec.viewWidth,
-      skipOuterRect: false,
+      emblemSize,
+      cornerRadius: 112,
       baseColor: splashBg,
     });
     const png = this.encodeRgb24Png(size, size, canvas);

@@ -3,6 +3,7 @@ import { HalfGame } from './HalfGame.js';
 import { PointAmount } from './PointAmount.js';
 import { PointValue } from './PointValue.js';
 import { RawScore } from './RawScore.js';
+import { RuleAdjustment } from './RuleAdjustment.js';
 import { ScoringRule } from './ScoringRule.js';
 import { SettlementResult } from './SettlementResult.js';
 import { TransferItem } from './TransferItem.js';
@@ -25,6 +26,8 @@ export class GameSession {
   #inputMode;
   /** @type {string|null} */
   #ruleId;
+  /** @type {RuleAdjustment|null} */
+  #ruleAdjustment;
   /** @type {string[]} */
   #playerIds;
   /** @type {PointAmount} */
@@ -53,6 +56,7 @@ export class GameSession {
    *   memo?: string,
    *   inputMode?: 'raw'|'point',
    *   ruleId?: string|null,
+   *   ruleAdjustment?: RuleAdjustment|object|null,
    *   playerIds: string[],
    *   rate: number|PointAmount,
    *   chipPrice: number|PointAmount,
@@ -74,6 +78,7 @@ export class GameSession {
       memo = '',
       inputMode = 'raw',
       ruleId = null,
+      ruleAdjustment = null,
       playerIds,
       rate,
       chipPrice,
@@ -96,13 +101,26 @@ export class GameSession {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
     let resolvedRuleId = null;
+    /** @type {RuleAdjustment|null} */
+    let resolvedRuleAdjustment = null;
     if (inputMode === 'raw') {
       if (typeof ruleId !== 'string' || ruleId.trim().length === 0) {
         throw new Error('適用計算ルールIDは非空文字列である必要がある');
       }
       resolvedRuleId = ruleId.trim();
-    } else if (ruleId !== null && ruleId !== undefined) {
-      throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(ruleId)}`);
+      resolvedRuleAdjustment =
+        ruleAdjustment === null || ruleAdjustment === undefined
+          ? null
+          : ruleAdjustment instanceof RuleAdjustment
+            ? ruleAdjustment
+            : new RuleAdjustment(ruleAdjustment);
+    } else {
+      if (ruleId !== null && ruleId !== undefined) {
+        throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(ruleId)}`);
+      }
+      if (ruleAdjustment !== null && ruleAdjustment !== undefined) {
+        throw new Error('ポイント入力の対局セッションに対局別ルール調整は指定できない');
+      }
     }
     if (!Array.isArray(playerIds) || playerIds.length < 4 || playerIds.length > 6) {
       throw new Error(
@@ -142,6 +160,7 @@ export class GameSession {
     this.#memo = memo;
     this.#inputMode = inputMode;
     this.#ruleId = resolvedRuleId;
+    this.#ruleAdjustment = resolvedRuleAdjustment;
     this.#playerIds = uniquePlayerIds;
     this.#rate = rateAmount;
     this.#chipPrice = chipPriceAmount;
@@ -284,16 +303,35 @@ export class GameSession {
   }
 
   /**
-   * 計算ルール台帳から本セッションに適用すべき計算ルールを解決して返す。
-   * ポイント入力時は `null` を返し、素点入力時は台帳から該当ルールを取得して不在時はエラーを送出する。
+   * 本対局セッション固有のルール調整オブジェクトを返す。
+   * ポイント入力時またはベース計算ルールそのままの未調整時は `null` を返す。
+   * @returns {RuleAdjustment|null} 対局別ルール調整または `null`
+   */
+  ruleAdjustment() {
+    return this.#ruleAdjustment;
+  }
+
+  /**
+   * 本対局セッションに対局別ルール調整が設定されているかを判定する。
+   * ヘッダーの「（調整あり）」表示および実効ルール解決に用いる。
+   * @returns {boolean} 対局別ルール調整があれば `true`
+   */
+  hasRuleAdjustment() {
+    return this.#ruleAdjustment !== null;
+  }
+
+  /**
+   * 計算ルール台帳から本セッションに適用すべき実効計算ルールを解決して返す。
+   * ポイント入力時は `null` を返し、素点入力時は台帳から取得したベースルールへ対局別ルール調整を適用して返す。
    * @param {import('./ScoringRuleList.js').ScoringRuleList} ruleList 計算ルール台帳
-   * @returns {ScoringRule|null} 適用計算ルールまたは `null`
+   * @returns {ScoringRule|null} 実効計算ルールまたは `null`
    */
   resolveRule(ruleList) {
     if (this.#inputMode === 'point') {
       return null;
     }
-    return ruleList.getById(this.#ruleId);
+    const baseRule = ruleList.getById(this.#ruleId);
+    return this.#ruleAdjustment !== null ? this.#ruleAdjustment.applyTo(baseRule) : baseRule;
   }
 
   /**
@@ -1082,6 +1120,7 @@ export class GameSession {
    *   memo?: string,
    *   inputMode?: 'raw'|'point',
    *   ruleId?: string|null,
+   *   ruleAdjustment?: RuleAdjustment|object|null,
    *   playerIds: string[]
    * }} params 更新パラメータ
    * @param {import('./ScoringRuleList.js').ScoringRuleList} ruleList 計算ルール台帳
@@ -1098,19 +1137,40 @@ export class GameSession {
 
     let nextRule = null;
     let nextRuleId = null;
+    let nextRuleAdjustment = null;
     if (nextInputMode === 'raw') {
-      nextRule = ruleList.getById(params.ruleId);
-      nextRuleId = nextRule.id();
+      const nextBaseRule = ruleList.getById(params.ruleId);
+      nextRuleId = nextBaseRule.id();
       if (this.#games.length > 0) {
         const currentRule = ruleList.getById(this.#ruleId);
-        if (!currentRule.hasSameStartPoints(nextRule)) {
+        if (!currentRule.hasSameStartPoints(nextBaseRule)) {
           throw new Error(
-            `半荘登録済みセッションでは持ち点が異なる計算ルールへ変更できない: 現在=${currentRule.startPoints().value()}, 変更先=${nextRule.startPoints().value()}`
+            `半荘登録済みセッションでは持ち点が異なる計算ルールへ変更できない: 現在=${currentRule.startPoints().value()}, 変更先=${nextBaseRule.startPoints().value()}`
           );
         }
       }
-    } else if (params.ruleId !== undefined && params.ruleId !== null) {
-      throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(params.ruleId)}`);
+      const rawAdjustment =
+        params.ruleAdjustment === undefined
+          ? nextRuleId === this.#ruleId
+            ? this.#ruleAdjustment
+            : null
+          : params.ruleAdjustment;
+      const candidateAdjustment =
+        rawAdjustment === null || rawAdjustment === undefined
+          ? null
+          : rawAdjustment instanceof RuleAdjustment
+            ? rawAdjustment
+            : new RuleAdjustment(rawAdjustment);
+      nextRuleAdjustment =
+        candidateAdjustment !== null ? candidateAdjustment.normalizeFor(nextBaseRule) : null;
+      nextRule = nextRuleAdjustment !== null ? nextRuleAdjustment.applyTo(nextBaseRule) : nextBaseRule;
+    } else {
+      if (params.ruleId !== undefined && params.ruleId !== null) {
+        throw new Error(`ポイント入力の対局セッションに計算ルールIDは指定できない: ${String(params.ruleId)}`);
+      }
+      if (params.ruleAdjustment !== undefined && params.ruleAdjustment !== null) {
+        throw new Error('ポイント入力の対局セッションに対局別ルール調整は指定できない');
+      }
     }
 
     if (!Array.isArray(params.playerIds) || params.playerIds.length < 4 || params.playerIds.length > 6) {
@@ -1131,6 +1191,7 @@ export class GameSession {
       memo: params.memo ?? '',
       inputMode: nextInputMode,
       ruleId: nextRuleId,
+      ruleAdjustment: nextRuleAdjustment,
       playerIds: params.playerIds,
       rate: this.#rate,
       chipPrice: this.#chipPrice,
@@ -1141,6 +1202,7 @@ export class GameSession {
     this.#memo = validated.memo();
     this.#inputMode = validated.inputMode();
     this.#ruleId = validated.ruleId();
+    this.#ruleAdjustment = validated.ruleAdjustment();
 
     const nextChips = new Map();
     const nextFees = new Map();
@@ -1662,6 +1724,7 @@ export class GameSession {
       memo: this.#memo,
       inputMode: this.#inputMode,
       ruleId: this.#ruleId,
+      ruleAdjustment: this.#ruleAdjustment !== null ? this.#ruleAdjustment.toRecord() : null,
       rate: this.#rate.value(),
       chipPrice: this.#chipPrice.value(),
       feeSplitMode: this.#feeSplitMode,

@@ -1,6 +1,6 @@
 {
-  "name": "点箱 — 麻雀スコア・集計スコア帳",
-  "short_name": "点箱",
+  "name": "雀卓 — 麻雀スコア・集計スコア帳",
+  "short_name": "雀卓",
   "description": "4人麻雀のセット対局における素点記録・ポイント計算・最小移動集計・通算成績管理を単一端末で完結させるWebアプリ",
   "lang": "ja",
   "dir": "ltr",
@@ -9,18 +9,18 @@
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#f5f6f8",
-  "theme_color": "#14171c",
+  "theme_color": "#00391e",
   "icons": [
     {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "./icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icon.svg",
-      "sizes": "512x512",
-      "type": "image/svg+xml",
+      "src": "./icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
       "purpose": "maskable"
     }
   ]
