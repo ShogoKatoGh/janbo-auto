@@ -2755,11 +2755,18 @@ export class JanboApp {
       : showFeePaidKeypad
         ? this.renderNumericKeypadHtml({ allowSign: true, isFeePaidDock: true })
         : '';
-    const appShellClass = showUnitPriceKeypad
-      ? 'app-shell has-unit-price-keypad'
-      : showFeePaidKeypad
-        ? 'app-shell has-fee-paid-keypad'
-        : 'app-shell';
+    const showSessionFab = this.#activeScreen === '00500';
+    const appShellClass = [
+      'app-shell',
+      showUnitPriceKeypad ? 'has-unit-price-keypad' : '',
+      showFeePaidKeypad ? 'has-fee-paid-keypad' : '',
+      showSessionFab ? 'has-session-fab' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const sessionFabHtml = showSessionFab
+      ? '<button type="button" class="btn btn-primary session-fab-btn" data-action="open-new-session" aria-label="新規対局を作成" title="新規対局">＋</button>'
+      : '';
 
     this.#root.innerHTML = `
       <div class="${appShellClass}">
@@ -2768,7 +2775,8 @@ export class JanboApp {
         <main class="main-content" id="main-content">
           ${bodyHtml}
         </main>
-        <button type="button" class="btn scroll-top-btn" data-action="scroll-to-top" aria-label="ページのトップへ戻る">↑ トップへ戻る</button>
+        <button type="button" class="btn scroll-top-btn" data-action="scroll-to-top" aria-label="ページのトップへ戻る" title="トップへ戻る">↑</button>
+        ${sessionFabHtml}
         ${bottomKeypadHtml}
       </div>
     `;
@@ -3006,7 +3014,7 @@ export class JanboApp {
         ${unsetGuideHtml}
         <section class="empty-state">
           <h2 class="card-title">対局がありません</h2>
-          <p>「＋ 新規対局」から対局を作成してください。</p>
+          <p>右下の「＋」ボタンから対局を作成してください。</p>
         </section>
       `;
     }
@@ -3054,8 +3062,8 @@ export class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）のHTMLを横並びツールバー（`＋ 新規対局`・`フィルター` ボタン・`自分のみ` チェックボックス）と高密度対局カード一覧で組み立てる。
-   * 同日複数対局を含め1対局ごとに余白を縮小した独立カードとして新しい日付順・同日は新しい登録順で並べる。
+   * 対局一覧画面（`00500`）のHTMLを横並びツールバー（対局件数・`フィルター` ボタン・`自分のみ` チェックボックス）と高密度対局カード一覧で組み立てる。
+   * 新規対局作成ボタンは画面右下の丸い `＋` フローティングボタンへ配置し、同日複数対局を含め1対局ごとに独立カードとして新しい日付順・同日は新しい登録順で並べる。
    * @returns {string} 画面 `00500` HTML
    */
   renderSessionListScreen() {
@@ -3063,10 +3071,11 @@ export class JanboApp {
     const canToggleSelfOnly = selfPlayer !== null;
     const isSelfOnlyActive = canToggleSelfOnly && this.#sessionListFilter.selfOnly;
     const modalFilterCount = this.activeSessionListModalFilterCount();
+    const totalCount = this.#store.sessions().count();
 
     return `
       <div class="session-list-toolbar" data-session-list-toolbar>
-        <button type="button" class="btn btn-primary session-toolbar-new-btn" data-action="open-new-session">＋ 新規対局</button>
+        <span class="session-toolbar-count muted num" data-session-list-count>全${totalCount}対局</span>
         <button
           type="button"
           class="btn session-toolbar-filter-btn${modalFilterCount > 0 ? ' is-filter-active' : ''}"

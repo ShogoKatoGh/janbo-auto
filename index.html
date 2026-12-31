@@ -59,6 +59,7 @@
   --tile-back-stroke: #5e3e0c;
   --tile-back-inner: rgba(255, 244, 214, 0.6);
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.1);
   --shadow-lg: 0 14px 32px rgba(15, 23, 42, 0.2);
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -105,6 +106,7 @@
     --tile-back-stroke: #e2b35e;
     --tile-back-inner: rgba(255, 240, 200, 0.5);
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.42);
     --shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.55);
   }
 }
@@ -120,7 +122,7 @@ body {
   margin: 0;
   padding: 0;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   background-color: var(--bg);
   color: var(--fg);
   font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", sans-serif;
@@ -215,7 +217,7 @@ button:focus-visible,
   margin: 0 auto;
   padding-top: calc(12px + env(safe-area-inset-top, 0px));
   padding-right: calc(12px + env(safe-area-inset-right, 0px));
-  padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
   padding-left: calc(12px + env(safe-area-inset-left, 0px));
   display: flex;
   flex-direction: column;
@@ -233,14 +235,29 @@ button:focus-visible,
 }
 
 .app-header {
+  position: sticky;
+  top: calc(6px + env(safe-area-inset-top, 0px));
+  z-index: 30;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 12px;
-  box-shadow: var(--shadow-sm);
+  padding: 10px 12px;
+  box-shadow: var(--shadow-md);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+
+.app-header::before {
+  content: "";
+  position: absolute;
+  left: -13px;
+  right: -13px;
+  top: calc(-20px - env(safe-area-inset-top, 0px));
+  bottom: calc(100% + 1px);
+  background: var(--bg);
+  z-index: -1;
+  pointer-events: none;
 }
 
 .header-top {
@@ -322,7 +339,7 @@ button:focus-visible,
 .flat-row-name {
   flex: 1 1 0;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
 }
 
@@ -382,7 +399,7 @@ button:focus-visible,
   flex: 0 0 auto;
 }
 
-/* 00500: 対局一覧画面（横並びツールバー［新規対局・フィルター・自分のみ］・余白縮小の高密度独立カード構成） */
+/* 00500: 対局一覧画面（横並びツールバー［件数・フィルター・自分のみ］・余白縮小の高密度独立カード構成） */
 .session-list-toolbar {
   display: flex;
   align-items: center;
@@ -391,14 +408,14 @@ button:focus-visible,
   max-width: 100%;
 }
 
-.session-list-toolbar .session-toolbar-new-btn {
+.session-toolbar-count {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 44px;
-  padding: 6px 10px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 500;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .session-list-toolbar .session-toolbar-filter-btn {
@@ -899,11 +916,11 @@ button:focus-visible,
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 14px;
+  padding: 12px;
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   max-width: 100%;
 }
@@ -1042,7 +1059,7 @@ button:focus-visible,
 
 .unit-price-label {
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1.15;
   color: var(--muted);
   white-space: nowrap;
@@ -1051,7 +1068,7 @@ button:focus-visible,
 
 .unit-price-unit {
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.15;
   color: var(--muted);
   white-space: nowrap;
@@ -1068,7 +1085,7 @@ button:focus-visible,
   background: transparent;
   color: var(--fg);
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.25;
   text-align: right;
   cursor: pointer;
@@ -1781,7 +1798,7 @@ button:focus-visible,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 700;
+  font-weight: 500;
 }
 
 .member-input-row:last-child {
@@ -1852,7 +1869,7 @@ button:focus-visible,
 }
 
 .transfer-amount {
-  font-weight: 800;
+  font-weight: 700;
   font-size: 16px;
   white-space: nowrap;
   flex-shrink: 0;
@@ -1911,11 +1928,11 @@ button:focus-visible,
 }
 
 .flat-breakdown-row {
-  padding: 10px 0;
+  padding: 8px 0;
   border-bottom: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   max-width: 100%;
 }
@@ -1929,7 +1946,7 @@ button:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-weight: 700;
+  font-weight: 600;
   font-size: 15px;
   min-width: 0;
 }
@@ -1940,13 +1957,14 @@ button:focus-visible,
 
 .flat-breakdown-metric {
   flex-shrink: 0;
+  font-weight: 700;
   white-space: nowrap;
   text-align: right;
 }
 
 .flat-breakdown-metric-label {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .flat-breakdown-grid {
@@ -2160,20 +2178,20 @@ button:focus-visible,
 }
 
 .career-rank-item-label {
-  font-weight: 700;
+  font-weight: 400;
   color: var(--muted);
   text-align: left;
   white-space: nowrap;
 }
 
 .career-rank-item-rate {
-  font-weight: 700;
+  font-weight: 600;
   text-align: right;
   white-space: nowrap;
 }
 
 .career-rank-item-count {
-  font-weight: 800;
+  font-weight: 500;
   text-align: right;
   white-space: nowrap;
 }
@@ -2225,8 +2243,8 @@ button:focus-visible,
 }
 
 .combo-total-balance-val {
-  font-size: 18px;
-  font-weight: 800;
+  font-size: 19px;
+  font-weight: 700;
 }
 
 .combo-chart-legend {
@@ -2401,7 +2419,8 @@ button:focus-visible,
 }
 
 .opponent-card {
-  gap: 10px;
+  padding: 10px 12px;
+  gap: 8px;
 }
 
 .opponent-card-head {
@@ -2409,14 +2428,14 @@ button:focus-visible,
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 8px;
+  padding-bottom: 5px;
   border-bottom: 1px solid var(--border);
   min-width: 0;
 }
 
 .opponent-card-name {
-  font-size: 16px;
-  font-weight: 800;
+  font-size: 15px;
+  font-weight: 600;
   min-width: 0;
   flex: 1 1 0;
   display: flex;
@@ -2426,8 +2445,8 @@ button:focus-visible,
 .opponent-metrics-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 16px;
-  font-size: 14px;
+  gap: 4px 16px;
+  font-size: 13px;
   min-width: 0;
 }
 
@@ -2442,15 +2461,21 @@ button:focus-visible,
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 0;
+  padding: 3px 0;
   min-width: 0;
 }
 
 .opponent-metric-val {
-  font-weight: 800;
+  font-size: 14px;
+  font-weight: 500;
   text-align: right;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.opponent-metric-val[data-opp-balance] {
+  font-size: 16px;
+  font-weight: 700;
 }
 
 .initial-self-restore-row {
@@ -3429,15 +3454,46 @@ button:focus-visible,
   max-width: calc(100% - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   max-height: calc(100vh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   z-index: 40;
-  border-radius: 999px;
-  padding: 8px 14px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  padding: 0;
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-sm);
-  font-size: 13px;
+  box-shadow: var(--shadow-md);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.app-shell.has-session-fab .scroll-top-btn {
+  left: calc(16px + env(safe-area-inset-left, 0px));
+  right: auto;
+}
+
+.session-fab-btn {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  max-width: calc(100% - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  max-height: calc(100vh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  z-index: 42;
+  width: 52px;
+  height: 52px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  padding: 0;
+  font-size: 26px;
+  font-weight: 400;
+  line-height: 1;
+  box-shadow: var(--shadow-lg);
 }
 
 body.is-modal-open .scroll-top-btn,
+body.is-modal-open .session-fab-btn,
 .app-shell.has-unit-price-keypad .scroll-top-btn,
 .app-shell.has-fee-paid-keypad .scroll-top-btn {
   display: none;
@@ -18768,11 +18824,18 @@ class JanboApp {
       : showFeePaidKeypad
         ? this.renderNumericKeypadHtml({ allowSign: true, isFeePaidDock: true })
         : '';
-    const appShellClass = showUnitPriceKeypad
-      ? 'app-shell has-unit-price-keypad'
-      : showFeePaidKeypad
-        ? 'app-shell has-fee-paid-keypad'
-        : 'app-shell';
+    const showSessionFab = this.#activeScreen === '00500';
+    const appShellClass = [
+      'app-shell',
+      showUnitPriceKeypad ? 'has-unit-price-keypad' : '',
+      showFeePaidKeypad ? 'has-fee-paid-keypad' : '',
+      showSessionFab ? 'has-session-fab' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const sessionFabHtml = showSessionFab
+      ? '<button type="button" class="btn btn-primary session-fab-btn" data-action="open-new-session" aria-label="新規対局を作成" title="新規対局">＋</button>'
+      : '';
 
     this.#root.innerHTML = `
       <div class="${appShellClass}">
@@ -18781,7 +18844,8 @@ class JanboApp {
         <main class="main-content" id="main-content">
           ${bodyHtml}
         </main>
-        <button type="button" class="btn scroll-top-btn" data-action="scroll-to-top" aria-label="ページのトップへ戻る">↑ トップへ戻る</button>
+        <button type="button" class="btn scroll-top-btn" data-action="scroll-to-top" aria-label="ページのトップへ戻る" title="トップへ戻る">↑</button>
+        ${sessionFabHtml}
         ${bottomKeypadHtml}
       </div>
     `;
@@ -19019,7 +19083,7 @@ class JanboApp {
         ${unsetGuideHtml}
         <section class="empty-state">
           <h2 class="card-title">対局がありません</h2>
-          <p>「＋ 新規対局」から対局を作成してください。</p>
+          <p>右下の「＋」ボタンから対局を作成してください。</p>
         </section>
       `;
     }
@@ -19067,8 +19131,8 @@ class JanboApp {
   }
 
   /**
-   * 対局一覧画面（`00500`）のHTMLを横並びツールバー（`＋ 新規対局`・`フィルター` ボタン・`自分のみ` チェックボックス）と高密度対局カード一覧で組み立てる。
-   * 同日複数対局を含め1対局ごとに余白を縮小した独立カードとして新しい日付順・同日は新しい登録順で並べる。
+   * 対局一覧画面（`00500`）のHTMLを横並びツールバー（対局件数・`フィルター` ボタン・`自分のみ` チェックボックス）と高密度対局カード一覧で組み立てる。
+   * 新規対局作成ボタンは画面右下の丸い `＋` フローティングボタンへ配置し、同日複数対局を含め1対局ごとに独立カードとして新しい日付順・同日は新しい登録順で並べる。
    * @returns {string} 画面 `00500` HTML
    */
   renderSessionListScreen() {
@@ -19076,10 +19140,11 @@ class JanboApp {
     const canToggleSelfOnly = selfPlayer !== null;
     const isSelfOnlyActive = canToggleSelfOnly && this.#sessionListFilter.selfOnly;
     const modalFilterCount = this.activeSessionListModalFilterCount();
+    const totalCount = this.#store.sessions().count();
 
     return `
       <div class="session-list-toolbar" data-session-list-toolbar>
-        <button type="button" class="btn btn-primary session-toolbar-new-btn" data-action="open-new-session">＋ 新規対局</button>
+        <span class="session-toolbar-count muted num" data-session-list-count>全${totalCount}対局</span>
         <button
           type="button"
           class="btn session-toolbar-filter-btn${modalFilterCount > 0 ? ' is-filter-active' : ''}"
