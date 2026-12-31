@@ -3132,7 +3132,7 @@ export class JanboApp {
           </span>
           <span class="session-self-metric-row">
             <span class="session-self-label muted">合計P</span>
-            <strong class="session-self-value num ${balanceTone}" data-session-self-balance>${this.escapeHtml(balanceAmount.format({ signed: true, withUnit: true }))}</strong>
+            <strong class="session-self-value session-self-value-balance num ${balanceTone}" data-session-self-balance>${this.escapeHtml(balanceAmount.format({ signed: true, withUnit: true }))}</strong>
           </span>
         </span>
       `;
