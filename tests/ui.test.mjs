@@ -8646,8 +8646,12 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     );
     assert.equal(fullEnv.root.querySelector('#account-display-name').value, '他端末更新名');
     assert.equal(fullEnv.app.cloudClient().currentUser().lockVersion, 2);
+    assert.equal(
+      JSON.parse(fullEnv.storage.getItem('janbo_auto_state_v1')).players.find((p) => p.id === 'u-apple-1').name,
+      '他端末更新名'
+    );
 
-    // 最新 lockVersion=2 で再送すると更新成功
+    // 最新 lockVersion=2 で再送すると更新成功しローカル台帳の本人名も即時同期される
     fullEnv.root.querySelector('#account-display-name').value = '確定表示名';
     fullEnv.root.querySelector('form[data-form="account-update-display-name"]').dispatchEvent(
       new FakeEvent('submit', { bubbles: true, cancelable: true })
@@ -8655,6 +8659,10 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     await fullEnv.app.lastCloudActionResult();
     assert.equal(fullEnv.root.querySelector('#account-display-name').value, '確定表示名');
     assert.equal(fullEnv.app.cloudClient().currentUser().lockVersion, 3);
+    assert.equal(
+      JSON.parse(fullEnv.storage.getItem('janbo_auto_state_v1')).players.find((p) => p.id === 'u-apple-1').name,
+      '確定表示名'
+    );
 
     // 5段階アカウント削除確認モーダル: 同意前非活性・キャンセル時無変更・503失敗時停止・確定後未ログイン復帰
     fullEnv.root.querySelector('[data-action="open-delete-account-modal"]').click();

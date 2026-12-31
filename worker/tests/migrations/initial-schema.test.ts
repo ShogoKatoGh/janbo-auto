@@ -6,8 +6,14 @@ import { D1DatabaseGateway } from '../../src/db/D1DatabaseGateway.js';
 import { SqliteD1Database } from '../harness/SqliteD1Database.js';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
-const MIGRATION_SQL_PATH = resolve(CURRENT_DIR, '../../migrations/0001_initial.sql');
-const MIGRATION_SQL = readFileSync(MIGRATION_SQL_PATH, 'utf-8');
+const INITIAL_MIGRATION_SQL = readFileSync(
+  resolve(CURRENT_DIR, '../../migrations/0001_initial.sql'),
+  'utf-8',
+);
+const FRIEND_ALIAS_MIGRATION_SQL = readFileSync(
+  resolve(CURRENT_DIR, '../../migrations/0002_friend_alias.sql'),
+  'utf-8',
+);
 
 const EXPECTED_TABLES = [
   'M_GUEST_PLAYER',
@@ -49,13 +55,14 @@ const EXPECTED_INDEXES = [
 const NOW = '2026-04-01T12:00:00.000Z';
 const LATER = '2026-04-02T12:00:00.000Z';
 
-describe('0001_initial.sql 全15テーブル・16インデックスと物理制約検証', () => {
+describe('全マイグレーション（0001_initial.sql + 0002_friend_alias.sql）全15テーブル・16インデックスと物理制約検証', () => {
   let db: SqliteD1Database;
   let gateway: D1DatabaseGateway;
 
   beforeEach(() => {
     db = new SqliteD1Database(':memory:');
-    db.applySql(MIGRATION_SQL);
+    const applied = db.applyMigrationsDirectory();
+    expect(applied).toEqual(['0001_initial.sql', '0002_friend_alias.sql']);
     gateway = new D1DatabaseGateway(db);
   });
 
@@ -601,5 +608,156 @@ describe('0001_initial.sql 全15テーブル・16インデックスと物理制�
     await expect(
       gateway.execute(`DELETE FROM M_USER WHERE USER_ID = ?`, ['u-1']),
     ).rejects.toThrow();
+  });
+
+  it('0002_friend_alias.sql は既存4状態データを保持して移行し、別名文字数・前後空白・非ACCEPTED時NULLのCHECK制約を強制する', async () => {
+    const upgradeDb = new SqliteD1Database(':memory:');
+    try {
+      upgradeDb.applySql(INITIAL_MIGRATION_SQL);
+      const upgradeGateway = new D1DatabaseGateway(upgradeDb);
+
+      await upgradeGateway.executeBatch([
+        {
+          sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          bindings: ['u-1', 'AAAA2345', '太郎', 'ACTIVE', NOW, null, 1, NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          bindings: ['u-2', 'BBBB2345', '花子', 'ACTIVE', NOW, null, 1, NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          bindings: ['u-3', 'CCCC2345', '次郎', 'ACTIVE', NOW, null, 1, NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          bindings: ['u-4', 'DDDD2345', '三郎', 'ACTIVE', NOW, null, 1, NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          bindings: ['u-5', 'EEEE2345', '四郎', 'ACTIVE', NOW, null, 1, NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('u-1', 'u-2', 'ACCEPTED', NULL, ?, ?, 2, ?, ?)`,
+          bindings: [NOW, LATER, NOW, LATER],
+        },
+        {
+          sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('u-1', 'u-3', 'PENDING', NULL, ?, NULL, 1, ?, ?)`,
+          bindings: [NOW, NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('u-1', 'u-4', 'REJECTED', NULL, ?, ?, 2, ?, ?)`,
+          bindings: [NOW, LATER, NOW, LATER],
+        },
+        {
+          sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('u-1', 'u-5', 'BLOCKED', 'u-1', ?, ?, 3, ?, ?)`,
+          bindings: [NOW, LATER, NOW, LATER],
+        },
+      ]);
+
+      // 0002_friend_alias.sql 適用後も既存4行とインデックスが維持され、新別名列が NULL で追加される
+      upgradeDb.applySql(FRIEND_ALIAS_MIGRATION_SQL);
+
+      const columns = await upgradeGateway.queryAll<{ name: string }>(
+        `PRAGMA table_info(T_FRIEND_RELATION)`,
+      );
+      expect(columns.map((c) => c.name)).toContain('REQUESTER_ALIAS_NAME');
+      expect(columns.map((c) => c.name)).toContain('ADDRESSEE_ALIAS_NAME');
+
+      const indexes = await upgradeGateway.queryAll<{ name: string }>(
+        `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'T_FRIEND_RELATION' AND name NOT LIKE 'sqlite_autoindex_%'`,
+      );
+      expect(indexes.map((idx) => idx.name)).toEqual(['IDX_T_FRIEND_RELATION_ADDRESSEE']);
+
+      const migratedRows = await upgradeGateway.queryAll<{
+        ADDRESSEE_USER_ID: string;
+        FRIEND_STATUS: string;
+        REQUESTER_ALIAS_NAME: string | null;
+        ADDRESSEE_ALIAS_NAME: string | null;
+        LOCK_VERSION: number;
+      }>(
+        `SELECT ADDRESSEE_USER_ID, FRIEND_STATUS, REQUESTER_ALIAS_NAME, ADDRESSEE_ALIAS_NAME, LOCK_VERSION
+           FROM T_FRIEND_RELATION
+          ORDER BY ADDRESSEE_USER_ID`,
+      );
+      expect(migratedRows).toEqual([
+        { ADDRESSEE_USER_ID: 'u-2', FRIEND_STATUS: 'ACCEPTED', REQUESTER_ALIAS_NAME: null, ADDRESSEE_ALIAS_NAME: null, LOCK_VERSION: 2 },
+        { ADDRESSEE_USER_ID: 'u-3', FRIEND_STATUS: 'PENDING', REQUESTER_ALIAS_NAME: null, ADDRESSEE_ALIAS_NAME: null, LOCK_VERSION: 1 },
+        { ADDRESSEE_USER_ID: 'u-4', FRIEND_STATUS: 'REJECTED', REQUESTER_ALIAS_NAME: null, ADDRESSEE_ALIAS_NAME: null, LOCK_VERSION: 2 },
+        { ADDRESSEE_USER_ID: 'u-5', FRIEND_STATUS: 'BLOCKED', REQUESTER_ALIAS_NAME: null, ADDRESSEE_ALIAS_NAME: null, LOCK_VERSION: 3 },
+      ]);
+
+      // ACCEPTED 行では 1文字・16文字の双方別名設定が可能
+      await upgradeGateway.execute(
+        `UPDATE T_FRIEND_RELATION
+            SET REQUESTER_ALIAS_NAME = ?, ADDRESSEE_ALIAS_NAME = ?
+          WHERE REQUESTER_USER_ID = 'u-1' AND ADDRESSEE_USER_ID = 'u-2'`,
+        ['A', 'あいうえおかきくけこさしすせそた'],
+      );
+
+      // 空文字・空白のみ・前後空白付き・17文字は CHECK 制約で拒否
+      for (const badAlias of ['', '   ', ' 太郎', '太郎 ', '12345678901234567']) {
+        await expect(
+          upgradeGateway.execute(
+            `UPDATE T_FRIEND_RELATION SET REQUESTER_ALIAS_NAME = ? WHERE REQUESTER_USER_ID = 'u-1' AND ADDRESSEE_USER_ID = 'u-2'`,
+            [badAlias],
+          ),
+        ).rejects.toThrow();
+        await expect(
+          upgradeGateway.execute(
+            `UPDATE T_FRIEND_RELATION SET ADDRESSEE_ALIAS_NAME = ? WHERE REQUESTER_USER_ID = 'u-1' AND ADDRESSEE_USER_ID = 'u-2'`,
+            [badAlias],
+          ),
+        ).rejects.toThrow();
+      }
+
+      // 非 ACCEPTED（PENDING / REJECTED / BLOCKED）での非 NULL 別名は CHECK 制約で拒否
+      for (const addresseeId of ['u-3', 'u-4', 'u-5']) {
+        await expect(
+          upgradeGateway.execute(
+            `UPDATE T_FRIEND_RELATION SET REQUESTER_ALIAS_NAME = '別名' WHERE REQUESTER_USER_ID = 'u-1' AND ADDRESSEE_USER_ID = ?`,
+            [addresseeId],
+          ),
+        ).rejects.toThrow();
+        await expect(
+          upgradeGateway.execute(
+            `UPDATE T_FRIEND_RELATION SET ADDRESSEE_ALIAS_NAME = '別名' WHERE REQUESTER_USER_ID = 'u-1' AND ADDRESSEE_USER_ID = ?`,
+            [addresseeId],
+          ),
+        ).rejects.toThrow();
+      }
+
+      // ACCEPTED → BLOCKED 遷移で別名を残すと CHECK 制約で拒否され、双方 NULL クリアすれば成功する
+      await expect(
+        upgradeGateway.execute(
+          `UPDATE T_FRIEND_RELATION
+              SET FRIEND_STATUS = 'BLOCKED', BLOCKED_BY_USER_ID = 'u-1', RESPONDED_DATETIME = ?
+            WHERE REQUESTER_USER_ID = 'u-1' AND ADDRESSEE_USER_ID = 'u-2'`,
+          [LATER],
+        ),
+      ).rejects.toThrow();
+
+      await upgradeGateway.execute(
+        `UPDATE T_FRIEND_RELATION
+            SET FRIEND_STATUS = 'BLOCKED',
+                BLOCKED_BY_USER_ID = 'u-1',
+                RESPONDED_DATETIME = ?,
+                REQUESTER_ALIAS_NAME = NULL,
+                ADDRESSEE_ALIAS_NAME = NULL
+          WHERE REQUESTER_USER_ID = 'u-1' AND ADDRESSEE_USER_ID = 'u-2'`,
+        [LATER],
+      );
+    } finally {
+      upgradeDb.close();
+    }
   });
 });

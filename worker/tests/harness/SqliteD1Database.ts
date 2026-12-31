@@ -1,7 +1,11 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import { SqliteD1PreparedStatement } from './SqliteD1PreparedStatement.js';
 
 const PRAGMA_FOREIGN_KEYS_PATTERN = /^\s*PRAGMA\s+foreign_keys\s*=/i;
+const DEFAULT_MIGRATIONS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../migrations');
 
 /**
  * node:sqlite（DatabaseSync）をラップして Cloudflare D1 の D1Database 契約を再現するテストハーネスクラス。
@@ -26,6 +30,27 @@ export class SqliteD1Database implements D1Database {
    */
   applySql(sqlText: string): void {
     this.sqlite.exec(sqlText);
+  }
+
+  /**
+   * 指定ディレクトリ（既定は worker/migrations）配下の全 .sql マイグレーションファイルをファイル名昇順で順次適用する。
+   *
+   * @param migrationsDir マイグレーションディレクトリパス
+   * @returns 適用したマイグレーションファイル名配列
+   */
+  applyMigrationsDirectory(migrationsDir: string = DEFAULT_MIGRATIONS_DIR): readonly string[] {
+    const fileNames = readdirSync(migrationsDir)
+      .filter((name) => name.endsWith('.sql'))
+      .sort((a, b) => a.localeCompare(b));
+    if (fileNames.length === 0) {
+      throw new Error(`マイグレーション SQL が見つかりません: ${migrationsDir}`);
+    }
+    for (let i = 0; i < fileNames.length; i += 1) {
+      const fileName = fileNames[i]!;
+      const sqlText = readFileSync(resolve(migrationsDir, fileName), 'utf-8');
+      this.sqlite.exec(sqlText);
+    }
+    return fileNames;
   }
 
   /**

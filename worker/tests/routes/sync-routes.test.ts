@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WorkerConfig } from '../../src/config/WorkerConfig.js';
 import type { WorkerEnv } from '../../src/config/WorkerEnv.js';
@@ -13,12 +10,6 @@ import { RecordingEmailSender } from '../fakes/RecordingEmailSender.js';
 import { StubAppleIdentityClient } from '../fakes/StubAppleIdentityClient.js';
 import { SqliteD1Database } from '../harness/SqliteD1Database.js';
 import { SqliteDurableObjectNamespace } from '../harness/SqliteDurableObjectNamespace.js';
-
-const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
-const MIGRATION_SQL = readFileSync(
-  resolve(CURRENT_DIR, '../../migrations/0001_initial.sql'),
-  'utf-8',
-);
 
 const TEST_ENCRYPTION_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
@@ -150,7 +141,7 @@ describe('初回ローカル統合（initial-upload）および初期取得（bo
 
   beforeEach(() => {
     db = new SqliteD1Database(':memory:');
-    db.applySql(MIGRATION_SQL);
+    db.applyMigrationsDirectory();
     gateway = new D1DatabaseGateway(db);
     clock = new FixedClock('2026-04-01T12:00:00.000Z');
     emailSender = new RecordingEmailSender();
@@ -374,21 +365,32 @@ describe('初回ローカル統合（initial-upload）および初期取得（bo
         bindings: [nowIso, nowIso, nowIso],
       },
       {
+        sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-friend-3', 'FRND7892', '別名三郎', 'ACTIVE', ?, NULL, 1, ?, ?)`,
+        bindings: [nowIso, nowIso, nowIso],
+      },
+      {
         sql: `INSERT INTO M_GUEST_PLAYER (OWNER_USER_ID, GUEST_PLAYER_ID, PLAYER_NAME, LINKED_USER_ID, LINKED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
               VALUES ('u-friend-2', 'g-f2-1', '初期取得太郎ゲスト', NULL, NULL, 1, ?, ?)`,
         bindings: [nowIso, nowIso],
       },
       // 1) 自分宛て PENDING フレンド申請（承認待ちカウント +1）
       {
-        sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-              VALUES ('u-friend-1', ?, 'PENDING', NULL, ?, NULL, 1, ?, ?)`,
+        sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, REQUESTER_ALIAS_NAME, ADDRESSEE_ALIAS_NAME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-friend-1', ?, 'PENDING', NULL, ?, NULL, NULL, NULL, 1, ?, ?)`,
         bindings: [meId, nowIso, nowIso, nowIso],
       },
       // 2) 自分から送信した PENDING フレンド申請（自分宛てでないためカウント対象外）
       {
-        sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-              VALUES (?, 'u-friend-2', 'PENDING', NULL, ?, NULL, 1, ?, ?)`,
+        sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, REQUESTER_ALIAS_NAME, ADDRESSEE_ALIAS_NAME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES (?, 'u-friend-2', 'PENDING', NULL, ?, NULL, NULL, NULL, 1, ?, ?)`,
         bindings: [meId, nowIso, nowIso, nowIso],
+      },
+      // 3) 成立済み ACCEPTED フレンド（申請先側=自分のみ別名返却、申請元側=相手が付けた別名は非露出）
+      {
+        sql: `INSERT INTO T_FRIEND_RELATION (REQUESTER_USER_ID, ADDRESSEE_USER_ID, FRIEND_STATUS, BLOCKED_BY_USER_ID, REQUESTED_DATETIME, RESPONDED_DATETIME, REQUESTER_ALIAS_NAME, ADDRESSEE_ALIAS_NAME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-friend-3', ?, 'ACCEPTED', NULL, ?, ?, '相手秘密別名絶対に非露出', '自分専用三郎メモ', 2, ?, ?)`,
+        bindings: [meId, nowIso, nowIso, nowIso, nowIso],
       },
       // 3) 自分宛て PENDING 引き継ぎ申請（承認待ちカウント +1 → 合計 2）
       {
@@ -438,13 +440,20 @@ describe('初回ローカル統合（initial-upload）および初期取得（bo
     expect(rawText).not.toContain('appleRefreshTokenEnc');
     expect(rawText).not.toContain('sess-other-secret');
     expect(rawText).not.toContain('sess-my-deleted');
+    expect(rawText).not.toContain('相手秘密別名絶対に非露出');
+    expect(rawText).not.toContain('requesterAliasName');
+    expect(rawText).not.toContain('addresseeAliasName');
 
     const body = JSON.parse(rawText) as {
       account: { user: { userId: string }; authProviders: unknown[] };
       guests: unknown[];
       rules: unknown[];
       sessions: Array<{ gameSessionId: string; halfGames: unknown[] }>;
-      friends: unknown[];
+      friends: Array<{
+        friendStatus: string;
+        counterpartAliasName: string | null;
+        counterpartUser: { userId: string };
+      }>;
       guestClaims: unknown[];
       pendingApprovalCount: number;
     };
@@ -458,7 +467,12 @@ describe('初回ローカル統合（initial-upload）および初期取得（bo
       'sess-point-1',
       'sess-raw-1',
     ]);
-    expect(body.friends).toHaveLength(2);
+    expect(body.friends).toHaveLength(3);
+    const acceptedFriend = body.friends.find((f) => f.counterpartUser.userId === 'u-friend-3');
+    expect(acceptedFriend?.friendStatus).toBe('ACCEPTED');
+    expect(acceptedFriend?.counterpartAliasName).toBe('自分専用三郎メモ');
+    const pendingFriends = body.friends.filter((f) => f.friendStatus === 'PENDING');
+    expect(pendingFriends.every((f) => f.counterpartAliasName === null)).toBe(true);
     expect(body.guestClaims).toHaveLength(1);
     expect(body.pendingApprovalCount).toBe(2);
   });

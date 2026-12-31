@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WorkerConfig } from '../../src/config/WorkerConfig.js';
 import type { WorkerEnv } from '../../src/config/WorkerEnv.js';
@@ -12,19 +9,15 @@ import { WorkerRouter } from '../../src/router/WorkerRouter.js';
 import { InMemoryIdempotencyStore } from '../../src/security/InMemoryIdempotencyStore.js';
 import { InMemoryRateLimiter } from '../../src/security/InMemoryRateLimiter.js';
 import { FriendService } from '../../src/services/FriendService.js';
+import type { DisplayName } from '../../src/values/DisplayName.js';
 import type { BootstrapFriendItem } from '../../src/values/FriendRelationList.js';
+import type { FriendAliasOwnerSide } from '../../src/values/FriendRelationRecord.js';
 import type { UtcTimestamp } from '../../src/values/UtcTimestamp.js';
 import { FixedClock } from '../fakes/FixedClock.js';
 import { RecordingEmailSender } from '../fakes/RecordingEmailSender.js';
 import { StubAppleIdentityClient } from '../fakes/StubAppleIdentityClient.js';
 import { SqliteD1Database } from '../harness/SqliteD1Database.js';
 import { SqliteDurableObjectNamespace } from '../harness/SqliteDurableObjectNamespace.js';
-
-const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
-const MIGRATION_SQL = readFileSync(
-  resolve(CURRENT_DIR, '../../migrations/0001_initial.sql'),
-  'utf-8',
-);
 
 const TEST_ENCRYPTION_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
@@ -106,7 +99,7 @@ describe('フレンド管理・ブロック API 実 SQLite 結合テスト', () 
 
   beforeEach(() => {
     db = new SqliteD1Database(':memory:');
-    db.applySql(MIGRATION_SQL);
+    db.applyMigrationsDirectory();
     gateway = new D1DatabaseGateway(db);
     clock = new FixedClock('2026-04-03T09:00:00.000Z');
     emailSender = new RecordingEmailSender();
@@ -159,6 +152,10 @@ describe('フレンド管理・ブロック API 実 SQLite 結合テスト', () 
       ).status,
     ).toBe(401);
     expect((await callApi('DELETE', '/api/v1/friends/u-1')).status).toBe(401);
+    expect(
+      (await callApi('PATCH', '/api/v1/friends/u-1/alias', { aliasName: '別名', baseVersion: 1 }))
+        .status,
+    ).toBe(401);
     expect((await callApi('POST', '/api/v1/friends/u-1/block', { baseVersion: 1 })).status).toBe(
       401,
     );
@@ -198,6 +195,15 @@ describe('フレンド管理・ブロック API 実 SQLite 結合テスト', () 
     );
     expect(m5.status).toBe(405);
     expect(m5.headers.get('Allow')).toBe('POST, DELETE, OPTIONS');
+
+    const m6 = await callApi(
+      'GET',
+      `/api/v1/friends/${userB.userId}/alias`,
+      undefined,
+      userA.accessToken,
+    );
+    expect(m6.status).toBe(405);
+    expect(m6.headers.get('Allow')).toBe('PATCH, OPTIONS');
 
     // 3. 不正パス・不正 URL エンコード・不正 JSON
     expect((await callApi('DELETE', '/api/v1/friends/', undefined, userA.accessToken)).status).toBe(
@@ -493,6 +499,7 @@ describe('フレンド管理・ブロック API 実 SQLite 結合テスト', () 
       blockedByUserId: null,
       requestedDatetime: '2026-04-03T09:00:00.000Z',
       respondedDatetime: null,
+      counterpartAliasName: null,
       lockVersion: 1,
       counterpartUser: {
         userId: userB.userId,
@@ -1373,6 +1380,25 @@ describe('フレンド管理・ブロック API 実 SQLite 結合テスト', () 
             timestamp,
           );
         }
+
+        override async updateAliasWithLock(
+          requesterUserId: string,
+          addresseeUserId: string,
+          ownerSide: FriendAliasOwnerSide,
+          aliasName: DisplayName | null,
+          expectedLockVersion: number,
+          timestamp: UtcTimestamp,
+        ): Promise<boolean> {
+          await onBeforeWrite();
+          return super.updateAliasWithLock(
+            requesterUserId,
+            addresseeUserId,
+            ownerSide,
+            aliasName,
+            expectedLockVersion,
+            timestamp,
+          );
+        }
       }
 
       return new FriendService({
@@ -1462,6 +1488,374 @@ describe('フレンド管理・ブロック API 実 SQLite 結合テスト', () 
     );
     await expectBlocked403WithoutDetails(() =>
       createBlockedRaceService(forceBlockedByB).unblockUser(userARecord, userB.userId, 3),
+    );
+
+    // 6. updateAlias（ACCEPTED 別名更新直前に B 側がブロック完了）
+    await gateway.execute(`DELETE FROM T_FRIEND_RELATION`);
+    await baseRepo.createPendingIfAbsent(userA.userId, userB.userId, now);
+    await baseRepo.respondPendingWithLock(userA.userId, userB.userId, 'ACCEPTED', 1, now);
+    await expectBlocked403WithoutDetails(() =>
+      createBlockedRaceService(forceBlockedByB).updateAlias(userARecord, userB.userId, '直前別名', 2),
+    );
+  });
+
+  it('PATCH /api/v1/friends/:userId/alias は自分専用別名の設定・解除・片側非露出・400/403/404/409・ブロック時クリアを厳格制御する', async () => {
+    const userA = await registerAppleUser('alias-a', '別名太郎');
+    const userB = await registerAppleUser('alias-b', '別名花子');
+    const userC = await registerAppleUser('alias-c', '第三者三郎');
+
+    // 1. 関係不在（未申請相手・不在ユーザー・自己指定）はすべて 404
+    for (const targetId of [userB.userId, 'missing-user-id', userA.userId]) {
+      const notFoundRes = await callApi(
+        'PATCH',
+        `/api/v1/friends/${targetId}/alias`,
+        { aliasName: 'テスト別名', baseVersion: 1 },
+        userA.accessToken,
+      );
+      expect(notFoundRes.status).toBe(404);
+      expect(((await notFoundRes.json()) as { error: { code: string } }).error.code).toBe(
+        'FRIEND_RELATION_NOT_FOUND',
+      );
+    }
+
+    // 2. 不正入力（JSON不正・aliasName欠落・非文字列・空文字・空白のみ・17文字・制御文字・baseVersion不正）はすべて 400
+    const badJson = await router.handle(
+      new Request(`https://jantaku.app/api/v1/friends/${userB.userId}/alias`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${userA.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: '{invalid',
+      }),
+    );
+    expect(badJson.status).toBe(400);
+
+    const invalidPayloads: unknown[] = [
+      { baseVersion: 1 },
+      { aliasName: 123, baseVersion: 1 },
+      { aliasName: '', baseVersion: 1 },
+      { aliasName: '   \u3000\t ', baseVersion: 1 },
+      { aliasName: '12345678901234567', baseVersion: 1 },
+      { aliasName: '制御\u0007文字', baseVersion: 1 },
+      { aliasName: '正常別名' },
+      { aliasName: '正常別名', baseVersion: 0 },
+      { aliasName: '正常別名', baseVersion: -1 },
+      { aliasName: '正常別名', baseVersion: 1.5 },
+      { aliasName: '正常別名', baseVersion: '1' },
+    ];
+    for (const payload of invalidPayloads) {
+      const badRes = await callApi(
+        'PATCH',
+        `/api/v1/friends/${userB.userId}/alias`,
+        payload,
+        userA.accessToken,
+      );
+      expect(badRes.status).toBe(400);
+    }
+
+    // 3. PENDING 状態では申請元・申請先双方とも 409（STATE-T_FRIEND_RELATION-013）
+    const reqRes = await callApi(
+      'POST',
+      '/api/v1/friends/requests',
+      { friendCode: userB.friendCode },
+      userA.accessToken,
+    );
+    expect(reqRes.status).toBe(201);
+    const pendingFriend = ((await reqRes.json()) as { friend: BootstrapFriendItem }).friend;
+    expect(pendingFriend.counterpartAliasName).toBeNull();
+
+    const pendingAliasByA = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userB.userId}/alias`,
+      { aliasName: '申請中別名A', baseVersion: 1 },
+      userA.accessToken,
+    );
+    expect(pendingAliasByA.status).toBe(409);
+    expect(((await pendingAliasByA.json()) as { error: { code: string } }).error.code).toBe(
+      'INVALID_FRIEND_STATE_TRANSITION',
+    );
+
+    const pendingAliasByB = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userA.userId}/alias`,
+      { aliasName: '申請中別名B', baseVersion: 1 },
+      userB.accessToken,
+    );
+    expect(pendingAliasByB.status).toBe(409);
+    expect(((await pendingAliasByB.json()) as { error: { code: string } }).error.code).toBe(
+      'INVALID_FRIEND_STATE_TRANSITION',
+    );
+
+    // 4. REJECTED 状態では双方とも 409（STATE-T_FRIEND_RELATION-013）
+    expect(
+      (
+        await callApi(
+          'POST',
+          `/api/v1/friends/requests/${userA.userId}/respond`,
+          { action: 'REJECT', baseVersion: 1 },
+          userB.accessToken,
+        )
+      ).status,
+    ).toBe(200);
+
+    const rejectedAliasByA = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userB.userId}/alias`,
+      { aliasName: '拒否済別名', baseVersion: 2 },
+      userA.accessToken,
+    );
+    expect(rejectedAliasByA.status).toBe(409);
+    expect(((await rejectedAliasByA.json()) as { error: { code: string } }).error.code).toBe(
+      'INVALID_FRIEND_STATE_TRANSITION',
+    );
+
+    const rejectedAliasByB = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userA.userId}/alias`,
+      { aliasName: '拒否済別名', baseVersion: 2 },
+      userB.accessToken,
+    );
+    expect(rejectedAliasByB.status).toBe(409);
+
+    // 5. 再申請 → 承認して ACCEPTED 成立（version = 4）
+    expect(
+      (
+        await callApi(
+          'POST',
+          '/api/v1/friends/requests',
+          { friendCode: userB.friendCode },
+          userA.accessToken,
+        )
+      ).status,
+    ).toBe(201);
+    const acceptRes = await callApi(
+      'POST',
+      `/api/v1/friends/requests/${userA.userId}/respond`,
+      { action: 'APPROVE', baseVersion: 3 },
+      userB.accessToken,
+    );
+    expect(acceptRes.status).toBe(200);
+    const accepted = ((await acceptRes.json()) as { friend: BootstrapFriendItem }).friend;
+    expect(accepted.friendStatus).toBe('ACCEPTED');
+    expect(accepted.lockVersion).toBe(4);
+    expect(accepted.counterpartAliasName).toBeNull();
+
+    // 第三者 C は A-B の関係を変更できない（404）
+    expect(
+      (
+        await callApi(
+          'PATCH',
+          `/api/v1/friends/${userB.userId}/alias`,
+          { aliasName: '第三者介入', baseVersion: 4 },
+          userC.accessToken,
+        )
+      ).status,
+    ).toBe(404);
+
+    // 6. STATE-T_FRIEND_RELATION-012: 申請元 A が前後空白付き 16文字の別名を設定 → トリム保存 & version + 1
+    const aliasA16 = 'あいうえおかきくけこさしすせそた';
+    const setByA = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userB.userId}/alias`,
+      { aliasName: `  ${aliasA16}\u3000`, baseVersion: 4 },
+      userA.accessToken,
+    );
+    expect(setByA.status).toBe(200);
+    const setByABody = (await setByA.json()) as { friend: BootstrapFriendItem };
+    expect(setByABody.friend.lockVersion).toBe(5);
+    expect(setByABody.friend.counterpartAliasName).toBe(aliasA16);
+
+    // 申請先 B から GET /api/v1/friends・検索・bootstrap を取得しても A が付けた別名は一切返却・露出しない
+    const listByBRes = await callApi('GET', '/api/v1/friends', undefined, userB.accessToken);
+    expect(listByBRes.status).toBe(200);
+    const listByBText = await listByBRes.text();
+    expect(listByBText).not.toContain(aliasA16);
+    const listByB = JSON.parse(listByBText) as { friends: BootstrapFriendItem[] };
+    expect(listByB.friends[0]?.counterpartAliasName).toBeNull();
+
+    const searchByBRes = await callApi(
+      'GET',
+      `/api/v1/friends?friendCode=${userA.friendCode}`,
+      undefined,
+      userB.accessToken,
+    );
+    expect(searchByBRes.status).toBe(200);
+    const searchByBText = await searchByBRes.text();
+    expect(searchByBText).not.toContain(aliasA16);
+    const searchByB = JSON.parse(searchByBText) as { relation: BootstrapFriendItem | null };
+    expect(searchByB.relation?.counterpartAliasName).toBeNull();
+
+    // 7. 楽観ロック競合（古い baseVersion=4 で B が更新）→ 409 VERSION_CONFLICT、details.friend は B 視点（null）で A の別名非露出
+    const conflictByB = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userA.userId}/alias`,
+      { aliasName: '花子メモ', baseVersion: 4 },
+      userB.accessToken,
+    );
+    expect(conflictByB.status).toBe(409);
+    const conflictText = await conflictByB.text();
+    expect(conflictText).not.toContain(aliasA16);
+    const conflictBody = JSON.parse(conflictText) as {
+      error: { code: string; details: { currentVersion: number; friend: BootstrapFriendItem } };
+    };
+    expect(conflictBody.error.code).toBe('VERSION_CONFLICT');
+    expect(conflictBody.error.details.currentVersion).toBe(5);
+    expect(conflictBody.error.details.friend.counterpartAliasName).toBeNull();
+
+    // 8. 申請先 B が最新 version=5 で自分専用別名（1文字境界）を設定 → 双方の別名が独立保持され互いに非露出
+    const setByB = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userA.userId}/alias`,
+      { aliasName: '太', baseVersion: 5 },
+      userB.accessToken,
+    );
+    expect(setByB.status).toBe(200);
+    const setByBText = await setByB.text();
+    expect(setByBText).not.toContain(aliasA16);
+    const setByBBody = JSON.parse(setByBText) as { friend: BootstrapFriendItem };
+    expect(setByBBody.friend.lockVersion).toBe(6);
+    expect(setByBBody.friend.counterpartAliasName).toBe('太');
+
+    // A 視点では依然 A の別名のみ返却され、B の別名「太」は返却されない
+    const listByARes = await callApi('GET', '/api/v1/friends', undefined, userA.accessToken);
+    const listByA = (await listByARes.json()) as { friends: BootstrapFriendItem[] };
+    expect(listByA.friends[0]?.counterpartAliasName).toBe(aliasA16);
+    expect(listByA.friends[0]?.lockVersion).toBe(6);
+
+    // 9. A が aliasName: null で自分の別名のみ解除 → A 側のみ null になり、B 側の別名「太」は維持される
+    const clearByA = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userB.userId}/alias`,
+      { aliasName: null, baseVersion: 6 },
+      userA.accessToken,
+    );
+    expect(clearByA.status).toBe(200);
+    const clearByABody = (await clearByA.json()) as { friend: BootstrapFriendItem };
+    expect(clearByABody.friend.lockVersion).toBe(7);
+    expect(clearByABody.friend.counterpartAliasName).toBeNull();
+
+    const afterClearListByB = (await (
+      await callApi('GET', '/api/v1/friends', undefined, userB.accessToken)
+    ).json()) as { friends: BootstrapFriendItem[] };
+    expect(afterClearListByB.friends[0]?.counterpartAliasName).toBe('太');
+
+    // 再度 A 側にも別名を設定してからブロック実行（STATE-T_FRIEND_RELATION-005）
+    expect(
+      (
+        await callApi(
+          'PATCH',
+          `/api/v1/friends/${userB.userId}/alias`,
+          { aliasName: '再設定花子', baseVersion: 7 },
+          userA.accessToken,
+        )
+      ).status,
+    ).toBe(200);
+
+    // 10. STATE-T_FRIEND_RELATION-005: A がブロック実行 → 双方の別名が DB 上 NULL クリアされる
+    const blockRes = await callApi(
+      'POST',
+      `/api/v1/friends/${userB.userId}/block`,
+      { baseVersion: 8 },
+      userA.accessToken,
+    );
+    expect(blockRes.status).toBe(200);
+    const blockedBody = (await blockRes.json()) as { friend: BootstrapFriendItem };
+    expect(blockedBody.friend.friendStatus).toBe('BLOCKED');
+    expect(blockedBody.friend.lockVersion).toBe(9);
+    expect(blockedBody.friend.counterpartAliasName).toBeNull();
+
+    const dbRowAfterBlock = await gateway.queryFirst<{
+      REQUESTER_ALIAS_NAME: string | null;
+      ADDRESSEE_ALIAS_NAME: string | null;
+    }>(
+      `SELECT REQUESTER_ALIAS_NAME, ADDRESSEE_ALIAS_NAME
+         FROM T_FRIEND_RELATION
+        WHERE REQUESTER_USER_ID = ? AND ADDRESSEE_USER_ID = ?`,
+      [userA.userId, userB.userId],
+    );
+    expect(dbRowAfterBlock).toEqual({
+      REQUESTER_ALIAS_NAME: null,
+      ADDRESSEE_ALIAS_NAME: null,
+    });
+
+    // 11. BLOCKED 状態での別名更新: ブロック実行者 A は 409（STATE-T_FRIEND_RELATION-013）、被ブロック側 B は 403（STATE-T_FRIEND_RELATION-010, details なし）
+    const blockedAliasByBlocker = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userB.userId}/alias`,
+      { aliasName: 'ブロック中', baseVersion: 9 },
+      userA.accessToken,
+    );
+    expect(blockedAliasByBlocker.status).toBe(409);
+    expect(((await blockedAliasByBlocker.json()) as { error: { code: string } }).error.code).toBe(
+      'INVALID_FRIEND_STATE_TRANSITION',
+    );
+
+    const blockedAliasByTarget = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userA.userId}/alias`,
+      { aliasName: '被ブロック側', baseVersion: 9 },
+      userB.accessToken,
+    );
+    expect(blockedAliasByTarget.status).toBe(403);
+    const blockedTargetErr = (await blockedAliasByTarget.json()) as {
+      error: { code: string; details?: unknown };
+    };
+    expect(blockedTargetErr.error.code).toBe('FRIEND_BLOCKED');
+    expect(blockedTargetErr.error.details).toBeUndefined();
+
+    // 12. ブロック解除 → 再申請 → 再承認後、以前の別名が復活していないこと & フレンド解除後は 404 になること
+    expect(
+      (
+        await callApi(
+          'DELETE',
+          `/api/v1/friends/${userB.userId}/block`,
+          { baseVersion: 9 },
+          userA.accessToken,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await callApi(
+          'POST',
+          '/api/v1/friends/requests',
+          { friendCode: userB.friendCode },
+          userA.accessToken,
+        )
+      ).status,
+    ).toBe(201);
+    const reAcceptedRes = await callApi(
+      'POST',
+      `/api/v1/friends/requests/${userA.userId}/respond`,
+      { action: 'APPROVE', baseVersion: 11 },
+      userB.accessToken,
+    );
+    expect(reAcceptedRes.status).toBe(200);
+    expect(
+      ((await reAcceptedRes.json()) as { friend: BootstrapFriendItem }).friend.counterpartAliasName,
+    ).toBeNull();
+
+    expect(
+      (
+        await callApi(
+          'DELETE',
+          `/api/v1/friends/${userB.userId}`,
+          { baseVersion: 12 },
+          userA.accessToken,
+        )
+      ).status,
+    ).toBe(200);
+
+    const afterUnfriendAlias = await callApi(
+      'PATCH',
+      `/api/v1/friends/${userB.userId}/alias`,
+      { aliasName: '解除後別名', baseVersion: 12 },
+      userA.accessToken,
+    );
+    expect(afterUnfriendAlias.status).toBe(404);
+    expect(((await afterUnfriendAlias.json()) as { error: { code: string } }).error.code).toBe(
+      'FRIEND_RELATION_NOT_FOUND',
     );
   });
 });
