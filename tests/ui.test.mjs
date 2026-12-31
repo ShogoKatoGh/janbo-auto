@@ -6165,6 +6165,10 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
       'janbo-auto-session-2026-07-01-s-ui-share.json',
       exportedSessionJson
     );
+    assert.ok(destEnv.modalRoot.querySelector('.modal-panel.modal-panel-sticky'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-header'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-scroll-body [data-session-import-summary]'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-footer [data-action="confirm-session-import"][data-conflict-mode="add"]'));
     destEnv.modalRoot.querySelector('[data-action="confirm-session-import"][data-conflict-mode="add"]').click();
     assert.equal(destEnv.modalRoot.querySelector('[role="dialog"]'), null);
     assert.match(destEnv.toastRoot.textContent, /2026-07-01 の対局をインポートしました/);
@@ -6194,8 +6198,11 @@ describe('UI検証: 対局セッション単位のJSONエクスポート・種�
     const fullBackupJson = srcEnv.storage.getItem('janbo_auto_state_v1');
     await dispatchImportFile(destEnv, '#ledger-json-import', 'janbo-auto-backup-2026-07-01.json', fullBackupJson);
     assert.equal(destEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'JSONバックアップをインポート');
-    assert.ok(destEnv.modalRoot.querySelector('[data-action="confirm-backup-overwrite"]'));
-    assert.ok(destEnv.modalRoot.querySelector('[data-action="confirm-batch-merge"]'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-panel.modal-panel-sticky'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-header'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-scroll-body [data-batch-import-summary]'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-footer [data-action="confirm-backup-overwrite"]'));
+    assert.ok(destEnv.modalRoot.querySelector('.modal-sticky-footer [data-action="confirm-batch-merge"]'));
     destEnv.modalRoot.querySelector('[data-action="close-modal"]').click();
 
     // 不正な exportType のJSONはエラー通知してモーダルを開かない
@@ -7177,12 +7184,33 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     );
     assert.equal(root.querySelector('.session-header-sub').textContent, '0半荘 / 定番ワンスリー (10-30)');
 
-    // 7. CSS定量基準: 1行ヘッダー・横並びツールバー・固定フッターモーダル・高密度カード・調整ボタンの44px以上タップ領域と8px間隔を確認
+    // 7. 縦長モーダル（計算ルール編集・ユーザ変更）の固定ヘッダー＆固定フッター構成を検証
+    root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    root.querySelector('[data-action="switch-screen"][data-screen="00400"]').click();
+    root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="rules"]').click();
+    root.querySelector('[data-action="open-new-rule"]').click();
+    assert.ok(modalRoot.querySelector('.modal-panel.modal-panel-sticky'));
+    assert.ok(modalRoot.querySelector('form[data-modal-form="rule"].modal-sticky-form'));
+    assert.ok(modalRoot.querySelector('.modal-sticky-header'));
+    assert.ok(modalRoot.querySelector('.modal-scroll-body'));
+    assert.ok(modalRoot.querySelector('.modal-sticky-footer button[type="submit"]'));
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    root.querySelector('[data-action="switch-screen"][data-screen="00600"]').click();
+    root.querySelector('[data-action="open-career-user-modal"]').click();
+    assert.ok(modalRoot.querySelector('.modal-panel.modal-panel-sticky'));
+    assert.ok(modalRoot.querySelector('.modal-sticky-header'));
+    assert.ok(modalRoot.querySelector('.modal-scroll-body [data-career-user-list]'));
+    assert.ok(modalRoot.querySelector('.modal-sticky-footer [data-action="close-modal"]'));
+    modalRoot.querySelector('[data-action="close-modal"]').click();
+
+    // 8. CSS定量基準: 1行ヘッダー・横並びツールバー・固定フッターモーダル・高密度カード・調整ボタンの44px以上タップ領域と8px間隔を確認
     const cssSource = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
     assert.match(cssSource, /html,\s*body\s*\{[^}]*overflow-x:\s*clip;/s);
     assert.match(cssSource, /\.app-shell\s*\{[^}]*padding-bottom:\s*calc\(80px\s*\+/s);
     assert.match(cssSource, /\.app-shell\.has-fixed-header\s*\{[^}]*padding-top:\s*calc\(71px\s*\+/s);
     assert.match(cssSource, /\.app-header-fixed\s*\{[^}]*position:\s*fixed;[^}]*top:\s*0;[^}]*left:\s*0;[^}]*right:\s*0;/s);
+    assert.match(cssSource, /\.app-header-fixed\s+\.header-top\s*\{[^}]*flex-wrap:\s*nowrap;/s);
     const definedCssVars = new Set([...cssSource.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
     const usedCssVars = [...cssSource.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]);
     const missingCssVars = [...new Set(usedCssVars.filter((v) => !definedCssVars.has(v)))];
@@ -7193,17 +7221,28 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
       /\.first-tier-nav\s+\.first-tier-nav-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*font-size:\s*14px;[^}]*flex:\s*0\s+0\s+auto;/s
     );
     assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*gap:\s*8px;/s);
-    assert.match(cssSource, /\.session-list-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*font-size:\s*13px;/s);
+    assert.match(
+      cssSource,
+      /\.session-list-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*background:\s*var\(--surface\);[^}]*font-size:\s*13px;/s
+    );
     assert.match(cssSource, /\.session-fab-btn\s*\{[^}]*position:\s*fixed;[^}]*width:\s*52px;[^}]*height:\s*52px;[^}]*border-radius:\s*50%;/s);
     assert.match(cssSource, /\.app-shell\.has-session-fab\s+\.scroll-top-btn\s*\{[^}]*left:\s*calc\(16px/s);
     assert.match(cssSource, /\.stats-toolbar\s*\{[^}]*gap:\s*8px;/s);
     assert.match(cssSource, /\.stats-toolbar\s+\.stats-user-btn\s*\{[^}]*min-height:\s*44px;/s);
-    assert.match(cssSource, /\.stats-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
+    assert.match(cssSource, /\.stats-user-name\s*\{[^}]*font-weight:\s*600;/s);
+    assert.match(cssSource, /\.stats-toolbar-summary\s*\{[^}]*font-weight:\s*500;/s);
+    assert.match(
+      cssSource,
+      /\.stats-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*background:\s*var\(--surface\);/s
+    );
     assert.match(cssSource, /\.session-self-only-toggle\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
     assert.match(cssSource, /\.card\.session-card\s*\{[^}]*padding:\s*0;[^}]*gap:\s*0;/s);
     assert.match(cssSource, /\.modal-panel-sticky\s*\{[^}]*overflow:\s*hidden;/s);
     assert.match(cssSource, /\.modal-scroll-body\s*\{[^}]*overflow-y:\s*auto;/s);
-    assert.match(cssSource, /\.modal-sticky-footer\s*\{[^}]*flex-shrink:\s*0;/s);
+    const stickyFooterMatch = cssSource.match(/\.modal-sticky-footer\s*\{([^}]*)\}/s);
+    assert.ok(stickyFooterMatch);
+    assert.match(stickyFooterMatch[1], /flex-shrink:\s*0;/);
+    assert.doesNotMatch(stickyFooterMatch[1], /safe-area-inset-bottom/);
     assert.match(cssSource, /\.adjust-choice-btn\s*\{[^}]*min-height:\s*44px;[^}]*padding:\s*8px\s+4px;/s);
     assert.match(cssSource, /\.adjust-choice-row\s+\.adjust-choice-btn\s*\{[^}]*width:\s*100%;[^}]*overflow:\s*hidden;/s);
     assert.match(cssSource, /\.session-card-list\s*\{[^}]*gap:\s*8px;/s);
