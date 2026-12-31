@@ -18,6 +18,11 @@ export type FriendReapplyDirection = 'SAME_DIRECTION' | 'REVERSE_DIRECTION';
 export type FriendBlockTransitionSource = 'FROM_PENDING' | 'FROM_ACCEPTED';
 
 /**
+ * フレンド自分専用別名の更新対象側（申請元または申請先）区分。
+ */
+export type FriendAliasOwnerSide = 'REQUESTER' | 'ADDRESSEE';
+
+/**
  * フレンド相手ユーザーの公開プロフィール構造。
  */
 export interface FriendCounterpartProfile {
@@ -37,6 +42,7 @@ export interface RawFriendRelationRow {
   readonly BLOCKED_BY_USER_ID: string | null;
   readonly REQUESTED_DATETIME: string;
   readonly RESPONDED_DATETIME: string | null;
+  readonly COUNTERPART_ALIAS_NAME: string | null;
   readonly LOCK_VERSION: number;
   readonly COUNTERPART_USER_ID: string;
   readonly COUNTERPART_FRIEND_CODE: string;
@@ -45,7 +51,7 @@ export interface RawFriendRelationRow {
 }
 
 /**
- * T_FRIEND_RELATION の永続レコード1件を保持し、状態遷移（STATE-T_FRIEND_RELATION-001〜011）および排他判定を担う物クラス。
+ * T_FRIEND_RELATION の永続レコード1件を保持し、状態遷移（STATE-T_FRIEND_RELATION-001〜013）および排他判定を担う物クラス。
  */
 export class FriendRelationRecord {
   readonly requesterUserId: string;
@@ -54,6 +60,7 @@ export class FriendRelationRecord {
   readonly blockedByUserId: string | null;
   readonly requestedDatetime: string;
   readonly respondedDatetime: string | null;
+  readonly counterpartAliasName: string | null;
   readonly lockVersion: number;
   readonly counterpartUser: FriendCounterpartProfile;
 
@@ -69,6 +76,7 @@ export class FriendRelationRecord {
     this.blockedByUserId = row.BLOCKED_BY_USER_ID;
     this.requestedDatetime = row.REQUESTED_DATETIME;
     this.respondedDatetime = row.RESPONDED_DATETIME;
+    this.counterpartAliasName = row.COUNTERPART_ALIAS_NAME;
     this.lockVersion = row.LOCK_VERSION;
     this.counterpartUser = {
       userId: row.COUNTERPART_USER_ID,
@@ -80,6 +88,7 @@ export class FriendRelationRecord {
 
   /**
    * フレンド API・bootstrap 共通の応答項目オブジェクトを返す。
+   * 閲覧者本人側が設定した別名（counterpartAliasName）のみを返し、相手側別名は露出しない。
    *
    * @returns フレンド関係1件応答構造
    */
@@ -91,6 +100,7 @@ export class FriendRelationRecord {
       blockedByUserId: this.blockedByUserId,
       requestedDatetime: this.requestedDatetime,
       respondedDatetime: this.respondedDatetime,
+      counterpartAliasName: this.counterpartAliasName,
       lockVersion: this.lockVersion,
       counterpartUser: {
         userId: this.counterpartUser.userId,
@@ -391,5 +401,51 @@ export class FriendRelationRecord {
       );
     }
     this.assertLockVersion(baseVersion);
+  }
+
+  /**
+   * 成立済みフレンドに対する自分専用別名の設定・解除可否、更新対象側および楽観ロックを検証する（STATE-T_FRIEND_RELATION-010 / 012 / 013）。
+   *
+   * @param actorUserId 別名更新を実行するログインユーザー ID
+   * @param baseVersion 期待する楽観ロックバージョン
+   * @returns 更新対象カラムに対応する役割側（REQUESTER または ADDRESSEE）
+   */
+  validateUpdateAliasBy(actorUserId: string, baseVersion: number): FriendAliasOwnerSide {
+    if (this.friendStatus === 'BLOCKED') {
+      if (this.isBlockedByCounterpart(actorUserId)) {
+        throw this.toBlockedError();
+      }
+      throw new ApiError(
+        409,
+        'INVALID_FRIEND_STATE_TRANSITION',
+        'ブロック中の関係には別名を設定または解除できません。',
+        {
+          currentStatus: this.friendStatus,
+          currentVersion: this.lockVersion,
+          friend: this.toResponseItem(),
+        },
+      );
+    }
+    if (this.friendStatus !== 'ACCEPTED') {
+      throw new ApiError(
+        409,
+        'INVALID_FRIEND_STATE_TRANSITION',
+        'フレンド成立済み以外の関係には別名を設定または解除できません。',
+        {
+          currentStatus: this.friendStatus,
+          currentVersion: this.lockVersion,
+          friend: this.toResponseItem(),
+        },
+      );
+    }
+    if (this.requesterUserId !== actorUserId && this.addresseeUserId !== actorUserId) {
+      throw new ApiError(
+        403,
+        'FRIEND_ALIAS_FORBIDDEN',
+        '当事者以外のフレンド関係に別名を設定または解除できません。',
+      );
+    }
+    this.assertLockVersion(baseVersion);
+    return this.requesterUserId === actorUserId ? 'REQUESTER' : 'ADDRESSEE';
   }
 }

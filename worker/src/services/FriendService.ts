@@ -2,6 +2,7 @@ import type { Clock } from '../clock/Clock.js';
 import { ApiError } from '../errors/ApiError.js';
 import type { FriendRelationRepository } from '../repositories/FriendRelationRepository.js';
 import type { UserRecord, UserRepository } from '../repositories/UserRepository.js';
+import { DisplayName } from '../values/DisplayName.js';
 import { FriendCode } from '../values/FriendCode.js';
 import type { BootstrapFriendItem } from '../values/FriendRelationList.js';
 import type { FriendCounterpartProfile, FriendStatus } from '../values/FriendRelationRecord.js';
@@ -482,6 +483,92 @@ export class FriendService {
     if (!unblocked) {
       if (latest.isBlockedByCounterpart(authenticatedUser.userId)) {
         throw latest.toBlockedError();
+      }
+      throw latest.toVersionConflictError();
+    }
+    return { friend: latest.toResponseItem() };
+  }
+
+  /**
+   * 成立済みフレンド（ACCEPTED）に対する自分専用別名の設定・解除を楽観ロック付きで実行する（STATE-T_FRIEND_RELATION-010 / 012 / 013 / RULE-CLD-005）。
+   *
+   * @param authenticatedUser Bearer 認証済みユーザー
+   * @param counterpartUserId 相手フレンドユーザー ID
+   * @param rawAliasName 設定する別名文字列（前後空白除去後 1〜16 文字）または解除時の null
+   * @param baseVersion クライアント保持の楽観ロックバージョン
+   * @returns 閲覧者本人側のみの別名を含む更新後フレンド関係
+   */
+  async updateAlias(
+    authenticatedUser: UserRecord,
+    counterpartUserId: string,
+    rawAliasName: string | null,
+    baseVersion: number,
+  ): Promise<{ readonly friend: BootstrapFriendItem }> {
+    const validatedAlias = rawAliasName === null ? null : new DisplayName(rawAliasName);
+    if (!Number.isSafeInteger(baseVersion) || baseVersion < 1) {
+      throw new ApiError(
+        400,
+        'INVALID_REQUEST_FIELD',
+        '項目 baseVersion は 1 以上の整数で指定してください。',
+        { field: 'baseVersion' },
+      );
+    }
+    if (counterpartUserId === authenticatedUser.userId) {
+      throw new ApiError(
+        404,
+        'FRIEND_RELATION_NOT_FOUND',
+        '指定されたフレンド関係が見つかりません。',
+      );
+    }
+
+    const existing = await this.friendRelationRepository.findBetweenUsers(
+      authenticatedUser.userId,
+      counterpartUserId,
+    );
+    if (existing === null) {
+      throw new ApiError(
+        404,
+        'FRIEND_RELATION_NOT_FOUND',
+        '指定されたフレンド関係が見つかりません。',
+      );
+    }
+
+    const ownerSide = existing.validateUpdateAliasBy(authenticatedUser.userId, baseVersion);
+
+    const updated = await this.friendRelationRepository.updateAliasWithLock(
+      existing.requesterUserId,
+      existing.addresseeUserId,
+      ownerSide,
+      validatedAlias,
+      baseVersion,
+      this.clock.now(),
+    );
+    const latest = await this.friendRelationRepository.findBetweenUsers(
+      authenticatedUser.userId,
+      counterpartUserId,
+    );
+    if (latest === null) {
+      throw new ApiError(
+        404,
+        'FRIEND_RELATION_NOT_FOUND',
+        '指定されたフレンド関係が見つかりません。',
+      );
+    }
+    if (!updated) {
+      if (latest.isBlockedByCounterpart(authenticatedUser.userId)) {
+        throw latest.toBlockedError();
+      }
+      if (latest.friendStatus !== 'ACCEPTED') {
+        throw new ApiError(
+          409,
+          'INVALID_FRIEND_STATE_TRANSITION',
+          'フレンド成立済み以外の関係には別名を設定または解除できません。',
+          {
+            currentStatus: latest.friendStatus,
+            currentVersion: latest.lockVersion,
+            friend: latest.toResponseItem(),
+          },
+        );
       }
       throw latest.toVersionConflictError();
     }

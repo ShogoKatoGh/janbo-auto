@@ -417,6 +417,90 @@ button:focus-visible,
   justify-content: center;
 }
 
+/* ログイン時プレイヤー台帳の種別バッジ・サブ名表示（無彩色基調・ライト/ダーク対応・360px幅収容） */
+.ledger-player-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.ledger-player-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ledger-player-title-row .flat-row-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.ledger-player-subname {
+  font-size: 12px;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.ledger-player-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.ledger-player-badge-self {
+  border-color: var(--border-strong);
+  background: var(--fg);
+  color: var(--surface);
+}
+
+.ledger-player-badge-withdrawn {
+  color: var(--muted);
+}
+
+/* フレンド自分専用別名設定モーダル */
+.friend-alias-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.friend-alias-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.friend-alias-meta-value {
+  font-weight: 600;
+  color: var(--fg);
+  min-width: 0;
+}
+
+.friend-alias-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .load-more-btn {
   width: 100%;
 }

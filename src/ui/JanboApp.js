@@ -1808,11 +1808,19 @@ export class JanboApp {
             }
           }
         } else if (!this.#pendingCloudInitialSync && result.bootstrap) {
+          const alreadySyncedAsCurrentUser =
+            typeof result.bootstrap.account?.user?.userId === 'string' &&
+            this.#store.selfPlayerId() === result.bootstrap.account.user.userId;
           const hasCloudData =
             result.bootstrap.guests.length > 0 ||
             result.bootstrap.rules.length > 0 ||
-            result.bootstrap.sessions.length > 0;
-          if (hasCloudData || !this.#cloudClient.hasLocalUserData(this.#store)) {
+            result.bootstrap.sessions.length > 0 ||
+            result.bootstrap.friends.some((f) => f.friendStatus === 'ACCEPTED');
+          if (
+            hasCloudData ||
+            alreadySyncedAsCurrentUser ||
+            !this.#cloudClient.hasLocalUserData(this.#store)
+          ) {
             this.applyBootstrapToLocalStore(result.bootstrap);
           }
           this.render({ skipModal: true });
@@ -3579,7 +3587,8 @@ export class JanboApp {
         this.#activeModal?.type === 'syncConflict' ||
         this.#activeModal?.type === 'sessionInvite' ||
         this.#activeModal?.type === 'inviteReceive' ||
-        this.#activeModal?.type === 'publicShare')
+        this.#activeModal?.type === 'publicShare' ||
+        this.#activeModal?.type === 'friendAlias')
     );
   }
 
@@ -7003,8 +7012,259 @@ export class JanboApp {
   }
 
   /**
+   * 指定プレイヤー ID がログイン中本人の自己所有かつ未引き継ぎゲストであるかを判定する（`RULE-00400-001`）。
+   * 本人・フレンド・引き継ぎ済み旧ゲスト・他者所有ゲスト・非フレンド利用者・退会済みはすべて `false` を返す。
+   * @param {string} playerId 判定対象のローカルプレイヤー ID
+   * @returns {boolean} 編集・削除可能な自己所有未引き継ぎゲストであれば `true`
+   */
+  isEditableCloudGuest(playerId) {
+    if (typeof playerId !== 'string' || playerId.trim().length === 0) {
+      return false;
+    }
+    const targetId = playerId.trim();
+    const currentUserId = this.#cloudClient.currentUser()?.userId ?? null;
+    if (currentUserId !== null && targetId === currentUserId) {
+      return false;
+    }
+    const guestMeta = this.#cloudClient.guestMeta(targetId);
+    return (
+      guestMeta !== null &&
+      (guestMeta.linkedUserId === null || guestMeta.linkedUserId === undefined)
+    );
+  }
+
+  /**
+   * ログイン時（`isCloudSyncActive()`）のプレイヤー台帳行を5種別（本人・フレンド・ゲスト・共有メンバー・退会済み）へ1対1に分類する（`RULE-00400-001`）。
+   * @param {string} playerId ローカルプレイヤー ID
+   * @returns {{
+   *   kind: 'self'|'friend'|'guest'|'sharedMember'|'withdrawn',
+   *   badgeLabel: string,
+   *   friend?: object,
+   *   accountDisplayName?: string,
+   *   aliasName?: string|null,
+   *   guestMeta?: object
+   * }} プレイヤー分類情報
+   */
+  classifyLedgerPlayer(playerId) {
+    const currentUser = this.#cloudClient.currentUser();
+    if (currentUser && playerId === currentUser.userId) {
+      return { kind: 'self', badgeLabel: '自分' };
+    }
+    const acceptedFriend =
+      this.#cloudClient
+        .friends()
+        .find(
+          (f) =>
+            f.friendStatus === 'ACCEPTED' &&
+            f.counterpartUser &&
+            f.counterpartUser.userId === playerId
+        ) ?? null;
+    if (acceptedFriend !== null) {
+      const aliasName =
+        typeof acceptedFriend.counterpartAliasName === 'string' &&
+        acceptedFriend.counterpartAliasName.trim().length > 0
+          ? acceptedFriend.counterpartAliasName.trim()
+          : null;
+      return {
+        kind: 'friend',
+        badgeLabel: 'フレンド',
+        friend: acceptedFriend,
+        accountDisplayName: acceptedFriend.counterpartUser.displayName,
+        aliasName,
+      };
+    }
+    const guestMeta = this.#cloudClient.guestMeta(playerId);
+    if (
+      guestMeta !== null &&
+      (guestMeta.linkedUserId === null || guestMeta.linkedUserId === undefined)
+    ) {
+      return { kind: 'guest', badgeLabel: 'ゲスト', guestMeta };
+    }
+    if (
+      playerId.startsWith('withdrawn_') ||
+      this.#cloudClient
+        .sessionsMeta()
+        .some((sm) =>
+          sm.participants.some(
+            (part) => part.localPlayerId === playerId && part.participantType === 'WITHDRAWN'
+          )
+        )
+    ) {
+      return { kind: 'withdrawn', badgeLabel: '退会済み' };
+    }
+    return { kind: 'sharedMember', badgeLabel: '共有メンバー' };
+  }
+
+  /**
+   * クラウド側の最新アカウント・フレンド・ゲスト・対局メタデータからローカル `JanboStore` のプレイヤー台帳および `selfPlayerId` を即時再整合する（`RULE-00400-001`・`RULE-CLD-005`）。
+   * 本人最優先・成立済フレンド（`counterpartAliasName ?? counterpartUser.displayName`）・自己所有未引き継ぎゲスト・対局参照中メンバーの順で一意サフィックス付き並存を保証し、
+   * 対局未参照のフレンド解除・ブロック対象や引き継ぎ済み旧ゲストを除去する。
+   * @param {{ accountNameOverrides?: Map<string, string>|null }} [options] 解除直後の相手アカウント名フォールバック指定
+   */
+  syncLocalPlayersWithCloudState(options = {}) {
+    if (!this.isCloudSyncActive()) {
+      return;
+    }
+    const currentUser = this.#cloudClient.currentUser();
+    if (!currentUser || typeof currentUser.userId !== 'string' || currentUser.userId.trim().length === 0) {
+      throw new Error('ログイン中のアカウント情報が取得できません。');
+    }
+
+    const currentData = JSON.parse(this.#store.exportJson());
+    const referencedIds = new Set();
+    for (const part of currentData.sessionParticipants ?? []) {
+      referencedIds.add(part.playerId);
+    }
+    for (const entry of currentData.halfGameEntries ?? []) {
+      referencedIds.add(entry.playerId);
+      if (entry.bustedBy) {
+        referencedIds.add(entry.bustedBy);
+      }
+    }
+    for (const tr of currentData.settledTransfers ?? []) {
+      referencedIds.add(tr.fromPlayerId);
+      referencedIds.add(tr.toPlayerId);
+    }
+
+    const accountNameOverrides =
+      options.accountNameOverrides instanceof Map ? options.accountNameOverrides : new Map();
+    const nonAcceptedCounterpartNameById = new Map();
+    for (const f of this.#cloudClient.friends()) {
+      if (
+        f.counterpartUser &&
+        typeof f.counterpartUser.userId === 'string' &&
+        typeof f.counterpartUser.displayName === 'string' &&
+        f.counterpartUser.displayName.trim().length > 0
+      ) {
+        nonAcceptedCounterpartNameById.set(
+          f.counterpartUser.userId,
+          f.counterpartUser.displayName.trim()
+        );
+      }
+    }
+    const sessionParticipantNameById = new Map();
+    for (const sm of this.#cloudClient.sessionsMeta()) {
+      for (const part of sm.participants ?? []) {
+        if (
+          typeof part.localPlayerId === 'string' &&
+          part.localPlayerId.length > 0 &&
+          typeof part.displayName === 'string' &&
+          part.displayName.trim().length > 0
+        ) {
+          sessionParticipantNameById.set(part.localPlayerId, part.displayName.trim());
+        }
+      }
+    }
+
+    /** @type {Map<string, { id: string, name: string }>} */
+    const playerById = new Map();
+    /** @type {Set<string>} */
+    const usedNames = new Set();
+
+    const allocateUniqueName = (rawName) => {
+      if (typeof rawName !== 'string' || rawName.trim().length === 0) {
+        throw new Error(`プレイヤー表示名が未設定または不正である: ${String(rawName)}`);
+      }
+      const base = rawName.trim().slice(0, 16);
+      if (!usedNames.has(base)) {
+        usedNames.add(base);
+        return base;
+      }
+      let suffixNum = 2;
+      while (suffixNum < 1000) {
+        const suffix = `(${suffixNum})`;
+        const candidate = `${base.slice(0, 16 - suffix.length)}${suffix}`;
+        if (!usedNames.has(candidate)) {
+          usedNames.add(candidate);
+          return candidate;
+        }
+        suffixNum += 1;
+      }
+      throw new Error(`プレイヤー名の一意割り当てに失敗した: ${base}`);
+    };
+
+    // ① 本人を最優先で登録し selfPlayerId を固定
+    playerById.set(currentUser.userId, {
+      id: currentUser.userId,
+      name: allocateUniqueName(currentUser.displayName),
+    });
+
+    // ② 成立済フレンドを counterpartAliasName ?? counterpartUser.displayName で登録
+    for (const friend of this.#cloudClient.friends()) {
+      if (friend.friendStatus !== 'ACCEPTED') continue;
+      const cp = friend.counterpartUser;
+      if (!cp || typeof cp.userId !== 'string' || cp.userId.trim().length === 0) {
+        throw new Error('成立済フレンドの counterpartUser.userId が欠落または不正である');
+      }
+      if (!playerById.has(cp.userId)) {
+        const preferredName =
+          friend.counterpartAliasName !== null && friend.counterpartAliasName !== undefined
+            ? friend.counterpartAliasName
+            : cp.displayName;
+        playerById.set(cp.userId, {
+          id: cp.userId,
+          name: allocateUniqueName(preferredName),
+        });
+      }
+    }
+
+    // ③ 自己所有の未引き継ぎゲストを登録（linkedUserId !== null は除外）
+    for (const guest of this.#cloudClient.guestsMeta()) {
+      if (guest.linkedUserId !== null && guest.linkedUserId !== undefined) continue;
+      if (!playerById.has(guest.guestPlayerId)) {
+        playerById.set(guest.guestPlayerId, {
+          id: guest.guestPlayerId,
+          name: allocateUniqueName(guest.playerName),
+        });
+      }
+    }
+
+    // ④ 対局から参照中の既存プレイヤー（非フレンド利用者・他者ゲスト・退会済み・解除/ブロック済みの過去同卓者）を維持
+    for (const p of currentData.players ?? []) {
+      if (playerById.has(p.id)) continue;
+      if (!referencedIds.has(p.id)) continue;
+      const preferredName =
+        accountNameOverrides.get(p.id) ??
+        nonAcceptedCounterpartNameById.get(p.id) ??
+        sessionParticipantNameById.get(p.id) ??
+        p.name;
+      playerById.set(p.id, {
+        id: p.id,
+        name: allocateUniqueName(preferredName),
+      });
+    }
+
+    // ⑤ 万一 referencedIds に残る未登録 ID があればセッションメタデータから補完（不正参照防止）
+    for (const refId of referencedIds) {
+      if (playerById.has(refId)) continue;
+      const refName =
+        accountNameOverrides.get(refId) ??
+        nonAcceptedCounterpartNameById.get(refId) ??
+        sessionParticipantNameById.get(refId);
+      playerById.set(refId, {
+        id: refId,
+        name: allocateUniqueName(refName),
+      });
+    }
+
+    currentData.selfPlayerId = currentUser.userId;
+    currentData.players = [...playerById.values()];
+    this.#store.importJson(JSON.stringify(currentData), { confirmed: true });
+
+    this.#statsFilter.participantIds = this.#statsFilter.participantIds.filter((pid) =>
+      this.#store.players().has(pid)
+    );
+    if (this.#careerPlayerId !== null && !this.#store.players().has(this.#careerPlayerId)) {
+      this.#careerPlayerId = null;
+      this.resetCareerTrendSelection();
+    }
+  }
+
+  /**
    * 設定・台帳管理画面（`00400`）のプレイヤー台帳一覧HTMLを現在の検索語と表示上限で絞り込んで生成する。
    * 1人1行のフラット構成とし、初期上限20件を超過する分は `さらに表示` ボタンで20件ずつ追加表示する。
+   * 未ログイン時は `自分`・`編集` の2ボタン構成を維持し、ログイン時（`isCloudSyncActive()`）は `自分` 切替ボタンを非表示にして
+   * 5種別バッジ（`自分`・`フレンド`・`ゲスト`・`共有メンバー`・`退会済み`）と種別ごとの操作ボタンを表示する（`RULE-00400-001`）。
    * @returns {string} プレイヤー台帳一覧HTML
    */
   renderLedgerPlayerItems() {
@@ -7023,23 +7283,56 @@ export class JanboApp {
     }
     const visiblePlayers = filteredPlayers.takeFirst(this.#playerLedgerLimit);
     const remainingCount = Math.max(0, filteredPlayers.count() - visiblePlayers.count());
+    const isCloudActive = this.isCloudSyncActive();
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
     const rowsHtml = [...visiblePlayers]
       .map((player) => {
-        const isSelf = this.#store.players().isSelf(player.id());
-        return `
-          <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}">
-            <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
-            <div class="flat-row-actions">
-              <button
-                type="button"
-                class="btn flat-row-btn ledger-self-btn"
-                data-action="toggle-self-player"
-                data-player-id="${this.escapeHtml(player.id())}"
-                aria-pressed="${isSelf ? 'true' : 'false'}"
-                aria-label="${this.escapeHtml(player.name())}を${isSelf ? '自分から解除' : '自分に設定'}"
-              >自分</button>
-              <button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}">編集</button>
+        if (!isCloudActive) {
+          const isSelf = this.#store.players().isSelf(player.id());
+          return `
+            <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}">
+              <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
+              <div class="flat-row-actions">
+                <button
+                  type="button"
+                  class="btn flat-row-btn ledger-self-btn"
+                  data-action="toggle-self-player"
+                  data-player-id="${this.escapeHtml(player.id())}"
+                  aria-pressed="${isSelf ? 'true' : 'false'}"
+                  aria-label="${this.escapeHtml(player.name())}を${isSelf ? '自分から解除' : '自分に設定'}"
+                >自分</button>
+                <button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}">編集</button>
+              </div>
             </div>
+          `;
+        }
+
+        const classified = this.classifyLedgerPlayer(player.id());
+        const badgeHtml = `<span class="ledger-player-badge ledger-player-badge-${classified.kind}" data-ledger-player-badge="${classified.kind}">${this.escapeHtml(classified.badgeLabel)}</span>`;
+        const subnameHtml =
+          classified.kind === 'friend' && classified.aliasName !== null
+            ? `<span class="muted ellipsis-text ledger-player-subname" data-friend-account-name title="アカウント名: ${this.escapeHtml(classified.accountDisplayName)}">アカウント名: ${this.escapeHtml(classified.accountDisplayName)}</span>`
+            : '';
+
+        let actionsHtml = '';
+        if (classified.kind === 'self') {
+          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="go-account-display-name" ${busyAttr}>アカウント</button></div>`;
+        } else if (classified.kind === 'friend') {
+          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="open-friend-alias-modal" data-user-id="${this.escapeHtml(player.id())}" ${busyAttr}>別名</button></div>`;
+        } else if (classified.kind === 'guest') {
+          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}" ${busyAttr}>編集</button></div>`;
+        }
+
+        return `
+          <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}" data-ledger-player-kind="${classified.kind}">
+            <div class="ledger-player-main">
+              <div class="ledger-player-title-row">
+                <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
+                ${badgeHtml}
+              </div>
+              ${subnameHtml}
+            </div>
+            ${actionsHtml}
           </div>
         `;
       })
@@ -7517,15 +7810,27 @@ export class JanboApp {
             ${acceptedFriends
               .map((f) => {
                 const cp = f.counterpartUser;
+                const aliasName =
+                  typeof f.counterpartAliasName === 'string' &&
+                  f.counterpartAliasName.trim().length > 0
+                    ? f.counterpartAliasName.trim()
+                    : null;
+                const effectiveName = aliasName ?? cp.displayName;
+                const accountSubHtml =
+                  aliasName !== null
+                    ? `<span class="muted ellipsis-text ledger-player-subname" data-friend-account-name title="アカウント名: ${this.escapeHtml(cp.displayName)}">アカウント名: ${this.escapeHtml(cp.displayName)}</span>`
+                    : '';
                 return `
                   <div class="flat-row account-social-row" data-friend-accepted-row="${this.escapeHtml(cp.userId)}">
                     <div class="account-item-info">
-                      <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(cp.displayName)}">${this.escapeHtml(cp.displayName)}</span>
+                      <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(effectiveName)}">${this.escapeHtml(effectiveName)}</span>
+                      ${accountSubHtml}
                       <span class="muted num account-sub-code">${this.escapeHtml(cp.friendCode)}</span>
                     </div>
                     <div class="flat-row-actions">
-                      <button type="button" class="btn" data-action="remove-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(cp.displayName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>解除</button>
-                      <button type="button" class="btn btn-danger" data-action="block-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(cp.displayName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>ブロック</button>
+                      <button type="button" class="btn" data-action="open-friend-alias-modal" data-user-id="${this.escapeHtml(cp.userId)}" ${busyAttr}>別名</button>
+                      <button type="button" class="btn" data-action="remove-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(effectiveName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>解除</button>
+                      <button type="button" class="btn btn-danger" data-action="block-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(effectiveName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>ブロック</button>
                     </div>
                   </div>
                 `;
@@ -7665,10 +7970,17 @@ export class JanboApp {
               <label for="guest-claim-friend-select" class="field-label">引き継ぎ先フレンド</label>
               <select id="guest-claim-friend-select" name="targetUserId" required>
                 ${acceptedFriends
-                  .map(
-                    (f) =>
-                      `<option value="${this.escapeHtml(f.counterpartUser.userId)}">${this.escapeHtml(f.counterpartUser.displayName)}</option>`
-                  )
+                  .map((f) => {
+                    const aliasName =
+                      typeof f.counterpartAliasName === 'string' &&
+                      f.counterpartAliasName.trim().length > 0
+                        ? f.counterpartAliasName.trim()
+                        : null;
+                    const label = aliasName
+                      ? `${aliasName}（${f.counterpartUser.displayName}）`
+                      : f.counterpartUser.displayName;
+                    return `<option value="${this.escapeHtml(f.counterpartUser.userId)}">${this.escapeHtml(label)}</option>`;
+                  })
                   .join('')}
               </select>
             </div>
@@ -7861,6 +8173,92 @@ export class JanboApp {
         <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
         <button type="button" class="btn btn-danger" data-action="execute-delete-account" ${deleteDisabledAttr}${deleteBusyAttr}>アカウントを完全に削除する</button>
       </div>
+    `;
+  }
+
+  /**
+   * 成立済みフレンドの自分専用別名設定・解除モーダル HTML を組み立てる（`RULE-CLD-005`・要件定義書 5.2 第1項）。
+   * `プレイヤー` タブおよび `アカウント` タブ双方から共通起動し、相手のアカウント表示名・フレンドコード・1行説明・別名入力欄・別名設定中のみの `別名を解除` ボタンを表示する。
+   * @param {{
+   *   userId: string,
+   *   accountDisplayName: string,
+   *   friendCode: string,
+   *   currentAlias: string|null,
+   *   draftAlias: string,
+   *   lockVersion: number,
+   *   errorMessage?: string|null
+   * }} modal フレンド別名設定モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderFriendAliasModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const latestFriend =
+      this.#cloudClient
+        .friends()
+        .find(
+          (f) =>
+            f.friendStatus === 'ACCEPTED' &&
+            f.counterpartUser &&
+            f.counterpartUser.userId === modal.userId
+        ) ?? null;
+    const accountDisplayName = latestFriend
+      ? latestFriend.counterpartUser.displayName
+      : modal.accountDisplayName;
+    const friendCode = latestFriend
+      ? latestFriend.counterpartUser.friendCode
+      : modal.friendCode;
+    const currentAlias = latestFriend
+      ? typeof latestFriend.counterpartAliasName === 'string' &&
+        latestFriend.counterpartAliasName.trim().length > 0
+        ? latestFriend.counterpartAliasName.trim()
+        : null
+      : modal.currentAlias;
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-friend-alias-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+
+    return `
+      <form data-modal-form="friend-alias" class="form-grid">
+        <div class="modal-header">
+          <h2 id="janbo-modal-title" class="modal-title">フレンドの別名設定</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        ${errorHtml}
+        <div class="friend-alias-meta">
+          <div class="friend-alias-meta-row">
+            <span class="muted">アカウント表示名</span>
+            <span class="friend-alias-meta-value ellipsis-text" data-friend-alias-account-name title="${this.escapeHtml(accountDisplayName)}">${this.escapeHtml(accountDisplayName)}</span>
+          </div>
+          <div class="friend-alias-meta-row">
+            <span class="muted">フレンドコード</span>
+            <span class="friend-alias-meta-value num account-sub-code" data-friend-alias-friend-code>${this.escapeHtml(friendCode)}</span>
+          </div>
+        </div>
+        <p class="muted friend-alias-note" data-friend-alias-note>自分の画面にのみ表示される別名です。相手や他メンバーには表示されません。</p>
+        <div class="field">
+          <label for="friend-alias-input" class="field-label">自分専用の別名</label>
+          <input
+            id="friend-alias-input"
+            name="aliasName"
+            type="text"
+            maxlength="16"
+            value="${this.escapeHtml(modal.draftAlias ?? '')}"
+            placeholder="未設定（空欄保存で解除）"
+            autocomplete="off"
+            data-friend-alias-input
+            ${busyAttr}
+          />
+        </div>
+        <div class="modal-footer">
+          ${
+            currentAlias !== null
+              ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="clear-friend-alias" ${busyAttr}>別名を解除</button>`
+              : ''
+          }
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+          <button type="submit" class="btn btn-primary" ${busyAttr}>保存</button>
+        </div>
+      </form>
     `;
   }
 
@@ -8541,7 +8939,9 @@ export class JanboApp {
         </div>
       `;
     } else if (modal.type === 'editPlayer') {
-      const canDelete = !this.#store.sessions().isPlayerReferenced(modal.playerId);
+      const canDelete =
+        !this.#store.sessions().isPlayerReferenced(modal.playerId) &&
+        (!this.isCloudSyncActive() || this.isEditableCloudGuest(modal.playerId));
       innerHtml = `
         <form data-modal-form="edit-player" class="form-grid">
           <div class="modal-header">
@@ -8591,6 +8991,8 @@ export class JanboApp {
       innerHtml = this.renderDeleteAccountModalContent(modal);
     } else if (modal.type === 'friendCodeQr') {
       innerHtml = this.renderFriendCodeQrModalContent(modal);
+    } else if (modal.type === 'friendAlias') {
+      innerHtml = this.renderFriendAliasModalContent(modal);
     } else if (modal.type === 'syncConflict') {
       innerHtml = this.renderSyncConflictModalContent(modal);
     } else if (modal.type === 'sessionInvite') {
@@ -9587,11 +9989,24 @@ export class JanboApp {
       const unaddedFriends = this.#cloudClient
         .friends()
         .filter((f) => f.friendStatus === 'ACCEPTED')
-        .map((f) => f.counterpartUser)
+        .map((f) => {
+          const cp = f.counterpartUser;
+          const aliasName =
+            typeof f.counterpartAliasName === 'string' && f.counterpartAliasName.trim().length > 0
+              ? f.counterpartAliasName.trim()
+              : null;
+          return {
+            userId: cp.userId,
+            displayName: aliasName ?? cp.displayName,
+            accountDisplayName: cp.displayName,
+          };
+        })
         .filter(
           (cp) =>
             !this.#store.players().has(cp.userId) &&
-            (qLower.length === 0 || cp.displayName.toLowerCase().includes(qLower))
+            (qLower.length === 0 ||
+              cp.displayName.toLowerCase().includes(qLower) ||
+              cp.accountDisplayName.toLowerCase().includes(qLower))
         );
       if (unaddedFriends.length > 0) {
         cloudFriendsCandidateHtml = `
@@ -11081,6 +11496,9 @@ export class JanboApp {
         this.#playerLedgerLimit += 20;
         this.syncLedgerPlayerListDom();
       } else if (action === 'toggle-self-player') {
+        if (this.isCloudSyncActive()) {
+          throw new Error('ログイン中は自分プレイヤーを切り替えできません。');
+        }
         const player = this.#store.players().getById(target.dataset.playerId);
         const nextSelfId = this.#store.toggleSelfPlayer(player.id());
         if (nextSelfId === null) {
@@ -11094,11 +11512,23 @@ export class JanboApp {
         }
       } else if (action === 'open-edit-player') {
         const player = this.#store.players().getById(target.dataset.playerId);
+        if (this.isCloudSyncActive() && !this.isEditableCloudGuest(player.id())) {
+          throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ編集できます。');
+        }
         this.openModal({
           type: 'editPlayer',
           playerId: player.id(),
           currentName: player.name(),
         });
+      } else if (action === 'go-account-display-name') {
+        this.setActiveLedgerTab('account');
+        this.render();
+        const displayNameInput = this.#root.querySelector('#account-display-name');
+        if (displayNameInput && typeof displayNameInput.focus === 'function') {
+          displayNameInput.focus();
+        }
+      } else if (action === 'open-friend-alias-modal') {
+        this.openFriendAliasModal(target.dataset.userId ?? '');
       } else if (action === 'open-new-rule') {
         const baseRule = this.#store.rules().first();
         this.openModal({
@@ -11630,7 +12060,7 @@ export class JanboApp {
    * 処理中は全送信ボタンを非活性・`aria-busy="true"` とし、二重送信要求時は進行中の `#lastCloudActionPromise` を上書きせず `null` を返す。
    * 失敗時はエラーを握り潰さずインラインバナーおよびトーストへ明示通知する。
    * @param {() => Promise<any>} taskFn 実行する非同期処理
-   * @param {{ modalErrorTarget?: 'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'publicShare'|'inviteReceive'|null }} [options] モーダル内エラー表示オプション
+   * @param {{ modalErrorTarget?: 'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'publicShare'|'inviteReceive'|'friendAlias'|null }} [options] モーダル内エラー表示オプション
    * @returns {Promise<{ ok: boolean, value?: any, error?: Error }>|null} 実行結果 Promise（二重送信抑止時は `null`）
    */
   runCloudAction(taskFn, options = {}) {
@@ -11870,7 +12300,7 @@ export class JanboApp {
 
   /**
    * ログイン中アカウントの表示名を楽観ロック付き（`PATCH /api/v1/account`）で更新する。
-   * `409 Conflict` 検知時は最新プロフィールを画面へ反映し、自動上書きせず競合エラーを明示通知する。
+   * 更新成功時および `409 Conflict` 最新プロフィール同期時はローカルストアの本人表示名も即時同期する（同名衝突時は一意サフィックス付与で並存維持）。
    * @param {string} displayName 更新後の表示名
    * @returns {Promise<any>} 実行結果
    */
@@ -11885,12 +12315,18 @@ export class JanboApp {
       try {
         const result = await this.#cloudClient.updateDisplayName(displayName, baseVersion);
         this.#accountDisplayNameDraft = result.user.displayName;
+        if (this.isCloudSyncActive()) {
+          this.syncLocalPlayersWithCloudState();
+        }
         this.showToast('表示名を更新しました。');
         return result;
       } catch (err) {
         if (err && err.status === 409) {
           const latestUser = this.#cloudClient.currentUser();
           this.#accountDisplayNameDraft = latestUser ? latestUser.displayName : null;
+          if (this.isCloudSyncActive()) {
+            this.syncLocalPlayersWithCloudState();
+          }
         }
         throw err;
       }
@@ -11943,11 +12379,19 @@ export class JanboApp {
       return await this.runCloudAction(async () => {
         const bootstrap = await this.#cloudClient.getBootstrap();
         if (!this.#pendingCloudInitialSync) {
+          const alreadySyncedAsCurrentUser =
+            typeof bootstrap.account?.user?.userId === 'string' &&
+            this.#store.selfPlayerId() === bootstrap.account.user.userId;
           const hasCloudData =
             bootstrap.guests.length > 0 ||
             bootstrap.rules.length > 0 ||
-            bootstrap.sessions.length > 0;
-          if (hasCloudData || !this.#cloudClient.hasLocalUserData(this.#store)) {
+            bootstrap.sessions.length > 0 ||
+            bootstrap.friends.some((f) => f.friendStatus === 'ACCEPTED');
+          if (
+            hasCloudData ||
+            alreadySyncedAsCurrentUser ||
+            !this.#cloudClient.hasLocalUserData(this.#store)
+          ) {
             this.applyBootstrapToLocalStore(bootstrap);
           }
         }
@@ -12368,7 +12812,7 @@ export class JanboApp {
         return { participantType: 'USER', userId: pid };
       }
       const guestMeta = this.#cloudClient.guestMeta(pid);
-      if (guestMeta !== null) {
+      if (guestMeta !== null && (guestMeta.linkedUserId === null || guestMeta.linkedUserId === undefined)) {
         return {
           participantType: 'GUEST',
           ownerUserId: currentUser.userId,
@@ -12423,7 +12867,7 @@ export class JanboApp {
         return { participantType: 'USER', userId: pid };
       }
       const guestMeta = this.#cloudClient.guestMeta(pid);
-      if (guestMeta !== null) {
+      if (guestMeta !== null && (guestMeta.linkedUserId === null || guestMeta.linkedUserId === undefined)) {
         return {
           participantType: 'GUEST',
           ownerUserId: currentUser.userId,
@@ -12533,6 +12977,9 @@ export class JanboApp {
    */
   async handleCloudRenameGuest(playerId, rawName) {
     return this.runCloudAction(async () => {
+      if (!this.isEditableCloudGuest(playerId)) {
+        throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ編集できます。');
+      }
       const trimmedName = String(rawName ?? '').trim();
       if (trimmedName.length === 0 || trimmedName.length > 16) {
         throw new Error('プレイヤー名は1文字以上16文字以下で入力してください。');
@@ -12563,6 +13010,9 @@ export class JanboApp {
    */
   async handleCloudDeleteGuest(playerId) {
     return this.runCloudAction(async () => {
+      if (!this.isEditableCloudGuest(playerId)) {
+        throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ削除できます。');
+      }
       const player = this.#store.players().getById(playerId);
       const guestMeta = this.#cloudClient.guestMeta(playerId);
       if (!guestMeta) {
@@ -12754,6 +13204,7 @@ export class JanboApp {
 
   /**
    * 受信フレンド申請の承認または拒否（`POST /api/v1/friends/requests/:requesterId/respond`）を実行する（`RULE-CLD-005`）。
+   * 承認成功時はローカル台帳へ成立済フレンドを即時同期する。
    * @param {string} requesterId 申請元ユーザー ID
    * @param {'APPROVE'|'REJECT'} action 応答区分
    * @param {number} baseVersion 楽観ロックバージョン
@@ -12761,18 +13212,161 @@ export class JanboApp {
    */
   async handleRespondFriendRequest(requesterId, action, baseVersion) {
     return this.runCloudAction(async () => {
-      const result = await this.#cloudClient.respondFriendRequest(
-        requesterId,
-        action,
-        baseVersion
-      );
-      this.showToast(
-        action === 'APPROVE'
-          ? 'フレンド申請を承認しました。'
-          : 'フレンド申請を拒否しました。'
-      );
-      return result;
+      try {
+        const result = await this.#cloudClient.respondFriendRequest(
+          requesterId,
+          action,
+          baseVersion
+        );
+        if (this.isCloudSyncActive()) {
+          this.syncLocalPlayersWithCloudState();
+        }
+        this.showToast(
+          action === 'APPROVE'
+            ? 'フレンド申請を承認しました。'
+            : 'フレンド申請を拒否しました。'
+        );
+        return result;
+      } catch (err) {
+        if (err && err.status === 409 && this.isCloudSyncActive()) {
+          this.syncLocalPlayersWithCloudState();
+        }
+        throw err;
+      }
     });
+  }
+
+  /**
+   * 成立済みフレンドの自分専用別名設定モーダルを開く（`プレイヤー` タブ・`アカウント` タブ共通、`RULE-CLD-005`）。
+   * 未ログイン時または成立済みフレンド不在時は暗黙補完せず明示エラーを送出する。
+   * @param {string} userId 対象フレンドのユーザー ID
+   */
+  openFriendAliasModal(userId) {
+    if (!this.isCloudSyncActive()) {
+      throw new Error('フレンドの別名を設定するにはログインが必要です。');
+    }
+    const targetId = typeof userId === 'string' ? userId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('対象フレンドのユーザー ID が未指定です。');
+    }
+    const friend =
+      this.#cloudClient
+        .friends()
+        .find(
+          (f) =>
+            f.friendStatus === 'ACCEPTED' &&
+            f.counterpartUser &&
+            f.counterpartUser.userId === targetId
+        ) ?? null;
+    if (friend === null) {
+      throw new Error('別名を設定できる成立済みフレンドが見つかりません。');
+    }
+    const currentAlias =
+      typeof friend.counterpartAliasName === 'string' &&
+      friend.counterpartAliasName.trim().length > 0
+        ? friend.counterpartAliasName.trim()
+        : null;
+    this.openModal({
+      type: 'friendAlias',
+      userId: friend.counterpartUser.userId,
+      accountDisplayName: friend.counterpartUser.displayName,
+      friendCode: friend.counterpartUser.friendCode,
+      currentAlias,
+      draftAlias: currentAlias ?? '',
+      lockVersion: friend.lockVersion,
+      errorMessage: null,
+    });
+  }
+
+  /**
+   * 成立済みフレンドの自分専用別名を設定または解除（`PATCH /api/v1/friends/:userId/alias`）し、ローカルストアへ即時反映する（`RULE-CLD-005`）。
+   * 設定時（解除除く）は端末内他プレイヤー名との重複を検証して拒否し、解除時・409 同期時は同名衝突へ一意サフィックス付与で並存維持する。
+   * @param {string} userId 対象フレンドのユーザー ID
+   * @param {string|null} rawAliasName 設定する別名文字列または解除時の `null`
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleUpdateFriendAlias(userId, rawAliasName) {
+    return this.runCloudAction(
+      async () => {
+        if (!this.isCloudSyncActive()) {
+          throw new Error('フレンドの別名を更新するにはログインが必要です。');
+        }
+        const targetId = typeof userId === 'string' ? userId.trim() : '';
+        const friend =
+          this.#cloudClient
+            .friends()
+            .find(
+              (f) =>
+                f.friendStatus === 'ACCEPTED' &&
+                f.counterpartUser &&
+                f.counterpartUser.userId === targetId
+            ) ?? null;
+        if (friend === null) {
+          throw new Error('別名を更新できる成立済みフレンドが見つかりません。');
+        }
+
+        let resolvedAlias = null;
+        if (rawAliasName !== null) {
+          const trimmed = String(rawAliasName).trim();
+          if (trimmed.length > 0) {
+            if (trimmed.length > 16) {
+              throw new Error('フレンドの別名は1文字以上16文字以下で入力してください。');
+            }
+            const duplicate = this.#store.players().findByName(trimmed);
+            if (duplicate !== null && duplicate.id() !== targetId) {
+              throw new Error(`プレイヤー名「${trimmed}」は既に登録されています。`);
+            }
+            resolvedAlias = trimmed;
+          }
+        }
+
+        try {
+          const result = await this.#cloudClient.updateFriendAlias(targetId, {
+            aliasName: resolvedAlias,
+            baseVersion: friend.lockVersion,
+          });
+          this.syncLocalPlayersWithCloudState();
+          this.closeModal({ deferPwaReload: true, force: true });
+          this.showToast(
+            resolvedAlias === null
+              ? 'フレンドの別名を解除しました。'
+              : `フレンドの別名を「${resolvedAlias}」に設定しました。`
+          );
+          return result;
+        } catch (err) {
+          if (err && err.status === 409) {
+            const latestFriend =
+              this.#cloudClient
+                .friends()
+                .find(
+                  (f) =>
+                    f.friendStatus === 'ACCEPTED' &&
+                    f.counterpartUser &&
+                    f.counterpartUser.userId === targetId
+                ) ?? null;
+            if (
+              this.#activeModal &&
+              this.#activeModal.type === 'friendAlias' &&
+              this.#activeModal.userId === targetId &&
+              latestFriend !== null
+            ) {
+              const latestAlias =
+                typeof latestFriend.counterpartAliasName === 'string' &&
+                latestFriend.counterpartAliasName.trim().length > 0
+                  ? latestFriend.counterpartAliasName.trim()
+                  : null;
+              this.#activeModal.lockVersion = latestFriend.lockVersion;
+              this.#activeModal.currentAlias = latestAlias;
+              this.#activeModal.draftAlias = latestAlias ?? '';
+              this.#activeModal.accountDisplayName = latestFriend.counterpartUser.displayName;
+            }
+            this.syncLocalPlayersWithCloudState();
+          }
+          throw err;
+        }
+      },
+      { modalErrorTarget: 'friendAlias' }
+    );
   }
 
   /**
@@ -12793,12 +13387,17 @@ export class JanboApp {
   }
 
   /**
-   * フレンド解除の確認モーダルを開き、承認後に `DELETE /api/v1/friends/:userId` を実行する。
+   * フレンド解除の確認モーダルを開き、承認後に `DELETE /api/v1/friends/:userId` を実行してローカル台帳を即時整合する。
    * @param {string} userId 対象ユーザー ID
    * @param {string} displayName 相手表示名
    * @param {number} baseVersion 楽観ロックバージョン
    */
   openConfirmRemoveFriendModal(userId, displayName, baseVersion) {
+    const existingFriend =
+      this.#cloudClient
+        .friends()
+        .find((f) => f.counterpartUser && f.counterpartUser.userId === userId) ?? null;
+    const originalAccountName = existingFriend?.counterpartUser?.displayName ?? null;
     this.openModal({
       type: 'confirm',
       title: 'フレンドを解除',
@@ -12811,6 +13410,11 @@ export class JanboApp {
             userId,
             Number.isSafeInteger(baseVersion) && baseVersion >= 1 ? baseVersion : null
           );
+          if (this.isCloudSyncActive()) {
+            const overrides =
+              originalAccountName !== null ? new Map([[userId, originalAccountName]]) : null;
+            this.syncLocalPlayersWithCloudState({ accountNameOverrides: overrides });
+          }
           this.showToast(`「${displayName || userId}」のフレンドを解除しました。`);
           return result;
         });
@@ -12819,7 +13423,7 @@ export class JanboApp {
   }
 
   /**
-   * ユーザーブロックの確認モーダルを開き、承認後に `POST /api/v1/friends/:userId/block` を実行する。
+   * ユーザーブロックの確認モーダルを開き、承認後に `POST /api/v1/friends/:userId/block` を実行してローカル台帳を即時整合する。
    * @param {string} userId ブロック対象ユーザー ID
    * @param {string} displayName 相手表示名
    * @param {number} baseVersion 楽観ロックバージョン
@@ -12834,6 +13438,9 @@ export class JanboApp {
       onConfirm: () => {
         void this.runCloudAction(async () => {
           const result = await this.#cloudClient.blockUser(userId, baseVersion);
+          if (this.isCloudSyncActive()) {
+            this.syncLocalPlayersWithCloudState();
+          }
           this.showToast(`「${displayName || userId}」をブロックしました。`);
           return result;
         });
@@ -12853,6 +13460,9 @@ export class JanboApp {
         userId,
         Number.isSafeInteger(baseVersion) && baseVersion >= 1 ? baseVersion : null
       );
+      if (this.isCloudSyncActive()) {
+        this.syncLocalPlayersWithCloudState();
+      }
       this.showToast('ブロックを解除しました。');
       return result;
     });
@@ -13945,6 +14555,8 @@ export class JanboApp {
         void this.handleAccountDeleteExecute();
       } else if (action === 'copy-friend-code' && this.#activeModal.type === 'friendCodeQr') {
         this.copyTextWithFallback(this.#activeModal.friendCode, 'フレンドコード');
+      } else if (action === 'clear-friend-alias' && this.#activeModal.type === 'friendAlias') {
+        void this.handleUpdateFriendAlias(this.#activeModal.userId, null);
       } else if (
         action === 'resolve-conflict-accept-server' &&
         this.#activeModal.type === 'syncConflict'
@@ -14095,6 +14707,9 @@ export class JanboApp {
    */
   openConfirmDeletePlayerModal(playerId) {
     const player = this.#store.players().getById(playerId);
+    if (this.isCloudSyncActive() && !this.isEditableCloudGuest(player.id())) {
+      throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ削除できます。');
+    }
     this.openModal({
       type: 'confirm',
       title: 'プレイヤーを削除',
@@ -14102,12 +14717,10 @@ export class JanboApp {
       confirmLabel: '削除する',
       danger: true,
       onConfirm: () => {
-        const currentUserId = this.#cloudClient.currentUser()?.userId ?? null;
-        if (
-          this.isCloudSyncActive() &&
-          player.id() !== currentUserId &&
-          this.#cloudClient.guestMeta(player.id()) !== null
-        ) {
+        if (this.isCloudSyncActive()) {
+          if (!this.isEditableCloudGuest(player.id())) {
+            throw new Error('ログイン中は自己所有の未引き継ぎゲストのみ削除できます。');
+          }
           void this.handleCloudDeleteGuest(player.id());
           return;
         }
@@ -14195,6 +14808,11 @@ export class JanboApp {
     ) {
       this.#activeModal.agreed = Boolean(target.checked);
       this.renderModal();
+      return;
+    }
+    if (this.#activeModal?.type === 'friendAlias' && target?.name === 'aliasName') {
+      this.#activeModal.draftAlias = String(target.value ?? '');
+      this.#activeModal.errorMessage = null;
       return;
     }
     const numericMode = target?.dataset?.numericMode;
@@ -14366,17 +14984,30 @@ export class JanboApp {
       return;
     }
 
+    if (formType === 'friend-alias' && this.#activeModal.type === 'friendAlias') {
+      const fd = new FormData(form);
+      const rawAlias = String(fd.get('aliasName') ?? '');
+      this.#activeModal.draftAlias = rawAlias;
+      const trimmed = rawAlias.trim();
+      void this.handleUpdateFriendAlias(
+        this.#activeModal.userId,
+        trimmed.length === 0 ? null : trimmed
+      );
+      return;
+    }
+
     if (formType === 'edit-player' && this.isCloudSyncActive()) {
-      const currentUserId = this.#cloudClient.currentUser()?.userId ?? null;
       const targetPlayerId = this.#activeModal.playerId;
-      if (
-        targetPlayerId !== currentUserId &&
-        this.#cloudClient.guestMeta(targetPlayerId) !== null
-      ) {
-        const fd = new FormData(form);
-        void this.handleCloudRenameGuest(targetPlayerId, String(fd.get('name') ?? ''));
+      if (!this.isEditableCloudGuest(targetPlayerId)) {
+        const msg = 'ログイン中は自己所有の未引き継ぎゲストのみ編集できます。';
+        this.#inlineBannerError = msg;
+        this.showToast(msg, { isError: true });
+        this.render({ skipModal: true });
         return;
       }
+      const fd = new FormData(form);
+      void this.handleCloudRenameGuest(targetPlayerId, String(fd.get('name') ?? ''));
+      return;
     }
 
     if (
