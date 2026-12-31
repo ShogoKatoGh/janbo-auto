@@ -7300,6 +7300,7 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
       cssSource,
       /\.first-tier-nav\s+\.first-tier-nav-btn\s*\{[^}]*width:\s*100%;[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*font-size:\s*14px;/s
     );
+    assert.match(cssSource, /\[data-ledger-panel\]\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*10px;/s);
     assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*gap:\s*8px;/s);
     assert.match(
       cssSource,
