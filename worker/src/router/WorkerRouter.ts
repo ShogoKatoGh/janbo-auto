@@ -1,9 +1,33 @@
+import type { Clock } from '../clock/Clock.js';
+import { SystemClock } from '../clock/SystemClock.js';
 import type { WorkerConfig } from '../config/WorkerConfig.js';
 import { D1DatabaseGateway } from '../db/D1DatabaseGateway.js';
 import { ApiError } from '../errors/ApiError.js';
+import type { AppleIdentityClient } from '../external/AppleIdentityClient.js';
+import type { EmailSender } from '../external/EmailSender.js';
+import { LiveAppleIdentityClient } from '../external/LiveAppleIdentityClient.js';
+import { ResendEmailSender } from '../external/ResendEmailSender.js';
+import { EmailOtpRepository } from '../repositories/EmailOtpRepository.js';
+import { RefreshTokenRepository } from '../repositories/RefreshTokenRepository.js';
+import { UserRepository } from '../repositories/UserRepository.js';
+import { AuthRoute } from '../routes/AuthRoute.js';
 import { HealthRoute } from '../routes/HealthRoute.js';
+import { AesGcmCipher } from '../security/AesGcmCipher.js';
+import { BearerAuthenticator } from '../security/BearerAuthenticator.js';
+import { InMemoryRateLimiter } from '../security/InMemoryRateLimiter.js';
+import { JwtTokenSigner } from '../security/JwtTokenSigner.js';
+import type { RateLimiter } from '../security/RateLimiter.js';
+import { SecretHasher } from '../security/SecretHasher.js';
+import { AuthService } from '../services/AuthService.js';
 
 const HEALTH_PATH = '/api/v1/health';
+const AUTH_PATHS = new Set<string>([
+  '/api/v1/auth/otp/request',
+  '/api/v1/auth/otp/verify',
+  '/api/v1/auth/apple',
+  '/api/v1/auth/refresh',
+  '/api/v1/auth/logout',
+]);
 const ALLOWED_CORS_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const ALLOWED_CORS_HEADERS = 'Authorization, Content-Type';
 const SECURITY_HEADERS: Record<string, string> = {
@@ -14,18 +38,31 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 
 /**
+ * WorkerRouter へ外部連携クライアント・レート制限器・時計を差し替えるための依存注入オプション。
+ */
+export interface WorkerRouterDependencies {
+  readonly emailSender?: EmailSender;
+  readonly appleIdentityClient?: AppleIdentityClient;
+  readonly rateLimiter?: RateLimiter;
+  readonly clock?: Clock;
+}
+
+/**
  * 全 HTTP リクエストのセキュリティヘッダ・CORS 検証・ルーティング・統一エラー応答を担う入口プログラムクラス。
  */
 export class WorkerRouter {
   private readonly config: WorkerConfig;
+  private readonly dependencies: WorkerRouterDependencies;
 
   /**
-   * 設定保持クラスを受け取りルーターを生成する。
+   * 設定保持クラスおよび任意の差し替え依存を受け取りルーターを生成する。
    *
    * @param config Workers 実行環境設定
+   * @param dependencies 外部クライアント・レート制限器・時計の任意差し替え依存
    */
-  constructor(config: WorkerConfig) {
+  constructor(config: WorkerConfig, dependencies: WorkerRouterDependencies = {}) {
     this.config = config;
+    this.dependencies = dependencies;
   }
 
   /**
@@ -48,6 +85,53 @@ export class WorkerRouter {
       }
     }
     return headers;
+  }
+
+  /**
+   * 認証ルート（/api/v1/auth/*）処理用の AuthRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み AuthRoute
+   */
+  createAuthRoute(): AuthRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const otpRepository = new EmailOtpRepository(gateway);
+    const refreshTokenRepository = new RefreshTokenRepository(gateway);
+    const jwtSecret = this.config.requireJwtSigningSecret();
+    const secretHasher = new SecretHasher(jwtSecret);
+    const aesGcmCipher = new AesGcmCipher(this.config.requireTokenEncryptionKey());
+    const jwtTokenSigner = new JwtTokenSigner(jwtSecret, this.config.requirePublicBaseUrl());
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const rateLimiter = this.dependencies.rateLimiter ?? new InMemoryRateLimiter();
+    const emailSender =
+      this.dependencies.emailSender ??
+      new ResendEmailSender(
+        this.config.requireResendApiKey(),
+        this.config.requireResendFromAddress(),
+      );
+    const appleIdentityClient =
+      this.dependencies.appleIdentityClient ??
+      new LiveAppleIdentityClient(
+        this.config.requireAppleTeamId(),
+        this.config.requireAppleKeyId(),
+        this.config.requireApplePrivateKey(),
+      );
+
+    const authService = new AuthService({
+      config: this.config,
+      userRepository,
+      otpRepository,
+      refreshTokenRepository,
+      secretHasher,
+      aesGcmCipher,
+      jwtTokenSigner,
+      emailSender,
+      appleIdentityClient,
+      rateLimiter,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new AuthRoute(authService, bearerAuthenticator);
   }
 
   /**
@@ -88,6 +172,10 @@ export class WorkerRouter {
         }
         const gateway = new D1DatabaseGateway(this.config.requireDb());
         return await new HealthRoute(gateway).handle(responseHeaders);
+      }
+
+      if (AUTH_PATHS.has(url.pathname)) {
+        return await this.createAuthRoute().handle(request, url.pathname, responseHeaders);
       }
 
       throw new ApiError(404, 'NOT_FOUND', '指定されたエンドポイントは見つかりません。');
