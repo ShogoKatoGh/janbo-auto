@@ -9164,10 +9164,20 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
         throw new Error(`未想定API: ${url}`);
       },
     });
+    // 復元完了前は「招待を受取」ボタンを消さずに非活性（aria-busy="true"）で保持する
+    const restoringInviteBtn = bootOkEnv.root.querySelector('[data-action="open-invite-input-modal"]');
+    assert.ok(restoringInviteBtn, 'セッション復元中も「招待を受取」ボタンを保持すること');
+    assert.equal(restoringInviteBtn.disabled, true);
+    assert.equal(restoringInviteBtn.getAttribute('aria-busy'), 'true');
     const okRes = await bootOkEnv.app.cloudRestoreResult();
     assert.equal(okRes.restored, true);
     assert.equal(okTokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-boot-ok-2');
     assert.equal(bootOkEnv.root.querySelector('[data-pending-approval-badge]').textContent, '4');
+    // 復元完了後は即座に有効化される
+    const restoredInviteBtn = bootOkEnv.root.querySelector('[data-action="open-invite-input-modal"]');
+    assert.ok(restoredInviteBtn);
+    assert.equal(restoredInviteBtn.disabled, false);
+    assert.equal(restoredInviteBtn.getAttribute('aria-busy'), null);
 
     // 2. mount() 時の restoreCloudSessionOnBoot: ②401 失効時はストレージの Refresh Token を破棄しエラー通知
     const expiredTokenStorage = new MemoryStorage();
@@ -9184,9 +9194,11 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
         throw new Error(`未想定API: ${url}`);
       },
     });
+    assert.equal(boot401Env.root.querySelector('[data-action="open-invite-input-modal"]').disabled, true);
     const expiredRes = await boot401Env.app.cloudRestoreResult();
     assert.equal(expiredRes.restored, false);
     assert.equal(expiredTokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), null);
+    assert.equal(boot401Env.root.querySelector('[data-action="open-invite-input-modal"]'), null);
     assert.match(boot401Env.root.querySelector('.banner-error[role="alert"]').textContent, /復元に失敗/);
 
     // 3. mount() 時の restoreCloudSessionOnBoot: ③503/通信断時は Refresh Token を保持したままエラー通知
@@ -9204,9 +9216,11 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
         throw new Error(`未想定API: ${url}`);
       },
     });
+    assert.equal(boot503Env.root.querySelector('[data-action="open-invite-input-modal"]').disabled, true);
     const res503 = await boot503Env.app.cloudRestoreResult();
     assert.equal(res503.restored, false);
     assert.equal(offlineTokenStorage.getItem('janbo_auto_cloud_refresh_token_v1'), 'rt-boot-503');
+    assert.equal(boot503Env.root.querySelector('[data-action="open-invite-input-modal"]'), null);
     assert.match(boot503Env.root.querySelector('.banner-error[role="alert"]').textContent, /復元に失敗/);
 
     // 4. 通信中 disabled/aria-busy・二重送信抑止・初回統合未選択キャンセル保護＆再実行・通信中モーダル閉鎖抑止
