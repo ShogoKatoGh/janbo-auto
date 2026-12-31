@@ -434,7 +434,7 @@ export class CloudSyncClient {
    * 共通 JSON HTTP リクエストを実行する。
    * 認証必須リクエストで `401 Unauthorized` を受け取った場合は、Refresh Token による1回限りのリフレッシュ後に元のリクエストを再試行する。
    * @param {{
-   *   method: 'GET'|'POST'|'PATCH'|'DELETE',
+   *   method: 'GET'|'POST'|'PUT'|'PATCH'|'DELETE',
    *   pathname: string,
    *   body?: unknown,
    *   bodyFactory?: (() => unknown)|null,
@@ -3104,5 +3104,294 @@ export class CloudSyncClient {
     }
     this.recordSessionMeta(result.session);
     return JSON.parse(JSON.stringify(result));
+  }
+
+  // =========================================================================
+  // Phase 3 API: 閲覧共有制御・WebSocket チケット・リアルタイムメタデータ同期
+  // =========================================================================
+
+  /**
+   * WebSocket で受信した最新のクラウド対局スナップショット（`BootstrapSessionItem`）を厳格検証して `#sessionsMeta` へ反映する。
+   * @param {object} sessionItem 最新対局スナップショット
+   * @returns {object} 反映された対局メタデータのコピー
+   */
+  applyRemoteSessionSnapshot(sessionItem) {
+    return this.recordSessionMeta(sessionItem);
+  }
+
+  /**
+   * 論理削除通知（`session_deleted`）等を受けて指定対局のメタデータを `#sessionsMeta` から除去する。
+   * @param {string} gameSessionId 除去対象の対局セッション ID
+   * @returns {boolean} メタデータが存在し除去された場合 `true`
+   */
+  removeSessionMeta(gameSessionId) {
+    if (typeof gameSessionId !== 'string' || gameSessionId.trim().length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    return this.#sessionsMeta.delete(gameSessionId.trim());
+  }
+
+  /**
+   * 閲覧共有更新・トークン再発行 API の応答オブジェクトを厳格検証し、安全なコピーを返す。
+   * 必須項目が欠落または不正型の場合は暗黙補完せず直ちに例外を送出する。
+   * @param {unknown} result API 応答オブジェクト
+   * @returns {{ publicShare: object, shareUrl: string }} 検証済み閲覧共有応答
+   */
+  validatePublicShareOutcome(result) {
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      throw new Error('閲覧共有応答の形式が不正です。');
+    }
+    const share = result.publicShare;
+    if (
+      !share ||
+      typeof share !== 'object' ||
+      Array.isArray(share) ||
+      typeof share.publicToken !== 'string' ||
+      share.publicToken.trim().length === 0 ||
+      typeof share.publicEnabled !== 'boolean' ||
+      typeof share.tokenRotatedDatetime !== 'string' ||
+      share.tokenRotatedDatetime.trim().length === 0 ||
+      (share.expiresDatetime !== null && typeof share.expiresDatetime !== 'string') ||
+      !Number.isSafeInteger(share.lockVersion) ||
+      share.lockVersion < 1
+    ) {
+      throw new Error('閲覧共有応答の publicShare 構造が不正です。');
+    }
+    if (typeof result.shareUrl !== 'string' || result.shareUrl.trim().length === 0) {
+      throw new Error('閲覧共有応答の shareUrl が欠落または不正です。');
+    }
+    return {
+      publicShare: JSON.parse(JSON.stringify(share)),
+      shareUrl: result.shareUrl.trim(),
+    };
+  }
+
+  /**
+   * 対局の閲覧共有設定（公開 ON／OFF・有効期限）を作成または更新（`PUT /api/v1/sessions/:id/public-share`）し、`#sessionsMeta` 内の `publicShare` を最新化する（`RULE-CLD-012`）。
+   * `expiresDatetime` は引数オブジェクトにプロパティが存在し `undefined` でない場合のみリクエスト JSON へ含める（`null` 指定で有効期限解除）。
+   * @param {string} gameSessionId 対象対局セッション ID
+   * @param {{
+   *   publicEnabled: boolean,
+   *   baseVersion?: number|null,
+   *   expiresDatetime?: string|null
+   * }} options 閲覧共有更新オプション
+   * @returns {Promise<{ publicShare: object, shareUrl: string }>} 更新後の閲覧共有情報および共有 URL
+   */
+  async updatePublicShare(gameSessionId, options) {
+    this.assertCloudAvailable();
+    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('閲覧共有更新オプションはオブジェクトである必要があります。');
+    }
+    if (typeof options.publicEnabled !== 'boolean') {
+      throw new Error('publicEnabled は真偽値である必要があります。');
+    }
+    const baseVersion = options.baseVersion === undefined ? null : options.baseVersion;
+    if (baseVersion !== null && (!Number.isSafeInteger(baseVersion) || baseVersion < 1)) {
+      throw new Error('閲覧共有更新の baseVersion は 1 以上の整数または null である必要があります。');
+    }
+
+    /** @type {Record<string, unknown>} */
+    const body = {
+      publicEnabled: options.publicEnabled,
+    };
+    if (baseVersion !== null) {
+      body.baseVersion = baseVersion;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(options, 'expiresDatetime') &&
+      options.expiresDatetime !== undefined
+    ) {
+      if (options.expiresDatetime === null) {
+        body.expiresDatetime = null;
+      } else if (
+        typeof options.expiresDatetime === 'string' &&
+        options.expiresDatetime.trim().length > 0 &&
+        !Number.isNaN(Date.parse(options.expiresDatetime.trim()))
+      ) {
+        body.expiresDatetime = options.expiresDatetime.trim();
+      } else {
+        throw new Error('expiresDatetime は有効な ISO 日時文字列または null である必要があります。');
+      }
+    }
+
+    try {
+      const result = await this.requestJson({
+        method: 'PUT',
+        pathname: `/api/v1/sessions/${encodeURIComponent(targetId)}/public-share`,
+        body,
+        requiresAuth: true,
+      });
+      const validated = this.validatePublicShareOutcome(result);
+      const meta = this.#sessionsMeta.get(targetId);
+      if (meta) {
+        meta.publicShare = JSON.parse(JSON.stringify(validated.publicShare));
+      }
+      return validated;
+    } catch (err) {
+      if (
+        err &&
+        err.status === 409 &&
+        err.details &&
+        typeof err.details === 'object' &&
+        'publicShare' in err.details
+      ) {
+        const meta = this.#sessionsMeta.get(targetId);
+        if (meta) {
+          if (err.details.publicShare === null) {
+            meta.publicShare = null;
+          } else if (
+            typeof err.details.publicShare === 'object' &&
+            !Array.isArray(err.details.publicShare)
+          ) {
+            meta.publicShare = JSON.parse(JSON.stringify(err.details.publicShare));
+          }
+        }
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * 対局の閲覧共有トークンを再発行（`POST /api/v1/sessions/:id/public-share/rotate`）して旧 URL を即時失効させ、`#sessionsMeta` 内の `publicShare` を最新化する（`RULE-CLD-012`）。
+   * @param {string} gameSessionId 対象対局セッション ID
+   * @param {number} baseVersion 閲覧共有設定の楽観ロックバージョン（1以上の整数必須）
+   * @returns {Promise<{ publicShare: object, shareUrl: string }>} 再発行後の閲覧共有情報および新共有 URL
+   */
+  async rotatePublicShare(gameSessionId, baseVersion) {
+    this.assertCloudAvailable();
+    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(baseVersion) || baseVersion < 1) {
+      throw new Error('閲覧共有トークン再発行の baseVersion は 1 以上の整数である必要があります。');
+    }
+
+    try {
+      const result = await this.requestJson({
+        method: 'POST',
+        pathname: `/api/v1/sessions/${encodeURIComponent(targetId)}/public-share/rotate`,
+        body: { baseVersion },
+        requiresAuth: true,
+      });
+      const validated = this.validatePublicShareOutcome(result);
+      const meta = this.#sessionsMeta.get(targetId);
+      if (meta) {
+        meta.publicShare = JSON.parse(JSON.stringify(validated.publicShare));
+      }
+      return validated;
+    } catch (err) {
+      if (
+        err &&
+        err.status === 409 &&
+        err.details &&
+        typeof err.details === 'object' &&
+        err.details.publicShare &&
+        typeof err.details.publicShare === 'object' &&
+        !Array.isArray(err.details.publicShare)
+      ) {
+        const meta = this.#sessionsMeta.get(targetId);
+        if (meta) {
+          meta.publicShare = JSON.parse(JSON.stringify(err.details.publicShare));
+        }
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * 共有対局（`SHARED`）への WebSocket 接続用短期ワンタイムチケットを発行（`POST /api/v1/sessions/:id/ws-ticket`）する（`RULE-CLD-007`）。
+   * @param {string} gameSessionId 対象対局セッション ID
+   * @returns {Promise<{ ticket: string, expiresAt: string, gameSessionId: string }>} 発行されたワンタイムチケット情報
+   */
+  async issueWsTicket(gameSessionId) {
+    this.assertCloudAvailable();
+    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: `/api/v1/sessions/${encodeURIComponent(targetId)}/ws-ticket`,
+      requiresAuth: true,
+    });
+    if (
+      !result ||
+      typeof result !== 'object' ||
+      typeof result.ticket !== 'string' ||
+      result.ticket.trim().length === 0 ||
+      typeof result.expiresAt !== 'string' ||
+      result.expiresAt.trim().length === 0 ||
+      Number.isNaN(Date.parse(result.expiresAt.trim())) ||
+      result.gameSessionId !== targetId
+    ) {
+      throw new Error('WebSocket 接続チケット応答の形式が不正です。');
+    }
+
+    return {
+      ticket: result.ticket.trim(),
+      expiresAt: result.expiresAt.trim(),
+      gameSessionId: result.gameSessionId,
+    };
+  }
+
+  /**
+   * 共有対局の WebSocket 接続 URL（`/api/v1/sessions/:id/ws?ticket=...`）を構築して返す。
+   * `apiBaseUrl`（空文字時は `location.origin`）の `https:` を `wss:`、`http:` を `ws:` へ変換し、`file:` 環境や不正スキーム時は直ちに例外を送出する。
+   * @param {string} gameSessionId 対象対局セッション ID
+   * @param {string} ticket ワンタイム接続チケット
+   * @returns {string} WebSocket 接続 URL
+   */
+  buildSessionWebSocketUrl(gameSessionId, ticket) {
+    if (this.isFileProtocol()) {
+      throw new Error(
+        'file: 環境ではオフライン専用モードのためリアルタイム同期 WebSocket は利用できません。'
+      );
+    }
+    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('gameSessionId は非空文字列である必要があります。');
+    }
+    const targetTicket = typeof ticket === 'string' ? ticket.trim() : '';
+    if (targetTicket.length === 0) {
+      throw new Error('WebSocket 接続チケットは非空文字列である必要があります。');
+    }
+
+    const rawBase =
+      this.#apiBaseUrl.length > 0
+        ? this.#apiBaseUrl
+        : typeof this.#location?.origin === 'string'
+          ? this.#location.origin.trim()
+          : '';
+    if (rawBase.length === 0 || rawBase === 'null') {
+      throw new Error('WebSocket 接続先のオリジンを解決できません。');
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(rawBase);
+    } catch {
+      throw new Error(`WebSocket 接続先のベース URL 形式が不正です: ${rawBase}`);
+    }
+
+    let wsProtocol;
+    if (parsed.protocol === 'https:') {
+      wsProtocol = 'wss:';
+    } else if (parsed.protocol === 'http:') {
+      wsProtocol = 'ws:';
+    } else {
+      throw new Error(`WebSocket 接続に対応していない URL スキームです: ${parsed.protocol}`);
+    }
+    if (!parsed.host || parsed.host.trim().length === 0) {
+      throw new Error(`WebSocket 接続先のホストが不正です: ${rawBase}`);
+    }
+
+    const basePath = parsed.pathname.replace(/\/+$/, '');
+    return `${wsProtocol}//${parsed.host}${basePath}/api/v1/sessions/${encodeURIComponent(targetId)}/ws?ticket=${encodeURIComponent(targetTicket)}`;
   }
 }

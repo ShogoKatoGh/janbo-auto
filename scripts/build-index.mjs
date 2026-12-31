@@ -53,6 +53,7 @@ export class SingleFileHtmlBuilder {
       'src/ui/BackupFileExporter.js',
       'src/ui/QrCodeSvg.js',
       'src/ui/CloudSyncClient.js',
+      'src/ui/SessionRoomConnection.js',
       'src/ui/PendingMutationQueue.js',
       'src/ui/JanboApp.js',
     ];
