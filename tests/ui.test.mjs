@@ -7294,7 +7294,11 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     assert.match(cssSource, /\.header-first-tier-row\s*\{[^}]*flex-wrap:\s*nowrap;/s);
     assert.match(
       cssSource,
-      /\.first-tier-nav\s+\.first-tier-nav-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*font-size:\s*14px;[^}]*flex:\s*0\s+0\s+auto;/s
+      /\.nav-tabs\.first-tier-nav\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*8px;[^}]*flex:\s*0\s+1\s+auto;/s
+    );
+    assert.match(
+      cssSource,
+      /\.first-tier-nav\s+\.first-tier-nav-btn\s*\{[^}]*width:\s*100%;[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*font-size:\s*14px;/s
     );
     assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*gap:\s*8px;/s);
     assert.match(
