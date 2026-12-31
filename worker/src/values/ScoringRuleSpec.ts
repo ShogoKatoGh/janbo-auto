@@ -1,6 +1,7 @@
 import type { SqlStatementInput } from '../db/D1DatabaseGateway.js';
 import { ApiError } from '../errors/ApiError.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
+import type { AppliedRuleItem } from './GameSessionSnapshot.js';
 import type { RuleAdjustmentSpec } from './RuleAdjustmentSpec.js';
 import { TenthPoint } from './TenthPoint.js';
 
@@ -321,6 +322,32 @@ export class ScoringRuleSpec {
       displayOrder: this.displayOrder,
       lockVersion: this.lockVersion,
     });
+  }
+
+  /**
+   * 対局セッション応答・ドメイン連携用の凍結ルールスナップショット構造へ変換して返す。
+   *
+   * @returns 凍結適用ルール項目構造
+   */
+  toAppliedRuleItem(): AppliedRuleItem {
+    return {
+      ruleName: this.ruleName,
+      startScoreAmount: this.startScoreAmount,
+      returnScoreAmount: this.returnScoreAmount,
+      uma1stTenth: this.uma1stTenth,
+      uma2ndTenth: this.uma2ndTenth,
+      uma3rdTenth: this.uma3rdTenth,
+      uma4thTenth: this.uma4thTenth,
+      roundingUnitAmount: this.roundingUnitAmount,
+      roundingMethodType: this.roundingMethodType,
+      tieRuleType: this.tieRuleType,
+      tobiEnabled: this.tobiEnabled,
+      tobiBonusTenth: this.tobiBonusTenth,
+      hakoshita: this.hakoshita,
+      yakitoriEnabled: this.yakitoriEnabled,
+      yakitoriPenaltyTenth: this.yakitoriPenaltyTenth,
+      yakitoriModeType: this.yakitoriModeType,
+    };
   }
 
   /**

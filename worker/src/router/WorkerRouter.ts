@@ -9,6 +9,7 @@ import { LiveAppleIdentityClient } from '../external/LiveAppleIdentityClient.js'
 import { ResendEmailSender } from '../external/ResendEmailSender.js';
 import { AccountDeletionRepository } from '../repositories/AccountDeletionRepository.js';
 import { EmailOtpRepository } from '../repositories/EmailOtpRepository.js';
+import { GameSessionRepository } from '../repositories/GameSessionRepository.js';
 import { GuestPlayerRepository } from '../repositories/GuestPlayerRepository.js';
 import { RefreshTokenRepository } from '../repositories/RefreshTokenRepository.js';
 import { ScoringRuleRepository } from '../repositories/ScoringRuleRepository.js';
@@ -19,6 +20,7 @@ import { AuthRoute } from '../routes/AuthRoute.js';
 import { GuestRoute } from '../routes/GuestRoute.js';
 import { HealthRoute } from '../routes/HealthRoute.js';
 import { RuleRoute } from '../routes/RuleRoute.js';
+import { SessionRoute } from '../routes/SessionRoute.js';
 import { SyncRoute } from '../routes/SyncRoute.js';
 import { AesGcmCipher } from '../security/AesGcmCipher.js';
 import { BearerAuthenticator } from '../security/BearerAuthenticator.js';
@@ -30,6 +32,7 @@ import type { RateLimiter } from '../security/RateLimiter.js';
 import { SecretHasher } from '../security/SecretHasher.js';
 import { AccountService } from '../services/AccountService.js';
 import { AuthService } from '../services/AuthService.js';
+import { GameSessionService } from '../services/GameSessionService.js';
 import { GuestPlayerService } from '../services/GuestPlayerService.js';
 import { ScoringRuleService } from '../services/ScoringRuleService.js';
 import { SyncService } from '../services/SyncService.js';
@@ -38,6 +41,7 @@ const HEALTH_PATH = '/api/v1/health';
 const ACCOUNT_PATH = '/api/v1/account';
 const GUESTS_PATH = '/api/v1/guests';
 const RULES_PATH = '/api/v1/rules';
+const SESSIONS_PATH = '/api/v1/sessions';
 const AUTH_PATHS = new Set<string>([
   '/api/v1/auth/otp/request',
   '/api/v1/auth/otp/verify',
@@ -200,6 +204,7 @@ export class WorkerRouter {
     const userRepository = new UserRepository(gateway);
     const guestPlayerRepository = new GuestPlayerRepository(gateway);
     const scoringRuleRepository = new ScoringRuleRepository(gateway);
+    const gameSessionRepository = new GameSessionRepository(gateway);
     const syncRepository = new SyncRepository(gateway);
     const jwtTokenSigner = new JwtTokenSigner(
       this.config.requireJwtSigningSecret(),
@@ -211,12 +216,41 @@ export class WorkerRouter {
       userRepository,
       guestPlayerRepository,
       scoringRuleRepository,
+      gameSessionRepository,
       syncRepository,
       idempotencyStore,
       clock,
     });
     const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
     return new SyncRoute(syncService, bearerAuthenticator);
+  }
+
+  /**
+   * クラウド対局ルート（/api/v1/sessions*）処理用の SessionRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み SessionRoute
+   */
+  createSessionRoute(): SessionRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const guestPlayerRepository = new GuestPlayerRepository(gateway);
+    const scoringRuleRepository = new ScoringRuleRepository(gateway);
+    const gameSessionRepository = new GameSessionRepository(gateway);
+    const jwtTokenSigner = new JwtTokenSigner(
+      this.config.requireJwtSigningSecret(),
+      this.config.requirePublicBaseUrl(),
+    );
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const idempotencyStore = this.dependencies.idempotencyStore ?? new InMemoryIdempotencyStore();
+    const gameSessionService = new GameSessionService({
+      gameSessionRepository,
+      guestPlayerRepository,
+      scoringRuleRepository,
+      idempotencyStore,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new SessionRoute(gameSessionService, bearerAuthenticator);
   }
 
   /**
@@ -321,6 +355,10 @@ export class WorkerRouter {
 
       if (url.pathname === RULES_PATH || url.pathname.startsWith(`${RULES_PATH}/`)) {
         return await this.createRuleRoute().handle(request, url.pathname, responseHeaders);
+      }
+
+      if (url.pathname === SESSIONS_PATH || url.pathname.startsWith(`${SESSIONS_PATH}/`)) {
+        return await this.createSessionRoute().handle(request, url.pathname, responseHeaders);
       }
 
       throw new ApiError(404, 'NOT_FOUND', '指定されたエンドポイントは見つかりません。');

@@ -1,11 +1,9 @@
 import type { Clock } from '../clock/Clock.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
+import type { GameSessionRepository } from '../repositories/GameSessionRepository.js';
 import type { GuestPlayerRepository } from '../repositories/GuestPlayerRepository.js';
 import type { ScoringRuleRepository } from '../repositories/ScoringRuleRepository.js';
-import type {
-  BootstrapSessionItem,
-  SyncRepository,
-} from '../repositories/SyncRepository.js';
+import type { SyncRepository } from '../repositories/SyncRepository.js';
 import type { UserRecord, UserRepository } from '../repositories/UserRepository.js';
 import type { IdempotencyStore } from '../security/IdempotencyStore.js';
 import {
@@ -13,6 +11,7 @@ import {
   AccountProfileSnapshot,
 } from '../values/AccountProfileSnapshot.js';
 import type { BootstrapFriendItem } from '../values/FriendRelationList.js';
+import type { BootstrapSessionItem } from '../values/GameSessionSnapshot.js';
 import type { BootstrapGuestClaimItem } from '../values/GuestClaimList.js';
 import type { GuestPlayerItem } from '../values/GuestPlayerRecord.js';
 import { InitialUploadPayload } from '../values/InitialUploadPayload.js';
@@ -51,6 +50,7 @@ export class SyncService {
   private readonly userRepository: UserRepository;
   private readonly guestPlayerRepository: GuestPlayerRepository;
   private readonly scoringRuleRepository: ScoringRuleRepository;
+  private readonly gameSessionRepository: GameSessionRepository;
   private readonly syncRepository: SyncRepository;
   private readonly idempotencyStore: IdempotencyStore;
   private readonly clock: Clock;
@@ -62,6 +62,7 @@ export class SyncService {
     readonly userRepository: UserRepository;
     readonly guestPlayerRepository: GuestPlayerRepository;
     readonly scoringRuleRepository: ScoringRuleRepository;
+    readonly gameSessionRepository: GameSessionRepository;
     readonly syncRepository: SyncRepository;
     readonly idempotencyStore: IdempotencyStore;
     readonly clock: Clock;
@@ -69,6 +70,7 @@ export class SyncService {
     this.userRepository = dependencies.userRepository;
     this.guestPlayerRepository = dependencies.guestPlayerRepository;
     this.scoringRuleRepository = dependencies.scoringRuleRepository;
+    this.gameSessionRepository = dependencies.gameSessionRepository;
     this.syncRepository = dependencies.syncRepository;
     this.idempotencyStore = dependencies.idempotencyStore;
     this.clock = dependencies.clock;
@@ -113,7 +115,9 @@ export class SyncService {
     const authRecords = await this.userRepository.listAuthByUserId(authenticatedUser.userId);
     const guests = await this.guestPlayerRepository.listByOwner(authenticatedUser.userId);
     const rules = await this.scoringRuleRepository.listByOwner(authenticatedUser.userId);
-    const sessions = await this.syncRepository.listVisibleActiveSessions(authenticatedUser.userId);
+    const sessions = await this.gameSessionRepository.listVisibleActiveSessions(
+      authenticatedUser.userId,
+    );
     const friends = await this.syncRepository.listFriendsByUser(authenticatedUser.userId);
     const guestClaims = await this.syncRepository.listGuestClaimsByUser(authenticatedUser.userId);
 

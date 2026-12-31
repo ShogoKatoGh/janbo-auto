@@ -53,13 +53,13 @@ export class ScoringRuleRepository {
   }
 
   /**
-   * 所有者ユーザー ID と計算ルール ID の複合主キーで1件取得する。
+   * 所有者ユーザー ID と計算ルール ID の複合主キーで計算ルール仕様を取得する。
    *
    * @param ownerUserId 所有ユーザー ID
    * @param scoringRuleId 計算ルール ID
-   * @returns 計算ルールレコード（不在時は null）
+   * @returns 計算ルール仕様（不在時は null）
    */
-  async findById(ownerUserId: string, scoringRuleId: string): Promise<ScoringRuleItem | null> {
+  async findSpecById(ownerUserId: string, scoringRuleId: string): Promise<ScoringRuleSpec | null> {
     const row = await this.gateway.queryFirst<RawScoringRuleRow>(
       `SELECT ${SELECT_SCORING_RULE_COLUMNS}
          FROM M_SCORING_RULE
@@ -70,7 +70,22 @@ export class ScoringRuleRepository {
     if (row === null) {
       return null;
     }
-    return new ScoringRuleSpec(row).toResponseItem();
+    return new ScoringRuleSpec(row);
+  }
+
+  /**
+   * 所有者ユーザー ID と計算ルール ID の複合主キーで1件取得する。
+   *
+   * @param ownerUserId 所有ユーザー ID
+   * @param scoringRuleId 計算ルール ID
+   * @returns 計算ルールレコード（不在時は null）
+   */
+  async findById(ownerUserId: string, scoringRuleId: string): Promise<ScoringRuleItem | null> {
+    const spec = await this.findSpecById(ownerUserId, scoringRuleId);
+    if (spec === null) {
+      return null;
+    }
+    return spec.toResponseItem();
   }
 
   /**
