@@ -1,4 +1,5 @@
 import { ApiError } from '../errors/ApiError.js';
+import { ClientIp } from '../http/ClientIp.js';
 import { JsonRequestBody } from '../http/JsonRequestBody.js';
 import type { BearerAuthenticator } from '../security/BearerAuthenticator.js';
 import type { AuthService } from '../services/AuthService.js';
@@ -59,14 +60,7 @@ export class AuthRoute {
     const headers = new Headers(baseHeaders);
     headers.set('Content-Type', 'application/json; charset=utf-8');
 
-    const cfIp = request.headers.get('CF-Connecting-IP');
-    const forwardedFor = request.headers.get('X-Forwarded-For');
-    const clientIp =
-      cfIp !== null && cfIp.trim().length > 0
-        ? cfIp.trim()
-        : forwardedFor !== null && forwardedFor.split(',')[0]?.trim().length
-          ? (forwardedFor.split(',')[0]?.trim() ?? 'direct')
-          : 'direct';
+    const clientIp = new ClientIp(request).toString();
 
     if (pathname === OTP_REQUEST_PATH) {
       const email = body.requireString('email');

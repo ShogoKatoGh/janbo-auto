@@ -1,11 +1,10 @@
 import type { D1DatabaseGateway } from '../db/D1DatabaseGateway.js';
 import { ApiError } from '../errors/ApiError.js';
-import { GuestClaimList } from '../values/GuestClaimList.js';
 import type { InitialUploadPayload } from '../values/InitialUploadPayload.js';
 import type { UtcTimestamp } from '../values/UtcTimestamp.js';
 
 /**
- * 初回ローカル統合（initial-upload）および初期一括取得用の引き継ぎ申請照会を担うリポジトリクラス。
+ * 初回ローカル統合（initial-upload）の D1 一括永続化を担うリポジトリクラス。
  */
 export class SyncRepository {
   private readonly gateway: D1DatabaseGateway;
@@ -48,44 +47,5 @@ export class SyncRepository {
       }
       throw error;
     }
-  }
-
-  /**
-   * 自己が申請者または承認対象者となる過去ゲスト一括引き継ぎ申請一覧を GuestClaimList として返す。
-   *
-   * @param userId 対象ユーザー ID
-   * @returns 引き継ぎ申請一覧クラス
-   */
-  async listGuestClaimsByUser(userId: string): Promise<GuestClaimList> {
-    const rows = await this.gateway.queryAll<{
-      CLAIM_REQUEST_ID: string;
-      OWNER_USER_ID: string;
-      GUEST_PLAYER_ID: string;
-      TARGET_USER_ID: string;
-      CLAIM_STATUS: string;
-      REQUESTED_DATETIME: string;
-      RESPONDED_DATETIME: string | null;
-      LOCK_VERSION: number;
-    }>(
-      `SELECT CLAIM_REQUEST_ID, OWNER_USER_ID, GUEST_PLAYER_ID, TARGET_USER_ID,
-              CLAIM_STATUS, REQUESTED_DATETIME, RESPONDED_DATETIME, LOCK_VERSION
-         FROM T_GUEST_CLAIM_REQUEST
-        WHERE OWNER_USER_ID = ?
-           OR TARGET_USER_ID = ?
-        ORDER BY REQUESTED_DATETIME DESC, CLAIM_REQUEST_ID ASC`,
-      [userId, userId],
-    );
-    return new GuestClaimList(
-      rows.map((row) => ({
-        claimRequestId: row.CLAIM_REQUEST_ID,
-        ownerUserId: row.OWNER_USER_ID,
-        guestPlayerId: row.GUEST_PLAYER_ID,
-        targetUserId: row.TARGET_USER_ID,
-        claimStatus: row.CLAIM_STATUS,
-        requestedDatetime: row.REQUESTED_DATETIME,
-        respondedDatetime: row.RESPONDED_DATETIME,
-        lockVersion: row.LOCK_VERSION,
-      })),
-    );
   }
 }

@@ -11,17 +11,21 @@ import { AccountDeletionRepository } from '../repositories/AccountDeletionReposi
 import { EmailOtpRepository } from '../repositories/EmailOtpRepository.js';
 import { FriendRelationRepository } from '../repositories/FriendRelationRepository.js';
 import { GameSessionRepository } from '../repositories/GameSessionRepository.js';
+import { GuestClaimRepository } from '../repositories/GuestClaimRepository.js';
 import { GuestPlayerRepository } from '../repositories/GuestPlayerRepository.js';
 import { RefreshTokenRepository } from '../repositories/RefreshTokenRepository.js';
 import { ScoringRuleRepository } from '../repositories/ScoringRuleRepository.js';
+import { SessionInviteRepository } from '../repositories/SessionInviteRepository.js';
 import { SyncRepository } from '../repositories/SyncRepository.js';
 import { UserRepository } from '../repositories/UserRepository.js';
 import { AccountRoute } from '../routes/AccountRoute.js';
 import { AuthRoute } from '../routes/AuthRoute.js';
 import { FriendRoute } from '../routes/FriendRoute.js';
+import { GuestClaimRoute } from '../routes/GuestClaimRoute.js';
 import { GuestRoute } from '../routes/GuestRoute.js';
 import { HealthRoute } from '../routes/HealthRoute.js';
 import { RuleRoute } from '../routes/RuleRoute.js';
+import { SessionInviteRoute } from '../routes/SessionInviteRoute.js';
 import { SessionRoute } from '../routes/SessionRoute.js';
 import { SyncRoute } from '../routes/SyncRoute.js';
 import { AesGcmCipher } from '../security/AesGcmCipher.js';
@@ -36,15 +40,19 @@ import { AccountService } from '../services/AccountService.js';
 import { AuthService } from '../services/AuthService.js';
 import { FriendService } from '../services/FriendService.js';
 import { GameSessionService } from '../services/GameSessionService.js';
+import { GuestClaimService } from '../services/GuestClaimService.js';
 import { GuestPlayerService } from '../services/GuestPlayerService.js';
 import { ScoringRuleService } from '../services/ScoringRuleService.js';
+import { SessionInviteService } from '../services/SessionInviteService.js';
 import { SyncService } from '../services/SyncService.js';
 
 const HEALTH_PATH = '/api/v1/health';
 const ACCOUNT_PATH = '/api/v1/account';
 const GUESTS_PATH = '/api/v1/guests';
+const GUEST_CLAIMS_PATH = '/api/v1/guest-claims';
 const RULES_PATH = '/api/v1/rules';
 const SESSIONS_PATH = '/api/v1/sessions';
+const INVITES_PATH = '/api/v1/invites';
 const FRIENDS_PATH = '/api/v1/friends';
 const AUTH_PATHS = new Set<string>([
   '/api/v1/auth/otp/request',
@@ -210,6 +218,7 @@ export class WorkerRouter {
     const scoringRuleRepository = new ScoringRuleRepository(gateway);
     const gameSessionRepository = new GameSessionRepository(gateway);
     const friendRelationRepository = new FriendRelationRepository(gateway);
+    const guestClaimRepository = new GuestClaimRepository(gateway);
     const syncRepository = new SyncRepository(gateway);
     const jwtTokenSigner = new JwtTokenSigner(
       this.config.requireJwtSigningSecret(),
@@ -223,6 +232,7 @@ export class WorkerRouter {
       scoringRuleRepository,
       gameSessionRepository,
       friendRelationRepository,
+      guestClaimRepository,
       syncRepository,
       idempotencyStore,
       clock,
@@ -327,6 +337,66 @@ export class WorkerRouter {
   }
 
   /**
+   * 過去ゲスト一括引き継ぎルート（/api/v1/guest-claims*）処理用の GuestClaimRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み GuestClaimRoute
+   */
+  createGuestClaimRoute(): GuestClaimRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const guestPlayerRepository = new GuestPlayerRepository(gateway);
+    const friendRelationRepository = new FriendRelationRepository(gateway);
+    const guestClaimRepository = new GuestClaimRepository(gateway);
+    const jwtTokenSigner = new JwtTokenSigner(
+      this.config.requireJwtSigningSecret(),
+      this.config.requirePublicBaseUrl(),
+    );
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const idempotencyStore = this.dependencies.idempotencyStore ?? new InMemoryIdempotencyStore();
+    const guestClaimService = new GuestClaimService({
+      guestClaimRepository,
+      guestPlayerRepository,
+      friendRelationRepository,
+      userRepository,
+      idempotencyStore,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new GuestClaimRoute(guestClaimService, bearerAuthenticator);
+  }
+
+  /**
+   * 対局招待 URL／QR ルート（/api/v1/sessions/:id/invites*・/api/v1/invites/:inviteToken/claim）処理用の SessionInviteRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み SessionInviteRoute
+   */
+  createSessionInviteRoute(): SessionInviteRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const gameSessionRepository = new GameSessionRepository(gateway);
+    const sessionInviteRepository = new SessionInviteRepository(gateway);
+    const friendRelationRepository = new FriendRelationRepository(gateway);
+    const jwtSecret = this.config.requireJwtSigningSecret();
+    const secretHasher = new SecretHasher(jwtSecret);
+    const jwtTokenSigner = new JwtTokenSigner(jwtSecret, this.config.requirePublicBaseUrl());
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const rateLimiter = this.dependencies.rateLimiter ?? new InMemoryRateLimiter();
+    const idempotencyStore = this.dependencies.idempotencyStore ?? new InMemoryIdempotencyStore();
+    const sessionInviteService = new SessionInviteService({
+      config: this.config,
+      gameSessionRepository,
+      sessionInviteRepository,
+      friendRelationRepository,
+      secretHasher,
+      rateLimiter,
+      idempotencyStore,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new SessionInviteRoute(sessionInviteService, bearerAuthenticator);
+  }
+
+  /**
    * HTTP リクエストを処理し、正常応答または統一エラー JSON 応答を返す。
    *
    * @param request 受信 HTTP リクエスト
@@ -382,12 +452,35 @@ export class WorkerRouter {
         return await this.createGuestRoute().handle(request, url.pathname, responseHeaders);
       }
 
+      if (
+        url.pathname === GUEST_CLAIMS_PATH ||
+        url.pathname.startsWith(`${GUEST_CLAIMS_PATH}/`)
+      ) {
+        return await this.createGuestClaimRoute().handle(request, url.pathname, responseHeaders);
+      }
+
       if (url.pathname === RULES_PATH || url.pathname.startsWith(`${RULES_PATH}/`)) {
         return await this.createRuleRoute().handle(request, url.pathname, responseHeaders);
       }
 
       if (url.pathname === SESSIONS_PATH || url.pathname.startsWith(`${SESSIONS_PATH}/`)) {
+        if (url.pathname.startsWith(`${SESSIONS_PATH}/`)) {
+          const remainder = url.pathname.slice(`${SESSIONS_PATH}/`.length);
+          const slashIndex = remainder.indexOf('/');
+          const subPath = slashIndex >= 0 ? remainder.slice(slashIndex) : '';
+          if (subPath === '/invites' || subPath.startsWith('/invites/')) {
+            return await this.createSessionInviteRoute().handle(
+              request,
+              url.pathname,
+              responseHeaders,
+            );
+          }
+        }
         return await this.createSessionRoute().handle(request, url.pathname, responseHeaders);
+      }
+
+      if (url.pathname.startsWith(`${INVITES_PATH}/`)) {
+        return await this.createSessionInviteRoute().handle(request, url.pathname, responseHeaders);
       }
 
       if (url.pathname === FRIENDS_PATH || url.pathname.startsWith(`${FRIENDS_PATH}/`)) {

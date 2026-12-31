@@ -1,5 +1,5 @@
 /**
- * bootstrap 応答用の過去ゲスト一括引き継ぎ申請 1 件レコード構造。
+ * bootstrap・引き継ぎ申請 API 共通の過去ゲスト一括引き継ぎ申請 1 件レコード構造。
  */
 export interface BootstrapGuestClaimItem {
   readonly claimRequestId: string;
@@ -10,6 +10,9 @@ export interface BootstrapGuestClaimItem {
   readonly requestedDatetime: string;
   readonly respondedDatetime: string | null;
   readonly lockVersion: number;
+  readonly guestPlayerName: string;
+  readonly ownerDisplayName: string;
+  readonly targetDisplayName: string;
 }
 
 /**
