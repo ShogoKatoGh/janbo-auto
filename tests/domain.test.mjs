@@ -23,6 +23,7 @@ import {
   PointValue,
   RankCounts,
   RawScore,
+  RuleAdjustment,
   ScoringRule,
   ScoringRuleList,
   SessionImportPlan,
@@ -465,6 +466,7 @@ describe('対局スコア帳・ポイント計算ルール (RULE-00100-001〜015
       memo: '',
       inputMode: 'raw',
       ruleId: 'rule-one-three',
+      ruleAdjustment: null,
       rate: 50,
       chipPrice: 200,
       feeSplitMode: 'games',
@@ -7016,5 +7018,286 @@ describe('複数対局一括マージ取込ルール (RULE-00400-012 / SCN-MJA-0
 
     // いずれの異常系後も既存データは無傷である
     assert.equal(dest.exportJson(), snapshot);
+  });
+});
+
+describe('対局別ルール調整 (RuleAdjustment) と対局一覧メンバー名検索フィルタ (RULE-00100-001 / RULE-00500-004)', () => {
+  it('RULE-00100-001: RuleAdjustment の4群検証・ベース一致時null正規化・ルール台帳非増加・計算/集計/JSON入出力互換を検証する', () => {
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+    for (const [id, name] of [
+      ['p1', '祥吾'],
+      ['p2', 'ふじ'],
+      ['p3', '亀井'],
+      ['p4', 'ぜに'],
+    ]) {
+      store.addPlayer({ id, name });
+    }
+    store.setSelfPlayer('p1');
+    const initialRuleCount = store.rules().count();
+    const baseRule = store.rules().getById('rule-one-three');
+
+    // ベースルールと全項目一致時は normalizeFor により null へ正規化される
+    const noDiff = new RuleAdjustment({
+      roundingUnit: baseRule.roundingUnit(),
+      roundingMethod: baseRule.roundingMethod(),
+      tieRule: baseRule.tieRule(),
+      tobiEnabled: baseRule.tobiEnabled(),
+      tobiBonus: baseRule.tobiBonus(),
+      hakoshita: baseRule.hakoshita(),
+      yakitoriEnabled: baseRule.yakitoriEnabled(),
+      yakitoriPenalty: baseRule.yakitoriPenalty(),
+      yakitoriMode: baseRule.yakitoriMode(),
+    }).normalizeFor(baseRule);
+    assert.equal(noDiff, null);
+
+    // 許可外キー・空オブジェクト・端数片側欠落・負値・未知区分値はエラーで拒否される
+    assert.throws(() => new RuleAdjustment({}), /1項目以上の差分指定/);
+    assert.throws(() => new RuleAdjustment({ startPoints: 30000 }), /許可されていない項目/);
+    assert.throws(() => new RuleAdjustment({ roundingUnit: 100 }), /両方まとめて指定/);
+    assert.throws(() => new RuleAdjustment({ tieRule: 'unknown' }), /未定義の同点処理区分/);
+    assert.throws(() => new RuleAdjustment({ tobiBonus: -10 }), /トビ賞ptは0以上/);
+    assert.throws(() => new RuleAdjustment({ yakitoriPenalty: -5 }), /焼き鳥ペナルティptは0以上/);
+
+    // 4群すべてをベースルールから調整した対局を作成（ルール台帳は増えない）
+    const adjustment = new RuleAdjustment({
+      roundingUnit: 100,
+      roundingMethod: 'none',
+      tieRule: 'seat',
+      tobiEnabled: true,
+      tobiBonus: 20,
+      hakoshita: false,
+      yakitoriEnabled: true,
+      yakitoriPenalty: 15,
+      yakitoriMode: 'top',
+    }).normalizeFor(baseRule);
+    assert.ok(adjustment instanceof RuleAdjustment);
+
+    const session = store.createSession({
+      id: 'sess-adj-1',
+      date: '2026-12-30',
+      ruleId: 'rule-one-three',
+      ruleAdjustment: adjustment,
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    assert.equal(store.rules().count(), initialRuleCount, '対局別ルール調整で計算ルール台帳は増えない');
+    assert.equal(session.hasRuleAdjustment(), true);
+
+    const effective = session.resolveRule(store.rules());
+    assert.equal(effective.roundingUnit(), 100);
+    assert.equal(effective.roundingMethod(), 'none');
+    assert.equal(effective.tieRule(), 'seat');
+    assert.equal(effective.tobiBonus().value(), 20);
+    assert.equal(effective.hakoshita(), false);
+    assert.equal(effective.yakitoriEnabled(), true);
+    assert.equal(effective.yakitoriPenalty().value(), 15);
+    assert.match(effective.formatAdjustmentSummary(), /焼鳥:15pt.*飛賞:20pt・箱下なし.*同点:席順優先.*100点まで/);
+
+    // 調整後ルール（100点まで・席順優先・箱下なし・トビ賞20pt・焼き鳥15pt）で半荘計算される
+    const game = store.addHalfGame('sess-adj-1', {
+      id: 'g-adj-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 45300, bustedBy: null, yakitori: false },
+        { playerId: 'p2', seatOrder: 1, rawScore: 28700, bustedBy: null, yakitori: false },
+        { playerId: 'p3', seatOrder: 2, rawScore: 28700, bustedBy: null, yakitori: true },
+        { playerId: 'p4', seatOrder: 3, rawScore: -2700, bustedBy: 'p1', yakitori: true },
+      ],
+    });
+    const calc = game.calculate(effective);
+    // p2とp3は28700同点で席順優先によりp2=2位(+10), p3=3位(-10)
+    assert.equal(calc.entryResultFor('p2').rank, 2);
+    assert.equal(calc.entryResultFor('p3').rank, 3);
+    assert.equal(calc.entryResultFor('p4').tobiPoint.value(), -20);
+    assert.equal(calc.entryResultFor('p1').tobiPoint.value(), 20);
+    assert.equal(calc.entryResultFor('p3').yakitoriPoint.value(), -15);
+    assert.equal(calc.entryResultFor('p4').yakitoriPoint.value(), -15);
+    assert.equal(calc.entryResultFor('p1').yakitoriPoint.value(), 30);
+    assert.equal(calc.pointSum.isZero(), true);
+
+    // ポイント入力セッションに ruleAdjustment を指定するとエラーで拒否される
+    assert.throws(
+      () =>
+        store.createSession({
+          id: 'sess-pt-invalid',
+          date: '2026-12-30',
+          inputMode: 'point',
+          ruleId: null,
+          ruleAdjustment: adjustment,
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+          rate: 50,
+          chipPrice: 100,
+        }),
+      /ポイント入力の対局セッションに対局別ルール調整は指定できない/
+    );
+
+    // 全バックアップJSONおよび単一対局JSONの入出力で ruleAdjustment が欠損なく保持され、他端末でもルール台帳が増えない
+    const backupJson = store.exportJson();
+    const restored = new JanboStore();
+    restored.importJson(backupJson, { confirmed: true });
+    assert.equal(restored.rules().count(), initialRuleCount);
+    assert.equal(restored.sessions().getById('sess-adj-1').hasRuleAdjustment(), true);
+    assert.deepEqual(
+      restored.sessions().getById('sess-adj-1').ruleAdjustment().toRecord(),
+      adjustment.toRecord()
+    );
+
+    const sessionJson = store.exportSessionJson('sess-adj-1');
+    const otherDevice = new JanboStore();
+    otherDevice.initializeEmpty({ confirmed: true });
+    const importRes = otherDevice.importSessionJson(sessionJson, { confirmed: true });
+    assert.equal(importRes.imported, true);
+    assert.equal(otherDevice.rules().count(), initialRuleCount, '単一対局JSON取込時もベースルールへ紐付きルール台帳は増えない');
+    assert.equal(otherDevice.sessions().getById('sess-adj-1').hasRuleAdjustment(), true);
+    assert.deepEqual(
+      otherDevice.sessions().getById('sess-adj-1').ruleAdjustment().toRecord(),
+      adjustment.toRecord()
+    );
+
+    // 旧形式バックアップJSON（ruleAdjustment項目なし）の互換読込と、ベース一致調整の手編集JSON正規化
+    const legacyBackup = JSON.parse(backupJson);
+    delete legacyBackup.sessions[0].ruleAdjustment;
+    legacyBackup.halfGames = [];
+    legacyBackup.halfGameEntries = [];
+    const legacyStore = new JanboStore();
+    legacyStore.importJson(JSON.stringify(legacyBackup), { confirmed: true });
+    assert.equal(legacyStore.sessions().getById('sess-adj-1').hasRuleAdjustment(), false);
+
+    const redundantBackup = JSON.parse(backupJson);
+    redundantBackup.sessions[0].ruleAdjustment = {
+      tieRule: baseRule.tieRule(),
+      roundingUnit: baseRule.roundingUnit(),
+      roundingMethod: baseRule.roundingMethod(),
+    };
+    redundantBackup.halfGames = [];
+    redundantBackup.halfGameEntries = [];
+    const redundantStore = new JanboStore();
+    redundantStore.importJson(JSON.stringify(redundantBackup), { confirmed: true });
+    assert.equal(redundantStore.sessions().getById('sess-adj-1').hasRuleAdjustment(), false);
+
+    // 複数対局一括マージ（importBatchSessions）でも ruleAdjustment が保持され、ルール台帳は増えない
+    const batchDest = new JanboStore();
+    batchDest.initializeEmpty({ confirmed: true });
+    const batchRes = batchDest.importBatchSessions([backupJson], {
+      confirmed: true,
+      sourceKind: 'backup',
+    });
+    assert.equal(batchRes.imported, true);
+    assert.equal(batchDest.rules().count(), initialRuleCount);
+    assert.equal(batchDest.sessions().getById('sess-adj-1').hasRuleAdjustment(), true);
+
+    // PlayerCareerDetail（飛び率）は実効ルール（ベース＋ruleAdjustment）を参照する（Mリーグ=トビOFFにトビON調整）
+    const careerStore = new JanboStore();
+    careerStore.initializeEmpty({ confirmed: true });
+    for (const [id, name] of [
+      ['p1', '祥吾'],
+      ['p2', 'ふじ'],
+      ['p3', '亀井'],
+      ['p4', 'ぜに'],
+    ]) {
+      careerStore.addPlayer({ id, name });
+    }
+    careerStore.createSession({
+      id: 'sess-tobi-adj',
+      date: '2026-12-28',
+      ruleId: 'rule-mleague',
+      ruleAdjustment: { tobiEnabled: true, tobiBonus: 10, hakoshita: true },
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    careerStore.addHalfGame('sess-tobi-adj', {
+      id: 'g-tobi-1',
+      entries: [
+        { playerId: 'p1', seatOrder: 0, rawScore: 45000, bustedBy: null, yakitori: false },
+        { playerId: 'p2', seatOrder: 1, rawScore: 30000, bustedBy: null, yakitori: false },
+        { playerId: 'p3', seatOrder: 2, rawScore: 27000, bustedBy: null, yakitori: false },
+        { playerId: 'p4', seatOrder: 3, rawScore: -2000, bustedBy: 'p1', yakitori: false },
+      ],
+    });
+    const careerP4 = careerStore.playerCareerDetail({ playerId: 'p4', referenceDate: '2026-12-31' });
+    assert.equal(careerP4.tobiRateText(), '100.0%');
+
+    // ベースルール更新（updateRule）時に ruleAdjustment を維持した実効ルールで完了状態同期が走る
+    const firstTransfer = careerStore.settleSession('sess-tobi-adj').transferAt(0);
+    careerStore.toggleTransferSettled('sess-tobi-adj', firstTransfer.fromPlayerId(), firstTransfer.toPlayerId());
+    assert.equal(careerStore.settleSession('sess-tobi-adj').transferAt(0).isSettled(), true);
+    const mlRule = careerStore.rules().getById('rule-mleague');
+    careerStore.updateRule('rule-mleague', {
+      ...mlRule.toRecord(),
+      uma: [20, 10, -10, -20],
+    });
+    assert.equal(careerStore.sessions().getById('sess-tobi-adj').hasRuleAdjustment(), true);
+    assert.equal(careerStore.settleSession('sess-tobi-adj').transferAt(0).isSettled(), false);
+
+    // updateSettings でベース計算ルールを変更すると ruleAdjustment がリセットされる
+    careerStore.updateSessionSettings('sess-tobi-adj', {
+      date: '2026-12-28',
+      memo: '',
+      inputMode: 'raw',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+    });
+    assert.equal(careerStore.sessions().getById('sess-tobi-adj').hasRuleAdjustment(), false);
+  });
+
+  it('RULE-00500-004: GameSessionList.filter のメンバー名検索（単一・複数AND・大小無視・期間/ルール併用・型異常）を検証する', () => {
+    const store = new JanboStore();
+    store.initializeEmpty({ confirmed: true });
+    for (const [id, name] of [
+      ['p1', 'Alice'],
+      ['p2', 'ふじ'],
+      ['p3', '亀井'],
+      ['p4', 'ぜに'],
+      ['p5', '黒瀬'],
+    ]) {
+      store.addPlayer({ id, name });
+    }
+    store.createSession({
+      id: 's1',
+      date: '2026-12-30',
+      ruleId: 'rule-one-three',
+      playerIds: ['p1', 'p2', 'p3', 'p4'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    store.createSession({
+      id: 's2',
+      date: '2026-11-15',
+      ruleId: 'rule-mleague',
+      playerIds: ['p1', 'p2', 'p3', 'p5'],
+      rate: 50,
+      chipPrice: 100,
+    });
+    store.createSession({
+      id: 's3',
+      date: '2026-12-20',
+      inputMode: 'point',
+      ruleId: null,
+      playerIds: ['p2', 'p3', 'p4', 'p5'],
+      rate: 50,
+      chipPrice: 100,
+    });
+
+    assert.deepEqual(
+      [...store.filterSessions({ memberQuery: 'alice' })].map((s) => s.id()),
+      ['s1', 's2']
+    );
+    assert.deepEqual(
+      [...store.filterSessions({ memberQuery: 'ふじ　黒瀬' })].map((s) => s.id()),
+      ['s2', 's3']
+    );
+    assert.deepEqual(
+      [...store.filterSessions({ memberQuery: '黒瀬', period: 'thisMonth', referenceDate: '2026-12-31' })].map(
+        (s) => s.id()
+      ),
+      ['s3']
+    );
+    assert.deepEqual(
+      [...store.filterSessions({ ruleId: GameSession.POINT_INPUT_FILTER_ID })].map((s) => s.id()),
+      ['s3']
+    );
+    assert.throws(() => store.filterSessions({ memberQuery: 123 }), /メンバー検索語は文字列/);
   });
 });
