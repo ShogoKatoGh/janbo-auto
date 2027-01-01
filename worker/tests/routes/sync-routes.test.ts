@@ -257,7 +257,15 @@ describe('初回ローカル統合（initial-upload）および初期取得（bo
     expect(uploadRes.status).toBe(200);
     const uploadBody = (await uploadRes.json()) as {
       mutationId: string;
-      uploaded: { guestCount: number; ruleCount: number; sessionCount: number; halfGameCount: number };
+      uploaded: {
+        guestCount: number;
+        ruleCount: number;
+        sessionCount: number;
+        halfGameCount: number;
+        freeRuleCount: number;
+        freeSessionCount: number;
+        freeGameCount: number;
+      };
     };
     expect(uploadBody).toEqual({
       mutationId: 'mut-initial-001',
@@ -266,6 +274,9 @@ describe('初回ローカル統合（initial-upload）および初期取得（bo
         ruleCount: 1,
         sessionCount: 2,
         halfGameCount: 2,
+        freeRuleCount: 0,
+        freeSessionCount: 0,
+        freeGameCount: 0,
       },
     });
 
@@ -742,5 +753,195 @@ describe('初回ローカル統合（initial-upload）および初期取得（bo
     expect(sanmaRotate5Session?.appliedRule).toBeNull();
     expect(sanmaRotate5Session?.participants).toHaveLength(5);
     expect(sanmaRotate5Session?.halfGames[0]?.entries).toHaveLength(3);
+  });
+
+  it('initial-upload と bootstrap がフリー雀荘モード（freeRules・freeSessions・T_FREE_GAME）のアップロード・バリデーション・所有者分離・DELETED除外を厳格制御する', async () => {
+    const nowIso = clock.now().toIsoString();
+    appleClient.register({
+      idToken: 'apple-sync-free',
+      subjectId: 'sub-sync-free',
+      audience: 'io.github.shogokatogh.tenbako',
+      email: 'sync-free@example.com',
+      isPrivateEmail: false,
+      refreshToken: 'rt-sync-free',
+    });
+    const login = (await (
+      await callApi('POST', '/api/v1/auth/apple', {
+        idToken: 'apple-sync-free',
+        authorizationCode: 'code:sub-sync-free',
+        deviceName: 'iOS App',
+        displayName: 'フリー同期太郎',
+      })
+    ).json()) as { accessToken: string; user: { userId: string } };
+    const meId = login.user.userId;
+
+    const buildFreeUploadPayload = (mutationId: string) => ({
+      mutationId,
+      selfPlayerId: null,
+      players: [],
+      rules: [],
+      sessions: [],
+      freeRules: [
+        {
+          id: 'fr-up-4',
+          name: 'フリー4人 (点5)',
+          tablePlayerCount: 4,
+          isPreset: true,
+          rate: 50,
+          chipPrice: 100,
+          gameFee: 400,
+          topPrizeFee: 200,
+        },
+        {
+          id: 'fr-up-3',
+          name: 'フリー3人 (点5)',
+          tablePlayerCount: 3,
+          isPreset: false,
+          rate: 50,
+          chipPrice: 200,
+          gameFee: 300,
+          topPrizeFee: 200,
+        },
+      ],
+      freeSessions: [
+        {
+          id: 'fs-up-4',
+          date: '2026-04-05',
+          freeRuleId: 'fr-up-4',
+          appliedRuleName: 'フリー4人 (点5)',
+          tablePlayerCount: 4,
+          rate: 50,
+          chipPrice: 100,
+          gameFee: 400,
+          topPrizeFee: 200,
+          chipDelta: 3,
+          manualTotalFee: null,
+          memo: '渋谷フリー',
+          games: [
+            { id: 'fg-up-1', gameNumber: 1, finishRank: 1, point: 42.5 },
+            { id: 'fg-up-2', gameNumber: 2, finishRank: 4, point: -31.0 },
+          ],
+        },
+        {
+          id: 'fs-up-3',
+          date: '2026-04-06',
+          freeRuleId: 'fr-up-3',
+          appliedRuleName: 'フリー3人 (点5)',
+          tablePlayerCount: 3,
+          rate: 50,
+          chipPrice: 200,
+          gameFee: 300,
+          topPrizeFee: 200,
+          chipDelta: -2,
+          manualTotalFee: 800,
+          memo: '',
+          games: [{ id: 'fg-up-3', finishRank: 3, point: -18.5 }],
+        },
+      ],
+    });
+
+    // 不正型・不正値バリデーション（400 かつ DB 無変更）
+    const nullFreeRules = { ...buildFreeUploadPayload('m-f-bad-1'), freeRules: null };
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', nullFreeRules, login.accessToken)).status).toBe(400);
+
+    const badFreeSessionsType = { ...buildFreeUploadPayload('m-f-bad-2'), freeSessions: 'invalid' };
+    expect(
+      (await callApi('POST', '/api/v1/sync/initial-upload', badFreeSessionsType, login.accessToken))
+        .status,
+    ).toBe(400);
+
+    const bad3pRank4 = buildFreeUploadPayload('m-f-bad-3');
+    bad3pRank4.freeSessions[1]!.games[0]!.finishRank = 4;
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', bad3pRank4, login.accessToken)).status).toBe(400);
+
+    const badPointPrecision = buildFreeUploadPayload('m-f-bad-4');
+    badPointPrecision.freeSessions[0]!.games[0]!.point = 12.34;
+    expect(
+      (await callApi('POST', '/api/v1/sync/initial-upload', badPointPrecision, login.accessToken))
+        .status,
+    ).toBe(400);
+
+    const badDupGameId = buildFreeUploadPayload('m-f-bad-5');
+    badDupGameId.freeSessions[1]!.games[0]!.id = 'fg-up-1';
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', badDupGameId, login.accessToken)).status).toBe(400);
+
+    const badNegManual = buildFreeUploadPayload('m-f-bad-6');
+    badNegManual.freeSessions[1]!.manualTotalFee = -10;
+    expect((await callApi('POST', '/api/v1/sync/initial-upload', badNegManual, login.accessToken)).status).toBe(400);
+
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_FREE_SESSION`))?.cnt,
+    ).toBe(0);
+
+    // 正常アップロード
+    const okPayload = buildFreeUploadPayload('m-f-ok-1');
+    const upRes = await callApi('POST', '/api/v1/sync/initial-upload', okPayload, login.accessToken);
+    expect(upRes.status).toBe(200);
+    expect(await upRes.json()).toEqual({
+      mutationId: 'm-f-ok-1',
+      uploaded: {
+        guestCount: 0,
+        ruleCount: 0,
+        sessionCount: 0,
+        halfGameCount: 0,
+        freeRuleCount: 2,
+        freeSessionCount: 2,
+        freeGameCount: 3,
+      },
+    });
+
+    // 他者所有フリーデータおよび本人所有 DELETED フリー対局を投入し、bootstrap から除外されることを検証
+    await gateway.executeBatch([
+      {
+        sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-free-other', 'FOTH2345', '他者太郎', 'ACTIVE', ?, NULL, 1, ?, ?)`,
+        bindings: [nowIso, nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO M_FREE_RULE (OWNER_USER_ID, FREE_RULE_ID, RULE_NAME, TABLE_PLAYER_COUNT, PRESET_FLG, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, GAME_FEE_AMOUNT, TOP_PRIZE_FEE_AMOUNT, DISPLAY_ORDER, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-free-other', 'fr-other', '他者フリールール', 4, 0, 100, 500, 600, 200, 0, 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_FREE_SESSION (FREE_SESSION_ID, OWNER_USER_ID, GAME_DATE, FREE_RULE_ID, APPLIED_RULE_NAME, APPLIED_TABLE_PLAYER_COUNT, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, GAME_FEE_AMOUNT, TOP_PRIZE_FEE_AMOUNT, CHIP_DELTA_COUNT, MANUAL_TOTAL_FEE_AMOUNT, MEMO_TEXT, SESSION_STATUS, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('fs-other-secret', 'u-free-other', '2026-04-07', 'fr-other', '他者フリールール', 4, 100, 500, 600, 200, 0, NULL, '秘密', 'ACTIVE', NULL, 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_FREE_SESSION (FREE_SESSION_ID, OWNER_USER_ID, GAME_DATE, FREE_RULE_ID, APPLIED_RULE_NAME, APPLIED_TABLE_PLAYER_COUNT, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, GAME_FEE_AMOUNT, TOP_PRIZE_FEE_AMOUNT, CHIP_DELTA_COUNT, MANUAL_TOTAL_FEE_AMOUNT, MEMO_TEXT, SESSION_STATUS, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('fs-my-deleted', ?, '2026-04-07', 'fr-up-4', 'フリー4人 (点5)', 4, 50, 100, 400, 200, 0, NULL, '削除済', 'DELETED', ?, 2, ?, ?)`,
+        bindings: [meId, nowIso, nowIso, nowIso],
+      },
+    ]);
+
+    const bootRes = await callApi('GET', '/api/v1/sync/bootstrap', undefined, login.accessToken);
+    expect(bootRes.status).toBe(200);
+    const rawBootText = await bootRes.text();
+    expect(rawBootText).not.toContain('fr-other');
+    expect(rawBootText).not.toContain('fs-other-secret');
+    expect(rawBootText).not.toContain('fs-my-deleted');
+
+    const bootBody = JSON.parse(rawBootText) as {
+      freeRules: Array<{ freeRuleId: string; displayOrder: number; tablePlayerCount: number }>;
+      freeSessions: Array<{
+        freeSessionId: string;
+        appliedTablePlayerCount: number;
+        manualTotalFeeAmount: number | null;
+        games: Array<{ halfGameNo: number; freeGameId: string; finishRankNo: number; directPointTenth: number }>;
+      }>;
+    };
+    expect(bootBody.freeRules.map((r) => [r.freeRuleId, r.displayOrder, r.tablePlayerCount])).toEqual([
+      ['fr-up-4', 0, 4],
+      ['fr-up-3', 1, 3],
+    ]);
+    expect(bootBody.freeSessions.map((s) => s.freeSessionId)).toEqual(['fs-up-3', 'fs-up-4']);
+    expect(bootBody.freeSessions[0]?.manualTotalFeeAmount).toBe(800);
+    expect(bootBody.freeSessions[0]?.games).toEqual([
+      { halfGameNo: 1, freeGameId: 'fg-up-3', finishRankNo: 3, directPointTenth: -185, lockVersion: 1 },
+    ]);
+    expect(bootBody.freeSessions[1]?.games).toEqual([
+      { halfGameNo: 1, freeGameId: 'fg-up-1', finishRankNo: 1, directPointTenth: 425, lockVersion: 1 },
+      { halfGameNo: 2, freeGameId: 'fg-up-2', finishRankNo: 4, directPointTenth: -310, lockVersion: 1 },
+    ]);
   });
 });

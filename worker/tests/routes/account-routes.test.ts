@@ -268,6 +268,47 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
               VALUES (?, 'rule-w-1', 'ワンスリー', 'FOUR_PLAYER', 1, 25000, 30000, 300, 100, -100, -300, 1000, 'goshya', 'split', 1, 100, 1, 0, 0, 'top', 0, 1, ?, ?)`,
         bindings: [withdrawId, nowIso, nowIso],
       },
+      // 退会者所有・他者所有のフリー計算ルールおよびフリー対局（ACTIVE/DELETED 双方）+ フリー半荘
+      {
+        sql: `INSERT INTO M_FREE_RULE (OWNER_USER_ID, FREE_RULE_ID, RULE_NAME, TABLE_PLAYER_COUNT, PRESET_FLG, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, GAME_FEE_AMOUNT, TOP_PRIZE_FEE_AMOUNT, DISPLAY_ORDER, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES (?, 'frule-w-1', '退会者点5', 4, 1, 50, 100, 400, 200, 0, 1, ?, ?)`,
+        bindings: [withdrawId, nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO M_FREE_RULE (OWNER_USER_ID, FREE_RULE_ID, RULE_NAME, TABLE_PLAYER_COUNT, PRESET_FLG, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, GAME_FEE_AMOUNT, TOP_PRIZE_FEE_AMOUNT, DISPLAY_ORDER, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('u-other', 'frule-o-1', '花子点5', 4, 1, 50, 100, 400, 200, 0, 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_FREE_SESSION (FREE_SESSION_ID, OWNER_USER_ID, GAME_DATE, FREE_RULE_ID, APPLIED_RULE_NAME, APPLIED_TABLE_PLAYER_COUNT, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, GAME_FEE_AMOUNT, TOP_PRIZE_FEE_AMOUNT, CHIP_DELTA_COUNT, MANUAL_TOTAL_FEE_AMOUNT, MEMO_TEXT, SESSION_STATUS, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('fs-w-active', ?, '2026-03-31', 'frule-w-1', '退会者点5', 4, 50, 100, 400, 200, 2, NULL, '有効フリー', 'ACTIVE', NULL, 1, ?, ?)`,
+        bindings: [withdrawId, nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_FREE_GAME (FREE_SESSION_ID, HALF_GAME_NO, FREE_GAME_ID, FINISH_RANK_NO, DIRECT_POINT_TENTH, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('fs-w-active', 1, 'fg-w-active-1', 1, 310, 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_FREE_SESSION (FREE_SESSION_ID, OWNER_USER_ID, GAME_DATE, FREE_RULE_ID, APPLIED_RULE_NAME, APPLIED_TABLE_PLAYER_COUNT, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, GAME_FEE_AMOUNT, TOP_PRIZE_FEE_AMOUNT, CHIP_DELTA_COUNT, MANUAL_TOTAL_FEE_AMOUNT, MEMO_TEXT, SESSION_STATUS, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('fs-w-deleted', ?, '2026-03-25', 'frule-w-1', '退会者点5', 4, 50, 100, 400, 200, 0, NULL, '削除済フリー', 'DELETED', ?, 2, ?, ?)`,
+        bindings: [withdrawId, nowIso, nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_FREE_GAME (FREE_SESSION_ID, HALF_GAME_NO, FREE_GAME_ID, FINISH_RANK_NO, DIRECT_POINT_TENTH, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('fs-w-deleted', 1, 'fg-w-deleted-1', 4, -400, 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_FREE_SESSION (FREE_SESSION_ID, OWNER_USER_ID, GAME_DATE, FREE_RULE_ID, APPLIED_RULE_NAME, APPLIED_TABLE_PLAYER_COUNT, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, GAME_FEE_AMOUNT, TOP_PRIZE_FEE_AMOUNT, CHIP_DELTA_COUNT, MANUAL_TOTAL_FEE_AMOUNT, MEMO_TEXT, SESSION_STATUS, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('fs-other-keep', 'u-other', '2026-03-31', 'frule-o-1', '花子点5', 4, 50, 100, 400, 200, 0, NULL, '花子フリー', 'ACTIVE', NULL, 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
+      {
+        sql: `INSERT INTO T_FREE_GAME (FREE_SESSION_ID, HALF_GAME_NO, FREE_GAME_ID, FINISH_RANK_NO, DIRECT_POINT_TENTH, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('fs-other-keep', 1, 'fg-other-keep-1', 2, 120, 1, ?, ?)`,
+        bindings: [nowIso, nowIso],
+      },
       // 共有対局（SHARED, ACTIVE）
       {
         sql: `INSERT INTO T_GAME_SESSION (GAME_SESSION_ID, GAME_DATE, GAME_FORMAT_TYPE, VENUE_NAME, INPUT_MODE_TYPE, SCORING_RULE_ID, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, TABLE_FEE_SPLIT_TYPE, MEMO_TEXT, SHARE_SCOPE_TYPE, SESSION_STATUS, CREATED_USER_ID, DELETED_USER_ID, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
@@ -411,6 +452,15 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     expect(
       (await gateway.queryFirst<{ CLAIM_STATUS: string }>(`SELECT CLAIM_STATUS FROM T_GUEST_CLAIM_REQUEST WHERE CLAIM_REQUEST_ID = 'claim-target-pending'`))?.CLAIM_STATUS,
     ).toBe('PENDING');
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_FREE_SESSION WHERE OWNER_USER_ID = ?`, [withdrawId]))?.cnt,
+    ).toBe(2);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_FREE_GAME WHERE FREE_SESSION_ID IN ('fs-w-active', 'fs-w-deleted')`))?.cnt,
+    ).toBe(2);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM M_FREE_RULE WHERE OWNER_USER_ID = ?`, [withdrawId]))?.cnt,
+    ).toBe(1);
 
     // 1. Apple /auth/revoke 失敗時は 503 で停止し DB に一切変更がないこと
     appleClient.setFailRevoke(true);
@@ -495,7 +545,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     );
     expect(sharedEntries?.cnt).toBe(1);
 
-    // 手順②検証: 単独 PRIVATE 対局（ACTIVE・DELETED 双方）が完全物理削除
+    // 手順②検証: 単独 PRIVATE 対局（ACTIVE・DELETED 双方）および退会者所有フリー対局（ACTIVE・DELETED 双方）・フリー半荘が完全物理削除され、他者所有フリー対局は保全
     const remainingPrivate = await gateway.queryFirst<{ cnt: number }>(
       `SELECT COUNT(*) AS cnt FROM T_GAME_SESSION WHERE GAME_SESSION_ID IN ('s-priv-active', 's-priv-deleted')`,
     );
@@ -504,6 +554,18 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
       `SELECT COUNT(*) AS cnt FROM T_SESSION_PUBLIC_SHARE WHERE GAME_SESSION_ID = 's-priv-active'`,
     );
     expect(remainingPublicShares?.cnt).toBe(0);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_FREE_GAME WHERE FREE_SESSION_ID IN ('fs-w-active', 'fs-w-deleted')`))?.cnt,
+    ).toBe(0);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_FREE_SESSION WHERE OWNER_USER_ID = ?`, [withdrawId]))?.cnt,
+    ).toBe(0);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_FREE_SESSION WHERE FREE_SESSION_ID = 'fs-other-keep'`))?.cnt,
+    ).toBe(1);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_FREE_GAME WHERE FREE_GAME_ID = 'fg-other-keep-1'`))?.cnt,
+    ).toBe(1);
 
     // 手順③検証: TARGET=退会者の PENDING 申請は CANCELLED 化、OWNER=退会者の申請は全件物理削除
     const remainingClaims = await gateway.queryAll<{
@@ -529,6 +591,12 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     expect(
       (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM M_SCORING_RULE WHERE OWNER_USER_ID = ?`, [withdrawId]))?.cnt,
     ).toBe(0);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM M_FREE_RULE WHERE OWNER_USER_ID = ?`, [withdrawId]))?.cnt,
+    ).toBe(0);
+    expect(
+      (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM M_FREE_RULE WHERE OWNER_USER_ID = 'u-other'`))?.cnt,
+    ).toBe(1);
     expect(
       (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM M_USER_AUTH WHERE USER_ID = ?`, [withdrawId]))?.cnt,
     ).toBe(0);
