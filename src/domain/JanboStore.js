@@ -1,3 +1,10 @@
+import { FreeCareerDetail } from './FreeCareerDetail.js';
+import { FreeGame } from './FreeGame.js';
+import { FreeRule } from './FreeRule.js';
+import { FreeRuleList } from './FreeRuleList.js';
+import { FreeSession } from './FreeSession.js';
+import { FreeSessionImportPlan } from './FreeSessionImportPlan.js';
+import { FreeSessionList } from './FreeSessionList.js';
 import { GameDate } from './GameDate.js';
 import { GameFormat } from './GameFormat.js';
 import { GameSession } from './GameSession.js';
@@ -13,7 +20,7 @@ import { SessionImportPlan } from './SessionImportPlan.js';
 import { BatchSessionImportPlan } from './BatchSessionImportPlan.js';
 
 /**
- * 雀卓の7つの論理データストアと永続化・バックアップ復元を統合管理するルートストアである。
+ * 雀卓の10の論理データストア（セット関連7ストアおよびフリー関連3ストア）と永続化・バックアップ復元を統合管理するルートストアである。
  * ローカルストレージ読込・即時保存、横断参照整合性保護、初回自分登録、JSON一括検証復元、および全データ初期化を担う。
  */
 export class JanboStore {
@@ -29,6 +36,16 @@ export class JanboStore {
   #sessions;
   /** @type {string|null} */
   #currentSessionId;
+  /** @type {FreeRuleList} */
+  #freeRules;
+  /** @type {FreeSessionList} */
+  #freeSessions;
+  /** @type {string|null} */
+  #currentFreeSessionId;
+  /** @type {number} */
+  #sessionOrderSeq;
+  /** @type {Map<string, number>} */
+  #sessionOrderByKey;
 
   /**
    * ストレージ接続先と保存キーを受け取り統合ストアオブジェクトを生成する。
@@ -52,6 +69,11 @@ export class JanboStore {
     this.#rules = new ScoringRuleList();
     this.#sessions = new GameSessionList();
     this.#currentSessionId = null;
+    this.#freeRules = new FreeRuleList();
+    this.#freeSessions = new FreeSessionList();
+    this.#currentFreeSessionId = null;
+    this.#sessionOrderSeq = 0;
+    this.#sessionOrderByKey = new Map();
   }
 
   /**
@@ -181,6 +203,339 @@ export class JanboStore {
     this.#currentSessionId = session.id();
     this.save();
     return session;
+  }
+
+  /**
+   * フリー計算ルール台帳一覧オブジェクトを返す。
+   * @returns {FreeRuleList} フリー計算ルール台帳一覧
+   */
+  freeRules() {
+    return this.#freeRules;
+  }
+
+  /**
+   * フリー対局セッション一覧オブジェクトを返す。
+   * @returns {FreeSessionList} フリー対局セッション一覧
+   */
+  freeSessions() {
+    return this.#freeSessions;
+  }
+
+  /**
+   * 現在選択中のフリー対局セッションIDを返す（0件または未選択時は `null`）。
+   * @returns {string|null} 選択中フリー対局セッションID
+   */
+  currentFreeSessionId() {
+    return this.#currentFreeSessionId;
+  }
+
+  /**
+   * 現在選択中のフリー対局セッションオブジェクトを返す（未選択時は `null`）。
+   * @returns {FreeSession|null} 選択中フリー対局セッション
+   */
+  currentFreeSession() {
+    if (this.#currentFreeSessionId === null) {
+      return null;
+    }
+    return this.#freeSessions.getById(this.#currentFreeSessionId);
+  }
+
+  /**
+   * 選択中のフリー対局セッションを切り替え、保存する。不在時は対象不在エラーを送出する。
+   * @param {string} freeSessionId 選択対象のフリー対局セッションID
+   * @returns {FreeSession} 選択されたフリー対局セッション
+   */
+  selectFreeSession(freeSessionId) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    this.#currentFreeSessionId = session.id();
+    this.save();
+    return session;
+  }
+
+  /**
+   * フリー計算ルールを台帳の先頭（1件目）へ新規追加し、即時保存する（`RULE-FREE-002`）。
+   * @param {object} params フリー計算ルール定義
+   * @returns {FreeRule} 追加されたフリー計算ルール
+   */
+  addFreeRule(params) {
+    const added = this.#freeRules.add({ ...params, isPreset: false });
+    this.save();
+    return added;
+  }
+
+  /**
+   * 指定IDのフリー計算ルールを更新し、即時保存する（`RULE-FREE-002`）。
+   * 過去フリー対局は凍結スナップショットを持つため影響を受けない。
+   * @param {string} freeRuleId 更新対象のフリー計算ルールID
+   * @param {object} params 更新パラメータ
+   * @returns {FreeRule} 更新後のフリー計算ルール
+   */
+  updateFreeRule(freeRuleId, params) {
+    const updated = this.#freeRules.update(freeRuleId, params);
+    this.save();
+    return updated;
+  }
+
+  /**
+   * 指定フリー計算ルールを複製し、新しいカスタムルールとして台帳の先頭（1件目）へ追加して即時保存する。
+   * @param {string} sourceFreeRuleId 複製元のフリー計算ルールID
+   * @param {string} newId 新規フリー計算ルールID
+   * @param {string} [newName] 新規フリー計算ルール名
+   * @returns {FreeRule} 複製されたフリー計算ルール
+   */
+  duplicateFreeRule(sourceFreeRuleId, newId, newName) {
+    const duplicated = this.#freeRules.duplicate(sourceFreeRuleId, newId, newName);
+    this.save();
+    return duplicated;
+  }
+
+  /**
+   * 指定IDのフリー計算ルールが削除可能か（フリー対局未参照かつ台帳全体が2件以上）を判定する（`RULE-FREE-002`）。
+   * @param {string} freeRuleId 判定対象のフリー計算ルールID
+   * @returns {boolean} 削除可能であれば `true`
+   */
+  canRemoveFreeRule(freeRuleId) {
+    this.#freeRules.getById(freeRuleId);
+    return this.#freeRules.count() > 1 && !this.#freeSessions.isRuleReferenced(freeRuleId);
+  }
+
+  /**
+   * 指定IDのフリー計算ルールを台帳から削除し、即時保存する（`RULE-FREE-002`）。
+   * 存在しないID・フリー対局から参照中・最後の1件の削除はエラーで拒否する。
+   * @param {string} freeRuleId 削除対象のフリー計算ルールID
+   */
+  removeFreeRule(freeRuleId) {
+    const target = this.#freeRules.getById(freeRuleId);
+    if (this.#freeSessions.isRuleReferenced(freeRuleId)) {
+      throw new Error(`フリー対局から参照中のフリー計算ルールは削除できない: ${target.name()}`);
+    }
+    this.#freeRules.remove(freeRuleId);
+    this.save();
+  }
+
+  /**
+   * セット対局とフリー対局を混在させて日付降順・同日新登録順で並べた先頭の対局形式区分を返す（`RULE-00100-002`）。
+   * 対局履歴が0件の場合は `'FOUR_PLAYER'` を返す。
+   * @returns {'FOUR_PLAYER'|'THREE_PLAYER'|'FREE'} 新規対局作成時の初期対局形式
+   */
+  defaultNewSessionKind() {
+    const mixed = this.listMixedSessions();
+    if (mixed.length === 0) {
+      return 'FOUR_PLAYER';
+    }
+    const latest = mixed[0];
+    return latest.kind === 'free' ? 'FREE' : latest.session.gameFormatCode();
+  }
+
+  /**
+   * 新規フリー対局作成時の初期候補となるフリー計算ルールIDを返す（`RULE-FREE-003`）。
+   * 直近フリー対局の適用ルールが台帳に存在すればそれを返し、該当履歴がない場合は台帳先頭ルールIDを返す。
+   * @returns {string} 初期候補のフリー計算ルールID
+   */
+  defaultFreeRuleId() {
+    const recentId = this.#freeSessions.latestFreeRuleIdOrNull();
+    if (recentId !== null && this.#freeRules.has(recentId)) {
+      return recentId;
+    }
+    return this.#freeRules.first().id();
+  }
+
+  /**
+   * 新規フリー対局作成モーダル用の初期値ドラフトを生成する（`RULE-FREE-003`）。
+   * @param {Date|GameDate|string} [referenceDate] 基準日
+   * @returns {{
+   *   date: string,
+   *   freeRuleId: string,
+   *   appliedRuleName: string,
+   *   tablePlayerCount: 4|3,
+   *   rate: number,
+   *   chipPrice: number,
+   *   gameFee: number,
+   *   topPrizeFee: number,
+   *   memo: string
+   * }} 新規フリー対局初期値ドラフト
+   */
+  createDefaultFreeSessionDraft(referenceDate = new Date()) {
+    const today = new GameDate(referenceDate);
+    const rule = this.#freeRules.getById(this.defaultFreeRuleId());
+    return {
+      date: today.toIsoString(),
+      freeRuleId: rule.id(),
+      appliedRuleName: rule.name(),
+      tablePlayerCount: rule.tablePlayerCount(),
+      rate: rule.rate(),
+      chipPrice: rule.chipPrice(),
+      gameFee: rule.gameFee(),
+      topPrizeFee: rule.topPrizeFee(),
+      memo: '',
+    };
+  }
+
+  /**
+   * 新しいフリー対局セッションを作成して選択状態にし、即時保存する（`RULE-FREE-003`）。
+   * 選択フリー計算ルールの名称・卓人数・単価群を凍結保存し、チップ増減枚数 `0`・手動ゲーム代合計 `null` で作成する。
+   * @param {{
+   *   id: string,
+   *   date: string|Date|GameDate,
+   *   freeRuleId: string,
+   *   memo?: string
+   * }} params フリー対局セッション作成パラメータ
+   * @returns {FreeSession} 作成されたフリー対局セッション
+   */
+  createFreeSession(params) {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('フリー対局セッション作成パラメータが必須である');
+    }
+    const rule = this.#freeRules.getById(params.freeRuleId);
+    const session = new FreeSession({
+      id: params.id,
+      date: params.date,
+      freeRuleId: rule.id(),
+      appliedRuleName: rule.name(),
+      tablePlayerCount: rule.tablePlayerCount(),
+      rate: rule.rate(),
+      chipPrice: rule.chipPrice(),
+      gameFee: rule.gameFee(),
+      topPrizeFee: rule.topPrizeFee(),
+      chipDelta: 0,
+      manualTotalFee: null,
+      memo: params.memo ?? '',
+      games: [],
+    });
+    this.#freeSessions.add(session);
+    this.#sessionOrderSeq += 1;
+    this.#sessionOrderByKey.set(`free:${session.id()}`, this.#sessionOrderSeq);
+    this.#currentFreeSessionId = session.id();
+    this.save();
+    return session;
+  }
+
+  /**
+   * 指定フリー対局セッションの設定を更新し、即時保存する（`RULE-FREE-003`）。
+   * 半荘1件以上登録済みのフリー対局では卓人数が異なるルールへの変更をエラーで拒否する。
+   * @param {string} freeSessionId 対象フリー対局セッションID
+   * @param {object} params 更新パラメータ
+   * @returns {FreeSession} 更新後のフリー対局セッション
+   */
+  updateFreeSessionSettings(freeSessionId, params) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    session.updateSettings(params, this.#freeRules);
+    this.save();
+    return session;
+  }
+
+  /**
+   * 指定フリー対局セッションと配下フリー半荘を一括削除し、即時保存する（`RULE-FREE-003`）。
+   * @param {string} freeSessionId 削除対象のフリー対局セッションID
+   */
+  removeFreeSession(freeSessionId) {
+    this.#freeSessions.remove(freeSessionId);
+    this.#sessionOrderByKey.delete(`free:${freeSessionId}`);
+    if (this.#currentFreeSessionId === freeSessionId) {
+      const next = this.#freeSessions.firstOrNull();
+      this.#currentFreeSessionId = next ? next.id() : null;
+    }
+    this.save();
+  }
+
+  /**
+   * 指定フリー対局セッションへフリー半荘を1件追加し、即時保存する（`RULE-FREE-004`）。
+   * 全フリー対局横断でのフリー半荘ID重複を検証する。
+   * @param {string} freeSessionId 対象フリー対局セッションID
+   * @param {{ id: string, finishRank: number, point: number|import('./PointValue.js').PointValue }} params フリー半荘入力
+   * @returns {FreeGame} 追加されたフリー半荘
+   */
+  addFreeGame(freeSessionId, params) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('フリー半荘追加パラメータが必須である');
+    }
+    if (typeof params.id === 'string' && this.#freeSessions.hasFreeGameId(params.id.trim())) {
+      throw new Error(`フリー半荘IDが重複している: ${params.id.trim()}`);
+    }
+    const added = session.addGame(params);
+    this.save();
+    return added;
+  }
+
+  /**
+   * 指定フリー対局セッションの既存フリー半荘を更新し、即時保存する（`RULE-FREE-004`）。
+   * @param {string} freeSessionId 対象フリー対局セッションID
+   * @param {string} freeGameId 更新対象のフリー半荘ID
+   * @param {{ finishRank: number, point: number|import('./PointValue.js').PointValue }} params 更新パラメータ
+   * @returns {FreeGame} 更新後のフリー半荘
+   */
+  updateFreeGame(freeSessionId, freeGameId, params) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    const updated = session.updateGame(freeGameId, params);
+    this.save();
+    return updated;
+  }
+
+  /**
+   * 指定フリー対局セッションからフリー半荘を削除して残存半荘を1から昇順連番再採番し、即時保存する（`RULE-FREE-004`）。
+   * @param {string} freeSessionId 対象フリー対局セッションID
+   * @param {string} freeGameId 削除対象のフリー半荘ID
+   */
+  removeFreeGame(freeSessionId, freeGameId) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    session.removeGame(freeGameId);
+    this.save();
+  }
+
+  /**
+   * 指定フリー対局セッションの換算（`P/pt`）を更新し、即時保存する。
+   * @param {string} freeSessionId 対象フリー対局セッションID
+   * @param {number} rate 新しい換算値
+   */
+  updateFreeSessionRate(freeSessionId, rate) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    session.updateRate(rate);
+    this.save();
+  }
+
+  /**
+   * 指定フリー対局セッションのチップ換算（`P/枚`）を更新し、即時保存する。
+   * @param {string} freeSessionId 対象フリー対局セッションID
+   * @param {number} chipPrice 新しいチップ換算値
+   */
+  updateFreeSessionChipPrice(freeSessionId, chipPrice) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    session.updateChipPrice(chipPrice);
+    this.save();
+  }
+
+  /**
+   * 指定フリー対局セッションのセッション合計チップ増減枚数を更新し、即時保存する（`RULE-FREE-004`）。
+   * @param {string} freeSessionId 対象フリー対局セッションID
+   * @param {number} chipDelta チップ増減枚数（符号付き整数）
+   */
+  updateFreeSessionChipDelta(freeSessionId, chipDelta) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    session.updateChipDelta(chipDelta);
+    this.save();
+  }
+
+  /**
+   * 指定フリー対局セッションのゲーム代合計手動上書き値を更新し、即時保存する（`RULE-FREE-005`）。
+   * `null` 指定時は自動計算へ戻す。
+   * @param {string} freeSessionId 対象フリー対局セッションID
+   * @param {number|null} amountOrNull 手動上書きゲーム代合計（0P以上整数）または `null`
+   */
+  updateFreeSessionManualTotalFee(freeSessionId, amountOrNull) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    session.updateManualTotalFee(amountOrNull);
+    this.save();
+  }
+
+  /**
+   * 指定フリー対局セッションの個人収支集計結果を算出して返す（`RULE-FREE-005`）。
+   * @param {string} freeSessionId 対象フリー対局セッションID
+   * @returns {import('./FreeSettlementResult.js').FreeSettlementResult} フリー対局集計結果
+   */
+  settleFreeSession(freeSessionId) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    return session.settle();
   }
 
   /**
@@ -461,6 +816,8 @@ export class JanboStore {
         ruleAdjustment: normalizedAdjustment,
       });
       this.#sessions.add(session);
+      this.#sessionOrderSeq += 1;
+      this.#sessionOrderByKey.set(`set:${session.id()}`, this.#sessionOrderSeq);
       this.#currentSessionId = session.id();
       this.save();
       return session;
@@ -471,6 +828,8 @@ export class JanboStore {
       gameFormat: format,
     });
     this.#sessions.add(session);
+    this.#sessionOrderSeq += 1;
+    this.#sessionOrderByKey.set(`set:${session.id()}`, this.#sessionOrderSeq);
     this.#currentSessionId = session.id();
     this.save();
     return session;
@@ -497,6 +856,7 @@ export class JanboStore {
    */
   removeSession(sessionId) {
     this.#sessions.remove(sessionId);
+    this.#sessionOrderByKey.delete(`set:${sessionId}`);
     if (this.#currentSessionId === sessionId) {
       const next = this.#sessions.firstOrNull();
       this.#currentSessionId = next ? next.id() : null;
@@ -728,6 +1088,223 @@ export class JanboStore {
   }
 
   /**
+   * フリー対局セッションを卓人数・期間区分・フリー計算ルールで絞り込んで返す。
+   * @param {{
+   *   tablePlayerCount?: 'all'|4|3,
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   freeRuleId?: string|null,
+   *   referenceDate?: string|Date|GameDate
+   * }} [criteria] 絞り込み条件
+   * @returns {FreeSessionList} 条件を満たすフリー対局セッション一覧
+   */
+  filterFreeSessions(criteria = {}) {
+    return this.#freeSessions.filter(criteria, {
+      freeRules: this.#freeRules,
+    });
+  }
+
+  /**
+   * 対局一覧画面（`00500`）向けにセット対局およびフリー対局を混在絞り込みし、対局日の新しい日付順・同日は新しい登録順で整列した一覧を返す（`RULE-00500-001`・`004`・`RULE-FREE-006`）。
+   * メンバー検索語入力時はフリー対局を非一致とし、`selfOnly: true`（自分設定済み時）は自分参加のセット対局とフリー対局を含める。
+   * @param {{
+   *   formatFilter?: 'all'|'FOUR_PLAYER'|'THREE_PLAYER'|'FREE',
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   ruleId?: string|null,
+   *   memberQuery?: string,
+   *   selfOnly?: boolean,
+   *   referenceDate?: string|Date|GameDate
+   * }} [criteria] 混在対局一覧絞り込み条件
+   * @returns {Array<{ kind: 'set', session: GameSession }|{ kind: 'free', session: FreeSession }>} 整列済み混在対局配列
+   */
+  listMixedSessions(criteria = {}) {
+    if (criteria === null || typeof criteria !== 'object' || Array.isArray(criteria)) {
+      throw new Error('混在対局一覧の絞り込み条件はオブジェクトである必要がある');
+    }
+    const {
+      formatFilter = 'all',
+      period = 'all',
+      startDate = null,
+      endDate = null,
+      ruleId = null,
+      memberQuery = '',
+      selfOnly = false,
+      referenceDate = new Date(),
+    } = criteria;
+
+    if (!['all', 'FOUR_PLAYER', 'THREE_PLAYER', 'FREE'].includes(formatFilter)) {
+      throw new Error(`未定義の対局形式区分である: ${String(formatFilter)}`);
+    }
+    if (typeof memberQuery !== 'string') {
+      throw new Error('メンバー検索語は文字列である必要がある');
+    }
+    if (typeof selfOnly !== 'boolean') {
+      throw new Error('自分のみ絞り込みフラグは真偽値である必要がある');
+    }
+
+    const baseDate = new GameDate(referenceDate);
+    baseDate.resolvePeriodRange({ period, startDate, endDate });
+
+    const hasMemberTokens = memberQuery
+      .trim()
+      .split(/[\s\u3000]+/)
+      .some((token) => token.length > 0);
+
+    let includeSet = formatFilter !== 'FREE';
+    let includeFree = formatFilter === 'all' || formatFilter === 'FREE';
+    let setRuleIdFilter = null;
+    let freeRuleIdFilter = null;
+
+    if (ruleId !== null && ruleId !== undefined && ruleId !== '') {
+      if (typeof ruleId !== 'string' || ruleId.trim().length === 0) {
+        throw new Error(`絞り込み対象の計算ルールIDが不正である: ${String(ruleId)}`);
+      }
+      const trimmedRuleId = ruleId.trim();
+      if (trimmedRuleId === GameSession.POINT_INPUT_FILTER_ID) {
+        if (formatFilter === 'FREE') {
+          throw new Error('フリー対局絞り込みにポイント入力ルールは指定できない');
+        }
+        setRuleIdFilter = trimmedRuleId;
+        includeFree = false;
+      } else {
+        const inSetRules = this.#rules.has(trimmedRuleId);
+        const inFreeRules = this.#freeRules.has(trimmedRuleId);
+        if (!inSetRules && !inFreeRules) {
+          throw new Error(`絞り込み対象の計算ルールが存在しない: ${trimmedRuleId}`);
+        }
+        if (formatFilter === 'FREE') {
+          if (!inFreeRules) {
+            throw new Error(`フリー対局絞り込みにセット計算ルールは指定できない: ${trimmedRuleId}`);
+          }
+          freeRuleIdFilter = trimmedRuleId;
+          includeSet = false;
+        } else if (formatFilter === 'FOUR_PLAYER' || formatFilter === 'THREE_PLAYER') {
+          if (!inSetRules) {
+            throw new Error(`セット対局絞り込みにフリー計算ルールは指定できない: ${trimmedRuleId}`);
+          }
+          setRuleIdFilter = trimmedRuleId;
+          includeFree = false;
+        } else {
+          if (inSetRules && !inFreeRules) {
+            setRuleIdFilter = trimmedRuleId;
+            includeFree = false;
+          } else if (!inSetRules && inFreeRules) {
+            freeRuleIdFilter = trimmedRuleId;
+            includeSet = false;
+          } else {
+            setRuleIdFilter = trimmedRuleId;
+            freeRuleIdFilter = trimmedRuleId;
+          }
+        }
+      }
+    }
+
+    if (hasMemberTokens) {
+      includeFree = false;
+    }
+
+    const selfId = selfOnly ? this.selfPlayerId() : null;
+    const participantIds = selfId !== null ? [selfId] : [];
+
+    const combined = [];
+    if (includeSet) {
+      const setFormat = formatFilter === 'all' ? 'all' : formatFilter;
+      const filteredSet = this.filterSessions({
+        gameFormat: setFormat,
+        period,
+        startDate,
+        endDate,
+        ruleId: setRuleIdFilter,
+        participantIds,
+        memberQuery,
+        referenceDate,
+      });
+      for (const session of filteredSet) {
+        combined.push({
+          kind: /** @type {'set'} */ ('set'),
+          session,
+          order: this.#sessionOrderByKey.get(`set:${session.id()}`) ?? 0,
+        });
+      }
+    }
+    if (includeFree) {
+      const filteredFree = this.filterFreeSessions({
+        tablePlayerCount: 'all',
+        period,
+        startDate,
+        endDate,
+        freeRuleId: freeRuleIdFilter,
+        referenceDate,
+      });
+      for (const session of filteredFree) {
+        combined.push({
+          kind: /** @type {'free'} */ ('free'),
+          session,
+          order: this.#sessionOrderByKey.get(`free:${session.id()}`) ?? 0,
+        });
+      }
+    }
+
+    combined.sort((a, b) => {
+      const dateCmp = b.session.gameDate().compareTo(a.session.gameDate());
+      return dateCmp !== 0 ? dateCmp : b.order - a.order;
+    });
+
+    return combined.map((item) => Object.freeze({ kind: item.kind, session: item.session }));
+  }
+
+  /**
+   * 卓人数（4人フリー / 3人フリー）および期間・フリー用ルール絞り込みに基づき、フリー通算成績（総ゲーム代および純収支ベースの年別・月別推移を含む）を分離集計して返す（`RULE-FREE-007`）。
+   * 未定義の卓人数・卓人数不一致のルールID・期間逆転時はエラーを送出して停止する。
+   * @param {{
+   *   tablePlayerCount?: 4|3,
+   *   period?: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate?: string|Date|GameDate|null,
+   *   endDate?: string|Date|GameDate|null,
+   *   freeRuleId?: string|null,
+   *   referenceDate?: string|Date|GameDate
+   * }} [options] フリー通算成績集計条件
+   * @returns {FreeCareerDetail} フリー通算成績オブジェクト
+   */
+  freeCareerDetail(options = {}) {
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('フリー通算成績の集計条件はオブジェクトである必要がある');
+    }
+    const {
+      tablePlayerCount = 4,
+      period = 'all',
+      startDate = null,
+      endDate = null,
+      freeRuleId = null,
+      referenceDate = new Date(),
+    } = options;
+    if (
+      typeof tablePlayerCount !== 'number' ||
+      !Number.isSafeInteger(tablePlayerCount) ||
+      (tablePlayerCount !== 4 && tablePlayerCount !== 3)
+    ) {
+      throw new Error(`未定義のフリー卓人数区分である: ${String(tablePlayerCount)}`);
+    }
+
+    const filteredSessions = this.filterFreeSessions({
+      tablePlayerCount,
+      period,
+      startDate,
+      endDate,
+      freeRuleId,
+      referenceDate,
+    });
+
+    return new FreeCareerDetail({
+      tablePlayerCount,
+      sessions: filteredSessions,
+    });
+  }
+
+  /**
    * 通算成績画面および対戦相手別成績画面の表示対象プレイヤーを解決して返す。
    * プレイヤーID指定時は台帳内の実在を検証して返し、未指定時は「自分」→台帳先頭→0人時 `null` の順で解決する。
    * @param {string|null} [playerId=null] 指定プレイヤーID（未指定時は `null`）
@@ -847,10 +1424,46 @@ export class JanboStore {
   }
 
   /**
-   * 取込対象JSON文字列のルート `exportType` を検証し、全バックアップJSON（`'backup'`）または対局JSON（`'session'`）へ自動判別する。
+   * 単一フリー対局セッションのフリー対局JSONファイル名とUTF-8 JSON文字列を生成して返す（`RULE-FREE-008`）。
+   * @param {string} freeSessionId 出力対象のフリー対局セッションID
+   * @returns {{ fileName: string, content: string }} フリー対局JSONファイル名とJSON本体
+   */
+  exportFreeSessionBackup(freeSessionId) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    return {
+      fileName: session.gameDate().toFreeSessionExportFileName(session.id()),
+      content: this.exportFreeSessionJson(session.id()),
+    };
+  }
+
+  /**
+   * 単一フリー対局セッション・適用フリー計算ルール・フリー半荘一式をUTF-8向けフリー対局JSON文字列へシリアライズして返す（`RULE-FREE-008`）。
+   * @param {string} freeSessionId 出力対象のフリー対局セッションID
+   * @returns {string} 単一フリー対局セッション一式のJSON文字列
+   */
+  exportFreeSessionJson(freeSessionId) {
+    const session = this.#freeSessions.getById(freeSessionId);
+    const records = session.toStoreRecords();
+    const refRule =
+      this.#freeRules.has(session.freeRuleId()) &&
+      this.#freeRules.getById(session.freeRuleId()).tablePlayerCount() === session.tablePlayerCount()
+        ? this.#freeRules.getById(session.freeRuleId())
+        : session.toFreeRuleSnapshot();
+    const payload = {
+      exportType: 'free-session',
+      version: 1,
+      freeSession: records.freeSessionRecord,
+      freeRule: refRule.toRecord(),
+      freeGames: records.freeGameRecords,
+    };
+    return JSON.stringify(payload, null, 2);
+  }
+
+  /**
+   * 取込対象JSON文字列のルート `exportType` を検証し、全バックアップJSON（`'backup'`）・対局JSON（`'session'`）・フリー対局JSON（`'free-session'`）へ自動判別する。
    * 構文不正・ルート非オブジェクト・未定義の `exportType` 値は既定値へ補完せず直ちにエラーを送出して停止する。
    * @param {string} jsonText 判別対象のJSON文字列
-   * @returns {'backup'|'session'} 判別されたJSON種別
+   * @returns {'backup'|'session'|'free-session'} 判別されたJSON種別
    */
   detectImportJsonType(jsonText) {
     if (typeof jsonText !== 'string' || jsonText.trim().length === 0) {
@@ -868,7 +1481,11 @@ export class JanboStore {
     if (!Object.prototype.hasOwnProperty.call(parsed, 'exportType') || parsed.exportType === undefined) {
       return 'backup';
     }
-    if (parsed.exportType === 'backup' || parsed.exportType === 'session') {
+    if (
+      parsed.exportType === 'backup' ||
+      parsed.exportType === 'session' ||
+      parsed.exportType === 'free-session'
+    ) {
       return parsed.exportType;
     }
     throw new Error(`未定義のJSONエクスポート種別である: ${String(parsed.exportType)}`);
@@ -876,8 +1493,8 @@ export class JanboStore {
 
   /**
    * 自身の台帳・対局セッション一覧および指定済み予約ID集合と衝突しない一意IDを採番して返す。
-   * 対局JSONインポート時のプレイヤー・計算ルール・対局セッション・半荘IDの衝突回避に用い、未定義の種別が指定された場合はエラーを送出する。
-   * @param {'player'|'rule'|'session'|'game'} kind 採番対象エンティティ種別
+   * 対局JSON・フリー対局JSONインポート時の衝突回避に用い、未定義の種別が指定された場合はエラーを送出する。
+   * @param {'player'|'rule'|'session'|'game'|'freeRule'|'freeSession'|'freeGame'} kind 採番対象エンティティ種別
    * @param {{
    *   preferredId?: string|null,
    *   forceRegenerate?: boolean,
@@ -888,7 +1505,7 @@ export class JanboStore {
    * @returns {string} 重複しない一意ID
    */
   allocateUniqueId(kind, options = {}) {
-    if (!['player', 'rule', 'session', 'game'].includes(kind)) {
+    if (!['player', 'rule', 'session', 'game', 'freeRule', 'freeSession', 'freeGame'].includes(kind)) {
       throw new Error(`未定義のID採番種別である: ${String(kind)}`);
     }
     const {
@@ -911,7 +1528,16 @@ export class JanboStore {
       if (kind === 'session') {
         return this.#sessions.has(candidate);
       }
-      return this.#sessions.hasHalfGameId(candidate, excludeSessionId);
+      if (kind === 'game') {
+        return this.#sessions.hasHalfGameId(candidate, excludeSessionId);
+      }
+      if (kind === 'freeRule') {
+        return this.#freeRules.has(candidate);
+      }
+      if (kind === 'freeSession') {
+        return this.#freeSessions.has(candidate);
+      }
+      return this.#freeSessions.hasFreeGameId(candidate, excludeSessionId);
     };
 
     if (!forceRegenerate && typeof preferredId === 'string' && preferredId.trim().length > 0) {
@@ -1396,8 +2022,270 @@ export class JanboStore {
       this.#sessions.replace(targetSession);
     } else {
       this.#sessions.add(targetSession);
+      this.#sessionOrderSeq += 1;
+      this.#sessionOrderByKey.set(`set:${targetSession.id()}`, this.#sessionOrderSeq);
     }
     this.#currentSessionId = targetSession.id();
+    this.save();
+
+    return {
+      validated: true,
+      imported: true,
+      plan,
+      sessionId: targetSession.id(),
+      action: isOverwrite ? 'overwritten' : isDuplicate ? 'duplicated' : 'added',
+    };
+  }
+
+  /**
+   * 単一フリー対局JSON文字列（`exportType: "free-session"`, `version: 1`）を検証し、検証済みのフリー対局セッションと適用フリー計算ルールを抽出して返す（`RULE-FREE-008`）。
+   * @param {string} jsonText 検証対象のフリー対局JSON文字列
+   * @returns {{ validatedFreeSession: FreeSession, sourceFreeRule: FreeRule }} 検証済みフリー対局データ一式
+   */
+  parseValidatedFreeSessionJson(jsonText) {
+    const detectedType = this.detectImportJsonType(jsonText);
+    if (detectedType !== 'free-session') {
+      throw new Error(`フリー対局JSONではないファイルが指定された: exportType=${detectedType}`);
+    }
+    const parsed = JSON.parse(jsonText);
+
+    if (parsed.version !== 1) {
+      throw new Error(`未対応のフリー対局JSONバージョンである: ${String(parsed.version)}`);
+    }
+    if (!parsed.freeSession || typeof parsed.freeSession !== 'object' || Array.isArray(parsed.freeSession)) {
+      throw new Error('フリー対局JSONの freeSession 項目が欠落またはオブジェクトではない');
+    }
+    if (!parsed.freeRule || typeof parsed.freeRule !== 'object' || Array.isArray(parsed.freeRule)) {
+      throw new Error('フリー対局JSONの freeRule 項目が欠落またはオブジェクトではない');
+    }
+    if (!Array.isArray(parsed.freeGames)) {
+      throw new Error('フリー対局JSONの freeGames 項目が欠落または配列ではない');
+    }
+
+    if (typeof parsed.freeRule.isPreset !== 'boolean') {
+      throw new Error(
+        `フリー計算ルールレコードのプリセット区分が欠落または型不正である: ${String(parsed.freeRule.id)}`
+      );
+    }
+    const sourceFreeRule = new FreeRule(parsed.freeRule);
+
+    const rec = parsed.freeSession;
+    if (typeof rec.id !== 'string' || rec.id.trim().length === 0) {
+      throw new Error('フリー対局セッションレコードのIDが不正である');
+    }
+    const sid = rec.id.trim();
+    if (
+      typeof rec.date !== 'string' ||
+      typeof rec.freeRuleId !== 'string' ||
+      typeof rec.appliedRuleName !== 'string' ||
+      typeof rec.tablePlayerCount !== 'number' ||
+      typeof rec.rate !== 'number' ||
+      typeof rec.chipPrice !== 'number' ||
+      typeof rec.gameFee !== 'number' ||
+      typeof rec.topPrizeFee !== 'number' ||
+      typeof rec.chipDelta !== 'number' ||
+      typeof rec.memo !== 'string' ||
+      !('manualTotalFee' in rec)
+    ) {
+      throw new Error(`フリー対局セッションレコードの必須項目が欠落または型不正である: ${sid}`);
+    }
+    if (rec.freeRuleId.trim() !== sourceFreeRule.id()) {
+      throw new Error(
+        `フリー対局セッションのルールIDと添付フリー計算ルールIDが一致しない: session=${rec.freeRuleId}, rule=${sourceFreeRule.id()}`
+      );
+    }
+    if (rec.tablePlayerCount !== sourceFreeRule.tablePlayerCount()) {
+      throw new Error(
+        `フリー対局セッションと添付フリー計算ルールの卓人数が一致しない: session=${rec.tablePlayerCount}, rule=${sourceFreeRule.tablePlayerCount()}`
+      );
+    }
+
+    const freeGames = [];
+    for (const gRec of parsed.freeGames) {
+      if (!gRec || typeof gRec !== 'object' || Array.isArray(gRec)) {
+        throw new Error('フリー半荘レコードが不正である');
+      }
+      if (typeof gRec.freeSessionId !== 'string' || gRec.freeSessionId.trim() !== sid) {
+        throw new Error(`フリー半荘が参照するフリー対局セッションIDが一致しない: ${String(gRec.freeSessionId)}`);
+      }
+      if (
+        typeof gRec.id !== 'string' ||
+        typeof gRec.gameNumber !== 'number' ||
+        typeof gRec.finishRank !== 'number' ||
+        typeof gRec.point !== 'number'
+      ) {
+        throw new Error(`フリー半荘レコードの必須項目が欠落または型不正である: ${String(gRec.id)}`);
+      }
+      freeGames.push(
+        new FreeGame({
+          id: gRec.id,
+          gameNumber: gRec.gameNumber,
+          tablePlayerCount: rec.tablePlayerCount,
+          finishRank: gRec.finishRank,
+          point: gRec.point,
+        })
+      );
+    }
+
+    const validatedFreeSession = new FreeSession({
+      id: sid,
+      date: rec.date,
+      freeRuleId: sourceFreeRule.id(),
+      appliedRuleName: rec.appliedRuleName,
+      tablePlayerCount: rec.tablePlayerCount,
+      rate: rec.rate,
+      chipPrice: rec.chipPrice,
+      gameFee: rec.gameFee,
+      topPrizeFee: rec.topPrizeFee,
+      chipDelta: rec.chipDelta,
+      manualTotalFee: rec.manualTotalFee,
+      memo: rec.memo,
+      games: freeGames,
+    });
+    validatedFreeSession.settle();
+
+    return { validatedFreeSession, sourceFreeRule };
+  }
+
+  /**
+   * 単一フリー対局JSON文字列を検証し、現行台帳へのフリー計算ルール自動紐付け・未登録追加・同一フリー対局ID衝突有無を解決した `FreeSessionImportPlan` を返す（`RULE-FREE-008`）。
+   * 既存データを変更せず、不整合を1箇所でも検知した場合は即座にエラーを送出して中止する。
+   * @param {string} jsonText 取込対象のフリー対局JSON文字列
+   * @param {{ idGenerator?: ((prefix: string) => string)|null }} [options] 衝突時ID採番オプション
+   * @returns {FreeSessionImportPlan} 検証・解決済みのフリー対局インポート計画
+   */
+  planFreeSessionImport(jsonText, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('フリー対局インポート計画オプションはオブジェクトである必要がある');
+    }
+    const { idGenerator = null } = options;
+    if (idGenerator !== null && typeof idGenerator !== 'function') {
+      throw new Error('ID採番関数は関数または null である必要がある');
+    }
+
+    const { validatedFreeSession, sourceFreeRule } = this.parseValidatedFreeSessionJson(jsonText);
+
+    /** @type {'existing'|'new'} */
+    let ruleAction;
+    /** @type {string} */
+    let resolvedRuleId;
+    /** @type {string} */
+    let resolvedRuleName;
+    /** @type {FreeRule|null} */
+    let newRuleCandidate = null;
+
+    const matchedRule = this.#freeRules.findMatchingRule(sourceFreeRule);
+    if (matchedRule !== null) {
+      ruleAction = 'existing';
+      resolvedRuleId = matchedRule.id();
+      resolvedRuleName = matchedRule.name();
+    } else {
+      ruleAction = 'new';
+      resolvedRuleId = this.allocateUniqueId('freeRule', {
+        preferredId: sourceFreeRule.id(),
+        idGenerator,
+      });
+      resolvedRuleName = sourceFreeRule.name();
+      newRuleCandidate = new FreeRule({
+        ...sourceFreeRule.toRecord(),
+        id: resolvedRuleId,
+        isPreset: false,
+      });
+    }
+
+    const existingConflictSession = this.#freeSessions.has(validatedFreeSession.id())
+      ? this.#freeSessions.getById(validatedFreeSession.id())
+      : null;
+
+    return new FreeSessionImportPlan({
+      validatedSourceSession: validatedFreeSession,
+      ruleAction,
+      resolvedRuleId,
+      resolvedRuleName,
+      newRuleCandidate,
+      existingConflictSession,
+    });
+  }
+
+  /**
+   * 単一フリー対局JSON文字列を検証し、承認時のみフリー計算ルール自動紐付け/先頭追加およびフリー対局追加・上書きを実行して即時保存する（`RULE-FREE-008`）。
+   * 同一フリー対局IDが既存にある場合は `conflictMode`（`'overwrite'` または `'duplicate'`）の明示指定を必須とする。
+   * @param {string} jsonText 取込対象のフリー対局JSON文字列
+   * @param {{
+   *   confirmed?: boolean,
+   *   conflictMode?: 'add'|'overwrite'|'duplicate'|null,
+   *   idGenerator?: ((prefix: string) => string)|null
+   * }} [options] 承認・衝突解決・ID採番オプション
+   * @returns {{
+   *   validated: boolean,
+   *   imported: boolean,
+   *   plan: FreeSessionImportPlan,
+   *   sessionId: string|null,
+   *   action: 'added'|'overwritten'|'duplicated'|null
+   * }} 検証・取込結果
+   */
+  importFreeSessionJson(jsonText, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('フリー対局インポートオプションはオブジェクトである必要がある');
+    }
+    const { confirmed = false, conflictMode = null, idGenerator = null } = options;
+    const plan = this.planFreeSessionImport(jsonText, { idGenerator });
+
+    if (!confirmed) {
+      return {
+        validated: true,
+        imported: false,
+        plan,
+        sessionId: null,
+        action: null,
+      };
+    }
+
+    if (plan.hasSessionIdConflict()) {
+      if (conflictMode !== 'overwrite' && conflictMode !== 'duplicate') {
+        throw new Error(
+          `同一フリー対局IDが既に存在するため、衝突解決方式（overwrite または duplicate）の指定が必須である: ${String(conflictMode)}`
+        );
+      }
+    } else if (conflictMode !== null && conflictMode !== undefined && conflictMode !== 'add') {
+      throw new Error(`未定義のフリー対局インポート衝突解決方式である: ${String(conflictMode)}`);
+    }
+
+    const isOverwrite = plan.hasSessionIdConflict() && conflictMode === 'overwrite';
+    const isDuplicate = plan.hasSessionIdConflict() && conflictMode === 'duplicate';
+    const targetSessionId = isDuplicate
+      ? this.allocateUniqueId('freeSession', { forceRegenerate: true, idGenerator })
+      : plan.sourceSessionId();
+    const excludeSessionIdForGames = isOverwrite ? plan.sourceSessionId() : null;
+
+    const allocatedGameIds = new Set();
+    const targetSession = plan.buildTargetSession({
+      targetSessionId,
+      allocateFreeGameId: (srcGameId) => {
+        const nextId = this.allocateUniqueId('freeGame', {
+          preferredId: srcGameId,
+          forceRegenerate: isDuplicate,
+          excludeSessionId: excludeSessionIdForGames,
+          reservedIds: allocatedGameIds,
+          idGenerator,
+        });
+        allocatedGameIds.add(nextId);
+        return nextId;
+      },
+    });
+    targetSession.settle();
+
+    if (plan.ruleAction() === 'new') {
+      this.#freeRules.add(plan.newRuleCandidate());
+    }
+    if (isOverwrite) {
+      this.#freeSessions.replace(targetSession);
+    } else {
+      this.#freeSessions.add(targetSession);
+      this.#sessionOrderSeq += 1;
+      this.#sessionOrderByKey.set(`free:${targetSession.id()}`, this.#sessionOrderSeq);
+    }
+    this.#currentFreeSessionId = targetSession.id();
     this.save();
 
     return {
@@ -1439,6 +2327,7 @@ export class JanboStore {
       sourceKind ?? (jsonTexts.length === 1 && detectedTypes[0] === 'backup' ? 'backup' : 'files');
 
     const entries = [];
+    const freeEntries = [];
     for (let idx = 0; idx < jsonTexts.length; idx += 1) {
       const jsonText = jsonTexts[idx];
       const detectedType = detectedTypes[idx];
@@ -1453,8 +2342,19 @@ export class JanboStore {
           sourceRule,
           existingConflictSession,
         });
+      } else if (detectedType === 'free-session') {
+        const { validatedFreeSession, sourceFreeRule } = this.parseValidatedFreeSessionJson(jsonText);
+        const existingConflictSession = this.#freeSessions.has(validatedFreeSession.id())
+          ? this.#freeSessions.getById(validatedFreeSession.id())
+          : null;
+        freeEntries.push({
+          session: validatedFreeSession,
+          sourceFreeRule,
+          existingConflictSession,
+        });
       } else {
-        const { nextPlayers, nextRules, nextSessions } = this.parseValidatedBackupJson(jsonText);
+        const { nextPlayers, nextRules, nextSessions, nextFreeRules, nextFreeSessions } =
+          this.parseValidatedBackupJson(jsonText);
         for (const session of nextSessions) {
           const participantIds = [...session.participantIdsIterable()];
           const sourcePlayers = nextPlayers.selectByIds(participantIds);
@@ -1469,10 +2369,26 @@ export class JanboStore {
             existingConflictSession,
           });
         }
+        for (const freeSession of nextFreeSessions) {
+          const sourceFreeRule =
+            nextFreeRules.has(freeSession.freeRuleId()) &&
+            nextFreeRules.getById(freeSession.freeRuleId()).tablePlayerCount() ===
+              freeSession.tablePlayerCount()
+              ? nextFreeRules.getById(freeSession.freeRuleId())
+              : freeSession.toFreeRuleSnapshot();
+          const existingConflictSession = this.#freeSessions.has(freeSession.id())
+            ? this.#freeSessions.getById(freeSession.id())
+            : null;
+          freeEntries.push({
+            session: freeSession,
+            sourceFreeRule,
+            existingConflictSession,
+          });
+        }
       }
     }
 
-    if (resolvedSourceKind === 'files' && entries.length === 0) {
+    if (resolvedSourceKind === 'files' && entries.length === 0 && freeEntries.length === 0) {
       throw new Error('選択されたファイルに取り込み対象の対局が含まれていない');
     }
 
@@ -1480,15 +2396,17 @@ export class JanboStore {
       sourceKind: resolvedSourceKind,
       fileCount: jsonTexts.length,
       entries,
+      freeEntries,
       existingPlayers: this.#players,
       existingRules: this.#rules,
+      existingFreeRules: this.#freeRules,
       allocateUniqueId: (kind, allocOpts) => this.allocateUniqueId(kind, allocOpts),
       idGenerator,
     });
   }
 
   /**
-   * 複数対局（単一バックアップJSONのマージまたは複数JSONファイル同時選択）を検証し、承認時のみ実取込対象対局のプレイヤー・カスタムルール・対局を一括反映して1回保存する。
+   * 複数対局（単一バックアップJSONのマージまたは複数JSONファイル同時選択・セット/フリー混在可）を検証し、承認時のみ実取込対象対局のプレイヤー・カスタムルール・フリー計算ルール・対局を一括反映して1回保存する。
    * 既存の `自分` プレイヤー指定は維持し、重複スキップ時はスキップ対象対局のみに登場するプレイヤー・ルールを追加しない。全件検算通過後にのみ台帳を更新するため、1件でも異常がある場合は既存データを変更せず停止する。
    * @param {string[]} jsonTexts 取込対象のJSON文字列配列（選択ファイル順）
    * @param {{
@@ -1502,7 +2420,8 @@ export class JanboStore {
    *   imported: boolean,
    *   plan: BatchSessionImportPlan,
    *   resolved: ReturnType<BatchSessionImportPlan['resolveForMode']>|null,
-   *   importedSessionIds: string[]
+   *   importedSessionIds: string[],
+   *   importedFreeSessionIds: string[]
    * }} 検証・一括マージ結果
    */
   importBatchSessions(jsonTexts, options = {}) {
@@ -1524,6 +2443,7 @@ export class JanboStore {
         plan,
         resolved: null,
         importedSessionIds: [],
+        importedFreeSessionIds: [],
       };
     }
 
@@ -1539,10 +2459,12 @@ export class JanboStore {
         plan,
         resolved,
         importedSessionIds: [],
+        importedFreeSessionIds: [],
       };
     }
 
     const builtTargets = resolved.buildTargetSessions();
+    const builtFreeTargets = resolved.buildTargetFreeSessions();
 
     /** @type {Map<string, ScoringRule>} 反映前検算用の計算ルール参照マップ */
     const ruleMapForValidation = new Map();
@@ -1568,20 +2490,43 @@ export class JanboStore {
       target.session.settle(effectiveRule);
     }
 
+    for (const freeTarget of builtFreeTargets) {
+      freeTarget.session.settle();
+    }
+
     for (const spec of resolved.newPlayerSpecs) {
       this.#players.add(spec);
     }
     for (let idx = resolved.newRuleCandidates.length - 1; idx >= 0; idx -= 1) {
       this.#rules.add(resolved.newRuleCandidates[idx]);
     }
+    for (let idx = resolved.newFreeRuleCandidates.length - 1; idx >= 0; idx -= 1) {
+      this.#freeRules.add(resolved.newFreeRuleCandidates[idx]);
+    }
     for (const target of builtTargets) {
       if (target.action === 'overwrite') {
         this.#sessions.replace(target.session);
       } else {
         this.#sessions.add(target.session);
+        this.#sessionOrderSeq += 1;
+        this.#sessionOrderByKey.set(`set:${target.targetSessionId}`, this.#sessionOrderSeq);
       }
     }
-    this.#currentSessionId = builtTargets[builtTargets.length - 1].targetSessionId;
+    for (const freeTarget of builtFreeTargets) {
+      if (freeTarget.action === 'overwrite') {
+        this.#freeSessions.replace(freeTarget.session);
+      } else {
+        this.#freeSessions.add(freeTarget.session);
+        this.#sessionOrderSeq += 1;
+        this.#sessionOrderByKey.set(`free:${freeTarget.targetSessionId}`, this.#sessionOrderSeq);
+      }
+    }
+    if (builtTargets.length > 0) {
+      this.#currentSessionId = builtTargets[builtTargets.length - 1].targetSessionId;
+    }
+    if (builtFreeTargets.length > 0) {
+      this.#currentFreeSessionId = builtFreeTargets[builtFreeTargets.length - 1].targetSessionId;
+    }
     this.save();
 
     return {
@@ -1590,19 +2535,22 @@ export class JanboStore {
       plan,
       resolved,
       importedSessionIds: builtTargets.map((target) => target.targetSessionId),
+      importedFreeSessionIds: builtFreeTargets.map((target) => target.targetSessionId),
     };
   }
 
   /**
-   * 7つの論理データストア一式をUTF-8向けJSON文字列へシリアライズして返す。
+   * 10の論理データストア一式をUTF-8向けJSON文字列へシリアライズして返す。
    * ローカルストレージ保存およびJSONバックアップ出力に用いる。
-   * @returns {string} 7論理データストア一式のJSON文字列
+   * @returns {string} 10論理データストア一式のJSON文字列
    */
   exportJson() {
     const txRecords = this.#sessions.toStoreRecords();
+    const freeTxRecords = this.#freeSessions.toStoreRecords();
     const payload = {
       version: 1,
       currentSessionId: this.#currentSessionId,
+      currentFreeSessionId: this.#currentFreeSessionId,
       selfPlayerId: this.#players.selfPlayerId(),
       players: this.#players.toRecords(),
       rules: this.#rules.toRecords(),
@@ -1611,6 +2559,9 @@ export class JanboStore {
       halfGames: txRecords.halfGames,
       halfGameEntries: txRecords.halfGameEntries,
       settledTransfers: txRecords.settledTransfers,
+      freeRules: this.#freeRules.toRecords(),
+      freeSessions: freeTxRecords.freeSessions,
+      freeGames: freeTxRecords.freeGames,
     };
     return JSON.stringify(payload, null, 2);
   }
@@ -1936,20 +2887,166 @@ export class JanboStore {
       nextCurrentSessionId = nextSessions.firstOrNull().id();
     }
 
-    return { nextPlayers, nextRules, nextSessions, nextCurrentSessionId };
+    // フリー雀荘モード3ストア（旧形式バックアップJSONで不在時は空配列互換読込、存在時は厳格検証）
+    const freeStoreKeys = ['freeRules', 'freeSessions', 'freeGames'];
+    for (const key of freeStoreKeys) {
+      if (Object.prototype.hasOwnProperty.call(parsed, key) && !Array.isArray(parsed[key])) {
+        throw new Error(`フリー雀荘モードのデータストアが配列ではない: ${key}`);
+      }
+    }
+    const rawFreeRules = Object.prototype.hasOwnProperty.call(parsed, 'freeRules') ? parsed.freeRules : [];
+    const rawFreeSessions = Object.prototype.hasOwnProperty.call(parsed, 'freeSessions')
+      ? parsed.freeSessions
+      : [];
+    const rawFreeGames = Object.prototype.hasOwnProperty.call(parsed, 'freeGames') ? parsed.freeGames : [];
+
+    for (const frRec of rawFreeRules) {
+      if (!frRec || typeof frRec !== 'object' || typeof frRec.isPreset !== 'boolean') {
+        throw new Error(
+          `フリー計算ルールレコードのプリセット区分が欠落または型不正である: ${String(frRec?.id)}`
+        );
+      }
+    }
+    const nextFreeRules = new FreeRuleList(rawFreeRules);
+
+    const freeSessionIdSet = new Set();
+    /** @type {Map<string, 4|3>} */
+    const freeSessionTableSizeById = new Map();
+    for (const fsRec of rawFreeSessions) {
+      if (!fsRec || typeof fsRec !== 'object' || typeof fsRec.id !== 'string' || fsRec.id.trim().length === 0) {
+        throw new Error('フリー対局セッションレコードのIDが不正である');
+      }
+      const fsid = fsRec.id.trim();
+      if (freeSessionIdSet.has(fsid)) {
+        throw new Error(`フリー対局セッションIDが重複している: ${fsid}`);
+      }
+      if (
+        typeof fsRec.date !== 'string' ||
+        typeof fsRec.freeRuleId !== 'string' ||
+        typeof fsRec.appliedRuleName !== 'string' ||
+        typeof fsRec.tablePlayerCount !== 'number' ||
+        typeof fsRec.rate !== 'number' ||
+        typeof fsRec.chipPrice !== 'number' ||
+        typeof fsRec.gameFee !== 'number' ||
+        typeof fsRec.topPrizeFee !== 'number' ||
+        typeof fsRec.chipDelta !== 'number' ||
+        typeof fsRec.memo !== 'string' ||
+        !('manualTotalFee' in fsRec)
+      ) {
+        throw new Error(`フリー対局セッションレコードの必須項目が欠落または型不正である: ${fsid}`);
+      }
+      if (fsRec.tablePlayerCount !== 4 && fsRec.tablePlayerCount !== 3) {
+        throw new Error(`フリー対局の卓人数は4または3である必要がある: ${String(fsRec.tablePlayerCount)}`);
+      }
+      freeSessionIdSet.add(fsid);
+      freeSessionTableSizeById.set(fsid, fsRec.tablePlayerCount);
+    }
+
+    /** @type {Map<string, FreeGame[]>} */
+    const freeGamesBySession = new Map();
+    for (const fsid of freeSessionIdSet) {
+      freeGamesBySession.set(fsid, []);
+    }
+    const seenFreeGameIds = new Set();
+    for (const fgRec of rawFreeGames) {
+      if (!fgRec || typeof fgRec !== 'object' || typeof fgRec.id !== 'string' || fgRec.id.trim().length === 0) {
+        throw new Error('フリー半荘レコードのIDが不正である');
+      }
+      const fgid = fgRec.id.trim();
+      if (seenFreeGameIds.has(fgid)) {
+        throw new Error(`フリー半荘IDが重複している: ${fgid}`);
+      }
+      if (typeof fgRec.freeSessionId !== 'string' || !freeSessionIdSet.has(fgRec.freeSessionId.trim())) {
+        throw new Error(`フリー半荘が参照するフリー対局セッションが存在しない: ${String(fgRec.freeSessionId)}`);
+      }
+      if (
+        typeof fgRec.gameNumber !== 'number' ||
+        typeof fgRec.finishRank !== 'number' ||
+        typeof fgRec.point !== 'number'
+      ) {
+        throw new Error(`フリー半荘レコードの必須項目が欠落または型不正である: ${fgid}`);
+      }
+      const parentSessionId = fgRec.freeSessionId.trim();
+      const parentTableSize = freeSessionTableSizeById.get(parentSessionId);
+      seenFreeGameIds.add(fgid);
+      freeGamesBySession.get(parentSessionId).push(
+        new FreeGame({
+          id: fgid,
+          gameNumber: fgRec.gameNumber,
+          tablePlayerCount: parentTableSize,
+          finishRank: fgRec.finishRank,
+          point: fgRec.point,
+        })
+      );
+    }
+
+    const nextFreeSessions = new FreeSessionList();
+    for (const fsRec of rawFreeSessions) {
+      const fsid = fsRec.id.trim();
+      const freeSession = new FreeSession({
+        id: fsid,
+        date: fsRec.date,
+        freeRuleId: fsRec.freeRuleId,
+        appliedRuleName: fsRec.appliedRuleName,
+        tablePlayerCount: fsRec.tablePlayerCount,
+        rate: fsRec.rate,
+        chipPrice: fsRec.chipPrice,
+        gameFee: fsRec.gameFee,
+        topPrizeFee: fsRec.topPrizeFee,
+        chipDelta: fsRec.chipDelta,
+        manualTotalFee: fsRec.manualTotalFee,
+        memo: fsRec.memo,
+        games: freeGamesBySession.get(fsid),
+      });
+      freeSession.settle();
+      nextFreeSessions.add(freeSession);
+    }
+
+    let nextCurrentFreeSessionId = Object.prototype.hasOwnProperty.call(parsed, 'currentFreeSessionId')
+      ? parsed.currentFreeSessionId
+      : null;
+    if (nextCurrentFreeSessionId !== null && nextCurrentFreeSessionId !== undefined) {
+      if (
+        typeof nextCurrentFreeSessionId !== 'string' ||
+        !nextFreeSessions.has(nextCurrentFreeSessionId)
+      ) {
+        throw new Error(`選択中フリー対局セッションIDが存在しない: ${String(nextCurrentFreeSessionId)}`);
+      }
+    } else if (nextFreeSessions.count() > 0) {
+      nextCurrentFreeSessionId = nextFreeSessions.firstOrNull().id();
+    } else {
+      nextCurrentFreeSessionId = null;
+    }
+
+    return {
+      nextPlayers,
+      nextRules,
+      nextSessions,
+      nextCurrentSessionId,
+      nextFreeRules,
+      nextFreeSessions,
+      nextCurrentFreeSessionId,
+    };
   }
 
   /**
-   * JSON文字列を2段階検証（第1段階: 構文・7論理データストア構造・区分値・参照整合性・半荘素点合計一致、第2段階: 廃止区分除外後の同一セッション内移動ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
-   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、検証エラーを1箇所でも検知した場合は既存データを変更せず即座にエラーを送出して中止する。
+   * JSON文字列を2段階検証（第1段階: 構文・10論理データストア構造・区分値・参照整合性・半荘合計一致、第2段階: 廃止区分除外後の同一セッション内移動ペア一意性）のうえ、確認承認時のみ一括上書き復元する。
+   * 旧形式データに残存するプレイヤー識別色項目や対局セッション旧タイトル項目は読込時に無視し、フリー関連3ストア不在時は空配列互換読込のうえフリー計算ルール0件時にプリセット3種を末尾補充する。
    * @param {string} jsonText 取込対象のJSON文字列
    * @param {{ confirmed?: boolean }} [options] 上書き確認承認オプション
    * @returns {{ validated: boolean, restored: boolean }} 検証・復元結果
    */
   importJson(jsonText, options = {}) {
     const { confirmed = false } = options;
-    const { nextPlayers, nextRules, nextSessions, nextCurrentSessionId } =
-      this.parseValidatedBackupJson(jsonText);
+    const {
+      nextPlayers,
+      nextRules,
+      nextSessions,
+      nextCurrentSessionId,
+      nextFreeRules,
+      nextFreeSessions,
+      nextCurrentFreeSessionId,
+    } = this.parseValidatedBackupJson(jsonText);
 
     if (!confirmed) {
       return { validated: true, restored: false };
@@ -1957,17 +3054,32 @@ export class JanboStore {
 
     // 2段階検証通過後に3人用計算ルールが0件の場合のみ三麻プリセット3種を末尾へ補充する（RULE-CMN-001, RULE-00400-006, RULE-00400-013）
     nextRules.appendThreePlayerPresetsIfMissing();
+    // 2段階検証通過後にフリー計算ルールが0件の場合のみフリー用プリセット3種を末尾へ補充する（RULE-CMN-001, RULE-00400-006, RULE-FREE-001）
+    nextFreeRules.appendPresetsIfMissing();
 
     this.#players = nextPlayers;
     this.#rules = nextRules;
     this.#sessions = nextSessions;
     this.#currentSessionId = nextCurrentSessionId;
+    this.#freeRules = nextFreeRules;
+    this.#freeSessions = nextFreeSessions;
+    this.#currentFreeSessionId = nextCurrentFreeSessionId;
+    this.#sessionOrderSeq = 0;
+    this.#sessionOrderByKey = new Map();
+    for (const s of this.#sessions) {
+      this.#sessionOrderSeq += 1;
+      this.#sessionOrderByKey.set(`set:${s.id()}`, this.#sessionOrderSeq);
+    }
+    for (const fs of this.#freeSessions) {
+      this.#sessionOrderSeq += 1;
+      this.#sessionOrderByKey.set(`free:${fs.id()}`, this.#sessionOrderSeq);
+    }
     this.save();
     return { validated: true, restored: true };
   }
 
   /**
-   * 確認承認後にプリセット計算ルール8種（4人用5種・3人用3種）のみを生成し、プレイヤー台帳0人（`自分` 未設定 `null`）・対局セッション0件の状態へ全データ初期化する。
+   * 確認承認後にセット用プリセット計算ルール8種（4人用5種・3人用3種）およびフリー用プリセット計算ルール3種のみを生成し、プレイヤー台帳0人（`自分` 未設定 `null`）・セットおよびフリー対局セッション0件の状態へ全データ初期化する。
    * 確認がキャンセル（`confirmed !== true`）された場合は既存データを変更せず中止する。
    * @param {{ confirmed?: boolean }} [options] 確認承認オプション
    * @returns {boolean} 初期化を実行した場合は `true`、キャンセル時は `false`
@@ -1983,11 +3095,18 @@ export class JanboStore {
 
     const rules = new ScoringRuleList();
     rules.loadPresets();
+    const freeRules = new FreeRuleList();
+    freeRules.loadPresets();
 
     this.#players = new PlayerList();
     this.#rules = rules;
     this.#sessions = new GameSessionList();
     this.#currentSessionId = null;
+    this.#freeRules = freeRules;
+    this.#freeSessions = new FreeSessionList();
+    this.#currentFreeSessionId = null;
+    this.#sessionOrderSeq = 0;
+    this.#sessionOrderByKey = new Map();
     this.save();
     return true;
   }
