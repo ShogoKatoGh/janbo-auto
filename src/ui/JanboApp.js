@@ -1825,10 +1825,21 @@ export class JanboApp {
             !this.#cloudClient.hasLocalUserData(this.#store)
           ) {
             this.applyBootstrapToLocalStore(result.bootstrap);
+            if (this.#activeModal?.type === 'initialSelf') {
+              this.closeModal({ deferPwaReload: true, force: true });
+            }
           }
-          this.render({ skipModal: true });
+          if (this.#activeModal?.type === 'initialSelf') {
+            this.render();
+          } else {
+            this.render({ skipModal: true });
+          }
         } else {
-          this.render({ skipModal: true });
+          if (this.#activeModal?.type === 'initialSelf') {
+            this.render();
+          } else {
+            this.render({ skipModal: true });
+          }
         }
         if (
           this.#pendingInviteToken !== null &&
@@ -3585,7 +3596,8 @@ export class JanboApp {
   isCloudModalBusy() {
     return (
       this.#isSubmitting &&
-      (this.#activeModal?.type === 'cloudInitialSync' ||
+      (this.#activeModal?.type === 'initialSelf' ||
+        this.#activeModal?.type === 'cloudInitialSync' ||
         this.#activeModal?.type === 'deleteAccount' ||
         this.#activeModal?.type === 'syncConflict' ||
         this.#activeModal?.type === 'sessionInvite' ||
@@ -3850,6 +3862,7 @@ export class JanboApp {
       this.#bootError === null &&
       this.#activeScreen === '00500' &&
       this.#store.players().count() === 0 &&
+      !this.#cloudClient.isAuthenticated() &&
       this.#activeModal === null
     ) {
       this.#activeModal = {
@@ -8758,23 +8771,57 @@ export class JanboApp {
   }
 
   /**
-   * 登録プレイヤー0人時に表示する初回自分登録モーダルの内部HTMLを組み立てる。
-   * 自分のプレイヤー名入力による登録＋「自分」設定と、設定画面へ移動せずその場でJSONファイルを選択して自動判別インポートを実行する導線を提供する。
+   * 登録プレイヤー0人時の初回自分登録モーダル HTML を組み立てる（`RULE-00500-003`）。
+   * 未ログインでそのまま開始する自分のプレイヤー名登録およびその場 JSON 取込に加え、非 `file:` 環境では任意選択のアカウントログイン導線（利用可能環境での `Sign in with Apple でログイン` 直接起動および `00400` の `アカウント` タブへ移動する `メールでログイン`、認証後のクラウドデータ読込失敗時は再試行ボタン）を併設する。
    * @param {{ name?: string, errorMessage?: string|null }} modal 初回自分登録モーダル状態
-   * @returns {string} モーダル内部HTML
+   * @returns {string} モーダル内部 HTML
    */
   renderInitialSelfModalContent(modal) {
     const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
     const errorHtml = modal.errorMessage
       ? `<div class="banner banner-error" role="alert" data-initial-self-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
       : '';
+    const isCloudAvailable = this.#cloudClient.isCloudAvailable();
+    const isAuthenticated = this.#cloudClient.isAuthenticated();
+    if (isCloudAvailable && isAuthenticated) {
+      return `
+        <form data-modal-form="initial-self" class="form-grid" data-initial-self-cloud-retry>
+          <div class="modal-header">
+            <h2 id="janbo-modal-title" class="modal-title">クラウドデータ同期</h2>
+            <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${submitBusyAttr}>✕</button>
+          </div>
+          ${errorHtml}
+          <p class="modal-message">認証は完了していますが、クラウドデータの読み込みが完了していません。再試行してください。</p>
+          <div class="modal-footer">
+            <button type="button" class="btn" data-action="close-modal" ${submitBusyAttr}>閉じる</button>
+            <button type="button" class="btn btn-primary" data-action="initial-self-retry-bootstrap" ${submitBusyAttr}>クラウドデータの読込を再試行</button>
+          </div>
+        </form>
+      `;
+    }
+    let cloudLoginHtml = '';
+    if (isCloudAvailable && !isAuthenticated) {
+      const appleLoginBtnHtml = this.#cloudClient.hasAppleAuthProvider()
+        ? `<button type="button" class="btn" data-action="initial-self-apple-login" ${submitBusyAttr}>Sign in with Apple でログイン</button>`
+        : '';
+      cloudLoginHtml = `
+        <div class="initial-self-cloud-login" data-initial-self-cloud-login>
+          <div class="initial-self-section-label">アカウントでログイン</div>
+          <div class="initial-self-cloud-actions">
+            ${appleLoginBtnHtml}
+            <button type="button" class="btn" data-action="initial-self-email-login" ${submitBusyAttr}>メールでログイン</button>
+          </div>
+        </div>
+      `;
+    }
     return `
       <form data-modal-form="initial-self" class="form-grid">
         <div class="modal-header">
           <h2 id="janbo-modal-title" class="modal-title">自分のプレイヤー登録</h2>
-          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${submitBusyAttr}>✕</button>
         </div>
         ${errorHtml}
+        ${cloudLoginHtml}
         <div class="field">
           <label for="initial-self-name-input" class="field-label">自分のプレイヤー名</label>
           <input
@@ -8792,7 +8839,7 @@ export class JanboApp {
           <input id="initial-self-json-import" type="file" accept=".json,application/json" multiple class="sr-only" data-action="import-json-file" ${submitBusyAttr} />
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn" data-action="close-modal">閉じる</button>
+          <button type="button" class="btn" data-action="close-modal" ${submitBusyAttr}>閉じる</button>
           <button type="submit" class="btn btn-primary" ${submitBusyAttr}>登録</button>
         </div>
       </form>
@@ -12098,7 +12145,7 @@ export class JanboApp {
    * 処理中は全送信ボタンを非活性・`aria-busy="true"` とし、二重送信要求時は進行中の `#lastCloudActionPromise` を上書きせず `null` を返す。
    * 失敗時はエラーを握り潰さずインラインバナーおよびトーストへ明示通知する。
    * @param {() => Promise<any>} taskFn 実行する非同期処理
-   * @param {{ modalErrorTarget?: 'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'publicShare'|'inviteReceive'|'friendAlias'|null }} [options] モーダル内エラー表示オプション
+   * @param {{ modalErrorTarget?: 'initialSelf'|'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'publicShare'|'inviteReceive'|'friendAlias'|null }} [options] モーダル内エラー表示オプション
    * @returns {Promise<{ ok: boolean, value?: any, error?: Error }>|null} 実行結果 Promise（二重送信抑止時は `null`）
    */
   runCloudAction(taskFn, options = {}) {
@@ -12192,6 +12239,9 @@ export class JanboApp {
     this.#pendingCloudSyncSummary = null;
     const bootstrap = await this.#cloudClient.getBootstrap();
     this.applyBootstrapToLocalStore(bootstrap);
+    if (this.#activeModal?.type === 'initialSelf') {
+      this.closeModal({ deferPwaReload: true, force: true });
+    }
     this.showToast('ログインし、クラウドデータを読み込みました。');
     if (this.#pendingInviteToken !== null) {
       await this.previewPendingInviteAfterLogin();
@@ -12316,31 +12366,34 @@ export class JanboApp {
   /**
    * 注入された `appleAuthProvider` 経由で Sign in with Apple によるログインまたは追加認証連携を実行する。
    * プロバイダ未提供環境では暗黙補完せず明示エラーを通知する。
-   * @param {{ linkToCurrentUser: boolean }} params 実行モード
+   * @param {{ linkToCurrentUser: boolean, modalErrorTarget?: 'initialSelf'|'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'publicShare'|'inviteReceive'|'friendAlias'|null }} params 実行モードおよびモーダル内エラー表示対象
    * @returns {Promise<any>} 実行結果
    */
   async handleAccountAppleAuth(params) {
-    return this.runCloudAction(async () => {
-      const credentials = await this.#cloudClient.obtainAppleCredentials();
-      const selfPlayer = this.#store.selfPlayer();
-      const displayName =
-        credentials.displayName ?? (!params.linkToCurrentUser && selfPlayer ? selfPlayer.name() : null);
-      const result = await this.#cloudClient.authenticateWithApple({
-        idToken: credentials.idToken,
-        authorizationCode: credentials.authorizationCode,
-        displayName,
-        linkToCurrentUser: params.linkToCurrentUser,
-      });
+    return this.runCloudAction(
+      async () => {
+        const credentials = await this.#cloudClient.obtainAppleCredentials();
+        const selfPlayer = this.#store.selfPlayer();
+        const displayName =
+          credentials.displayName ?? (!params.linkToCurrentUser && selfPlayer ? selfPlayer.name() : null);
+        const result = await this.#cloudClient.authenticateWithApple({
+          idToken: credentials.idToken,
+          authorizationCode: credentials.authorizationCode,
+          displayName,
+          linkToCurrentUser: params.linkToCurrentUser,
+        });
 
-      if (params.linkToCurrentUser) {
-        await this.#cloudClient.getAccount();
-        this.showToast('Sign in with Apple をアカウントへ追加連携しました。');
+        if (params.linkToCurrentUser) {
+          await this.#cloudClient.getAccount();
+          this.showToast('Sign in with Apple をアカウントへ追加連携しました。');
+          return result;
+        }
+
+        await this.completeCloudLoginFlow();
         return result;
-      }
-
-      await this.completeCloudLoginFlow();
-      return result;
-    });
+      },
+      { modalErrorTarget: params.modalErrorTarget ?? null }
+    );
   }
 
   /**
@@ -14727,6 +14780,30 @@ export class JanboApp {
         this.setActiveLedgerTab('account');
         this.render();
       } else if (
+        action === 'initial-self-apple-login' &&
+        this.#activeModal.type === 'initialSelf'
+      ) {
+        void this.handleAccountAppleAuth({
+          linkToCurrentUser: false,
+          modalErrorTarget: 'initialSelf',
+        });
+      } else if (
+        action === 'initial-self-retry-bootstrap' &&
+        this.#activeModal.type === 'initialSelf'
+      ) {
+        void this.runCloudAction(() => this.completeCloudLoginFlow(), {
+          modalErrorTarget: 'initialSelf',
+        });
+      } else if (
+        action === 'initial-self-email-login' &&
+        this.#activeModal.type === 'initialSelf'
+      ) {
+        if (this.#isSubmitting) return;
+        this.closeModal({ deferPwaReload: true });
+        this.setActiveScreen('00400');
+        this.setActiveLedgerTab('account');
+        this.render();
+      } else if (
         action === 'open-claimed-session' &&
         this.#activeModal.type === 'inviteReceive'
       ) {
@@ -15079,6 +15156,11 @@ export class JanboApp {
 
     try {
       if (formType === 'initial-self') {
+        if (this.#cloudClient.isAuthenticated()) {
+          throw new Error(
+            'ログイン済みのためローカル登録は実行できません。クラウドデータの読込を再試行してください。'
+          );
+        }
         const fd = new FormData(form);
         const rawName = String(fd.get('name') ?? '');
         this.#activeModal.name = rawName;
