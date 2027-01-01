@@ -993,7 +993,7 @@ describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人�
     root.querySelector('[data-action="open-confirm-init"]').click();
     assert.equal(
       modalRoot.querySelector('.modal-message').textContent,
-      'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール8種のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？'
+      'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール11種（4人用5種・3人用3種・フリー用3種）のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？'
     );
     modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
     root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').click();
@@ -8251,7 +8251,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(uploadEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '初回クラウド同期の選択');
     assert.match(
       uploadEnv.modalRoot.querySelector('[data-initial-sync-local-summary]').textContent,
-      /対局 1件・プレイヤー 5人・計算ルール 8件/
+      /対局 1件・プレイヤー 5人・計算ルール 11件/
     );
     assert.match(
       uploadEnv.modalRoot.querySelector('[data-initial-sync-cloud-summary]').textContent,
@@ -8363,7 +8363,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(downloadEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'クラウドデータで上書き確認');
     assert.match(
       downloadEnv.modalRoot.querySelector('[data-initial-sync-local-summary]').textContent,
-      /対局 0件・プレイヤー 5人・計算ルール 8件/
+      /対局 0件・プレイヤー 5人・計算ルール 11件/
     );
     assert.match(
       downloadEnv.modalRoot.querySelector('[data-initial-sync-cloud-summary]').textContent,
