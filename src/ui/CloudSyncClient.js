@@ -2449,10 +2449,20 @@ export class CloudSyncClient {
   // =========================================================================
 
   /**
-   * ログイン本人が参照可能な全 ACTIVE 対局一覧（`GET /api/v1/sessions`）を取得し `#sessionsMeta` を同期する。
+   * ログイン本人が参照可能な全 ACTIVE 対局一覧（`GET /api/v1/sessions`）を取得する。
+   * `syncMetadata === true`（既定）時は全件検証後に `#sessionsMeta` を最新一覧へ同期し、
+   * `syncMetadata === false` 時は `#sessionsMeta` を一切変更せず厳格検証済みのコピーのみ返却する。
+   * @param {{ syncMetadata?: boolean }} [options] 取得オプション
    * @returns {Promise<{ sessions: Array<object> }>} 対局一覧
    */
-  async listSessions() {
+  async listSessions(options = {}) {
+    if (options !== null && typeof options !== 'object') {
+      throw new Error('listSessions のオプションはオブジェクトである必要があります。');
+    }
+    const syncMetadata = options?.syncMetadata !== undefined ? options.syncMetadata : true;
+    if (typeof syncMetadata !== 'boolean') {
+      throw new Error(`syncMetadata は真偽値である必要があります: ${String(syncMetadata)}`);
+    }
     const result = await this.requestJson({
       method: 'GET',
       pathname: '/api/v1/sessions',
@@ -2461,9 +2471,15 @@ export class CloudSyncClient {
     if (!Array.isArray(result.sessions)) {
       throw new Error('対局一覧応答の形式が不正です。');
     }
-    this.#sessionsMeta.clear();
+    const validatedMetas = [];
     for (let i = 0; i < result.sessions.length; i += 1) {
-      this.recordSessionMeta(result.sessions[i]);
+      validatedMetas.push(this.buildSessionMetaRecord(result.sessions[i]));
+    }
+    if (syncMetadata) {
+      this.#sessionsMeta.clear();
+      for (let i = 0; i < validatedMetas.length; i += 1) {
+        this.#sessionsMeta.set(validatedMetas[i].gameSessionId, validatedMetas[i]);
+      }
     }
     return { sessions: JSON.parse(JSON.stringify(result.sessions)) };
   }

@@ -4611,6 +4611,54 @@ button:focus-visible,
   line-height: 1.5;
 }
 
+.duplicate-session-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.duplicate-session-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.duplicate-session-item:last-child {
+  border-bottom: none;
+}
+
+.duplicate-session-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.duplicate-session-date {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.duplicate-session-members {
+  font-size: 13px;
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.duplicate-session-open-btn {
+  align-self: flex-start;
+  min-height: 44px;
+  min-width: 44px;
+}
+
 .scroll-top-btn {
   position: fixed;
   right: calc(16px + env(safe-area-inset-right, 0px));

@@ -3706,7 +3706,11 @@ export class JanboApp {
         this.#activeModal?.type === 'publicShareOpen' ||
         this.#activeModal?.type === 'publicShareJoin' ||
         this.#activeModal?.type === 'friendDetail' ||
-        this.#activeModal?.type === 'guestClaimCreate')
+        this.#activeModal?.type === 'guestClaimCreate' ||
+        this.#activeModal?.type === 'duplicateSharedSession' ||
+        (this.#activeModal?.type === 'session' &&
+          this.#activeModal?.mode === 'create' &&
+          this.isCloudSyncActive()))
     );
   }
 
@@ -8674,7 +8678,7 @@ export class JanboApp {
     if (!meta) {
       return `
         <div class="modal-header">
-          <h2 id="janbo-modal-title" class="modal-title">対局を共有（URL・QR）</h2>
+          <h2 id="janbo-modal-title" class="modal-title">閲覧・参加用URL（QR）</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
         <p class="modal-message">この対局のクラウド情報が見つかりません。</p>
@@ -8762,11 +8766,12 @@ export class JanboApp {
 
     return `
       <div class="modal-header">
-        <h2 id="janbo-modal-title" class="modal-title">対局を共有（URL・QR）</h2>
+        <h2 id="janbo-modal-title" class="modal-title">閲覧・参加用URL（QR）</h2>
         <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
       </div>
       ${errorHtml}
       ${noticeHtml}
+      <p class="modal-message muted" data-public-share-audience-note>参加中のフレンドの対局一覧には自動共有されます。URL・QRは未フレンドの同卓者やアプリ未導入の方・観戦者向けです。</p>
       <div class="public-share-status-row">
         <div class="public-share-status-info">
           <span class="public-share-status-label">公開状態</span>
@@ -8909,6 +8914,7 @@ export class JanboApp {
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
         </div>
         ${errorHtml}
+        <p class="modal-message muted" data-public-share-open-guide>参加済みのフレンド対局は自動で一覧に表示されます。未フレンドの対局や閲覧用URLを開くときに入力してください。</p>
         <div class="field">
           <label for="modal-public-share-input" class="field-label">共有URLまたは共有トークン</label>
           <input
@@ -8927,6 +8933,87 @@ export class JanboApp {
           <button type="submit" class="btn btn-primary" ${busyAttr}>開く</button>
         </div>
       </form>
+    `;
+  }
+
+  /**
+   * 新規対局作成時に同日・同一フレンド参加の既存共有対局を検知した際の確認モーダル HTML を組み立てる（`RULE-CLD-006`）。
+   * 各候補に対局日・半荘数・参加メンバー名（別名設定済みフレンドは別名優先）と `この対局を開く` ボタンを並べ、
+   * フッターに `戻って修正`（親モーダル復帰）と `別対局として新規作成` を配置する。
+   * @param {{ parentSessionModal: object, gameDate: string, candidates: Array<object>, errorMessage?: string|null }} modal 重複確認モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderDuplicateSharedSessionModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-duplicate-session-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+    const aliasByUserId = new Map();
+    for (const f of this.#cloudClient.friends()) {
+      if (f.friendStatus !== 'ACCEPTED' || !f.counterpartUser) continue;
+      const aliasName =
+        typeof f.counterpartAliasName === 'string' && f.counterpartAliasName.trim().length > 0
+          ? f.counterpartAliasName.trim()
+          : null;
+      if (aliasName !== null) {
+        aliasByUserId.set(f.counterpartUser.userId, aliasName);
+      }
+    }
+    const candidates = Array.isArray(modal.candidates) ? modal.candidates : [];
+    const openBtnClass =
+      candidates.length === 1
+        ? 'btn btn-primary duplicate-session-open-btn'
+        : 'btn duplicate-session-open-btn';
+
+    const itemsHtml = candidates
+      .map((candidate) => {
+        const halfGameCount = Array.isArray(candidate.halfGames) ? candidate.halfGames.length : 0;
+        const memberNames = (Array.isArray(candidate.participants) ? candidate.participants : [])
+          .slice()
+          .sort((a, b) => Number(a.slotNo ?? 0) - Number(b.slotNo ?? 0))
+          .map((p) => {
+            if (p.participantType === 'USER' && typeof p.userId === 'string' && aliasByUserId.has(p.userId)) {
+              return aliasByUserId.get(p.userId);
+            }
+            return String(p.displayName ?? '');
+          })
+          .filter((name) => name.length > 0);
+        return `
+          <div class="duplicate-session-item" data-duplicate-session-item="${this.escapeHtml(candidate.gameSessionId)}">
+            <div class="duplicate-session-head">
+              <strong class="duplicate-session-date num">${this.escapeHtml(candidate.gameDate)}</strong>
+              <span class="muted num" data-duplicate-session-halfgames>${halfGameCount}半荘</span>
+            </div>
+            <div class="duplicate-session-members" data-duplicate-session-members>${this.escapeHtml(memberNames.join('・'))}</div>
+            <button
+              type="button"
+              class="${openBtnClass}"
+              data-action="open-duplicate-shared-session"
+              data-session-id="${this.escapeHtml(candidate.gameSessionId)}"${busyAttr ? ` ${busyAttr}` : ''}
+            >この対局を開く</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="modal-sticky-form" data-duplicate-shared-session-modal>
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">同じ日の共有対局があります</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          ${errorHtml}
+          <p class="modal-message">同じ日付・同じフレンドが参加している共有対局がすでに見つかりました。既存の対局を開くか、別対局として新しく作成するか選択してください。</p>
+          <div class="duplicate-session-list" data-duplicate-session-list>
+            ${itemsHtml}
+          </div>
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>戻って修正</button>
+          <button type="button" class="btn" data-action="create-duplicate-shared-session-anyway" ${busyAttr}>別対局として新規作成</button>
+        </div>
+      </div>
     `;
   }
 
@@ -9350,6 +9437,8 @@ export class JanboApp {
       innerHtml = this.renderPublicShareJoinModalContent(modal);
     } else if (modal.type === 'guestClaimCreate') {
       innerHtml = this.renderGuestClaimCreateModalContent(modal);
+    } else if (modal.type === 'duplicateSharedSession') {
+      innerHtml = this.renderDuplicateSharedSessionModalContent(modal);
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
@@ -9362,7 +9451,8 @@ export class JanboApp {
       modal.type === 'rule' ||
       modal.type === 'careerUser' ||
       modal.type === 'confirmSessionImport' ||
-      modal.type === 'confirmBatchImport';
+      modal.type === 'confirmBatchImport' ||
+      modal.type === 'duplicateSharedSession';
     const panelClass = [
       'modal-panel',
       isInputModal ? 'modal-panel-input' : '',
@@ -10273,13 +10363,14 @@ export class JanboApp {
     if (!modal.playerIds || modal.playerIds.length === 0) {
       return '<p class="muted member-picker-empty">未選択です</p>';
     }
+    const busyAttr = this.#isSubmitting ? ' disabled aria-busy="true"' : '';
     return `
       <div class="preset-row">
         ${modal.playerIds
           .map((pid) => {
             const p = this.#store.players().getById(pid);
             return `
-              <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="true" title="${this.escapeHtml(p.name())}を選択解除">
+              <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="true" title="${this.escapeHtml(p.name())}を選択解除"${busyAttr}>
                 <span class="ellipsis-text">${this.escapeHtml(p.name())}</span>
                 <span aria-hidden="true">×</span>
               </button>
@@ -10476,7 +10567,18 @@ export class JanboApp {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
     const inputModeLocked = Boolean(modal.inputModeLocked);
-    const lockDisabledAttr = inputModeLocked ? 'disabled aria-disabled="true"' : '';
+    const inputModeAttrParts = [];
+    if (inputModeLocked || this.#isSubmitting) {
+      inputModeAttrParts.push('disabled');
+    }
+    if (inputModeLocked) {
+      inputModeAttrParts.push('aria-disabled="true"');
+    }
+    if (this.#isSubmitting) {
+      inputModeAttrParts.push('aria-busy="true"');
+    }
+    const inputModeDisabledAttr = inputModeAttrParts.join(' ');
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
 
     const ruleOptions = [...this.#store.rules()]
       .map(
@@ -10491,8 +10593,8 @@ export class JanboApp {
           <div class="field" data-session-rule-field>
             <label for="session-rule-input" class="field-label">計算ルール</label>
             <div class="session-rule-row">
-              <select id="session-rule-input" name="ruleId" data-action="change-session-rule">${ruleOptions}</select>
-              <button type="button" class="btn session-rule-adjust-btn" data-action="open-session-rule-adjust">ルール調整</button>
+              <select id="session-rule-input" name="ruleId" data-action="change-session-rule" ${busyAttr}>${ruleOptions}</select>
+              <button type="button" class="btn session-rule-adjust-btn" data-action="open-session-rule-adjust" ${busyAttr}>ルール調整</button>
             </div>
             <div class="session-rule-summary" data-session-rule-summary>${this.renderSessionRuleSummaryHtml(modal)}</div>
           </div>
@@ -10507,7 +10609,7 @@ export class JanboApp {
       <form data-modal-form="session" class="modal-sticky-form">
         <div class="modal-header modal-sticky-header">
           <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定' : '新規対局'}</h2>
-          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
         </div>
         <div class="modal-scroll-body">
           <div class="field">
@@ -10518,29 +10620,27 @@ export class JanboApp {
                 class="btn input-mode-choice-btn"
                 data-action="select-session-input-mode"
                 data-input-mode="raw"
-                aria-pressed="${inputMode === 'raw' ? 'true' : 'false'}"
-                ${lockDisabledAttr}
+                aria-pressed="${inputMode === 'raw' ? 'true' : 'false'}"${inputModeDisabledAttr ? ` ${inputModeDisabledAttr}` : ''}
               >素点入力</button>
               <button
                 type="button"
                 class="btn input-mode-choice-btn"
                 data-action="select-session-input-mode"
                 data-input-mode="point"
-                aria-pressed="${inputMode === 'point' ? 'true' : 'false'}"
-                ${lockDisabledAttr}
+                aria-pressed="${inputMode === 'point' ? 'true' : 'false'}"${inputModeDisabledAttr ? ` ${inputModeDisabledAttr}` : ''}
               >ポイント入力</button>
             </div>
             ${lockNoteHtml}
           </div>
           <div class="field">
             <label for="session-date-input" class="field-label">対局日</label>
-            <input id="session-date-input" name="date" type="date" value="${this.escapeHtml(modal.date)}" required />
+            <input id="session-date-input" name="date" type="date" value="${this.escapeHtml(modal.date)}" required${busyAttr ? ` ${busyAttr}` : ''} />
           </div>
           ${ruleFieldHtml}
           <div class="field">
             <div class="session-member-head-row">
               <span class="field-label" data-session-selected-count>参加メンバー（${modal.playerIds.length}人）</span>
-              <button type="button" class="btn flat-row-btn" data-action="open-session-member-picker">変更・追加</button>
+              <button type="button" class="btn flat-row-btn" data-action="open-session-member-picker" ${busyAttr}>変更・追加</button>
             </div>
             <div class="member-picker-selected" data-session-selected-list>
               ${this.renderSessionSelectedMembersHtml(modal)}
@@ -10548,7 +10648,7 @@ export class JanboApp {
           </div>
           <div class="field">
             <label for="session-memo-input" class="field-label">メモ</label>
-            <input id="session-memo-input" name="memo" type="text" placeholder="メモ（任意）" value="${this.escapeHtml(modal.memo)}" />
+            <input id="session-memo-input" name="memo" type="text" placeholder="メモ（任意）" value="${this.escapeHtml(modal.memo)}"${busyAttr ? ` ${busyAttr}` : ''} />
           </div>
           ${
             isEdit &&
@@ -10556,7 +10656,7 @@ export class JanboApp {
             this.#cloudClient.sessionMeta(modal.sessionId) !== null
               ? `
                 <div class="session-cloud-actions-row" data-session-cloud-actions>
-                  <button type="button" class="btn" data-action="open-public-share-modal" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局を共有（URL・QR）</button>
+                  <button type="button" class="btn" data-action="open-public-share-modal" data-session-id="${this.escapeHtml(modal.sessionId)}" ${busyAttr}>閲覧・参加用URL（QR）</button>
                   <button type="button" class="btn" data-action="manual-resync-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting || this.#pendingMutationQueue.isFlushing() ? 'disabled aria-busy="true"' : ''}>再同期</button>
                 </div>
               `
@@ -10566,16 +10666,16 @@ export class JanboApp {
             isEdit
               ? `
                 <div class="session-export-row">
-                  <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局データを出力</button>
+                  <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${busyAttr}>この対局データを出力</button>
                 </div>
               `
               : ''
           }
         </div>
         <div class="modal-footer modal-sticky-footer">
-          ${isEdit ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>対局を削除</button>` : ''}
-          <button type="button" class="btn" data-action="close-modal">キャンセル</button>
-          <button type="submit" class="btn btn-primary${isEdit ? '' : ' modal-footer-submit'}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>${isEdit ? '保存' : '対局を作成'}</button>
+          ${isEdit ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${busyAttr}>対局を削除</button>` : ''}
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+          <button type="submit" class="btn btn-primary${isEdit ? '' : ' modal-footer-submit'}" ${busyAttr}>${isEdit ? '保存' : '対局を作成'}</button>
         </div>
       </form>
     `;
@@ -12427,7 +12527,7 @@ export class JanboApp {
    * 処理中は全送信ボタンを非活性・`aria-busy="true"` とし、二重送信要求時は進行中の `#lastCloudActionPromise` を上書きせず `null` を返す。
    * 失敗時はエラーを握り潰さずインラインバナーおよびトーストへ明示通知する。
    * @param {() => Promise<any>} taskFn 実行する非同期処理
-   * @param {{ modalErrorTarget?: 'initialSelf'|'cloudInitialSync'|'deleteAccount'|'syncConflict'|'publicShare'|'publicShareOpen'|'publicShareJoin'|'friendDetail'|'guestClaimCreate'|null }} [options] モーダル内エラー表示オプション
+   * @param {{ modalErrorTarget?: 'initialSelf'|'cloudInitialSync'|'deleteAccount'|'syncConflict'|'publicShare'|'publicShareOpen'|'publicShareJoin'|'friendDetail'|'guestClaimCreate'|'duplicateSharedSession'|null }} [options] モーダル内エラー表示オプション
    * @returns {Promise<{ ok: boolean, value?: any, error?: Error }>|null} 実行結果 Promise（二重送信抑止時は `null`）
    */
   runCloudAction(taskFn, options = {}) {
@@ -13672,52 +13772,126 @@ export class JanboApp {
   }
 
   /**
-   * ログイン時の新規クラウド対局作成（`POST /api/v1/sessions`）を実行し、サーバー確定スナップショットをローカルストアへ反映する。
+   * ログイン時の新規クラウド対局作成（`POST /api/v1/sessions`）を実行し、サーバー確定スナップショットをローカルストアへ反映する（`RULE-CLD-006`）。
+   * 自分以外の成立済フレンドが1人以上含まれ `skipDuplicateCheck !== true` の場合は、`GET /api/v1/sessions` で最新一覧を取得し、
+   * 同一対局日・同一フレンド参加の既存 `ACTIVE` かつ `SHARED` 対局があれば重複確認モーダル（`duplicateSharedSession`）を開く。
    * @param {object} modal 新規対局作成モーダル状態
+   * @param {{ skipDuplicateCheck?: boolean }} [options] 作成オプション
    * @returns {Promise<any>} 実行結果
    */
-  async handleCloudCreateSession(modal) {
-    return this.runCloudAction(async () => {
-      const inputMode = modal.inputMode;
-      if (inputMode !== 'raw' && inputMode !== 'point') {
-        throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
-      }
-      if (!modal.playerIds || modal.playerIds.length < 4 || modal.playerIds.length > 6) {
-        throw new Error('参加メンバーは4人以上6人以下で選択してください。');
-      }
-      const participants = this.buildCloudParticipantInputsForCreate(modal.playerIds);
-      const sessionId = this.generateId('sess');
-      const command = {
-        mutationId: this.#cloudClient.generateMutationId(),
-        gameSessionId: sessionId,
-        gameDate: modal.date,
-        memoText: modal.memo ?? '',
-        inputModeType: inputMode,
-        pointRateAmount: modal.rate,
-        chipRateAmount: modal.chipPrice,
-        tableFeeSplitType: modal.playerIds.length === 4 ? 'equal' : 'games',
-        participants,
-      };
-      if (inputMode === 'raw') {
-        const baseRule = this.#store.rules().getById(modal.ruleId);
-        command.scoringRuleId = modal.ruleId;
-        if (this.#cloudClient.ruleMeta(modal.ruleId) === null) {
-          command.baseRule = baseRule.toRecord();
+  async handleCloudCreateSession(modal, options = {}) {
+    const skipDuplicateCheck = options?.skipDuplicateCheck === true;
+    const modalErrorTarget = skipDuplicateCheck ? 'duplicateSharedSession' : null;
+    return this.runCloudAction(
+      async () => {
+        const inputMode = modal.inputMode;
+        if (inputMode !== 'raw' && inputMode !== 'point') {
+          throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
         }
-        if (modal.ruleAdjustment instanceof RuleAdjustment) {
-          command.ruleAdjustment = modal.ruleAdjustment.toRecord();
+        if (!modal.date || !/^\d{4}-\d{2}-\d{2}$/.test(String(modal.date))) {
+          throw new Error('対局日は YYYY-MM-DD 形式で指定してください。');
         }
-      }
+        if (!modal.playerIds || modal.playerIds.length < 4 || modal.playerIds.length > 6) {
+          throw new Error('参加メンバーは4人以上6人以下で選択してください。');
+        }
+        const participants = this.buildCloudParticipantInputsForCreate(modal.playerIds);
+        let baseRule = null;
+        if (inputMode === 'raw') {
+          baseRule = this.#store.rules().getById(modal.ruleId);
+        }
 
-      const created = await this.#cloudClient.createSession(command);
-      this.#cloudClient.applySessionSnapshotToStore(this.#store, created.session);
-      this.#store.selectSession(created.session.gameSessionId);
-      this.resetInlineDraftForCurrentSession();
-      this.setActiveScreen('00100');
-      this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
-      this.showToast('新しい対局セッションを作成しました。');
-      return created;
-    });
+        const currentUser = this.#cloudClient.currentUser();
+        const selectedFriendUserIds = new Set(
+          participants
+            .filter((p) => p.participantType === 'USER' && p.userId !== currentUser?.userId)
+            .map((p) => p.userId)
+        );
+        if (!skipDuplicateCheck && selectedFriendUserIds.size > 0) {
+          const listed = await this.#cloudClient.listSessions({ syncMetadata: false });
+          const duplicates = listed.sessions.filter(
+            (s) =>
+              s &&
+              s.sessionStatus === 'ACTIVE' &&
+              s.shareScopeType === 'SHARED' &&
+              s.gameDate === modal.date &&
+              Array.isArray(s.participants) &&
+              s.participants.some(
+                (p) =>
+                  p &&
+                  p.participantType === 'USER' &&
+                  typeof p.userId === 'string' &&
+                  selectedFriendUserIds.has(p.userId)
+              )
+          );
+          if (duplicates.length > 0) {
+            this.openModal({
+              type: 'duplicateSharedSession',
+              parentSessionModal: modal,
+              gameDate: modal.date,
+              candidates: duplicates,
+              errorMessage: null,
+            });
+            return { duplicateDetected: true, candidates: duplicates };
+          }
+        }
+
+        const sessionId = this.generateId('sess');
+        const command = {
+          mutationId: this.#cloudClient.generateMutationId(),
+          gameSessionId: sessionId,
+          gameDate: modal.date,
+          memoText: modal.memo ?? '',
+          inputModeType: inputMode,
+          pointRateAmount: modal.rate,
+          chipRateAmount: modal.chipPrice,
+          tableFeeSplitType: modal.playerIds.length === 4 ? 'equal' : 'games',
+          participants,
+        };
+        if (inputMode === 'raw') {
+          command.scoringRuleId = modal.ruleId;
+          if (this.#cloudClient.ruleMeta(modal.ruleId) === null) {
+            command.baseRule = baseRule.toRecord();
+          }
+          if (modal.ruleAdjustment instanceof RuleAdjustment) {
+            command.ruleAdjustment = modal.ruleAdjustment.toRecord();
+          }
+        }
+
+        const created = await this.#cloudClient.createSession(command);
+        this.#cloudClient.applySessionSnapshotToStore(this.#store, created.session);
+        this.#store.selectSession(created.session.gameSessionId);
+        this.resetInlineDraftForCurrentSession();
+        this.setActiveScreen('00100');
+        this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
+        this.showToast('新しい対局セッションを作成しました。');
+        return created;
+      },
+      { modalErrorTarget }
+    );
+  }
+
+  /**
+   * 重複確認モーダル（`duplicateSharedSession`）から既存の共有対局を開いてスコア帳画面 `00100` へ遷移する（`RULE-CLD-006`）。
+   * 対象セッションに未送信キューが存在しない場合は最新スナップショットをローカルストアへ反映し、未送信キュー保持中は既存ローカル状態を維持する。
+   * @param {string} sessionId 開く既存共有対局のセッション ID
+   */
+  handleOpenDuplicateSharedSession(sessionId) {
+    if (this.#isSubmitting) return;
+    if (!this.#activeModal || this.#activeModal.type !== 'duplicateSharedSession') return;
+    const targetId = String(sessionId ?? '').trim();
+    const candidates = Array.isArray(this.#activeModal.candidates) ? this.#activeModal.candidates : [];
+    const candidate = candidates.find((s) => s && s.gameSessionId === targetId) ?? null;
+    if (candidate === null) {
+      throw new Error(`重複候補に対象の共有対局が見つかりません: ${targetId}`);
+    }
+    if (this.#pendingMutationQueue.countForSession(targetId) === 0) {
+      this.#cloudClient.applySessionSnapshotToStore(this.#store, candidate);
+    }
+    this.#store.selectSession(targetId);
+    this.resetInlineDraftForCurrentSession();
+    this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
+    this.setActiveScreen('00100');
+    this.render();
   }
 
   /**
@@ -15029,6 +15203,7 @@ export class JanboApp {
           },
         });
       } else if (action === 'select-session-input-mode' && this.#activeModal.type === 'session') {
+        if (this.#isSubmitting) return;
         if (this.#activeModal.inputModeLocked) {
           return;
         }
@@ -15052,6 +15227,7 @@ export class JanboApp {
         }
         this.renderModal();
       } else if (action === 'open-session-rule-adjust' && this.#activeModal.type === 'session') {
+        if (this.#isSubmitting) return;
         if (this.#activeModal.inputMode !== 'raw') return;
         this.syncSessionModalFieldsFromDom();
         const baseRule = this.#store.rules().getById(this.#activeModal.ruleId);
@@ -15064,6 +15240,7 @@ export class JanboApp {
         };
         this.renderModal();
       } else if (action === 'open-session-member-picker' && this.#activeModal.type === 'session') {
+        if (this.#isSubmitting) return;
         this.syncSessionModalFieldsFromDom();
         const parentSessionModal = this.#activeModal;
         this.#activeModal = {
@@ -15166,6 +15343,7 @@ export class JanboApp {
         action === 'toggle-modal-player' &&
         (this.#activeModal.type === 'session' || this.#activeModal.type === 'sessionMemberPicker')
       ) {
+        if (this.#isSubmitting) return;
         const pid = target.dataset.playerId;
         const idx = this.#activeModal.playerIds.indexOf(pid);
         if (idx !== -1) {
@@ -15421,6 +15599,18 @@ export class JanboApp {
         this.setActiveScreen('00100');
         this.render();
       } else if (
+        action === 'open-duplicate-shared-session' &&
+        this.#activeModal.type === 'duplicateSharedSession'
+      ) {
+        this.handleOpenDuplicateSharedSession(target.dataset.sessionId ?? '');
+      } else if (
+        action === 'create-duplicate-shared-session-anyway' &&
+        this.#activeModal.type === 'duplicateSharedSession'
+      ) {
+        void this.handleCloudCreateSession(this.#activeModal.parentSessionModal, {
+          skipDuplicateCheck: true,
+        });
+      } else if (
         action === 'guest-claim-back' &&
         this.#activeModal.type === 'guestClaimCreate'
       ) {
@@ -15612,6 +15802,7 @@ export class JanboApp {
       return;
     }
     if (this.#activeModal?.type === 'session' && target?.dataset?.action === 'change-session-rule') {
+      if (this.#isSubmitting) return;
       const nextRuleId = String(target.value ?? '');
       if (nextRuleId !== this.#activeModal.ruleId) {
         this.#activeModal.ruleId = nextRuleId;
@@ -15848,6 +16039,7 @@ export class JanboApp {
       this.#activeModal.mode === 'create' &&
       this.isCloudSyncActive()
     ) {
+      if (this.#isSubmitting) return;
       this.syncSessionModalFieldsFromDom();
       void this.handleCloudCreateSession(this.#activeModal);
       return;
