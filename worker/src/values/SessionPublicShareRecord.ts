@@ -6,18 +6,19 @@ import type {
 import { UtcTimestamp } from './UtcTimestamp.js';
 
 /**
- * T_SESSION_PUBLIC_SHARE の永続レコード1件を保持し、公開有効判定・有効期限判定・楽観排他検証・共有 URL 生成を担う物クラス。
+ * T_SESSION_PUBLIC_SHARE の永続レコード1件を保持し、公開有効判定・ゲスト参加許可判定・有効期限判定・楽観排他検証・共有 URL 生成を担う物クラス。
  */
 export class SessionPublicShareRecord {
   readonly gameSessionId: string;
   readonly publicToken: string;
   readonly publicEnabled: boolean;
+  readonly guestJoinEnabled: boolean;
   readonly tokenRotatedDatetime: string;
   readonly expiresDatetime: string | null;
   readonly lockVersion: number;
 
   /**
-   * D1 クエリ結果行から閲覧共有レコードを生成する。
+   * D1 クエリ結果行から対局共有レコードを生成する。
    *
    * @param row T_SESSION_PUBLIC_SHARE 行
    */
@@ -25,6 +26,7 @@ export class SessionPublicShareRecord {
     this.gameSessionId = row.GAME_SESSION_ID;
     this.publicToken = row.PUBLIC_TOKEN;
     this.publicEnabled = row.PUBLIC_ENABLED_FLG === 1;
+    this.guestJoinEnabled = row.GUEST_JOIN_ENABLED_FLG === 1;
     this.tokenRotatedDatetime = row.TOKEN_ROTATED_DATETIME;
     this.expiresDatetime = row.EXPIRES_DATETIME;
     this.lockVersion = row.LOCK_VERSION;
@@ -83,6 +85,7 @@ export class SessionPublicShareRecord {
     return {
       publicToken: this.publicToken,
       publicEnabled: this.publicEnabled,
+      guestJoinEnabled: this.guestJoinEnabled,
       tokenRotatedDatetime: this.tokenRotatedDatetime,
       expiresDatetime: this.expiresDatetime,
       lockVersion: this.lockVersion,

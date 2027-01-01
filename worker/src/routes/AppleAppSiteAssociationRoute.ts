@@ -1,12 +1,12 @@
 import type { WorkerConfig } from '../config/WorkerConfig.js';
 import { ApiError } from '../errors/ApiError.js';
 
-const INVITE_UNIVERSAL_LINK_PATH = '/invite/*';
+const PUBLIC_SHARE_UNIVERSAL_LINK_PATH = '/s/*';
 const AASA_CACHE_CONTROL = 'public, max-age=3600';
 
 /**
  * Apple Universal Links 用の `/.well-known/apple-app-site-association` JSON 配信を担うルートクラス。
- * 招待リンク（`/invite/*`）を iOS ネイティブアプリで直接起動する関連付けを返し、閲覧共有（`/s/*`）はブラウザ閲覧のまま維持する。
+ * 対局共有リンク（`/s/*`）を iOS ネイティブアプリ導入端末で直接起動する関連付けを返す。
  */
 export class AppleAppSiteAssociationRoute {
   private readonly config: WorkerConfig;
@@ -49,8 +49,8 @@ export class AppleAppSiteAssociationRoute {
             appIDs: [appId],
             components: [
               {
-                '/': INVITE_UNIVERSAL_LINK_PATH,
-                comment: '対局招待リンクを iOS アプリで直接起動する',
+                '/': PUBLIC_SHARE_UNIVERSAL_LINK_PATH,
+                comment: '対局共有リンクを iOS アプリで直接起動する',
               },
             ],
           },

@@ -7,7 +7,6 @@ import {
   type RawGameSessionRow,
   type RawHalfGameEntryRow,
   type RawHalfGameRow,
-  type RawSessionInviteRow,
   type RawSessionPublicShareRow,
   type RawSettledTransferRow,
 } from '../values/GameSessionSnapshot.js';
@@ -42,7 +41,7 @@ const VISIBLE_ACTIVE_SESSION_PREDICATE = `EXISTS (
 )`;
 
 /**
- * 対局セッション（T_GAME_SESSION および子6テーブル）の単一読み書き正本を担うリポジトリクラス。
+ * 対局セッション（T_GAME_SESSION および子5テーブル）の単一読み書き正本を担うリポジトリクラス。
  */
 export class GameSessionRepository {
   private readonly gateway: D1DatabaseGateway;
@@ -123,19 +122,9 @@ export class GameSessionRepository {
 
     const publicShareRows = await this.gateway.queryAll<RawSessionPublicShareRow>(
       `SELECT c.GAME_SESSION_ID, c.PUBLIC_TOKEN, c.PUBLIC_ENABLED_FLG,
-              c.TOKEN_ROTATED_DATETIME, c.EXPIRES_DATETIME, c.LOCK_VERSION
+              c.GUEST_JOIN_ENABLED_FLG, c.TOKEN_ROTATED_DATETIME, c.EXPIRES_DATETIME, c.LOCK_VERSION
          FROM T_SESSION_PUBLIC_SHARE c
         WHERE ${VISIBLE_ACTIVE_SESSION_PREDICATE}`,
-      [userId, userId],
-    );
-
-    const openInviteRows = await this.gateway.queryAll<RawSessionInviteRow>(
-      `SELECT c.GAME_SESSION_ID, c.PARTICIPANT_SLOT_NO, c.ISSUED_USER_ID,
-              c.INVITE_STATUS, c.EXPIRES_DATETIME, c.LOCK_VERSION
-         FROM T_SESSION_INVITE c
-        WHERE ${VISIBLE_ACTIVE_SESSION_PREDICATE}
-          AND c.INVITE_STATUS = 'OPEN'
-        ORDER BY c.GAME_SESSION_ID ASC, c.PARTICIPANT_SLOT_NO ASC`,
       [userId, userId],
     );
 
@@ -177,14 +166,6 @@ export class GameSessionRepository {
       shareBySession.set(row.GAME_SESSION_ID, row);
     }
 
-    const invitesBySession = new Map<string, RawSessionInviteRow[]>();
-    for (let i = 0; i < openInviteRows.length; i += 1) {
-      const row = openInviteRows[i]!;
-      const list = invitesBySession.get(row.GAME_SESSION_ID) ?? [];
-      list.push(row);
-      invitesBySession.set(row.GAME_SESSION_ID, list);
-    }
-
     const items: BootstrapSessionItem[] = [];
     for (let i = 0; i < sessionRows.length; i += 1) {
       const s = sessionRows[i]!;
@@ -195,7 +176,6 @@ export class GameSessionRepository {
         entriesBySession.get(s.GAME_SESSION_ID) ?? [],
         transfersBySession.get(s.GAME_SESSION_ID) ?? [],
         shareBySession.get(s.GAME_SESSION_ID) ?? null,
-        invitesBySession.get(s.GAME_SESSION_ID) ?? [],
       );
       items.push(snapshot.toResponseItem());
     }
@@ -258,19 +238,9 @@ export class GameSessionRepository {
 
     const publicShareRow = await this.gateway.queryFirst<RawSessionPublicShareRow>(
       `SELECT GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG,
-              TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION
+              GUEST_JOIN_ENABLED_FLG, TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION
          FROM T_SESSION_PUBLIC_SHARE
         WHERE GAME_SESSION_ID = ?`,
-      [gameSessionId],
-    );
-
-    const openInviteRows = await this.gateway.queryAll<RawSessionInviteRow>(
-      `SELECT GAME_SESSION_ID, PARTICIPANT_SLOT_NO, ISSUED_USER_ID,
-              INVITE_STATUS, EXPIRES_DATETIME, LOCK_VERSION
-         FROM T_SESSION_INVITE
-        WHERE GAME_SESSION_ID = ?
-          AND INVITE_STATUS = 'OPEN'
-        ORDER BY PARTICIPANT_SLOT_NO ASC`,
       [gameSessionId],
     );
 
@@ -281,7 +251,6 @@ export class GameSessionRepository {
       entryRows,
       transferRows,
       publicShareRow,
-      openInviteRows,
     );
   }
 

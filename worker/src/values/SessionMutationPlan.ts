@@ -79,7 +79,7 @@ export class SessionMutationPlan {
   }
 
   /**
-   * UPDATE_SETTINGS の参加者除外（関連招待削除後に枠削除）および新規参加者追加の SQL 群を追記する。
+   * UPDATE_SETTINGS の参加者除外および新規参加者追加の SQL 群を追記する。
    *
    * @param removedSlotNos 除外対象枠番号一覧
    * @param addedParticipants 追加対象参加者一覧
@@ -90,13 +90,6 @@ export class SessionMutationPlan {
   ): void {
     for (let i = 0; i < removedSlotNos.length; i += 1) {
       const slotNo = removedSlotNos[i]!;
-      this.sqlStatements.push({
-        sql: `DELETE FROM T_SESSION_INVITE
-               WHERE ${ACTIVE_SESSION_LOCK_GUARD}
-                 AND GAME_SESSION_ID = ?
-                 AND PARTICIPANT_SLOT_NO = ?`,
-        bindings: [this.gameSessionId, this.expectedLockVersion, this.gameSessionId, slotNo],
-      });
       this.sqlStatements.push({
         sql: `DELETE FROM T_GAME_PARTICIPANT
                WHERE ${ACTIVE_SESSION_LOCK_GUARD}
@@ -723,7 +716,7 @@ export class SessionMutationPlan {
   }
 
   /**
-   * DELETE_SESSION（STATE-T_GAME_SESSION-003: 閲覧共有無効化・OPEN 招待 REVOKED 化・論理削除）の更新計画を構築する。
+   * DELETE_SESSION（STATE-T_GAME_SESSION-003: 対局共有URLの公開・ゲスト参加無効化および論理削除）の更新計画を構築する。
    *
    * @param deletedUserId 論理削除実行ユーザー ID
    */
@@ -731,27 +724,12 @@ export class SessionMutationPlan {
     this.sqlStatements.push({
       sql: `UPDATE T_SESSION_PUBLIC_SHARE
                SET PUBLIC_ENABLED_FLG = 0,
+                   GUEST_JOIN_ENABLED_FLG = 0,
                    LOCK_VERSION = LOCK_VERSION + 1,
                    SYS_UPDATED_DATETIME = ?
              WHERE ${ACTIVE_SESSION_LOCK_GUARD}
                AND GAME_SESSION_ID = ?
-               AND PUBLIC_ENABLED_FLG = 1`,
-      bindings: [
-        this.nowIso,
-        this.gameSessionId,
-        this.expectedLockVersion,
-        this.gameSessionId,
-      ],
-    });
-
-    this.sqlStatements.push({
-      sql: `UPDATE T_SESSION_INVITE
-               SET INVITE_STATUS = 'REVOKED',
-                   LOCK_VERSION = LOCK_VERSION + 1,
-                   SYS_UPDATED_DATETIME = ?
-             WHERE ${ACTIVE_SESSION_LOCK_GUARD}
-               AND GAME_SESSION_ID = ?
-               AND INVITE_STATUS = 'OPEN'`,
+               AND (PUBLIC_ENABLED_FLG = 1 OR GUEST_JOIN_ENABLED_FLG = 1)`,
       bindings: [
         this.nowIso,
         this.gameSessionId,

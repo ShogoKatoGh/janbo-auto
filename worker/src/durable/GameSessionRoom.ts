@@ -9,19 +9,15 @@ import { FriendRelationRepository } from '../repositories/FriendRelationReposito
 import { GameSessionRepository } from '../repositories/GameSessionRepository.js';
 import { GuestPlayerRepository } from '../repositories/GuestPlayerRepository.js';
 import { ScoringRuleRepository } from '../repositories/ScoringRuleRepository.js';
-import { SessionInviteRepository } from '../repositories/SessionInviteRepository.js';
 import { SessionPublicShareRepository } from '../repositories/SessionPublicShareRepository.js';
 import { UserRepository } from '../repositories/UserRepository.js';
 import { InMemoryIdempotencyStore } from '../security/InMemoryIdempotencyStore.js';
 import { InMemoryRateLimiter } from '../security/InMemoryRateLimiter.js';
-import { SecretHasher } from '../security/SecretHasher.js';
 import {
   GameSessionService,
   type SessionMutationOutcome,
 } from '../services/GameSessionService.js';
-import { SessionInviteService } from '../services/SessionInviteService.js';
 import { SessionPublicShareService } from '../services/SessionPublicShareService.js';
-import { ParticipantSlotNo } from '../values/ParticipantSlotNo.js';
 import { SessionMutationCommand } from '../values/SessionMutationCommand.js';
 import { CloudflareWebSocketUpgradeFactory } from './CloudflareWebSocketUpgradeFactory.js';
 import {
@@ -87,7 +83,7 @@ export class GameSessionRoom implements DurableObject {
   }
 
   /**
-   * ルーム内の更新・接続・招待・閲覧共有・再配信・退会切断処理を単一チェーン上で厳格に直列実行する。
+   * ルーム内の更新・接続・対局共有設定/再発行・ゲスト枠参加確定・再配信・退会切断処理を単一チェーン上で厳格に直列実行する。
    *
    * @param task 直列実行する非同期処理
    * @returns タスク実行結果
@@ -136,10 +132,10 @@ export class GameSessionRoom implements DurableObject {
   }
 
   /**
-   * DO runSerialized 内の D1 直接実行用に閲覧共有サービスを生成する。
+   * DO runSerialized 内の D1 直接実行用に対局共有サービスを生成する。
    *
    * @param gateway D1 データベースゲートウェイ
-   * @returns 閲覧共有サービス
+   * @returns 対局共有サービス
    */
   createSessionPublicShareService(gateway: D1DatabaseGateway): SessionPublicShareService {
     const config = this.createConfig();
@@ -147,28 +143,9 @@ export class GameSessionRoom implements DurableObject {
       config,
       gameSessionRepository: new GameSessionRepository(gateway),
       sessionPublicShareRepository: new SessionPublicShareRepository(gateway),
-      rateLimiter: new InMemoryRateLimiter(),
-      clock: this.clock,
-      roomGateway: new GameSessionRoomGateway(config.requireGameSessionRoomNamespace()),
-    });
-  }
-
-  /**
-   * DO runSerialized 内の D1 直接実行用に対局招待サービスを生成する。
-   *
-   * @param gateway D1 データベースゲートウェイ
-   * @returns 対局招待サービス
-   */
-  createSessionInviteService(gateway: D1DatabaseGateway): SessionInviteService {
-    const config = this.createConfig();
-    return new SessionInviteService({
-      config,
-      gameSessionRepository: new GameSessionRepository(gateway),
-      sessionInviteRepository: new SessionInviteRepository(gateway),
       friendRelationRepository: new FriendRelationRepository(gateway),
-      secretHasher: new SecretHasher(config.requireJwtSigningSecret()),
+      userRepository: new UserRepository(gateway),
       rateLimiter: new InMemoryRateLimiter(),
-      idempotencyStore: new InMemoryIdempotencyStore(),
       clock: this.clock,
       roomGateway: new GameSessionRoomGateway(config.requireGameSessionRoomNamespace()),
     });
@@ -195,14 +172,8 @@ export class GameSessionRoom implements DurableObject {
       if (url.pathname === ROOM_INTERNAL_PATHS.PUBLIC_SHARE_ROTATE && request.method === 'POST') {
         return await this.handleInternalPublicShareRotate(request);
       }
-      if (url.pathname === ROOM_INTERNAL_PATHS.INVITE_ISSUE && request.method === 'POST') {
-        return await this.handleInternalInviteIssue(request);
-      }
-      if (url.pathname === ROOM_INTERNAL_PATHS.INVITE_REVOKE && request.method === 'POST') {
-        return await this.handleInternalInviteRevoke(request);
-      }
-      if (url.pathname === ROOM_INTERNAL_PATHS.INVITE_CLAIM && request.method === 'POST') {
-        return await this.handleInternalInviteClaim(request);
+      if (url.pathname === ROOM_INTERNAL_PATHS.PUBLIC_SHARE_CLAIM && request.method === 'POST') {
+        return await this.handleInternalPublicShareClaim(request);
       }
       if (url.pathname === ROOM_INTERNAL_PATHS.BROADCAST_REFRESH && request.method === 'POST') {
         return await this.handleInternalBroadcastRefresh(request);
@@ -492,96 +463,12 @@ export class GameSessionRoom implements DurableObject {
   }
 
   /**
-   * 共有対局のゲスト枠招待発行（POST /api/v1/sessions/:id/invites）を runSerialized 内で原子実行・即時配信する。
+   * 共有 URL からのゲスト枠参加確定（POST /api/v1/public-shares/:publicToken/claim）を runSerialized 内で SQLite 冪等付き原子実行・即時配信する。
    *
-   * @param request 内部招待発行リクエスト
+   * @param request 内部ゲスト枠参加確定リクエスト
    * @returns HTTP 200 レスポンス
    */
-  async handleInternalInviteIssue(request: Request): Promise<Response> {
-    const gameSessionId = this.requireInternalHeader(
-      request,
-      ROOM_INTERNAL_HEADERS.GAME_SESSION_ID,
-    );
-    const userId = this.requireInternalHeader(request, ROOM_INTERNAL_HEADERS.USER_ID);
-    let parsedJson: unknown;
-    try {
-      parsedJson = await request.json();
-    } catch {
-      throw new ApiError(400, 'INVALID_JSON', 'リクエストボディの JSON 構文が不正です。');
-    }
-    const body = new JsonRequestBody(parsedJson);
-    const slotNo = new ParticipantSlotNo(body.requireInteger('slotNo'));
-
-    const outcome = await this.runSerialized(async () => {
-      const gateway = this.createDatabaseGateway();
-      const user = await new UserRepository(gateway).findById(userId);
-      if (user === null || user.userStatus !== 'ACTIVE') {
-        throw new ApiError(401, 'ACCOUNT_DELETED', 'このアカウントは現在利用できません。');
-      }
-      const service = this.createSessionInviteService(gateway);
-      const result = await service.executeIssueInviteDirect(user, gameSessionId, slotNo);
-      await this.broadcastLatestSessionState(gateway, gameSessionId);
-      return result;
-    });
-
-    return new Response(JSON.stringify(outcome), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json; charset=utf-8' },
-    });
-  }
-
-  /**
-   * 共有対局のゲスト枠招待取消（DELETE /api/v1/sessions/:id/invites/:slotNo）を runSerialized 内で原子実行・即時配信する。
-   *
-   * @param request 内部招待取消リクエスト
-   * @returns HTTP 200 レスポンス
-   */
-  async handleInternalInviteRevoke(request: Request): Promise<Response> {
-    const gameSessionId = this.requireInternalHeader(
-      request,
-      ROOM_INTERNAL_HEADERS.GAME_SESSION_ID,
-    );
-    const userId = this.requireInternalHeader(request, ROOM_INTERNAL_HEADERS.USER_ID);
-    let parsedJson: unknown;
-    try {
-      parsedJson = await request.json();
-    } catch {
-      throw new ApiError(400, 'INVALID_JSON', 'リクエストボディの JSON 構文が不正です。');
-    }
-    const body = new JsonRequestBody(parsedJson);
-    const slotNo = new ParticipantSlotNo(body.requireInteger('slotNo'));
-    const baseVersion = body.optionalInteger('baseVersion', 1);
-
-    const outcome = await this.runSerialized(async () => {
-      const gateway = this.createDatabaseGateway();
-      const user = await new UserRepository(gateway).findById(userId);
-      if (user === null || user.userStatus !== 'ACTIVE') {
-        throw new ApiError(401, 'ACCOUNT_DELETED', 'このアカウントは現在利用できません。');
-      }
-      const service = this.createSessionInviteService(gateway);
-      const result = await service.executeRevokeInviteDirect(
-        user,
-        gameSessionId,
-        slotNo,
-        baseVersion,
-      );
-      await this.broadcastLatestSessionState(gateway, gameSessionId);
-      return result;
-    });
-
-    return new Response(JSON.stringify(outcome), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json; charset=utf-8' },
-    });
-  }
-
-  /**
-   * 対局招待受取確定（POST /api/v1/invites/:inviteToken/claim）を runSerialized 内で SQLite 冪等付き原子実行・即時配信する。
-   *
-   * @param request 内部招待受取リクエスト
-   * @returns HTTP 200 レスポンス
-   */
-  async handleInternalInviteClaim(request: Request): Promise<Response> {
+  async handleInternalPublicShareClaim(request: Request): Promise<Response> {
     const userId = this.requireInternalHeader(request, ROOM_INTERNAL_HEADERS.USER_ID);
     let parsedJson: unknown;
     try {
@@ -590,7 +477,7 @@ export class GameSessionRoom implements DurableObject {
       throw new ApiError(400, 'INVALID_JSON', 'リクエストボディの JSON 構文が不正です。');
     }
     const wrapper = new JsonRequestBody(parsedJson);
-    const inviteToken = wrapper.requireString('inviteToken');
+    const publicToken = wrapper.requireString('publicToken');
     const claimBody = wrapper.requireObject('body');
     const mutationId = claimBody.requireString('mutationId');
 
@@ -600,24 +487,21 @@ export class GameSessionRoom implements DurableObject {
       if (user === null || user.userStatus !== 'ACTIVE') {
         throw new ApiError(401, 'ACCOUNT_DELETED', 'このアカウントは現在利用できません。');
       }
-      const config = this.createConfig();
-      const secretHasher = new SecretHasher(config.requireJwtSigningSecret());
-      const inviteTokenHash = await secretHasher.hashToken(inviteToken);
 
-      const cached = this.sqlStore.findProcessedInviteClaim(
+      const cached = this.sqlStore.findProcessedPublicShareClaim(
         user.userId,
-        inviteTokenHash,
+        publicToken,
         mutationId,
       );
       if (cached !== null) {
         return cached;
       }
 
-      const service = this.createSessionInviteService(gateway);
-      const result = await service.executeClaimInviteDirect(user, inviteToken, claimBody, true);
-      this.sqlStore.saveProcessedInviteClaim(
+      const service = this.createSessionPublicShareService(gateway);
+      const result = await service.executeClaimPublicShareDirect(user, publicToken, claimBody);
+      this.sqlStore.saveProcessedPublicShareClaim(
         user.userId,
-        inviteTokenHash,
+        publicToken,
         mutationId,
         result,
         this.clock.now(),

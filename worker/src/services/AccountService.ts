@@ -23,7 +23,7 @@ export interface AccountDeletionOutcome {
 }
 
 /**
- * アカウント参照・表示名楽観ロック更新・Apple 失効付き5段階アカウント削除を担うプログラムクラス。
+ * アカウント参照・表示名楽観ロック更新・Apple 失効付き4段階アカウント削除を担うプログラムクラス。
  */
 export class AccountService {
   private readonly config: WorkerConfig;
@@ -107,7 +107,7 @@ export class AccountService {
   }
 
   /**
-   * Sign in with Apple 保有時の事前 /auth/revoke 実行後、正本5段階削除（STATE-M_USER-002）を原子実行する。
+   * Sign in with Apple 保有時の事前 /auth/revoke 実行後、正本4段階削除（STATE-M_USER-002 / RULE-CLD-004）を原子実行する。
    *
    * @param authenticatedUser Bearer 認証済みユーザー（DELETED 含む）
    * @param baseVersion クライアント保持の楽観ロックバージョン（指定時は事前突合）
@@ -174,7 +174,7 @@ export class AccountService {
       latestUser.userId,
     );
 
-    const deleted = await this.deletionRepository.executeFiveStageDeletion({
+    const deleted = await this.deletionRepository.executeFourStageDeletion({
       userId: latestUser.userId,
       expectedLockVersion: latestUser.lockVersion,
       now,

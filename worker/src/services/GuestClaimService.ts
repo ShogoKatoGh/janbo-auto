@@ -33,7 +33,6 @@ export interface ApproveGuestClaimOutcome {
   readonly claim: BootstrapGuestClaimItem;
   readonly transferredSlotCount: number;
   readonly updatedSessionCount: number;
-  readonly revokedInviteCount: number;
   readonly cancelledOtherClaimCount: number;
 }
 
@@ -345,7 +344,6 @@ export class GuestClaimService {
       claim: updated.toResponseItem(),
       transferredSlotCount: result.transferredSlotCount,
       updatedSessionCount: result.updatedSessionCount,
-      revokedInviteCount: result.revokedInviteCount,
       cancelledOtherClaimCount: result.cancelledOtherClaimCount,
     };
     for (let i = 0; i < targetSessionIds.length; i += 1) {
