@@ -283,6 +283,29 @@ export class AuthService {
       };
     }
 
+    if (!email.isApplePrivateRelay()) {
+      const matchedAppleUser = await this.userRepository.findActiveUserByProviderEmail('APPLE', email);
+      if (matchedAppleUser !== null) {
+        const linkedAuths = await this.userRepository.listAuthByUserId(matchedAppleUser.userId);
+        const alreadyHasEmailOtp = linkedAuths.some((auth) => auth.authProviderType === 'EMAIL_OTP');
+        if (!alreadyHasEmailOtp) {
+          await this.userRepository.linkAuth({
+            userId: matchedAppleUser.userId,
+            providerType: 'EMAIL_OTP',
+            providerSubjectId: email.toString(),
+            emailAddress: email,
+            appleRefreshTokenEnc: null,
+            now,
+          });
+          const tokens = await this.issueSessionTokens(matchedAppleUser, deviceName, now);
+          return {
+            ...tokens,
+            isNewUser: false,
+          };
+        }
+      }
+    }
+
     const localPartCandidate = email.toString().split('@')[0]?.slice(0, 16) ?? 'ユーザー';
     const resolvedDisplayName = validatedDisplayName ?? new DisplayName(localPartCandidate);
 
@@ -400,6 +423,32 @@ export class AuthService {
         ...tokens,
         isNewUser: false,
       };
+    }
+
+    if (verified.email !== null && verified.emailVerified && !verified.isPrivateEmail) {
+      const matchedEmailUser = await this.userRepository.findActiveUserByProviderEmail(
+        'EMAIL_OTP',
+        verified.email,
+      );
+      if (matchedEmailUser !== null) {
+        const linkedAuths = await this.userRepository.listAuthByUserId(matchedEmailUser.userId);
+        const alreadyHasApple = linkedAuths.some((auth) => auth.authProviderType === 'APPLE');
+        if (!alreadyHasApple) {
+          await this.userRepository.linkAuth({
+            userId: matchedEmailUser.userId,
+            providerType: 'APPLE',
+            providerSubjectId: verified.subjectId,
+            emailAddress: verified.email,
+            appleRefreshTokenEnc: encryptedAppleRefreshToken,
+            now,
+          });
+          const tokens = await this.issueSessionTokens(matchedEmailUser, deviceName, now);
+          return {
+            ...tokens,
+            isNewUser: false,
+          };
+        }
+      }
     }
 
     const defaultNameCandidate =

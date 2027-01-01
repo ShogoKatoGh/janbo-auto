@@ -467,9 +467,9 @@ const PRIVACY_SUPPORT_GUIDE = Object.freeze({
   policyHeading: 'データ保存方針・クラウド共有時の取り扱い（プライバシーポリシー）',
   policyItems: Object.freeze([
     '未ログイン時（単一端末完結モードおよび file: 単一HTML実行時）は、プレイヤー台帳・計算ルール・対局記録・集計記録を含むすべてのデータを外部サーバーへ送信せず、当該端末内の保存領域（Web環境ではブラウザのローカルストレージ、iOSアプリ環境ではアプリ専用永続ファイル領域）のみに保存します。',
-    '任意ログインによるクラウド共有機能を利用する場合は、アカウント認証・複数端末同期・リアルタイム共同入力・閲覧共有のため、メールアドレス（Apple 非公開リレーメール含む）・ユーザーID・表示名・フレンドコードおよび同期対象の対局データ（プレイヤー・計算ルール・対局・半荘・集計記録）をクラウド基盤（Cloudflare）へ送信・保存します。初回ログイン時の端末データアップロードは確認画面で選択した場合に限り実行します。',
-    '広告配信・行動追跡（トラッキング）は行わず、クラウド機能の提供に必要な範囲に限り外部サービス（Cloudflare・Resend・Apple）を利用します。URL・QRコードによる閲覧共有は公開ONにした単一対局のみ閲覧専用で表示し、公開OFF・URL再発行・対局削除により旧URLを即時無効化します。',
-    'JSONバックアップファイルの出力またはOS標準共有シートの起動は利用者が明示的に操作したときにのみ実行されます。アカウントおよびクラウド保存データは「アカウント」タブのアカウント削除からいつでも削除でき、Apple 連携トークンの失効と単独対局・個人情報の即時削除を行います（他者参加の共有対局は参加時点表示名のみの退会済み枠へ変換します）。',
+    '任意ログインによるクラウド共有機能を利用する場合は、アカウント認証・複数端末同期・リアルタイム共同入力・対局共有（閲覧共有・ゲスト枠参加）のため、メールアドレス（Apple 非公開リレーメール含む）・ユーザーID・表示名・フレンドコードおよび同期対象の対局データ（プレイヤー・計算ルール・対局・半荘・集計記録）をクラウド基盤（Cloudflare）へ送信・保存します。初回ログイン時の端末データアップロードは確認画面で選択した場合に限り実行します。',
+    '広告配信・行動追跡（トラッキング）は行わず、クラウド機能の提供に必要な範囲に限り外部サービス（Cloudflare・Resend・Apple）を利用します。URL・QRコードによる対局共有は公開ONにした単一対局のみ閲覧専用（許可時はゲスト枠参加可）で表示し、公開OFF・URL再発行・対局削除により旧URLを即時無効化します。',
+    'JSONバックアップファイルの出力またはOS標準共有シートの起動は利用者が明示的に操作したときにのみ実行されます。アカウントおよびクラウド保存データは「アカウント」タブのアカウント削除からいつでも4段階手順で削除でき、Apple 連携トークンの失効と単独対局・個人情報の即時削除を行います（他者参加の共有対局は参加時点表示名のみの退会済み枠へ変換します）。',
   ]),
   supportHeading: 'サポート・お問い合わせ連絡先',
   supportDescription: '不具合の報告やご質問は、以下のサポート窓口（GitHub Issues）にて受け付けています。',
@@ -565,16 +565,36 @@ export class JanboApp {
   #accountDisplayNameDraft;
   /** @type {boolean} */
   #pendingCloudInitialSync;
+  /** @type {{ guestCount: number, ruleCount: number, sessionCount: number }|null} */
+  #pendingCloudSyncSummary;
   /** @type {string} */
   #friendSearchQuery;
   /** @type {object|null} */
   #friendSearchResult;
   /** @type {{ claimId: string, guestPlayerName: string, ownerDisplayName: string, message: string, conflictSessions: Array<object> }|null} */
   #guestClaimConflictState;
-  /** @type {Map<string, object>} */
-  #issuedSessionInvites;
+  /**
+   * @type {{
+   *   token: string,
+   *   store: JanboStore,
+   *   sessionId: string,
+   *   publicShare: { publicEnabled: true, guestJoinEnabled: boolean, expiresDatetime: string|null },
+   *   claimableGuestSlots: Array<{ slotNo: number, displayName: string }>,
+   *   returnScreen: '00500'|'00600'|'00700'|'00100'|'00200'|'00400',
+   *   returnLedgerTab: 'players'|'rules'|'data'|'account'
+   * }|null}
+   */
+  #readOnlyShareState;
   /** @type {string|null} */
-  #pendingInviteToken;
+  #pendingShareToken;
+  /** @type {boolean} */
+  #pendingShareClaimAfterLogin;
+  /** @type {number} */
+  #autoRefreshCooldownMs;
+  /** @type {Promise<any>|null} */
+  #autoRefreshPromise;
+  /** @type {Promise<any>|null} */
+  #lastAutoRefreshPromise;
   /** @type {Promise<any>|null} */
   #lastCloudActionPromise;
   /** @type {Promise<any>|null} */
@@ -589,6 +609,8 @@ export class JanboApp {
   #nativeAppUrlBound;
   /** @type {{ remove?: Function }|Promise<{ remove?: Function }>|null} */
   #nativeAppUrlListenerHandle;
+  /** @type {{ remove?: Function }|Promise<{ remove?: Function }>|null} */
+  #nativeAppStateListenerHandle;
   /** @type {Promise<any>|null} */
   #nativeLaunchUrlPromise;
   /** @type {Promise<any>|null} */
@@ -720,6 +742,7 @@ export class JanboApp {
    *   clearIntervalFn?: Function,
    *   appleAuthProvider?: (() => Promise<{ idToken: string, authorizationCode: string, displayName?: string|null }>)|null,
    *   deviceName?: string,
+   *   autoRefreshCooldownMs?: number,
    *   location?: { protocol?: string, pathname?: string, search?: string, origin?: string, reload?: Function }|null,
    *   navigator?: { onLine?: boolean, serviceWorker?: { controller?: unknown, register?: Function, addEventListener?: Function } }|null,
    *   referenceDate?: Date|string|(() => Date|string)
@@ -862,11 +885,27 @@ export class JanboApp {
     this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
     this.#accountDisplayNameDraft = null;
     this.#pendingCloudInitialSync = false;
+    this.#pendingCloudSyncSummary = null;
+    const autoRefreshCooldownMs =
+      options.autoRefreshCooldownMs !== undefined ? options.autoRefreshCooldownMs : 15_000;
+    if (
+      typeof autoRefreshCooldownMs !== 'number' ||
+      !Number.isFinite(autoRefreshCooldownMs) ||
+      autoRefreshCooldownMs < 0
+    ) {
+      throw new Error(
+        `autoRefreshCooldownMs は 0 以上の有限数値である必要がある: ${String(autoRefreshCooldownMs)}`
+      );
+    }
     this.#friendSearchQuery = '';
     this.#friendSearchResult = null;
     this.#guestClaimConflictState = null;
-    this.#issuedSessionInvites = new Map();
-    this.#pendingInviteToken = null;
+    this.#readOnlyShareState = null;
+    this.#pendingShareToken = null;
+    this.#pendingShareClaimAfterLogin = false;
+    this.#autoRefreshCooldownMs = autoRefreshCooldownMs;
+    this.#autoRefreshPromise = null;
+    this.#lastAutoRefreshPromise = null;
     this.#lastCloudActionPromise = null;
     this.#lastSyncFlushPromise = null;
     this.#cloudRestorePromise = null;
@@ -874,6 +913,7 @@ export class JanboApp {
     this.#onlineSyncBound = false;
     this.#nativeAppUrlBound = false;
     this.#nativeAppUrlListenerHandle = null;
+    this.#nativeAppStateListenerHandle = null;
     this.#nativeLaunchUrlPromise = null;
     this.#lastNativeAppUrlPromise = null;
     this.#referenceDateResolver =
@@ -928,12 +968,12 @@ export class JanboApp {
     } catch (err) {
       this.#bootError = err instanceof Error ? err.message : String(err);
     }
-    const bootInviteToken =
+    const bootShareToken =
       this.#bootError === null && this.#cloudClient.isCloudAvailable()
-        ? this.extractInviteTokenFromLocation()
+        ? this.extractPublicShareTokenFromLocation()
         : null;
-    if (bootInviteToken !== null) {
-      this.#pendingInviteToken = bootInviteToken;
+    if (bootShareToken !== null) {
+      this.#pendingShareToken = bootShareToken;
     } else {
       this.prepareInitialSelfModalIfEmpty();
     }
@@ -948,15 +988,8 @@ export class JanboApp {
     this.#pwaReadyPromise = this.registerPwaServiceWorker();
     if (shouldRestoreCloudSession) {
       this.#cloudRestorePromise = this.restoreCloudSessionOnBoot();
-    } else if (bootInviteToken !== null && !this.#cloudClient.isAuthenticated()) {
-      this.openModal({
-        type: 'inviteReceive',
-        step: 'loginRequired',
-        token: bootInviteToken,
-        errorMessage: null,
-      });
-    } else if (bootInviteToken !== null && this.#cloudClient.isAuthenticated()) {
-      void this.openInviteReceiveModalWithToken(bootInviteToken);
+    } else if (bootShareToken !== null) {
+      void this.openPublicShareByToken(bootShareToken);
     }
     if (
       this.#bootError === null &&
@@ -1043,6 +1076,64 @@ export class JanboApp {
   }
 
   /**
+   * 直近のイベント駆動自動再取得（`refreshCloudStateIfStale`）の完了 Promise を返す。
+   * @returns {Promise<any>|null} 直近の自動再取得 Promise
+   */
+  lastAutoRefreshResult() {
+    return this.#lastAutoRefreshPromise;
+  }
+
+  /**
+   * 現在アプリ内閲覧専用モード（共有 URL 閲覧中）であるかを判定する。
+   * @returns {boolean} 閲覧専用モードであれば `true`
+   */
+  isReadOnlyShareMode() {
+    return this.#readOnlyShareState !== null;
+  }
+
+  /**
+   * 現在の対局画面（`00100`・`00200`）で描画対象となる `JanboStore` を返す。
+   * 閲覧専用モード時はローカル永続ストアを汚染しないメモリ上の一時ストアを返し、通常時は端末内ローカルストアを返す。
+   * @returns {JanboStore} 表示用 `JanboStore`
+   */
+  activeDisplayStore() {
+    return this.#readOnlyShareState !== null ? this.#readOnlyShareState.store : this.#store;
+  }
+
+  /**
+   * アプリ内閲覧専用モードを終了し、元の画面（未設定時は対局一覧 `00500`）へ復帰する。
+   * @param {{ targetScreen?: '00500'|'00600'|'00700'|'00100'|'00200'|'00400', ledgerTab?: 'players'|'rules'|'data'|'account', skipRender?: boolean }} [options] 終了オプション
+   */
+  exitReadOnlyShareMode(options = {}) {
+    if (this.#readOnlyShareState === null) {
+      return;
+    }
+    const { returnScreen, returnLedgerTab } = this.#readOnlyShareState;
+    this.#readOnlyShareState = null;
+    if (this.#activeModal !== null) {
+      this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
+    }
+    let nextScreen = options.targetScreen ?? returnScreen ?? '00500';
+    if (
+      (nextScreen === '00100' || nextScreen === '00200') &&
+      this.#store.currentSession() === null
+    ) {
+      nextScreen = '00500';
+    }
+    const screenOptions =
+      nextScreen === '00400'
+        ? { ledgerTab: options.ledgerTab ?? returnLedgerTab ?? 'players' }
+        : {};
+    this.setActiveScreen(nextScreen, screenOptions);
+    if (nextScreen === '00500') {
+      this.prepareInitialSelfModalIfEmpty();
+    }
+    if (!options.skipRender) {
+      this.render();
+    }
+  }
+
+  /**
    * Universal Links 処理中の障害を握り潰さずエラーバナーおよびトーストへ明示通知する。
    * @param {unknown} err 発生した例外
    * @param {string} prefix エラーメッセージ接頭辞
@@ -1057,12 +1148,12 @@ export class JanboApp {
   }
 
   /**
-   * 任意の URL 文字列（`/invite/<token>` パスまたは `?invite=<token>` クエリ）から対局招待トークンを抽出する。
-   * 招待 URL に該当しない場合は `null` を返す。
+   * 任意の URL 文字列（`/s/<publicToken>` パスまたは `?share=<publicToken>` クエリ）から対局共有トークンを抽出する（`RULE-CLD-012`・`RULE-00900-001`）。
+   * 共有 URL に該当しない場合は `null` を返す（旧 `/invite/` は非対応）。
    * @param {unknown} rawUrl 受信 URL 文字列
-   * @returns {string|null} 抽出された平文招待トークンまたは `null`
+   * @returns {string|null} 抽出された公開共有トークンまたは `null`
    */
-  extractInviteTokenFromUrl(rawUrl) {
+  extractPublicShareTokenFromUrl(rawUrl) {
     if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
       return null;
     }
@@ -1072,7 +1163,7 @@ export class JanboApp {
     } catch {
       return null;
     }
-    const pathMatch = parsedUrl.pathname.match(/(?:^|\/)invite\/([^/?#]+)/);
+    const pathMatch = parsedUrl.pathname.match(/(?:^|\/)s\/([^/?#]+)/);
     if (pathMatch && pathMatch[1]) {
       try {
         const decoded = decodeURIComponent(pathMatch[1]).trim();
@@ -1083,12 +1174,12 @@ export class JanboApp {
         return null;
       }
     }
-    const fromQuery = String(parsedUrl.searchParams.get('invite') ?? '').trim();
+    const fromQuery = String(parsedUrl.searchParams.get('share') ?? '').trim();
     return fromQuery.length > 0 ? fromQuery : null;
   }
 
   /**
-   * Capacitor Universal Links（`appUrlOpen`・`getLaunchUrl`）で受信した URL を解釈し、招待リンクであれば招待受取導線を起動する。
+   * Capacitor Universal Links（`appUrlOpen`・`getLaunchUrl`）で受信した URL を解釈し、共有 URL であれば `openPublicShareByToken` へ一本化して起動する。
    * @param {unknown} rawUrl 受信 URL 文字列
    * @returns {Promise<{ handled: boolean, token: string|null }>} 処理結果
    */
@@ -1096,44 +1187,26 @@ export class JanboApp {
     if (this.#bootError !== null || !this.#cloudClient.isCloudAvailable()) {
       return { handled: false, token: null };
     }
-    const token = this.extractInviteTokenFromUrl(rawUrl);
+    const token = this.extractPublicShareTokenFromUrl(rawUrl);
     if (token === null) {
       return { handled: false, token: null };
     }
-    if (
-      this.#activeModal?.type === 'inviteReceive' &&
-      this.#activeModal.token === token
-    ) {
+    if (this.#readOnlyShareState !== null && this.#readOnlyShareState.token === token) {
       return { handled: true, token };
     }
-    this.#pendingInviteToken = token;
+    this.#pendingShareToken = token;
     if (this.#cloudRestorePromise !== null && !this.#cloudClient.isAuthenticated()) {
       await this.#cloudRestorePromise;
     }
     if (this.#pendingCloudInitialSync) {
       return { handled: true, token };
     }
-    if (this.#cloudClient.isAuthenticated()) {
-      if (
-        this.#activeModal?.type === 'inviteReceive' &&
-        this.#activeModal.token === token
-      ) {
-        return { handled: true, token };
-      }
-      await this.openInviteReceiveModalWithToken(token);
-      return { handled: true, token };
-    }
-    this.openModal({
-      type: 'inviteReceive',
-      step: 'loginRequired',
-      token,
-      errorMessage: null,
-    });
+    await this.openPublicShareByToken(token);
     return { handled: true, token };
   }
 
   /**
-   * Capacitor `@capacitor/app` プラグインの `appUrlOpen` リスナ登録および起動 URL（`getLaunchUrl`）確認を1回のみ実行する。
+   * Capacitor `@capacitor/app` プラグインの `appUrlOpen`・`appStateChange` リスナ登録および起動 URL（`getLaunchUrl`）確認を1回のみ実行する。
    */
   bindNativeAppUrlListener() {
     if (this.#nativeAppUrlBound) {
@@ -1147,8 +1220,22 @@ export class JanboApp {
     if (typeof appPlugin.addListener === 'function') {
       this.#nativeAppUrlListenerHandle = appPlugin.addListener('appUrlOpen', (event) => {
         this.#lastNativeAppUrlPromise = this.handleIncomingAppUrl(event?.url).catch((err) =>
-          this.reportNativeAppUrlError(err, '招待リンクの処理に失敗しました')
+          this.reportNativeAppUrlError(err, '共有URLの処理に失敗しました')
         );
+      });
+      this.#nativeAppStateListenerHandle = appPlugin.addListener('appStateChange', (state) => {
+        if (state && state.isActive === true) {
+          this.#roomConnectBlockedSessionId = null;
+          this.syncSessionRoomConnection();
+          void this.refreshCloudStateIfStale();
+        } else if (state && state.isActive === false) {
+          if (
+            this.#sessionRoomConnection.activeSessionId() !== null ||
+            this.#sessionRoomConnection.connectionState() !== 'disconnected'
+          ) {
+            this.#sessionRoomConnection.disconnect();
+          }
+        }
       });
     }
     if (typeof appPlugin.getLaunchUrl === 'function') {
@@ -1165,19 +1252,21 @@ export class JanboApp {
   }
 
   /**
-   * 登録済みの Capacitor `appUrlOpen` リスナを解除する。
+   * 登録済みの Capacitor `appUrlOpen` および `appStateChange` リスナを解除する。
    * @returns {Promise<void>} 解除完了 Promise
    */
   async unbindNativeAppUrlListener() {
-    const handleOrPromise = this.#nativeAppUrlListenerHandle;
+    const urlHandle = this.#nativeAppUrlListenerHandle;
+    const stateHandle = this.#nativeAppStateListenerHandle;
     this.#nativeAppUrlListenerHandle = null;
+    this.#nativeAppStateListenerHandle = null;
     this.#nativeAppUrlBound = false;
-    if (!handleOrPromise) {
-      return;
-    }
-    const resolved = await Promise.resolve(handleOrPromise);
-    if (resolved && typeof resolved.remove === 'function') {
-      await Promise.resolve(resolved.remove());
+    for (const handleOrPromise of [urlHandle, stateHandle]) {
+      if (!handleOrPromise) continue;
+      const resolved = await Promise.resolve(handleOrPromise);
+      if (resolved && typeof resolved.remove === 'function') {
+        await Promise.resolve(resolved.remove());
+      }
     }
   }
 
@@ -1216,12 +1305,12 @@ export class JanboApp {
     return this.#navigator?.onLine !== false;
   }
 
-    /**
-     * 実行ロケーション（`/invite/<token>` パスまたは `?invite=<token>` クエリ）から対局招待トークンを抽出する。
-     * 該当しない場合は `null` を返す。
-     * @returns {string|null} 抽出された平文招待トークンまたは `null`
-     */
-  extractInviteTokenFromLocation() {
+  /**
+   * 実行ロケーション（`/s/<publicToken>` パスまたは `?share=<publicToken>` クエリ）から公開共有トークンを抽出する。
+   * 該当しない場合は `null` を返す。
+   * @returns {string|null} 抽出された公開共有トークンまたは `null`
+   */
+  extractPublicShareTokenFromLocation() {
     if (!this.#location || typeof this.#location !== 'object') {
       return null;
     }
@@ -1233,36 +1322,53 @@ export class JanboApp {
     const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
     const normalizedSearch =
       search.length === 0 ? '' : search.startsWith('?') ? search : `?${search}`;
-    return this.extractInviteTokenFromUrl(`https://local.invalid${normalizedPath}${normalizedSearch}`);
+    return this.extractPublicShareTokenFromUrl(`https://local.invalid${normalizedPath}${normalizedSearch}`);
   }
 
   /**
-   * 利用者が入力した招待 URL（`/invite/<token>`・`?invite=<token>`）または平文トークン文字列からトークンを抽出する。
-   * 空文字や不正入力時は暗黙補完せず明示エラーを送出する。
-   * @param {string} rawInput 招待 URL またはトークン文字列
-   * @returns {string} 抽出された平文招待トークン
+   * 利用者が入力した共有 URL（`/s/<publicToken>`・`?share=<publicToken>`）または平文トークン文字列から公開共有トークンを抽出する。
+   * 空文字・旧 `/invite/` URL・不正入力時は暗黙補完せず明示エラーを送出する。
+   * @param {string} rawInput 共有 URL またはトークン文字列
+   * @returns {string} 抽出された公開共有トークン
    */
-  extractInviteTokenFromInput(rawInput) {
+  extractPublicShareTokenFromInput(rawInput) {
     const trimmed = String(rawInput ?? '').trim();
     if (trimmed.length === 0) {
-      throw new Error('招待 URL または招待トークンを入力してください。');
+      throw new Error('共有 URL または共有トークンを入力してください。');
     }
-    const pathMatch = trimmed.match(/\/invite\/([^/?#\s]+)/);
+    if (/^https?:\/\//i.test(trimmed)) {
+      const extracted = this.extractPublicShareTokenFromUrl(trimmed);
+      if (extracted === null) {
+        throw new Error('有効な対局共有 URL（/s/... または ?share=...）または共有トークンを入力してください。');
+      }
+      return extracted;
+    }
+    const pathMatch = trimmed.match(/(?:^|\/)s\/([^/?#\s]+)/);
     if (pathMatch && pathMatch[1]) {
-      const decoded = decodeURIComponent(pathMatch[1]).trim();
+      let decoded;
+      try {
+        decoded = decodeURIComponent(pathMatch[1]).trim();
+      } catch {
+        throw new Error('共有 URL の形式が不正です。');
+      }
       if (decoded.length > 0) {
         return decoded;
       }
     }
-    const queryMatch = trimmed.match(/[?&]invite=([^&#\s]+)/);
+    const queryMatch = trimmed.match(/(?:^|[?&])share=([^&#\s]+)/);
     if (queryMatch && queryMatch[1]) {
-      const decoded = decodeURIComponent(queryMatch[1]).trim();
+      let decoded;
+      try {
+        decoded = decodeURIComponent(queryMatch[1]).trim();
+      } catch {
+        throw new Error('共有 URL の形式が不正です。');
+      }
       if (decoded.length > 0) {
         return decoded;
       }
     }
-    if (/\s/.test(trimmed)) {
-      throw new Error('招待 URL または招待トークンの形式が不正です。');
+    if (/[\s/?#:&=]/.test(trimmed)) {
+      throw new Error('共有 URL または共有トークンの形式が不正です。');
     }
     return trimmed;
   }
@@ -1350,6 +1456,7 @@ export class JanboApp {
       document.addEventListener('visibilitychange', () => {
         if (this.isDocumentVisible()) {
           this.#roomConnectBlockedSessionId = null;
+          void this.refreshCloudStateIfStale();
         }
         this.syncSessionRoomConnection();
         if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
@@ -1394,6 +1501,7 @@ export class JanboApp {
   resolveDesiredRoomSessionId() {
     if (
       this.#bootError !== null ||
+      this.isReadOnlyShareMode() ||
       !this.isCloudSyncActive() ||
       !this.isNavigatorOnline() ||
       !this.isDocumentVisible() ||
@@ -1443,7 +1551,7 @@ export class JanboApp {
   }
 
   /**
-   * 指定対局セッションに紐づく閲覧共有 URL キャッシュおよび招待 URL キャッシュを一括消去する。
+   * 指定対局セッションに紐づく対局共有 URL キャッシュを一括消去する。
    * @param {string} sessionId 対象対局セッション ID
    */
   clearSessionShareCaches(sessionId) {
@@ -1451,11 +1559,6 @@ export class JanboApp {
     for (const key of [...this.#publicShareUrls.keys()]) {
       if (key.startsWith(prefix)) {
         this.#publicShareUrls.delete(key);
-      }
-    }
-    for (const key of [...this.#issuedSessionInvites.keys()]) {
-      if (key.startsWith(prefix)) {
-        this.#issuedSessionInvites.delete(key);
       }
     }
   }
@@ -1556,8 +1659,6 @@ export class JanboApp {
 
     const isWatchingPublicShareModal =
       this.#activeModal?.type === 'publicShare' && this.#activeModal.sessionId === sid;
-    const isWatchingInviteModal =
-      this.#activeModal?.type === 'sessionInvite' && this.#activeModal.sessionId === sid;
 
     if (isWatchingPublicShareModal) {
       const nextShare = sessionItem.publicShare ?? null;
@@ -1574,8 +1675,6 @@ export class JanboApp {
         this.#activeModal.confirmRotateToken = null;
         this.#activeModal.confirmRotateLockVersion = null;
       }
-      this.render();
-    } else if (isWatchingInviteModal) {
       this.render();
     } else {
       this.render({ skipModal: true });
@@ -1830,20 +1929,37 @@ export class JanboApp {
             !this.#cloudClient.hasLocalUserData(this.#store)
           ) {
             this.applyBootstrapToLocalStore(result.bootstrap);
+            if (this.#activeModal?.type === 'initialSelf') {
+              this.closeModal({ deferPwaReload: true, force: true });
+            }
           }
-          this.render({ skipModal: true });
+          if (this.#activeModal?.type === 'initialSelf') {
+            this.render();
+          } else {
+            this.render({ skipModal: true });
+          }
         } else {
-          this.render({ skipModal: true });
+          if (this.#activeModal?.type === 'initialSelf') {
+            this.render();
+          } else {
+            this.render({ skipModal: true });
+          }
         }
         if (
-          this.#pendingInviteToken !== null &&
+          this.#pendingShareToken !== null &&
           !this.#pendingCloudInitialSync &&
           !this.#pendingMutationQueue.hasConflict()
         ) {
-          await this.openInviteReceiveModalWithToken(this.#pendingInviteToken);
+          await this.resumePendingShareAfterLogin();
         }
       } else {
         this.render({ skipModal: true });
+        if (this.#pendingShareToken !== null) {
+          const token = this.#pendingShareToken;
+          this.#pendingShareToken = null;
+          this.#pendingShareClaimAfterLogin = false;
+          await this.openPublicShareByToken(token);
+        }
       }
       return { restored: Boolean(result.restored) };
     } catch (err) {
@@ -1852,13 +1968,11 @@ export class JanboApp {
       this.#inlineBannerError = `クラウドセッション復元に失敗しました: ${error.message}`;
       this.showToast(this.#inlineBannerError, { isError: true });
       this.render({ skipModal: true });
-      if (this.#pendingInviteToken !== null && !this.#cloudClient.isAuthenticated()) {
-        this.openModal({
-          type: 'inviteReceive',
-          step: 'loginRequired',
-          token: this.#pendingInviteToken,
-          errorMessage: null,
-        });
+      if (this.#pendingShareToken !== null) {
+        const token = this.#pendingShareToken;
+        this.#pendingShareToken = null;
+        this.#pendingShareClaimAfterLogin = false;
+        await this.openPublicShareByToken(token);
       }
       return { restored: false, error };
     } finally {
@@ -2204,7 +2318,7 @@ export class JanboApp {
    * @param {FocusEvent} event フォーカスインイベント
    */
   handleRootFocusIn(event) {
-    if (this.#activeModal !== null) return;
+    if (this.#activeModal !== null || this.isReadOnlyShareMode()) return;
     const field = event.target?.dataset?.unitPriceInput;
     if ((field === 'rate' || field === 'chip-price') && this.#activeScreen === '00100') {
       if (this.#unitPriceKeypad === null || this.#unitPriceKeypad.activeField !== field) {
@@ -2672,6 +2786,7 @@ export class JanboApp {
    * @param {{ focusDom?: boolean }} [options] DOMフォーカス制御オプション
    */
   openUnitPriceKeypad(fieldName, options = {}) {
+    if (this.isReadOnlyShareMode()) return;
     if (fieldName !== 'rate' && fieldName !== 'chip-price') {
       throw new Error(`未定義の換算入力欄である: ${String(fieldName)}`);
     }
@@ -2920,6 +3035,7 @@ export class JanboApp {
    * @param {{ focusDom?: boolean }} [options] DOMフォーカス制御オプション
    */
   openFeePaidKeypad(playerId, options = {}) {
+    if (this.isReadOnlyShareMode()) return;
     const session = this.#store.currentSession();
     if (!session || this.#activeScreen !== '00200' || this.#activeModal !== null) return;
     if (!session.hasParticipant(playerId)) {
@@ -3591,13 +3707,19 @@ export class JanboApp {
   isCloudModalBusy() {
     return (
       this.#isSubmitting &&
-      (this.#activeModal?.type === 'cloudInitialSync' ||
+      (this.#activeModal?.type === 'initialSelf' ||
+        this.#activeModal?.type === 'cloudInitialSync' ||
         this.#activeModal?.type === 'deleteAccount' ||
         this.#activeModal?.type === 'syncConflict' ||
-        this.#activeModal?.type === 'sessionInvite' ||
-        this.#activeModal?.type === 'inviteReceive' ||
         this.#activeModal?.type === 'publicShare' ||
-        this.#activeModal?.type === 'friendAlias')
+        this.#activeModal?.type === 'publicShareOpen' ||
+        this.#activeModal?.type === 'publicShareJoin' ||
+        this.#activeModal?.type === 'friendDetail' ||
+        this.#activeModal?.type === 'guestClaimCreate' ||
+        this.#activeModal?.type === 'duplicateSharedSession' ||
+        (this.#activeModal?.type === 'session' &&
+          this.#activeModal?.mode === 'create' &&
+          this.isCloudSyncActive()))
     );
   }
 
@@ -3688,6 +3810,7 @@ export class JanboApp {
    * @param {string} gameId 編集対象の半荘ID
    */
   startInlineEditGame(gameId) {
+    if (this.isReadOnlyShareMode()) return;
     const session = this.#store.currentSession();
     if (!session) return;
     const game = session.gameById(gameId);
@@ -3741,6 +3864,7 @@ export class JanboApp {
    * 対局形式に応じた半荘参加人数（4人または3人）の初期選択と空欄ドラフトを用意し、先頭参加者をキーパッド選択状態としてモーダル表示する。
    */
   openNewHalfGameModal() {
+    if (this.isReadOnlyShareMode()) return;
     const session = this.#store.currentSession();
     if (!session) return;
     this.resetInlineDraftForCurrentSession();
@@ -3760,6 +3884,7 @@ export class JanboApp {
    * @param {string|null} [focusPlayerId] 初期選択対象のプレイヤーID
    */
   openChipModal(focusPlayerId = null) {
+    if (this.isReadOnlyShareMode()) return;
     const session = this.#store.currentSession();
     if (!session) return;
     /** @type {Record<string, string>} */
@@ -3894,6 +4019,7 @@ export class JanboApp {
       this.#bootError === null &&
       this.#activeScreen === '00500' &&
       this.#store.players().count() === 0 &&
+      !this.#cloudClient.isAuthenticated() &&
       this.#activeModal === null
     ) {
       this.#activeModal = {
@@ -3927,9 +4053,13 @@ export class JanboApp {
     if (!['players', 'rules', 'data', 'account'].includes(tabId)) {
       throw new Error(`未定義の設定タブである: ${String(tabId)}`);
     }
+    const previousTab = this.#activeLedgerTab;
     this.#activeLedgerTab = tabId;
     if (tabId === 'players') {
       this.#playerLedgerLimit = 20;
+    }
+    if (tabId === 'account' && (previousTab !== 'account' || this.#activeScreen === '00400')) {
+      void this.refreshCloudStateIfStale();
     }
   }
 
@@ -3944,6 +4074,9 @@ export class JanboApp {
       throw new Error(`未定義の画面IDである: ${String(screenId)}`);
     }
     const previousScreen = this.#activeScreen;
+    if (screenId !== '00100' && screenId !== '00200' && this.#readOnlyShareState !== null) {
+      this.#readOnlyShareState = null;
+    }
     if (screenId !== '00100' && this.#unitPriceKeypad !== null) {
       this.#unitPriceKeypad = null;
       this.#keypadOverwriteNext = false;
@@ -3969,6 +4102,7 @@ export class JanboApp {
     this.syncSessionRoomConnection();
     if (screenId === '00500' && previousScreen !== '00500') {
       this.prepareInitialSelfModalIfEmpty();
+      void this.refreshCloudStateIfStale();
     }
     this.applyPendingPwaReloadIfSafe();
   }
@@ -3992,24 +4126,33 @@ export class JanboApp {
     let headerHtml = '';
     let bodyHtml = '';
     try {
-      const session = this.#store.currentSession();
-      if (session && this.#inlineDraftSessionId !== session.id()) {
-        this.resetInlineDraftForCurrentSession();
-        if (this.#unitPriceKeypad !== null && this.#unitPriceKeypad.sessionId !== session.id()) {
+      const isReadOnly = this.isReadOnlyShareMode();
+      if (!isReadOnly) {
+        const session = this.#store.currentSession();
+        if (session && this.#inlineDraftSessionId !== session.id()) {
+          this.resetInlineDraftForCurrentSession();
+          if (this.#unitPriceKeypad !== null && this.#unitPriceKeypad.sessionId !== session.id()) {
+            this.#unitPriceKeypad = null;
+            this.#keypadOverwriteNext = false;
+          }
+          if (this.#feePaidKeypad !== null && this.#feePaidKeypad.sessionId !== session.id()) {
+            this.#feePaidKeypad = null;
+            this.#keypadOverwriteNext = false;
+          }
+        } else if (!session) {
+          this.#inlineDraft = null;
+          this.#inlineDraftSessionId = null;
           this.#unitPriceKeypad = null;
-          this.#keypadOverwriteNext = false;
-        }
-        if (this.#feePaidKeypad !== null && this.#feePaidKeypad.sessionId !== session.id()) {
           this.#feePaidKeypad = null;
-          this.#keypadOverwriteNext = false;
+          if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+            this.setActiveScreen('00500');
+          }
         }
-      } else if (!session) {
-        this.#inlineDraft = null;
-        this.#inlineDraftSessionId = null;
+      } else {
         this.#unitPriceKeypad = null;
         this.#feePaidKeypad = null;
-        if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
-          this.setActiveScreen('00500');
+        if (this.#activeScreen !== '00100' && this.#activeScreen !== '00200') {
+          this.#activeScreen = '00100';
         }
       }
 
@@ -4046,10 +4189,12 @@ export class JanboApp {
       : '';
 
     const showUnitPriceKeypad =
+      !this.isReadOnlyShareMode() &&
       this.#activeScreen === '00100' &&
       this.#unitPriceKeypad !== null &&
       this.#activeModal === null;
     const showFeePaidKeypad =
+      !this.isReadOnlyShareMode() &&
       this.#activeScreen === '00200' &&
       this.#feePaidKeypad !== null &&
       this.#activeModal === null;
@@ -4060,7 +4205,9 @@ export class JanboApp {
         : '';
     const showSessionFab = this.#activeScreen === '00500';
     const showScoreAddFab =
-      this.#activeScreen === '00100' && this.#store.currentSession() !== null;
+      !this.isReadOnlyShareMode() &&
+      this.#activeScreen === '00100' &&
+      this.#store.currentSession() !== null;
     const hasFloatingPrimaryFab = showSessionFab || showScoreAddFab;
     const hasFixedHeader =
       this.#activeScreen === '00500' ||
@@ -4207,7 +4354,8 @@ export class JanboApp {
       `;
     }
 
-    const session = this.#store.currentSession();
+    const activeStore = this.activeDisplayStore();
+    const session = activeStore.currentSession();
     if (!session) {
       throw new Error('選択中の対局セッションが存在しない状態で1日の対局ヘッダーを描画できない');
     }
@@ -4216,6 +4364,26 @@ export class JanboApp {
       { id: '00100', label: 'スコア帳' },
       { id: '00200', label: '集計' },
     ];
+
+    if (this.isReadOnlyShareMode()) {
+      return `
+        <header class="app-header app-header-first-tier app-header-fixed" data-readonly-share-header>
+          <div class="header-top header-first-tier-row session-fixed-header-row">
+            <button type="button" class="btn session-header-nav-btn readonly-share-close-btn" data-action="close-readonly-share" aria-label="閲覧専用表示を閉じる">← 閉じる</button>
+            <div class="session-header-controls">
+              <nav class="nav-tabs session-header-nav" aria-label="閲覧専用ナビゲーション">
+                ${navItems
+                  .map(
+                    (item) =>
+                      `<button type="button" class="tab-btn session-header-nav-btn" data-action="switch-screen" data-screen="${item.id}" ${this.#activeScreen === item.id ? 'aria-current="page"' : ''}>${item.label}</button>`
+                  )
+                  .join('')}
+              </nav>
+            </div>
+          </div>
+        </header>
+      `;
+    }
 
     return `
       <header class="app-header app-header-first-tier app-header-fixed">
@@ -4244,7 +4412,8 @@ export class JanboApp {
    * @returns {string} 対局情報バーHTML
    */
   renderSessionInfoBarHtml(session) {
-    const rule = session.resolveRule(this.#store.rules());
+    const activeStore = this.activeDisplayStore();
+    const rule = session.resolveRule(activeStore.rules());
     const headerModeLabel =
       rule !== null
         ? `${rule.name()}${session.hasRuleAdjustment() ? '（調整あり）' : ''}`
@@ -4420,14 +4589,11 @@ export class JanboApp {
     const modalFilterCount = this.activeSessionListModalFilterCount();
     const totalCount = this.#store.sessions().count();
 
-    const isInviteActive = this.isCloudSyncActive();
-    const isInviteRestoring = !isInviteActive && this.isCloudSessionRestoring();
-    const inviteReceiveBtnHtml =
-      isInviteActive || isInviteRestoring
-        ? `<button type="button" class="btn session-list-invite-btn" data-action="open-invite-input-modal" ${
-            this.#isSubmitting || isInviteRestoring ? 'disabled aria-busy="true"' : ''
-          }>招待を受取</button>`
-        : '';
+    const openShareBtnHtml = this.#cloudClient.isCloudAvailable()
+      ? `<button type="button" class="btn session-list-share-btn" data-action="open-public-share-input-modal" aria-label="共有URLを開く" ${
+          this.#isSubmitting || this.isCloudSessionRestoring() ? 'disabled aria-busy="true"' : ''
+        }>共有URL</button>`
+      : '';
 
     return `
       <div class="session-list-toolbar" data-session-list-toolbar>
@@ -4438,7 +4604,7 @@ export class JanboApp {
           data-action="open-session-list-filter"
           aria-pressed="${modalFilterCount > 0 ? 'true' : 'false'}"
         >フィルター${modalFilterCount > 0 ? `(${modalFilterCount})` : ''}</button>
-        ${inviteReceiveBtnHtml}
+        ${openShareBtnHtml}
         <label class="session-self-only-toggle${canToggleSelfOnly ? '' : ' is-disabled'}" ${canToggleSelfOnly ? '' : 'aria-disabled="true"'}>
           <input
             id="session-list-self-only"
@@ -5910,12 +6076,13 @@ export class JanboApp {
 
   /**
    * ログインかつクラウド対局表示時のみ描画する控えめな共有状態バー HTML を組み立てる（`RULE-CLD-007`・`008`・`009`・`011`・`012`）。
-   * 未ログイン時・初回統合待ち時・クラウド未同期対局時は空文字を返す。
+   * 未ログイン時・初回統合待ち時・クラウド未同期対局時・通常の同期済み時および初回接続中（`connecting` / `reconnecting`）は空文字を返し、
+   * 競合・同期エラー・同期中・未同期件数あり・他者オンライン接続中（2人以上）のみ表示する。
    * @param {import('../domain/GameSession.js').GameSession} session 現在表示中の対局セッション
    * @returns {string} 共有状態バー HTML または空文字
    */
   renderCloudSessionStatusBarHtml(session) {
-    if (!this.isCloudSyncActive()) {
+    if (this.isReadOnlyShareMode() || !this.isCloudSyncActive()) {
       return '';
     }
     const meta = this.#cloudClient.sessionMeta(session.id());
@@ -5934,19 +6101,30 @@ export class JanboApp {
     const isFlushing = this.#pendingMutationQueue.isFlushing();
     const busyAttr = isFlushing || this.#isSubmitting ? 'disabled aria-busy="true"' : '';
     const scopeLabel = meta.shareScopeType === 'SHARED' ? '共有対局' : 'クラウド保存';
-    const hasGuestSlot = meta.participants.some((p) => p.participantType === 'GUEST');
 
-    let presenceHtml = '';
-    if (meta.shareScopeType === 'SHARED' && this.#sessionRoomConnection.activeSessionId() === session.id()) {
-      const connState = this.#sessionRoomConnection.connectionState();
-      if (this.#sessionRoomConnection.isConnected()) {
-        const onlineCount = this.#sessionRoomConnection.onlineCount();
-        presenceHtml = `<span class="sync-presence-text muted" data-room-online-count="${onlineCount}">オンライン <span class="num">${onlineCount}</span>人</span>`;
-      } else if (connState === 'connecting' || connState === 'reconnecting') {
-        const connLabel = connState === 'reconnecting' ? '再接続中…' : '接続中…';
-        presenceHtml = `<span class="sync-presence-text muted" data-room-connection-state="${connState}">${connLabel}</span>`;
-      }
+    const isRoomActiveForSession =
+      meta.shareScopeType === 'SHARED' &&
+      this.#sessionRoomConnection.activeSessionId() === session.id();
+    const onlineCount =
+      isRoomActiveForSession && this.#sessionRoomConnection.isConnected()
+        ? this.#sessionRoomConnection.onlineCount()
+        : 0;
+    const isOtherOnline =
+      isRoomActiveForSession && this.#sessionRoomConnection.isConnected() && onlineCount >= 2;
+
+    if (
+      !hasSessionConflict &&
+      !hasSessionPermanentError &&
+      !isFlushing &&
+      pendingCount === 0 &&
+      !isOtherOnline
+    ) {
+      return '';
     }
+
+    const presenceHtml = isOtherOnline
+      ? `<span class="sync-presence-text muted" data-room-online-count="${onlineCount}">オンライン <span class="num">${onlineCount}</span>人</span>`
+      : '';
 
     let statusHtml = '<span class="sync-status-text muted" data-sync-status="synced">✓ 同期済み</span>';
     let conflictActionHtml = '';
@@ -5964,9 +6142,8 @@ export class JanboApp {
       statusHtml = `<span class="sync-status-text sync-status-warning" data-sync-status="pending">● 未同期 <span class="num">${pendingCount}</span>件</span>`;
     }
 
-    const publicShareBtnHtml = `<button type="button" class="btn sync-bar-btn" data-action="open-public-share-modal" data-session-id="${this.escapeHtml(session.id())}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>閲覧共有</button>`;
-    const inviteBtnHtml = hasGuestSlot
-      ? `<button type="button" class="btn sync-bar-btn" data-action="open-session-invite-modal" data-session-id="${this.escapeHtml(session.id())}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>ゲスト枠招待</button>`
+    const actionsHtml = conflictActionHtml
+      ? `<div class="cloud-sync-bar-actions">${conflictActionHtml}</div>`
       : '';
 
     return `
@@ -5976,12 +6153,49 @@ export class JanboApp {
           ${presenceHtml}
           ${statusHtml}
         </div>
-        <div class="cloud-sync-bar-actions">
-          ${conflictActionHtml}
-          <button type="button" class="btn sync-bar-btn" data-action="manual-resync-session" data-session-id="${this.escapeHtml(session.id())}" ${busyAttr}>再同期</button>
-          ${publicShareBtnHtml}
-          ${inviteBtnHtml}
+        ${actionsHtml}
+      </div>
+    `;
+  }
+
+  /**
+   * 共有 URL をアプリ内で閲覧専用表示しているときの上部状態バー HTML を組み立てる（`RULE-00900-001`・`RULE-CLD-011`）。
+   * ゲスト参加許可 `ON` かつ未引き継ぎゲスト枠が存在する場合に限り、`自分の枠として参加`（未ログイン時は `ログインして参加`）ボタンを表示する。
+   * @returns {string} 閲覧専用バー HTML（通常モード時は空文字）
+   */
+  renderReadOnlyShareBarHtml() {
+    if (!this.isReadOnlyShareMode()) {
+      return '';
+    }
+    const state = this.#readOnlyShareState;
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const canJoinGuestSlot =
+      state.publicShare.guestJoinEnabled === true &&
+      Array.isArray(state.claimableGuestSlots) &&
+      state.claimableGuestSlots.length > 0;
+    let joinActionHtml = '';
+    if (canJoinGuestSlot) {
+      if (this.isCloudSyncActive()) {
+        joinActionHtml = `
+          <div class="readonly-share-bar-actions">
+            <button type="button" class="btn btn-primary sync-bar-btn" data-action="open-public-share-join-modal" ${busyAttr}>自分の枠として参加</button>
+          </div>
+        `;
+      } else {
+        joinActionHtml = `
+          <div class="readonly-share-bar-actions">
+            <button type="button" class="btn btn-primary sync-bar-btn" data-action="login-to-join-public-share" ${busyAttr}>ログインして参加</button>
+          </div>
+        `;
+      }
+    }
+    return `
+      <div class="readonly-share-bar" data-readonly-share-bar role="status">
+        <div class="readonly-share-bar-info">
+          <span class="cloud-sync-scope">閲覧専用</span>
+          <span class="sync-status-text muted">端末データへは保存されません</span>
         </div>
+        ${joinActionHtml}
       </div>
     `;
   }
@@ -5990,10 +6204,13 @@ export class JanboApp {
    * 対局スコア帳画面（`00100`）のHTMLを組み立てる。
    * スコア帳テーブル上部に多重枠のない常時横並び2列の換算（P/pt）・チップ（P/枚）設定欄を集約配置する。
    * ツールバー操作は `＋ 半荘追加` の1箇所、チップ入力起動は表フッターの `チップ` 行の1箇所へ限定し、フッター `合計P` 行には場代を含まない `合計P` を表示する。
+   * 閲覧専用モード時はローカル保存データを汚染せず同一レイアウトのまま全編集操作を無効化して表示する。
    * @returns {string} 画面 `00100` HTML
    */
   renderScoreLedgerScreen() {
-    const session = this.#store.currentSession();
+    const isReadOnly = this.isReadOnlyShareMode();
+    const activeStore = this.activeDisplayStore();
+    const session = activeStore.currentSession();
     if (!session) {
       return `
         <section class="empty-state">
@@ -6004,13 +6221,13 @@ export class JanboApp {
       `;
     }
 
-    const rule = session.resolveRule(this.#store.rules());
+    const rule = session.resolveRule(activeStore.rules());
     const settlement = session.settle(rule);
     const participantIds = [...session.participantIdsIterable()];
 
     const headerCols = participantIds
       .map((pid) => {
-        const name = this.#store.players().getById(pid).name();
+        const name = activeStore.players().getById(pid).name();
         return `<th scope="col" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</th>`;
       })
       .join('');
@@ -6036,6 +6253,16 @@ export class JanboApp {
             `;
           })
           .join('');
+        if (isReadOnly) {
+          return `
+            <tr class="game-row is-readonly">
+              <th scope="row" class="sticky-col score-row-head">
+                <span class="game-row-trigger num">#${game.gameNumber()}</span>
+              </th>
+              ${cellsHtml}
+            </tr>
+          `;
+        }
         return `
           <tr class="game-row" data-action="edit-game" data-game-id="${this.escapeHtml(game.id())}">
             <th scope="row" class="sticky-col score-row-head">
@@ -6062,7 +6289,14 @@ export class JanboApp {
         const chips = settlement.memberStat(pid).chips;
         const tone = chips > 0 ? 'positive' : chips < 0 ? 'negative' : 'zero';
         const text = chips > 0 ? `+${chips}` : String(chips);
-        const name = this.#store.players().getById(pid).name();
+        const name = activeStore.players().getById(pid).name();
+        if (isReadOnly) {
+          return `
+            <td class="num tone-${tone}">
+              <span class="chip-cell-btn num tone-${tone}">${this.escapeHtml(text)}</span>
+            </td>
+          `;
+        }
         return `
           <td class="num tone-${tone} chip-cell-interactive">
             <button type="button" class="chip-cell-btn num tone-${tone}" data-action="open-chip-modal" data-player-id="${this.escapeHtml(pid)}" aria-label="${this.escapeHtml(name)}のチップを入力">
@@ -6082,24 +6316,38 @@ export class JanboApp {
       .join('');
 
     const activeUnitField =
-      this.#unitPriceKeypad && this.#unitPriceKeypad.sessionId === session.id()
+      !isReadOnly && this.#unitPriceKeypad && this.#unitPriceKeypad.sessionId === session.id()
         ? this.#unitPriceKeypad.activeField
         : null;
     const rateDisplayValue =
-      this.#unitPriceKeypad && this.#unitPriceKeypad.sessionId === session.id()
+      !isReadOnly && this.#unitPriceKeypad && this.#unitPriceKeypad.sessionId === session.id()
         ? this.#unitPriceKeypad.draftRate
         : String(session.rate());
     const chipPriceDisplayValue =
-      this.#unitPriceKeypad && this.#unitPriceKeypad.sessionId === session.id()
+      !isReadOnly && this.#unitPriceKeypad && this.#unitPriceKeypad.sessionId === session.id()
         ? this.#unitPriceKeypad.draftChipPrice
         : String(session.chipPrice());
     const rateActiveClass = activeUnitField === 'rate' ? ' is-keypad-active' : '';
     const chipActiveClass = activeUnitField === 'chip-price' ? ' is-keypad-active' : '';
 
-    return `
-      ${this.renderSessionInfoBarHtml(session)}
-      ${this.renderCloudSessionStatusBarHtml(session)}
-      <section class="card score-card" aria-label="対局スコア帳">
+    const toolbarHtml = isReadOnly
+      ? `
+        <div class="score-card-toolbar" data-score-toolbar>
+          <div class="unit-price-group" role="group" aria-label="換算・チップ設定" data-unit-price-card>
+            <div class="unit-price-box">
+              <span class="unit-price-label">換算</span>
+              <span class="unit-price-input num" data-readonly-rate>${this.escapeHtml(rateDisplayValue)}</span>
+              <span class="unit-price-unit">P/pt</span>
+            </div>
+            <div class="unit-price-box">
+              <span class="unit-price-label">チップ</span>
+              <span class="unit-price-input num" data-readonly-chip-price>${this.escapeHtml(chipPriceDisplayValue)}</span>
+              <span class="unit-price-unit">P/枚</span>
+            </div>
+          </div>
+        </div>
+      `
+      : `
         <div class="score-card-toolbar" data-score-toolbar>
           <div class="unit-price-group" role="group" aria-label="換算・チップ設定" data-unit-price-card>
             <div class="unit-price-box${rateActiveClass}" data-unit-price-box="rate">
@@ -6138,6 +6386,39 @@ export class JanboApp {
             </div>
           </div>
         </div>
+      `;
+
+    const chipFooterRowHtml = isReadOnly
+      ? `
+              <tr class="chip-row is-readonly">
+                <th scope="row" class="sticky-col score-row-head">
+                  <span class="chip-row-trigger">チップ</span>
+                </th>
+                ${footerChipCells}
+              </tr>
+      `
+      : `
+              <tr class="chip-row" data-action="open-chip-modal">
+                <th scope="row" class="sticky-col score-row-head">
+                  <button type="button" class="chip-row-trigger" data-action="open-chip-modal" aria-label="チップを入力">チップ</button>
+                </th>
+                ${footerChipCells}
+              </tr>
+      `;
+
+    const statusBarHtml = isReadOnly
+      ? this.renderReadOnlyShareBarHtml()
+      : this.renderCloudSessionStatusBarHtml(session);
+
+    const emptyRowMessage = isReadOnly
+      ? '半荘データがありません'
+      : '右下の「＋」ボタンから記録してください';
+
+    return `
+      ${this.renderSessionInfoBarHtml(session)}
+      ${statusBarHtml}
+      <section class="card score-card" aria-label="対局スコア帳">
+        ${toolbarHtml}
         <div class="score-table-wrap">
           <table class="score-table">
             <thead>
@@ -6147,19 +6428,14 @@ export class JanboApp {
               </tr>
             </thead>
             <tbody>
-              ${gameRowsHtml || `<tr><td colspan="${participantIds.length + 1}" class="score-empty-row muted">右下の「＋」ボタンから記録してください</td></tr>`}
+              ${gameRowsHtml || `<tr><td colspan="${participantIds.length + 1}" class="score-empty-row muted">${emptyRowMessage}</td></tr>`}
             </tbody>
             <tfoot>
               <tr>
                 <th scope="row" class="sticky-col">合計pt</th>
                 ${footerPtCells}
               </tr>
-              <tr class="chip-row" data-action="open-chip-modal">
-                <th scope="row" class="sticky-col score-row-head">
-                  <button type="button" class="chip-row-trigger" data-action="open-chip-modal" aria-label="チップを入力">チップ</button>
-                </th>
-                ${footerChipCells}
-              </tr>
+              ${chipFooterRowHtml}
               <tr>
                 <th scope="row" class="sticky-col">合計P</th>
                 ${footerBalanceCells}
@@ -6860,7 +7136,9 @@ export class JanboApp {
    * @returns {string} 画面 `00200` HTML
    */
   renderSettlementScreen() {
-    const session = this.#store.currentSession();
+    const isReadOnly = this.isReadOnlyShareMode();
+    const activeStore = this.activeDisplayStore();
+    const session = activeStore.currentSession();
     if (!session) {
       return `
         <section class="empty-state">
@@ -6871,7 +7149,7 @@ export class JanboApp {
       `;
     }
 
-    const rule = session.resolveRule(this.#store.rules());
+    const rule = session.resolveRule(activeStore.rules());
     const settlement = session.settle(rule);
     const participantIds = [...session.participantIdsIterable()];
     const feeModes = [
@@ -6881,20 +7159,30 @@ export class JanboApp {
       { id: 'top', label: 'トップ払い' },
       { id: 'manual', label: '手動で各自の負担を指定' },
     ];
+    const currentFeeModeLabel =
+      feeModes.find((m) => m.id === session.feeSplitMode())?.label ?? session.feeSplitMode();
 
     const activeFeePaidPid =
-      this.#feePaidKeypad && this.#feePaidKeypad.sessionId === session.id()
+      !isReadOnly && this.#feePaidKeypad && this.#feePaidKeypad.sessionId === session.id()
         ? this.#feePaidKeypad.activePlayerId
         : null;
 
     const feePaidRowsHtml = participantIds
       .map((pid) => {
-        const name = this.#store.players().getById(pid).name();
+        const name = activeStore.players().getById(pid).name();
         const displayValue =
-          this.#feePaidKeypad && this.#feePaidKeypad.sessionId === session.id()
+          !isReadOnly && this.#feePaidKeypad && this.#feePaidKeypad.sessionId === session.id()
             ? String(this.#feePaidKeypad.draftByPlayerId[pid] ?? '')
             : String(session.feePaidOf(pid));
         const feePaidTone = this.resolveFeePaidTone(displayValue);
+        if (isReadOnly) {
+          return `
+            <div class="member-input-row fee-paid-row is-readonly">
+              <span class="member-row-name" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</span>
+              <span class="readonly-field-value num tone-${feePaidTone}">${this.escapeHtml(new PointAmount(session.feePaidOf(pid)).format({ withUnit: true }))}</span>
+            </div>
+          `;
+        }
         const activeClass = activeFeePaidPid === pid ? ' is-keypad-active' : '';
         return `
           <div class="member-input-row fee-paid-row${activeClass}" data-fee-paid-row="${this.escapeHtml(pid)}">
@@ -6933,8 +7221,16 @@ export class JanboApp {
             }
             ${participantIds
               .map((pid) => {
-                const name = this.#store.players().getById(pid).name();
+                const name = activeStore.players().getById(pid).name();
                 const manual = session.manualFeeShareOf(pid);
+                if (isReadOnly) {
+                  return `
+                    <div class="member-input-row">
+                      <span class="member-row-name" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</span>
+                      <span class="readonly-field-value num">${this.escapeHtml(new PointAmount(manual).format({ withUnit: true }))}</span>
+                    </div>
+                  `;
+                }
                 return `
                   <div class="member-input-row">
                     <label class="member-row-name" for="manual-fee-${this.escapeHtml(pid)}" title="${this.escapeHtml(name)}">${this.escapeHtml(name)}</label>
@@ -6960,8 +7256,18 @@ export class JanboApp {
     } else {
       const rowsHtml = [...settlement]
         .map((item) => {
-          const fromName = this.#store.players().getById(item.fromPlayerId()).name();
-          const toName = this.#store.players().getById(item.toPlayerId()).name();
+          const fromName = activeStore.players().getById(item.fromPlayerId()).name();
+          const toName = activeStore.players().getById(item.toPlayerId()).name();
+          if (isReadOnly) {
+            return `
+              <div class="flat-row-wrap">
+                <div class="transfer-row is-readonly ${item.isSettled() ? 'is-settled' : ''}" data-readonly-transfer-row>
+                  <span class="transfer-label">${item.isSettled() ? '\u2611' : '\u2610'} ${this.escapeHtml(fromName)} → ${this.escapeHtml(toName)}</span>
+                  <span class="transfer-amount num">${this.escapeHtml(item.pointAmount().format({ withUnit: true }))}</span>
+                </div>
+              </div>
+            `;
+          }
           return `
             <div class="flat-row-wrap">
               <button
@@ -6998,7 +7304,7 @@ export class JanboApp {
 
     const desktopBreakdownRows = participantIds
       .map((pid) => {
-        const name = this.#store.players().getById(pid).name();
+        const name = activeStore.players().getById(pid).name();
         const st = settlement.memberStat(pid);
         const gamesTone = st.gamesPlayed > 0 ? 'positive' : 'zero';
         const avgRankTone = st.averageRank ? `tone-${st.averageRank.displayTone('unsigned')}` : 'tone-zero';
@@ -7023,7 +7329,7 @@ export class JanboApp {
 
     const mobileBreakdownCards = participantIds
       .map((pid) => {
-        const name = this.#store.players().getById(pid).name();
+        const name = activeStore.players().getById(pid).name();
         const st = settlement.memberStat(pid);
         const gamesTone = st.gamesPlayed > 0 ? 'positive' : 'zero';
         const avgRankTone = st.averageRank ? `tone-${st.averageRank.displayTone('unsigned')}` : 'tone-zero';
@@ -7050,16 +7356,18 @@ export class JanboApp {
       })
       .join('');
 
-    return `
-      ${this.renderSessionInfoBarHtml(session)}
-      ${this.renderCloudSessionStatusBarHtml(session)}
-      <section class="card" aria-label="場代立替・割り勘方法" data-fee-settings-card>
-        <div class="card-header">
-          <h2 class="card-title">場代立替・割り勘方法</h2>
-          <strong class="num tone-${totalFeeAmount.displayTone('unsigned')}" data-settlement-total-fee>場代総額: ${this.escapeHtml(totalFeeAmount.format({ withUnit: true }))}</strong>
+    const statusBarHtml = isReadOnly
+      ? this.renderReadOnlyShareBarHtml()
+      : this.renderCloudSessionStatusBarHtml(session);
+
+    const feeSplitControlHtml = isReadOnly
+      ? `
+        <div class="member-input-row">
+          <span class="member-row-name muted">場代割り勘方法</span>
+          <span class="readonly-field-value" data-readonly-fee-split>${this.escapeHtml(currentFeeModeLabel)}</span>
         </div>
-        ${negativeTotalFeeWarningHtml}
-        <div>${feePaidRowsHtml}</div>
+      `
+      : `
         <div class="field">
           <label for="fee-split-select" class="field-label">場代割り勘方法</label>
           <select id="fee-split-select" data-action="change-fee-split-mode">
@@ -7071,6 +7379,19 @@ export class JanboApp {
               .join('')}
           </select>
         </div>
+      `;
+
+    return `
+      ${this.renderSessionInfoBarHtml(session)}
+      ${statusBarHtml}
+      <section class="card" aria-label="場代立替・割り勘方法" data-fee-settings-card>
+        <div class="card-header">
+          <h2 class="card-title">場代立替・割り勘方法</h2>
+          <strong class="num tone-${totalFeeAmount.displayTone('unsigned')}" data-settlement-total-fee>場代総額: ${this.escapeHtml(totalFeeAmount.format({ withUnit: true }))}</strong>
+        </div>
+        ${negativeTotalFeeWarningHtml}
+        <div>${feePaidRowsHtml}</div>
+        ${feeSplitControlHtml}
         ${manualFeeSectionHtml}
       </section>
 
@@ -7354,7 +7675,7 @@ export class JanboApp {
    * 設定・台帳管理画面（`00400`）のプレイヤー台帳一覧HTMLを現在の検索語と表示上限で絞り込んで生成する。
    * 1人1行のフラット構成とし、初期上限20件を超過する分は `さらに表示` ボタンで20件ずつ追加表示する。
    * 未ログイン時は `自分`・`編集` の2ボタン構成を維持し、ログイン時（`isCloudSyncActive()`）は `自分` 切替ボタンを非表示にして
-   * 3種類の種別バッジ（`自分`・`フレンド`・`ゲスト`）と種別ごとの操作ボタンを表示する（`RULE-00400-001`）。
+   * 3種類の種別バッジ（`自分`・`フレンド`・`ゲスト`）を表示し、本人行はバッジと表示名のみ・フレンド行は詳細モーダル起動ボタン・自己所有未引き継ぎゲスト行は `編集` ボタンを表示する（`RULE-00400-001`）。
    * @returns {string} プレイヤー台帳一覧HTML
    */
   renderLedgerPlayerItems() {
@@ -7404,14 +7725,32 @@ export class JanboApp {
             ? `<span class="muted ellipsis-text ledger-player-subname" data-friend-account-name title="アカウント名: ${this.escapeHtml(classified.accountDisplayName)}">アカウント名: ${this.escapeHtml(classified.accountDisplayName)}</span>`
             : '';
 
-        let actionsHtml = '';
-        if (classified.kind === 'self') {
-          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="go-account-display-name" ${busyAttr}>アカウント</button></div>`;
-        } else if (classified.kind === 'friend') {
-          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="open-friend-alias-modal" data-user-id="${this.escapeHtml(player.id())}" ${busyAttr}>別名</button></div>`;
-        } else if (classified.kind === 'guest') {
-          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}" ${busyAttr}>編集</button></div>`;
+        if (classified.kind === 'friend') {
+          return `
+            <button
+              type="button"
+              class="flat-row ledger-friend-row-btn"
+              data-action="open-friend-detail-modal"
+              data-user-id="${this.escapeHtml(player.id())}"
+              data-ledger-player-row="${this.escapeHtml(player.id())}"
+              data-ledger-player-kind="friend"
+              aria-label="${this.escapeHtml(player.name())}のフレンド詳細を開く"
+              ${busyAttr}
+            >
+              ${badgeHtml}
+              <span class="ledger-player-main">
+                <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(player.name())}">${this.escapeHtml(player.name())}</span>
+                ${subnameHtml}
+              </span>
+              <span class="ledger-row-chevron muted" aria-hidden="true">›</span>
+            </button>
+          `;
         }
+
+        const actionsHtml =
+          classified.kind === 'guest'
+            ? `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}" ${busyAttr}>編集</button></div>`
+            : '';
 
         return `
           <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}" data-ledger-player-kind="${classified.kind}">
@@ -7904,43 +8243,6 @@ export class JanboApp {
         `
         : '';
 
-    const acceptedFriendRowsHtml =
-      acceptedFriends.length > 0
-        ? `
-          <div class="flat-list">
-            ${acceptedFriends
-              .map((f) => {
-                const cp = f.counterpartUser;
-                const aliasName =
-                  typeof f.counterpartAliasName === 'string' &&
-                  f.counterpartAliasName.trim().length > 0
-                    ? f.counterpartAliasName.trim()
-                    : null;
-                const effectiveName = aliasName ?? cp.displayName;
-                const accountSubHtml =
-                  aliasName !== null
-                    ? `<span class="muted ellipsis-text ledger-player-subname" data-friend-account-name title="アカウント名: ${this.escapeHtml(cp.displayName)}">アカウント名: ${this.escapeHtml(cp.displayName)}</span>`
-                    : '';
-                return `
-                  <div class="flat-row account-social-row" data-friend-accepted-row="${this.escapeHtml(cp.userId)}">
-                    <div class="account-item-info">
-                      <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(effectiveName)}">${this.escapeHtml(effectiveName)}</span>
-                      ${accountSubHtml}
-                      <span class="muted num account-sub-code">${this.escapeHtml(cp.friendCode)}</span>
-                    </div>
-                    <div class="flat-row-actions">
-                      <button type="button" class="btn" data-action="open-friend-alias-modal" data-user-id="${this.escapeHtml(cp.userId)}" ${busyAttr}>別名</button>
-                      <button type="button" class="btn" data-action="remove-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(effectiveName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>解除</button>
-                      <button type="button" class="btn btn-danger" data-action="block-friend-user" data-user-id="${this.escapeHtml(cp.userId)}" data-display-name="${this.escapeHtml(effectiveName)}" data-lock-version="${f.lockVersion}" ${busyAttr}>ブロック</button>
-                    </div>
-                  </div>
-                `;
-              })
-              .join('')}
-          </div>
-        `
-        : '<p class="muted account-empty-note">登録済みのフレンドはいません。</p>';
-
     const blockedFriendRowsHtml =
       blockedFriends.length > 0
         ? `
@@ -8052,44 +8354,11 @@ export class JanboApp {
         : '';
 
     const canCreateGuestClaim = unclaimedGuests.length > 0 && acceptedFriends.length > 0;
-    const createGuestClaimFormHtml = canCreateGuestClaim
+    const createGuestClaimActionHtml = canCreateGuestClaim
       ? `
-        <form data-form="account-create-guest-claim" class="form-grid">
-          <div class="form-grid form-grid-2">
-            <div class="field">
-              <label for="guest-claim-guest-select" class="field-label">未引き継ぎゲスト</label>
-              <select id="guest-claim-guest-select" name="guestPlayerId" required>
-                ${unclaimedGuests
-                  .map(
-                    (g) =>
-                      `<option value="${this.escapeHtml(g.guestPlayerId)}">${this.escapeHtml(g.playerName)}</option>`
-                  )
-                  .join('')}
-              </select>
-            </div>
-            <div class="field">
-              <label for="guest-claim-friend-select" class="field-label">引き継ぎ先フレンド</label>
-              <select id="guest-claim-friend-select" name="targetUserId" required>
-                ${acceptedFriends
-                  .map((f) => {
-                    const aliasName =
-                      typeof f.counterpartAliasName === 'string' &&
-                      f.counterpartAliasName.trim().length > 0
-                        ? f.counterpartAliasName.trim()
-                        : null;
-                    const label = aliasName
-                      ? `${aliasName}（${f.counterpartUser.displayName}）`
-                      : f.counterpartUser.displayName;
-                    return `<option value="${this.escapeHtml(f.counterpartUser.userId)}">${this.escapeHtml(label)}</option>`;
-                  })
-                  .join('')}
-              </select>
-            </div>
-          </div>
-          <div class="account-action-row">
-            <button type="submit" class="btn" ${busyAttr}>引き継ぎ申請を送信</button>
-          </div>
-        </form>
+        <div class="account-action-row">
+          <button type="button" class="btn" data-action="open-guest-claim-modal" ${busyAttr}>過去ゲストを引き継ぐ</button>
+        </div>
       `
       : '<p class="muted account-empty-note">未引き継ぎのゲストとフレンド登録済みの相手がいる場合に申請できます。</p>';
 
@@ -8152,10 +8421,6 @@ export class JanboApp {
           ${friendSearchResultHtml}
           ${incomingFriendRowsHtml}
           ${outgoingFriendRowsHtml}
-          <div class="account-subsection" data-friend-accepted-list>
-            <h3 class="section-subtitle">フレンド一覧（<span class="num">${acceptedFriends.length}</span>人）</h3>
-            ${acceptedFriendRowsHtml}
-          </div>
           ${blockedFriendRowsHtml}
         </section>
 
@@ -8163,7 +8428,7 @@ export class JanboApp {
           <h2 class="card-title">過去ゲスト一括引き継ぎ</h2>
           ${guestClaimConflictHtml}
           ${incomingClaimsHtml}
-          ${createGuestClaimFormHtml}
+          ${createGuestClaimActionHtml}
           ${outgoingClaimsHtml}
         </section>
 
@@ -8196,6 +8461,42 @@ export class JanboApp {
       ? `<div class="banner banner-error" role="alert" data-cloud-sync-modal-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
       : '';
 
+    const playerCount = this.#store.players().count();
+    const ruleCount = this.#store.rules().count();
+    const sessionCount = this.#store.sessions().count();
+    const cloudSummary = this.#pendingCloudSyncSummary;
+    const cloudSessionCount = cloudSummary ? cloudSummary.sessionCount : null;
+    const cloudGuestCount = cloudSummary ? cloudSummary.guestCount : null;
+    const cloudRuleCount = cloudSummary ? cloudSummary.ruleCount : null;
+
+    const summaryHtml = `
+      <div class="initial-sync-summary" data-initial-sync-summary>
+        <div class="initial-sync-summary-row" data-initial-sync-local-summary>
+          <span class="initial-sync-summary-label">端末内</span>
+          <span class="initial-sync-summary-val num">対局 <strong>${sessionCount}</strong>件・プレイヤー ${playerCount}人・計算ルール ${ruleCount}件</span>
+        </div>
+        ${
+          cloudSummary !== null
+            ? `
+              <div class="initial-sync-summary-row" data-initial-sync-cloud-summary>
+                <span class="initial-sync-summary-label">クラウド</span>
+                <span class="initial-sync-summary-val num">対局 <strong>${cloudSessionCount}</strong>件・ゲスト ${cloudGuestCount}人・計算ルール ${cloudRuleCount}件</span>
+              </div>
+            `
+            : ''
+        }
+      </div>
+    `;
+
+    const isCloudEmptyRisk = cloudSummary !== null && cloudSessionCount === 0 && sessionCount > 0;
+    const emptyCloudWarningHtml = isCloudEmptyRisk
+      ? `
+        <div class="banner banner-error" role="alert" data-initial-sync-cloud-empty-warning>
+          <span>クラウド側の対局データは 0件 です。クラウド側のデータで上書きすると、端末内の対局 ${sessionCount}件 が消去されます。</span>
+        </div>
+      `
+      : '';
+
     if (modal.step === 'confirmOverwrite') {
       return `
         <div class="modal-header">
@@ -8203,6 +8504,8 @@ export class JanboApp {
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
         </div>
         ${errorHtml}
+        ${summaryHtml}
+        ${emptyCloudWarningHtml}
         <p class="modal-message">現在の端末内ローカルデータ（プレイヤー・計算ルール・対局記録）はクラウドへアップロードされず、クラウド側の最新データで上書きされます。よろしいですか？</p>
         <div class="modal-footer">
           <button type="button" class="btn" data-action="cloud-initial-sync-back" ${busyAttr}>戻る</button>
@@ -8211,17 +8514,15 @@ export class JanboApp {
       `;
     }
 
-    const playerCount = this.#store.players().count();
-    const ruleCount = this.#store.rules().count();
-    const sessionCount = this.#store.sessions().count();
-
     return `
       <div class="modal-header">
         <h2 id="janbo-modal-title" class="modal-title">初回クラウド同期の選択</h2>
         <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
       </div>
       ${errorHtml}
-      <p class="modal-message">端末内にローカルデータ（プレイヤー <span class="num">${playerCount}</span>人・計算ルール <span class="num">${ruleCount}</span>件・対局 <span class="num">${sessionCount}</span>件）が存在します。同期方式を選択してください。</p>
+      <p class="modal-message">端末内にローカルデータが存在します。件数を確認のうえ同期方式を選択してください。</p>
+      ${summaryHtml}
+      ${emptyCloudWarningHtml}
       <div class="initial-sync-actions">
         <button type="button" class="btn btn-primary" data-action="cloud-initial-upload" ${busyAttr}>現在の端末データをクラウドへアップロードして統合する</button>
         <button type="button" class="btn" data-action="cloud-initial-download-confirm" ${busyAttr}>クラウド側のデータのみ読み込む</button>
@@ -8233,8 +8534,8 @@ export class JanboApp {
   }
 
   /**
-   * 5段階アカウント削除確認モーダル HTML を組み立てる。
-   * 削除処理5段階の影響を明示し、同意チェックボックスの選択後のみ削除実行ボタンを活性化する（`RULE-CLD-004`）。
+   * 4段階アカウント削除確認モーダル HTML を組み立てる。
+   * 削除処理4段階の影響を明示し、同意チェックボックスの選択後のみ削除実行ボタンを活性化する（`RULE-CLD-004`）。
    * @param {{ agreed: boolean, errorMessage?: string|null }} modal アカウント削除モーダル状態
    * @returns {string} モーダル内部 HTML
    */
@@ -8252,9 +8553,8 @@ export class JanboApp {
         <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
       </div>
       ${errorHtml}
-      <p class="modal-message">アカウントを削除すると、次の5段階の処理が実行され、元に戻すことはできません。</p>
+      <p class="modal-message">アカウントを削除すると、次の4段階の処理が実行され、元に戻すことはできません。</p>
       <ol class="account-delete-steps" data-delete-account-steps>
-        <li>共有対局に残る未引き継ぎゲスト枠の有効な招待をすべて取り消します。</li>
         <li>共有対局内の本人枠および所有未引き継ぎゲスト枠は、他参加者の過去成績整合性を維持するため参加時点の表示名のみ残し退会済み（匿名化）へ変換します。</li>
         <li>単独参加の非共有対局をすべて完全に削除します。</li>
         <li>過去ゲスト引き継ぎ申請の取消・削除を実行します。</li>
@@ -8268,7 +8568,7 @@ export class JanboApp {
           ${modal.agreed ? 'checked' : ''}
           ${busyAttr}
         />
-        <span>上記5段階の削除内容を確認し、アカウント削除に同意します</span>
+        <span>上記4段階の削除内容を確認し、アカウント削除に同意します</span>
       </label>
       <div class="modal-footer">
         <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
@@ -8278,8 +8578,8 @@ export class JanboApp {
   }
 
   /**
-   * 成立済みフレンドの自分専用別名設定・解除モーダル HTML を組み立てる（`RULE-CLD-005`・要件定義書 5.2 第1項）。
-   * `プレイヤー` タブおよび `アカウント` タブ双方から共通起動し、相手のアカウント表示名・フレンドコード・1行説明・別名入力欄・別名設定中のみの `別名を解除` ボタンを表示する。
+   * 成立済みフレンドの詳細・管理モーダル HTML を組み立てる（`RULE-00400-001`・`RULE-CLD-005`）。
+   * `設定 > プレイヤー` タブのフレンド行タップから起動し、表示名・アカウント名・フレンドコード・自分専用別名の設定/解除フォーム・`フレンドを解除`・`ブロック` を1箇所へ集約する。
    * @param {{
    *   userId: string,
    *   accountDisplayName: string,
@@ -8288,10 +8588,10 @@ export class JanboApp {
    *   draftAlias: string,
    *   lockVersion: number,
    *   errorMessage?: string|null
-   * }} modal フレンド別名設定モーダル状態
+   * }} modal フレンド詳細モーダル状態
    * @returns {string} モーダル内部 HTML
    */
-  renderFriendAliasModalContent(modal) {
+  renderFriendDetailModalContent(modal) {
     const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
     const latestFriend =
       this.#cloudClient
@@ -8308,34 +8608,40 @@ export class JanboApp {
     const friendCode = latestFriend
       ? latestFriend.counterpartUser.friendCode
       : modal.friendCode;
+    const lockVersion = latestFriend ? latestFriend.lockVersion : modal.lockVersion;
     const currentAlias = latestFriend
       ? typeof latestFriend.counterpartAliasName === 'string' &&
         latestFriend.counterpartAliasName.trim().length > 0
         ? latestFriend.counterpartAliasName.trim()
         : null
       : modal.currentAlias;
+    const effectiveDisplayName = currentAlias ?? accountDisplayName;
     const errorHtml = modal.errorMessage
-      ? `<div class="banner banner-error" role="alert" data-friend-alias-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      ? `<div class="banner banner-error" role="alert" data-friend-detail-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
       : '';
 
     return `
-      <form data-modal-form="friend-alias" class="form-grid">
-        <div class="modal-header">
-          <h2 id="janbo-modal-title" class="modal-title">フレンドの別名設定</h2>
-          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">フレンド詳細</h2>
+        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+      </div>
+      ${errorHtml}
+      <div class="friend-detail-meta" data-friend-detail-meta>
+        <div class="friend-detail-meta-row">
+          <span class="muted">表示名</span>
+          <span class="friend-detail-meta-value ellipsis-text" data-friend-detail-display-name title="${this.escapeHtml(effectiveDisplayName)}">${this.escapeHtml(effectiveDisplayName)}</span>
         </div>
-        ${errorHtml}
-        <div class="friend-alias-meta">
-          <div class="friend-alias-meta-row">
-            <span class="muted">アカウント表示名</span>
-            <span class="friend-alias-meta-value ellipsis-text" data-friend-alias-account-name title="${this.escapeHtml(accountDisplayName)}">${this.escapeHtml(accountDisplayName)}</span>
-          </div>
-          <div class="friend-alias-meta-row">
-            <span class="muted">フレンドコード</span>
-            <span class="friend-alias-meta-value num account-sub-code" data-friend-alias-friend-code>${this.escapeHtml(friendCode)}</span>
-          </div>
+        <div class="friend-detail-meta-row">
+          <span class="muted">アカウント名</span>
+          <span class="friend-detail-meta-value ellipsis-text" data-friend-detail-account-name title="${this.escapeHtml(accountDisplayName)}">${this.escapeHtml(accountDisplayName)}</span>
         </div>
-        <p class="muted friend-alias-note" data-friend-alias-note>自分の画面にのみ表示される別名です。相手や他メンバーには表示されません。</p>
+        <div class="friend-detail-meta-row">
+          <span class="muted">フレンドコード</span>
+          <span class="friend-detail-meta-value num account-sub-code" data-friend-detail-friend-code>${this.escapeHtml(friendCode)}</span>
+        </div>
+      </div>
+      <form data-modal-form="friend-detail-alias" class="form-grid">
+        <p class="muted friend-detail-note" data-friend-alias-note>自分の画面にのみ表示される別名です。相手や他メンバーには表示されません。</p>
         <div class="field">
           <label for="friend-alias-input" class="field-label">自分専用の別名</label>
           <input
@@ -8350,16 +8656,22 @@ export class JanboApp {
             ${busyAttr}
           />
         </div>
-        <div class="modal-footer">
+        <div class="friend-detail-alias-actions">
+          <button type="submit" class="btn btn-primary" ${busyAttr}>保存</button>
           ${
             currentAlias !== null
-              ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="clear-friend-alias" ${busyAttr}>別名を解除</button>`
+              ? `<button type="button" class="btn" data-action="clear-friend-alias" ${busyAttr}>別名を解除</button>`
               : ''
           }
-          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
-          <button type="submit" class="btn btn-primary" ${busyAttr}>保存</button>
         </div>
       </form>
+      <div class="friend-detail-danger-actions" data-friend-detail-actions>
+        <button type="button" class="btn" data-action="friend-detail-remove" data-user-id="${this.escapeHtml(modal.userId)}" data-display-name="${this.escapeHtml(effectiveDisplayName)}" data-lock-version="${lockVersion}" ${busyAttr}>フレンドを解除</button>
+        <button type="button" class="btn btn-danger" data-action="friend-detail-block" data-user-id="${this.escapeHtml(modal.userId)}" data-display-name="${this.escapeHtml(effectiveDisplayName)}" data-lock-version="${lockVersion}" ${busyAttr}>ブロック</button>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-action="close-modal" ${busyAttr}>閉じる</button>
+      </div>
     `;
   }
 
@@ -8449,114 +8761,10 @@ export class JanboApp {
   }
 
   /**
-   * ゲスト枠の対局招待（経路2）発行・QR 表示・取消モーダル HTML を組み立てる（`RULE-CLD-011`）。
-   * `PRIVATE`・`SHARED` 双方のクラウド対局の未引き継ぎゲスト枠を対象とする。
-   * @param {{ sessionId: string, errorMessage?: string|null }} modal 対局招待発行モーダル状態
-   * @returns {string} モーダル内部 HTML
-   */
-  renderSessionInviteModalContent(modal) {
-    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
-    const meta = this.#cloudClient.sessionMeta(modal.sessionId);
-    const errorHtml = modal.errorMessage
-      ? `<div class="banner banner-error" role="alert" data-session-invite-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
-      : '';
-
-    if (!meta) {
-      return `
-        <div class="modal-header">
-          <h2 id="janbo-modal-title" class="modal-title">ゲスト枠の対局招待</h2>
-          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
-        </div>
-        <p class="modal-message">この対局のクラウド情報が見つかりません。</p>
-        <div class="modal-footer">
-          <button type="button" class="btn" data-action="close-modal">閉じる</button>
-        </div>
-      `;
-    }
-
-    const guestParticipants = meta.participants.filter((p) => p.participantType === 'GUEST');
-    const slotItemsHtml =
-      guestParticipants.length === 0
-        ? '<p class="muted">この対局に未引き継ぎのゲスト枠はありません。</p>'
-        : guestParticipants
-            .map((p) => {
-              const openInvite =
-                meta.openInvites.find(
-                  (inv) => inv.slotNo === p.slotNo && inv.inviteStatus === 'OPEN'
-                ) ?? null;
-              const cacheKey = `${modal.sessionId}:${p.slotNo}`;
-              const issuedCache = this.#issuedSessionInvites.get(cacheKey) ?? null;
-
-              let detailHtml = '';
-              if (openInvite !== null) {
-                const expiresLabel = this.formatDateTimeLabel(openInvite.expiresDatetime);
-                let qrBlockHtml = '';
-                if (issuedCache && typeof issuedCache.inviteUrl === 'string') {
-                  const qrSvg = new QrCodeSvg(issuedCache.inviteUrl, {
-                    size: 196,
-                    ariaLabel: `${p.displayName}の対局招待QRコード`,
-                  }).toSvgString();
-                  qrBlockHtml = `
-                    <div class="qr-modal-body">
-                      <div class="qr-code-frame" data-invite-qr="${p.slotNo}">${qrSvg}</div>
-                      <div class="invite-url-text" data-invite-url="${p.slotNo}">${this.escapeHtml(issuedCache.inviteUrl)}</div>
-                    </div>
-                  `;
-                } else {
-                  qrBlockHtml =
-                    '<p class="muted invite-reissue-note">招待 URL の表示には再発行を行ってください。</p>';
-                }
-                detailHtml = `
-                  <div class="invite-slot-meta">
-                    <span class="muted">有効期限: <span class="num" data-invite-expires="${this.escapeHtml(openInvite.expiresDatetime)}">${this.escapeHtml(expiresLabel)}</span></span>
-                  </div>
-                  ${qrBlockHtml}
-                  <div class="account-action-row">
-                    ${
-                      issuedCache && issuedCache.inviteUrl
-                        ? `<button type="button" class="btn" data-action="copy-session-invite-url" data-session-id="${this.escapeHtml(modal.sessionId)}" data-slot-no="${p.slotNo}" ${busyAttr}>招待URLをコピー</button>`
-                        : `<button type="button" class="btn" data-action="issue-session-invite" data-session-id="${this.escapeHtml(modal.sessionId)}" data-slot-no="${p.slotNo}" ${busyAttr}>招待URLを再発行</button>`
-                    }
-                    <button type="button" class="btn btn-danger" data-action="revoke-session-invite" data-session-id="${this.escapeHtml(modal.sessionId)}" data-slot-no="${p.slotNo}" data-lock-version="${openInvite.lockVersion}" ${busyAttr}>招待を取り消す</button>
-                  </div>
-                `;
-              } else {
-                detailHtml = `
-                  <div class="account-action-row">
-                    <button type="button" class="btn" data-action="issue-session-invite" data-session-id="${this.escapeHtml(modal.sessionId)}" data-slot-no="${p.slotNo}" ${busyAttr}>招待URL・QRを発行</button>
-                  </div>
-                `;
-              }
-
-              return `
-                <div class="invite-slot-card" data-invite-slot-row="${p.slotNo}">
-                  <div class="invite-slot-head">
-                    <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(p.displayName)}">枠 #<span class="num">${p.slotNo}</span>: ${this.escapeHtml(p.displayName)}</span>
-                    <span class="muted">${openInvite ? '招待発行中' : '未発行'}</span>
-                  </div>
-                  ${detailHtml}
-                </div>
-              `;
-            })
-            .join('');
-
-    return `
-      <div class="modal-header">
-        <h2 id="janbo-modal-title" class="modal-title">ゲスト枠の対局招待</h2>
-        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
-      </div>
-      ${errorHtml}
-      <div class="invite-slot-list">${slotItemsHtml}</div>
-      <div class="modal-footer">
-        <button type="button" class="btn" data-action="close-modal" ${busyAttr}>閉じる</button>
-      </div>
-    `;
-  }
-
-  /**
-   * 閲覧共有（URL・QR）管理モーダルの HTML を組み立てる（`RULE-CLD-012`・`AUTH-CLD-011`）。
-   * `PRIVATE`・`SHARED` 双方のクラウド対局を対象とし、公開 `ON`/`OFF` 切替・URL 表示・URL コピー・`QrCodeSvg` QR 表示・確認ステップ付き URL 再発行を提供する。
-   * @param {{ sessionId: string, confirmRotate?: boolean, errorMessage?: string|null, noticeMessage?: string|null }} modal 閲覧共有モーダル状態
+   * 対局共有（URL・QR）管理モーダルの HTML を組み立てる（`RULE-CLD-011`・`RULE-CLD-012`・`AUTH-CLD-011`）。
+   * `PRIVATE`・`SHARED` 双方のクラウド対局を対象とし、公開 `ON`/`OFF` 切替、未引き継ぎゲスト枠がある場合の `ゲスト枠の参加（引き継ぎ）を許可` `ON`/`OFF` 切替、
+   * 共有 URL 表示・URL コピー・`QrCodeSvg` QR 表示・確認ステップ付き URL 再発行を提供する。
+   * @param {{ sessionId: string, confirmRotate?: boolean, errorMessage?: string|null, noticeMessage?: string|null }} modal 対局共有モーダル状態
    * @returns {string} モーダル内部 HTML
    */
   renderPublicShareModalContent(modal) {
@@ -8572,7 +8780,7 @@ export class JanboApp {
     if (!meta) {
       return `
         <div class="modal-header">
-          <h2 id="janbo-modal-title" class="modal-title">閲覧共有（URL・QR）</h2>
+          <h2 id="janbo-modal-title" class="modal-title">閲覧・参加用URL（QR）</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
         </div>
         <p class="modal-message">この対局のクラウド情報が見つかりません。</p>
@@ -8584,15 +8792,38 @@ export class JanboApp {
 
     const publicShare = meta.publicShare;
     const isEnabled = Boolean(publicShare && publicShare.publicEnabled === true);
+    const hasGuestSlot = meta.participants.some((p) => p.participantType === 'GUEST');
+    const isGuestJoinEnabled = Boolean(isEnabled && publicShare && publicShare.guestJoinEnabled === true);
     const toggleBtnClass = isEnabled ? 'btn' : 'btn btn-primary';
     const toggleBtnLabel = isEnabled ? '公開をOFFにする' : '公開をONにする';
+
+    const guestJoinRowHtml =
+      isEnabled && hasGuestSlot
+        ? `
+          <div class="public-share-status-row" data-public-share-guest-join-row>
+            <div class="public-share-status-info">
+              <span class="public-share-status-label">ゲスト枠の参加（引き継ぎ）を許可</span>
+              <strong class="${isGuestJoinEnabled ? 'public-share-state-on' : 'muted'}" data-public-share-guest-join-status="${isGuestJoinEnabled ? 'on' : 'off'}">${isGuestJoinEnabled ? '許可（ON）' : '不許可（OFF）'}</strong>
+            </div>
+            <button
+              type="button"
+              class="btn"
+              data-action="toggle-public-share-guest-join"
+              data-session-id="${this.escapeHtml(modal.sessionId)}"
+              data-next-guest-join="${isGuestJoinEnabled ? 'false' : 'true'}"
+              aria-pressed="${isGuestJoinEnabled ? 'true' : 'false'}"
+              ${busyAttr}
+            >${isGuestJoinEnabled ? '不許可（OFF）にする' : '許可（ON）にする'}</button>
+          </div>
+        `
+        : '';
 
     let bodyHtml = '';
     if (isEnabled && publicShare) {
       const shareUrl = this.resolvePublicShareUrl(modal.sessionId, publicShare);
       const qrSvg = new QrCodeSvg(shareUrl, {
         size: 200,
-        ariaLabel: '対局閲覧共有URLのQRコード',
+        ariaLabel: '対局共有URLのQRコード',
       }).toSvgString();
       const rotatedLabel =
         typeof publicShare.tokenRotatedDatetime === 'string' &&
@@ -8630,18 +8861,19 @@ export class JanboApp {
     } else {
       bodyHtml = `
         <p class="modal-message muted" data-public-share-inactive>
-          公開をONにすると、ログイン不要でスコア帳と集計を閲覧できる専用URLとQRコードを発行できます。
+          公開をONにすると、ログイン不要でスコア帳と集計を閲覧できる共有URLとQRコードを発行できます。${hasGuestSlot ? '公開ON後はゲスト枠の参加（引き継ぎ）も許可できます。' : ''}
         </p>
       `;
     }
 
     return `
       <div class="modal-header">
-        <h2 id="janbo-modal-title" class="modal-title">閲覧共有（URL・QR）</h2>
+        <h2 id="janbo-modal-title" class="modal-title">閲覧・参加用URL（QR）</h2>
         <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
       </div>
       ${errorHtml}
       ${noticeHtml}
+      <p class="modal-message muted" data-public-share-audience-note>参加中のフレンドの対局一覧には自動共有されます。URL・QRは未フレンドの同卓者やアプリ未導入の方・観戦者向けです。</p>
       <div class="public-share-status-row">
         <div class="public-share-status-info">
           <span class="public-share-status-label">公開状態</span>
@@ -8657,6 +8889,7 @@ export class JanboApp {
           ${busyAttr}
         >${toggleBtnLabel}</button>
       </div>
+      ${guestJoinRowHtml}
       ${bodyHtml}
       <div class="modal-footer">
         <button type="button" class="btn" data-action="close-modal" ${busyAttr}>閉じる</button>
@@ -8665,97 +8898,238 @@ export class JanboApp {
   }
 
   /**
-   * 対局招待受取モーダル（経路2）の HTML を組み立てる（`RULE-CLD-011`）。
-   * 未ログイン時ログイン案内・URL/トークン入力・招待プレビュー・受取確定および後続導線（ワンタップフレンド申請・過去一括引き継ぎ案内）を描画する。
-   * @param {object} modal 招待受取モーダル状態
+   * 過去ゲスト一括引き継ぎ申請の2段階確認モーダル HTML を組み立てる（`RULE-CLD-010`）。
+   * `step: 'select'` で未引き継ぎゲストと引き継ぎ先フレンドを選択し、`step: 'confirm'` で対象ゲスト名とフレンド名を明示した確認文の承認後に申請を送信する。
+   * @param {{ step: 'select'|'confirm', guestPlayerId: string, targetUserId: string, errorMessage?: string|null }} modal 過去ゲスト引き継ぎ作成モーダル状態
    * @returns {string} モーダル内部 HTML
    */
-  renderInviteReceiveModalContent(modal) {
+  renderGuestClaimCreateModalContent(modal) {
     const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
     const errorHtml = modal.errorMessage
-      ? `<div class="banner banner-error" role="alert" data-invite-receive-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      ? `<div class="banner banner-error" role="alert" data-guest-claim-modal-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
       : '';
+    const unclaimedGuests = this.#cloudClient
+      .guestsMeta()
+      .filter((g) => g.linkedUserId === null);
+    const acceptedFriends = this.#cloudClient
+      .friends()
+      .filter((f) => f.friendStatus === 'ACCEPTED' && f.counterpartUser);
+    const formatFriendLabel = (friend) => {
+      const aliasName =
+        typeof friend.counterpartAliasName === 'string' &&
+        friend.counterpartAliasName.trim().length > 0
+          ? friend.counterpartAliasName.trim()
+          : null;
+      return aliasName
+        ? `${aliasName}（${friend.counterpartUser.displayName}）`
+        : friend.counterpartUser.displayName;
+    };
 
-    if (modal.step === 'loginRequired') {
+    if (modal.step === 'confirm') {
+      const selectedGuest =
+        unclaimedGuests.find((g) => g.guestPlayerId === modal.guestPlayerId) ?? null;
+      const selectedFriend =
+        acceptedFriends.find((f) => f.counterpartUser.userId === modal.targetUserId) ?? null;
+      const missingTargetErrorHtml =
+        selectedGuest === null || selectedFriend === null
+          ? '<div class="banner banner-error" role="alert" data-guest-claim-modal-error><span>選択されたゲストまたはフレンドが見つかりません。戻って選択し直してください。</span></div>'
+          : '';
+      const confirmMessageHtml =
+        selectedGuest !== null && selectedFriend !== null
+          ? `<p class="modal-message" data-guest-claim-confirm-message>ゲスト『${this.escapeHtml(selectedGuest.playerName)}』が参加している過去の対局実績を、フレンド『${this.escapeHtml(formatFriendLabel(selectedFriend))}』へ一括引き継ぎ申請します。よろしいですか？</p>`
+          : '';
+      const submitDisabledAttr =
+        this.#isSubmitting || selectedGuest === null || selectedFriend === null
+          ? 'disabled'
+          : '';
+      const submitBusyAttr = this.#isSubmitting ? ' aria-busy="true"' : '';
       return `
         <div class="modal-header">
-          <h2 id="janbo-modal-title" class="modal-title">対局招待を受け取る</h2>
-          <button type="button" class="btn btn-ghost" data-action="dismiss-pending-invite" aria-label="閉じる">✕</button>
+          <h2 id="janbo-modal-title" class="modal-title">過去ゲスト一括引き継ぎの確認</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
         </div>
-        ${errorHtml}
-        <p class="modal-message" data-invite-login-required>対局招待を受け取るにはログインが必要です。アカウントタブからログインすると、自動的にこの招待の受取画面へ進みます。</p>
+        ${errorHtml || missingTargetErrorHtml}
+        ${confirmMessageHtml}
         <div class="modal-footer">
-          <button type="button" class="btn" data-action="dismiss-pending-invite">キャンセル</button>
-          <button type="button" class="btn btn-primary" data-action="go-account-login-for-invite">アカウントタブでログイン</button>
+          <button type="button" class="btn" data-action="guest-claim-back" ${busyAttr}>戻る</button>
+          <button type="button" class="btn btn-primary" data-action="guest-claim-submit" ${submitDisabledAttr}${submitBusyAttr}>引き継ぎ申請を送信</button>
         </div>
       `;
     }
 
-    if (modal.step === 'input') {
-      return `
-        <form data-modal-form="invite-token-preview" class="form-grid">
-          <div class="modal-header">
-            <h2 id="janbo-modal-title" class="modal-title">対局招待を受け取る</h2>
-            <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
-          </div>
-          ${errorHtml}
-          <div class="field">
-            <label for="modal-invite-token-input" class="field-label">招待 URL または招待トークン</label>
-            <input
-              id="modal-invite-token-input"
-              name="inviteInput"
-              type="text"
-              autocomplete="off"
-              value="${this.escapeHtml(modal.rawInput ?? '')}"
-              placeholder="https://.../invite/... またはトークン"
-              required
-            />
-          </div>
-          <div class="modal-footer">
-            <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
-            <button type="submit" class="btn btn-primary" ${busyAttr}>招待を確認</button>
-          </div>
-        </form>
-      `;
-    }
-
-    if (modal.step === 'loading' && !modal.errorMessage) {
-      return `
+    return `
+      <form data-modal-form="guest-claim-select" class="form-grid">
         <div class="modal-header">
-          <h2 id="janbo-modal-title" class="modal-title">対局招待を確認中</h2>
-          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
-        </div>
-        <p class="modal-message muted">招待情報を確認しています…</p>
-      `;
-    }
-
-    if (modal.step === 'preview' && modal.preview) {
-      const p = modal.preview;
-      const expiresLabel = this.formatDateTimeLabel(p.expiresDatetime);
-      const alreadyWarningHtml = p.alreadyParticipating
-        ? '<div class="banner banner-error" role="alert" data-invite-already-participating><span>既にこの対局の別枠へ参加しているため受け取れません。</span></div>'
-        : '';
-      const claimDisabledAttr =
-        p.alreadyParticipating || this.#isSubmitting ? 'disabled' : '';
-      return `
-        <div class="modal-header">
-          <h2 id="janbo-modal-title" class="modal-title">対局招待の確認</h2>
+          <h2 id="janbo-modal-title" class="modal-title">過去ゲストを引き継ぐ</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
         </div>
         ${errorHtml}
-        ${alreadyWarningHtml}
-        <div class="conflict-meta-list" data-invite-preview-details>
-          <div class="kv-pair"><span class="muted">対局日</span><span class="num">${this.escapeHtml(p.gameDate)}</span></div>
-          <div class="kv-pair"><span class="muted">対象ゲスト枠</span><span>枠 #<span class="num">${p.slotNo}</span>（${this.escapeHtml(p.guestDisplayName)}）</span></div>
-          <div class="kv-pair"><span class="muted">招待発行者</span><span>${this.escapeHtml(p.issuedUser.displayName)}（<span class="num">${this.escapeHtml(p.issuedUser.friendCode)}</span>）</span></div>
-          <div class="kv-pair"><span class="muted">有効期限</span><span class="num">${this.escapeHtml(expiresLabel)}</span></div>
+        <div class="field">
+          <label for="guest-claim-guest-select" class="field-label">未引き継ぎゲスト</label>
+          <select id="guest-claim-guest-select" name="guestPlayerId" required ${busyAttr}>
+            ${unclaimedGuests
+              .map(
+                (g) =>
+                  `<option value="${this.escapeHtml(g.guestPlayerId)}"${
+                    g.guestPlayerId === modal.guestPlayerId ? ' selected' : ''
+                  }>${this.escapeHtml(g.playerName)}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="guest-claim-friend-select" class="field-label">引き継ぎ先フレンド</label>
+          <select id="guest-claim-friend-select" name="targetUserId" required ${busyAttr}>
+            ${acceptedFriends
+              .map(
+                (f) =>
+                  `<option value="${this.escapeHtml(f.counterpartUser.userId)}"${
+                    f.counterpartUser.userId === modal.targetUserId ? ' selected' : ''
+                  }>${this.escapeHtml(formatFriendLabel(f))}</option>`
+              )
+              .join('')}
+          </select>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
-          <button type="button" class="btn btn-primary" data-action="execute-claim-session-invite" ${claimDisabledAttr}${this.#isSubmitting ? ' aria-busy="true"' : ''}>この参加枠を受け取る</button>
+          <button type="submit" class="btn btn-primary" ${busyAttr}>確認へ進む</button>
         </div>
-      `;
+      </form>
+    `;
+  }
+
+  /**
+   * 対局一覧画面 `00500` の `共有URL` ボタンから起動する共有 URL／トークン入力モーダル HTML を組み立てる（`RULE-00900-001`・`RULE-CLD-012`）。
+   * 未ログイン利用者を含め、`file:` 以外の全利用者が `/s/<publicToken>`・`?share=<publicToken>`・平文トークンからアプリ内閲覧専用画面を開ける。
+   * @param {{ rawInput?: string, errorMessage?: string|null }} modal 共有 URL 入力モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderPublicShareOpenModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-public-share-open-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+    return `
+      <form data-modal-form="public-share-open" class="form-grid">
+        <div class="modal-header">
+          <h2 id="janbo-modal-title" class="modal-title">共有URLを開く</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        ${errorHtml}
+        <p class="modal-message muted" data-public-share-open-guide>参加済みのフレンド対局は自動で一覧に表示されます。未フレンドの対局や閲覧用URLを開くときに入力してください。</p>
+        <div class="field">
+          <label for="modal-public-share-input" class="field-label">共有URLまたは共有トークン</label>
+          <input
+            id="modal-public-share-input"
+            name="shareInput"
+            type="text"
+            autocomplete="off"
+            value="${this.escapeHtml(modal.rawInput ?? '')}"
+            placeholder="https://.../s/... または共有トークン"
+            required
+            ${busyAttr}
+          />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+          <button type="submit" class="btn btn-primary" ${busyAttr}>開く</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
+   * 新規対局作成時に同日・同一フレンド参加の既存共有対局を検知した際の確認モーダル HTML を組み立てる（`RULE-CLD-006`）。
+   * 各候補に対局日・半荘数・参加メンバー名（別名設定済みフレンドは別名優先）と `この対局を開く` ボタンを並べ、
+   * フッターに `戻って修正`（親モーダル復帰）と `別対局として新規作成` を配置する。
+   * @param {{ parentSessionModal: object, gameDate: string, candidates: Array<object>, errorMessage?: string|null }} modal 重複確認モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderDuplicateSharedSessionModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-duplicate-session-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+    const aliasByUserId = new Map();
+    for (const f of this.#cloudClient.friends()) {
+      if (f.friendStatus !== 'ACCEPTED' || !f.counterpartUser) continue;
+      const aliasName =
+        typeof f.counterpartAliasName === 'string' && f.counterpartAliasName.trim().length > 0
+          ? f.counterpartAliasName.trim()
+          : null;
+      if (aliasName !== null) {
+        aliasByUserId.set(f.counterpartUser.userId, aliasName);
+      }
     }
+    const candidates = Array.isArray(modal.candidates) ? modal.candidates : [];
+    const openBtnClass =
+      candidates.length === 1
+        ? 'btn btn-primary duplicate-session-open-btn'
+        : 'btn duplicate-session-open-btn';
+
+    const itemsHtml = candidates
+      .map((candidate) => {
+        const halfGameCount = Array.isArray(candidate.halfGames) ? candidate.halfGames.length : 0;
+        const memberNames = (Array.isArray(candidate.participants) ? candidate.participants : [])
+          .slice()
+          .sort((a, b) => Number(a.slotNo ?? 0) - Number(b.slotNo ?? 0))
+          .map((p) => {
+            if (p.participantType === 'USER' && typeof p.userId === 'string' && aliasByUserId.has(p.userId)) {
+              return aliasByUserId.get(p.userId);
+            }
+            return String(p.displayName ?? '');
+          })
+          .filter((name) => name.length > 0);
+        return `
+          <div class="duplicate-session-item" data-duplicate-session-item="${this.escapeHtml(candidate.gameSessionId)}">
+            <div class="duplicate-session-head">
+              <strong class="duplicate-session-date num">${this.escapeHtml(candidate.gameDate)}</strong>
+              <span class="muted num" data-duplicate-session-halfgames>${halfGameCount}半荘</span>
+            </div>
+            <div class="duplicate-session-members" data-duplicate-session-members>${this.escapeHtml(memberNames.join('・'))}</div>
+            <button
+              type="button"
+              class="${openBtnClass}"
+              data-action="open-duplicate-shared-session"
+              data-session-id="${this.escapeHtml(candidate.gameSessionId)}"${busyAttr ? ` ${busyAttr}` : ''}
+            >この対局を開く</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="modal-sticky-form" data-duplicate-shared-session-modal>
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">同じ日の共有対局があります</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          ${errorHtml}
+          <p class="modal-message">同じ日付・同じフレンドが参加している共有対局がすでに見つかりました。既存の対局を開くか、別対局として新しく作成するか選択してください。</p>
+          <div class="duplicate-session-list" data-duplicate-session-list>
+            ${itemsHtml}
+          </div>
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>戻って修正</button>
+          <button type="button" class="btn" data-action="create-duplicate-shared-session-anyway" ${busyAttr}>別対局として新規作成</button>
+        </div>
+      </div>
+    `;
+  }
+
+  /**
+   * 共有 URL 閲覧専用画面から起動するゲスト枠選択・参加確認および参加完了後案内モーダル HTML を組み立てる（`RULE-CLD-011`）。
+   * 未引き継ぎゲスト枠の選択・確認後に `claimPublicShare` を実行し、完了後はワンタップフレンド申請および過去同ゲスト名一括引き継ぎ案内を表示する。
+   * @param {object} modal ゲスト枠参加モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderPublicShareJoinModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-public-share-join-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
 
     if (modal.step === 'claimed' && modal.claimResult) {
       const cr = modal.claimResult;
@@ -8765,79 +9139,140 @@ export class JanboApp {
       let friendFollowupHtml = '';
       if (canSendFriendRequest) {
         friendFollowupHtml = `
-          <div class="invite-followup-block" data-invite-friend-followup>
+          <div class="public-share-followup-block" data-public-share-friend-followup>
             <p class="modal-message">記録者（${this.escapeHtml(cr.issuedUser.displayName)}）とまだフレンドではありません。</p>
-            <button type="button" class="btn" data-action="invite-send-friend-request" data-friend-code="${this.escapeHtml(cr.issuedUser.friendCode)}" ${busyAttr}>ワンタップでフレンド申請を送る</button>
+            <button type="button" class="btn" data-action="public-share-send-friend-request" data-friend-code="${this.escapeHtml(cr.issuedUser.friendCode)}" ${busyAttr}>ワンタップでフレンド申請を送る</button>
           </div>
         `;
       } else if (modal.friendRequestSent || cr.friendStatus === 'PENDING') {
         friendFollowupHtml =
-          '<div class="banner banner-success" role="status" data-invite-friend-sent><span>記録者へのフレンド申請を送信済みです。</span></div>';
+          '<div class="banner banner-success" role="status" data-public-share-friend-sent><span>記録者へのフレンド申請を送信済みです。</span></div>';
       } else if (cr.friendStatus === 'ACCEPTED') {
         friendFollowupHtml =
-          '<p class="muted" data-invite-friend-accepted>記録者とフレンド登録済みです。</p>';
+          '<p class="muted" data-public-share-friend-accepted>記録者とフレンド登録済みです。</p>';
       }
 
       const pastSessionsHtml =
         cr.unclaimedPastSessionCount > 0
           ? `
-            <div class="invite-followup-block" data-invite-past-sessions-guide>
+            <div class="public-share-followup-block" data-public-share-past-sessions-guide>
               <p class="modal-message">同じゲスト名の未引き継ぎ過去対局が <strong class="num">${cr.unclaimedPastSessionCount}件</strong> あります。フレンド成立後、記録者から「設定 → アカウント → 過去ゲスト一括引き継ぎ」で一括引き継ぎできます。</p>
-              <button type="button" class="btn" data-action="invite-go-account-claims" ${busyAttr}>アカウントタブで確認</button>
+              <button type="button" class="btn" data-action="public-share-go-account-claims" ${busyAttr}>アカウントタブで確認</button>
             </div>
           `
           : '';
 
       return `
         <div class="modal-header">
-          <h2 id="janbo-modal-title" class="modal-title">対局招待を受け取りました</h2>
+          <h2 id="janbo-modal-title" class="modal-title">対局への参加が完了しました</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
         </div>
         ${errorHtml}
-        <div data-invite-claimed-panel>
+        <div data-public-share-claimed-panel>
           <div class="banner banner-success" role="status">
-            <span>枠 #<span class="num">${cr.claimedSlotNo}</span> を受け取り、共有対局として反映しました。</span>
+            <span>枠 #<span class="num">${cr.claimedSlotNo}</span> を引き継ぎ、共有対局として反映しました。</span>
           </div>
           ${friendFollowupHtml}
           ${pastSessionsHtml}
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-action="close-modal" ${busyAttr}>閉じる</button>
-          <button type="button" class="btn btn-primary" data-action="open-claimed-session" data-session-id="${this.escapeHtml(cr.session.gameSessionId)}" ${busyAttr}>受け取った対局を開く</button>
+          <button type="button" class="btn btn-primary" data-action="open-claimed-public-share-session" data-session-id="${this.escapeHtml(cr.session.gameSessionId)}" ${busyAttr}>参加した対局を開く</button>
         </div>
       `;
     }
 
+    const slots = Array.isArray(modal.claimableGuestSlots) ? modal.claimableGuestSlots : [];
+    const slotOptionsHtml = slots
+      .map((slot) => {
+        const isSelected = Number(modal.selectedSlotNo) === Number(slot.slotNo);
+        return `
+          <label class="public-share-slot-option${isSelected ? ' is-selected' : ''}" data-public-share-slot-option="${slot.slotNo}">
+            <input
+              type="radio"
+              name="slotNo"
+              value="${slot.slotNo}"
+              data-action="select-public-share-slot"
+              ${isSelected ? 'checked' : ''}
+              ${busyAttr}
+            />
+            <span class="ellipsis-text">枠 #<span class="num">${slot.slotNo}</span>: ${this.escapeHtml(slot.displayName)}</span>
+          </label>
+        `;
+      })
+      .join('');
+
     return `
-      <div class="modal-header">
-        <h2 id="janbo-modal-title" class="modal-title">対局招待</h2>
-        <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
-      </div>
-      ${errorHtml}
-      <div class="modal-footer">
-        <button type="button" class="btn" data-action="close-modal">閉じる</button>
-      </div>
+      <form data-modal-form="public-share-join" class="form-grid">
+        <div class="modal-header">
+          <h2 id="janbo-modal-title" class="modal-title">自分の枠として参加</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        ${errorHtml}
+        <p class="modal-message">引き継ぐゲスト枠を選択してください。確定すると、この対局が共有対局として自分の対局一覧・成績へ反映されます。</p>
+        <div class="public-share-join-slots" role="radiogroup" aria-label="参加するゲスト枠">
+          ${slotOptionsHtml}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+          <button type="submit" class="btn btn-primary" ${slots.length === 0 || this.#isSubmitting ? 'disabled' : ''}${this.#isSubmitting ? ' aria-busy="true"' : ''}>この枠で参加する</button>
+        </div>
+      </form>
     `;
   }
 
   /**
-   * 登録プレイヤー0人時に表示する初回自分登録モーダルの内部HTMLを組み立てる。
-   * 自分のプレイヤー名入力による登録＋「自分」設定と、設定画面へ移動せずその場でJSONファイルを選択して自動判別インポートを実行する導線を提供する。
+   * 登録プレイヤー0人時の初回自分登録モーダル HTML を組み立てる（`RULE-00500-003`）。
+   * 未ログインでそのまま開始する自分のプレイヤー名登録およびその場 JSON 取込に加え、非 `file:` 環境では任意選択のアカウントログイン導線（利用可能環境での `Sign in with Apple でログイン` 直接起動および `00400` の `アカウント` タブへ移動する `メールでログイン`、認証後のクラウドデータ読込失敗時は再試行ボタン）を併設する。
    * @param {{ name?: string, errorMessage?: string|null }} modal 初回自分登録モーダル状態
-   * @returns {string} モーダル内部HTML
+   * @returns {string} モーダル内部 HTML
    */
   renderInitialSelfModalContent(modal) {
     const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
     const errorHtml = modal.errorMessage
       ? `<div class="banner banner-error" role="alert" data-initial-self-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
       : '';
+    const isCloudAvailable = this.#cloudClient.isCloudAvailable();
+    const isAuthenticated = this.#cloudClient.isAuthenticated();
+    if (isCloudAvailable && isAuthenticated) {
+      return `
+        <form data-modal-form="initial-self" class="form-grid" data-initial-self-cloud-retry>
+          <div class="modal-header">
+            <h2 id="janbo-modal-title" class="modal-title">クラウドデータ同期</h2>
+            <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${submitBusyAttr}>✕</button>
+          </div>
+          ${errorHtml}
+          <p class="modal-message">認証は完了していますが、クラウドデータの読み込みが完了していません。再試行してください。</p>
+          <div class="modal-footer">
+            <button type="button" class="btn" data-action="close-modal" ${submitBusyAttr}>閉じる</button>
+            <button type="button" class="btn btn-primary" data-action="initial-self-retry-bootstrap" ${submitBusyAttr}>クラウドデータの読込を再試行</button>
+          </div>
+        </form>
+      `;
+    }
+    let cloudLoginHtml = '';
+    if (isCloudAvailable && !isAuthenticated) {
+      const appleLoginBtnHtml = this.#cloudClient.hasAppleAuthProvider()
+        ? `<button type="button" class="btn" data-action="initial-self-apple-login" ${submitBusyAttr}>Sign in with Apple でログイン</button>`
+        : '';
+      cloudLoginHtml = `
+        <div class="initial-self-cloud-login" data-initial-self-cloud-login>
+          <div class="initial-self-section-label">アカウントでログイン</div>
+          <div class="initial-self-cloud-actions">
+            ${appleLoginBtnHtml}
+            <button type="button" class="btn" data-action="initial-self-email-login" ${submitBusyAttr}>メールでログイン</button>
+          </div>
+        </div>
+      `;
+    }
     return `
       <form data-modal-form="initial-self" class="form-grid">
         <div class="modal-header">
           <h2 id="janbo-modal-title" class="modal-title">自分のプレイヤー登録</h2>
-          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${submitBusyAttr}>✕</button>
         </div>
         ${errorHtml}
+        ${cloudLoginHtml}
         <div class="field">
           <label for="initial-self-name-input" class="field-label">自分のプレイヤー名</label>
           <input
@@ -8855,7 +9290,7 @@ export class JanboApp {
           <input id="initial-self-json-import" type="file" accept=".json,application/json" multiple class="sr-only" data-action="import-json-file" ${submitBusyAttr} />
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn" data-action="close-modal">閉じる</button>
+          <button type="button" class="btn" data-action="close-modal" ${submitBusyAttr}>閉じる</button>
           <button type="submit" class="btn btn-primary" ${submitBusyAttr}>登録</button>
         </div>
       </form>
@@ -9092,16 +9527,20 @@ export class JanboApp {
       innerHtml = this.renderDeleteAccountModalContent(modal);
     } else if (modal.type === 'friendCodeQr') {
       innerHtml = this.renderFriendCodeQrModalContent(modal);
-    } else if (modal.type === 'friendAlias') {
-      innerHtml = this.renderFriendAliasModalContent(modal);
+    } else if (modal.type === 'friendDetail') {
+      innerHtml = this.renderFriendDetailModalContent(modal);
     } else if (modal.type === 'syncConflict') {
       innerHtml = this.renderSyncConflictModalContent(modal);
-    } else if (modal.type === 'sessionInvite') {
-      innerHtml = this.renderSessionInviteModalContent(modal);
     } else if (modal.type === 'publicShare') {
       innerHtml = this.renderPublicShareModalContent(modal);
-    } else if (modal.type === 'inviteReceive') {
-      innerHtml = this.renderInviteReceiveModalContent(modal);
+    } else if (modal.type === 'publicShareOpen') {
+      innerHtml = this.renderPublicShareOpenModalContent(modal);
+    } else if (modal.type === 'publicShareJoin') {
+      innerHtml = this.renderPublicShareJoinModalContent(modal);
+    } else if (modal.type === 'guestClaimCreate') {
+      innerHtml = this.renderGuestClaimCreateModalContent(modal);
+    } else if (modal.type === 'duplicateSharedSession') {
+      innerHtml = this.renderDuplicateSharedSessionModalContent(modal);
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
@@ -9114,7 +9553,8 @@ export class JanboApp {
       modal.type === 'rule' ||
       modal.type === 'careerUser' ||
       modal.type === 'confirmSessionImport' ||
-      modal.type === 'confirmBatchImport';
+      modal.type === 'confirmBatchImport' ||
+      modal.type === 'duplicateSharedSession';
     const panelClass = [
       'modal-panel',
       isInputModal ? 'modal-panel-input' : '',
@@ -10025,13 +10465,14 @@ export class JanboApp {
     if (!modal.playerIds || modal.playerIds.length === 0) {
       return '<p class="muted member-picker-empty">未選択です</p>';
     }
+    const busyAttr = this.#isSubmitting ? ' disabled aria-busy="true"' : '';
     return `
       <div class="preset-row">
         ${modal.playerIds
           .map((pid) => {
             const p = this.#store.players().getById(pid);
             return `
-              <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="true" title="${this.escapeHtml(p.name())}を選択解除">
+              <button type="button" class="toggle-pill" data-action="toggle-modal-player" data-player-id="${this.escapeHtml(p.id())}" aria-pressed="true" title="${this.escapeHtml(p.name())}を選択解除"${busyAttr}>
                 <span class="ellipsis-text">${this.escapeHtml(p.name())}</span>
                 <span aria-hidden="true">×</span>
               </button>
@@ -10229,7 +10670,19 @@ export class JanboApp {
       throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
     }
     const modeOrFormatLocked = Boolean(modal.gameFormatLocked || modal.inputModeLocked);
-    const lockDisabledAttr = modeOrFormatLocked ? 'disabled aria-disabled="true"' : '';
+    const inputModeAttrParts = [];
+    if (modeOrFormatLocked || this.#isSubmitting) {
+      inputModeAttrParts.push('disabled');
+    }
+    if (modeOrFormatLocked) {
+      inputModeAttrParts.push('aria-disabled="true"');
+    }
+    if (this.#isSubmitting) {
+      inputModeAttrParts.push('aria-busy="true"');
+    }
+    const inputModeDisabledAttr = inputModeAttrParts.join(' ');
+    const lockDisabledAttr = inputModeDisabledAttr;
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
 
     const ruleOptions = [...this.#store.rules().filterByFormat(gameFormat)]
       .map(
@@ -10244,8 +10697,8 @@ export class JanboApp {
           <div class="field" data-session-rule-field>
             <label for="session-rule-input" class="field-label">計算ルール</label>
             <div class="session-rule-row">
-              <select id="session-rule-input" name="ruleId" data-action="change-session-rule">${ruleOptions}</select>
-              <button type="button" class="btn session-rule-adjust-btn" data-action="open-session-rule-adjust">ルール調整</button>
+              <select id="session-rule-input" name="ruleId" data-action="change-session-rule" ${busyAttr}>${ruleOptions}</select>
+              <button type="button" class="btn session-rule-adjust-btn" data-action="open-session-rule-adjust" ${busyAttr}>ルール調整</button>
             </div>
             <div class="session-rule-summary" data-session-rule-summary>${this.renderSessionRuleSummaryHtml(modal)}</div>
           </div>
@@ -10260,7 +10713,7 @@ export class JanboApp {
       <form data-modal-form="session" class="modal-sticky-form">
         <div class="modal-header modal-sticky-header">
           <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定' : '新規対局'}</h2>
-          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
         </div>
         <div class="modal-scroll-body">
           <div class="field">
@@ -10289,29 +10742,27 @@ export class JanboApp {
                 class="btn input-mode-choice-btn"
                 data-action="select-session-input-mode"
                 data-input-mode="raw"
-                aria-pressed="${inputMode === 'raw' ? 'true' : 'false'}"
-                ${lockDisabledAttr}
+                aria-pressed="${inputMode === 'raw' ? 'true' : 'false'}"${inputModeDisabledAttr ? ` ${inputModeDisabledAttr}` : ''}
               >素点入力</button>
               <button
                 type="button"
                 class="btn input-mode-choice-btn"
                 data-action="select-session-input-mode"
                 data-input-mode="point"
-                aria-pressed="${inputMode === 'point' ? 'true' : 'false'}"
-                ${lockDisabledAttr}
+                aria-pressed="${inputMode === 'point' ? 'true' : 'false'}"${inputModeDisabledAttr ? ` ${inputModeDisabledAttr}` : ''}
               >ポイント入力</button>
             </div>
             ${lockNoteHtml}
           </div>
           <div class="field">
             <label for="session-date-input" class="field-label">対局日</label>
-            <input id="session-date-input" name="date" type="date" value="${this.escapeHtml(modal.date)}" required />
+            <input id="session-date-input" name="date" type="date" value="${this.escapeHtml(modal.date)}" required${busyAttr ? ` ${busyAttr}` : ''} />
           </div>
           ${ruleFieldHtml}
           <div class="field">
             <div class="session-member-head-row">
               <span class="field-label" data-session-selected-count>参加メンバー（${modal.playerIds.length}人）</span>
-              <button type="button" class="btn flat-row-btn" data-action="open-session-member-picker">変更・追加</button>
+              <button type="button" class="btn flat-row-btn" data-action="open-session-member-picker" ${busyAttr}>変更・追加</button>
             </div>
             <div class="member-picker-selected" data-session-selected-list>
               ${this.renderSessionSelectedMembersHtml(modal)}
@@ -10319,22 +10770,34 @@ export class JanboApp {
           </div>
           <div class="field">
             <label for="session-memo-input" class="field-label">メモ</label>
-            <input id="session-memo-input" name="memo" type="text" placeholder="メモ（任意）" value="${this.escapeHtml(modal.memo)}" />
+            <input id="session-memo-input" name="memo" type="text" placeholder="メモ（任意）" value="${this.escapeHtml(modal.memo)}"${busyAttr ? ` ${busyAttr}` : ''} />
           </div>
+          ${
+            isEdit &&
+            this.isCloudSyncActive() &&
+            this.#cloudClient.sessionMeta(modal.sessionId) !== null
+              ? `
+                <div class="session-cloud-actions-row" data-session-cloud-actions>
+                  <button type="button" class="btn" data-action="open-public-share-modal" data-session-id="${this.escapeHtml(modal.sessionId)}" ${busyAttr}>閲覧・参加用URL（QR）</button>
+                  <button type="button" class="btn" data-action="manual-resync-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting || this.#pendingMutationQueue.isFlushing() ? 'disabled aria-busy="true"' : ''}>再同期</button>
+                </div>
+              `
+              : ''
+          }
           ${
             isEdit
               ? `
                 <div class="session-export-row">
-                  <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>この対局データを出力</button>
+                  <button type="button" class="btn" data-action="export-session-json" data-session-id="${this.escapeHtml(modal.sessionId)}" ${busyAttr}>この対局データを出力</button>
                 </div>
               `
               : ''
           }
         </div>
         <div class="modal-footer modal-sticky-footer">
-          ${isEdit ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>対局を削除</button>` : ''}
-          <button type="button" class="btn" data-action="close-modal">キャンセル</button>
-          <button type="submit" class="btn btn-primary${isEdit ? '' : ' modal-footer-submit'}" ${this.#isSubmitting ? 'disabled aria-busy="true"' : ''}>${isEdit ? '保存' : '対局を作成'}</button>
+          ${isEdit ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${busyAttr}>対局を削除</button>` : ''}
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+          <button type="submit" class="btn btn-primary${isEdit ? '' : ' modal-footer-submit'}" ${busyAttr}>${isEdit ? '保存' : '対局を作成'}</button>
         </div>
       </form>
     `;
@@ -11468,6 +11931,7 @@ export class JanboApp {
 
     const unitPriceBox = event.target?.closest?.('[data-unit-price-box]');
     if (unitPriceBox) {
+      if (this.isReadOnlyShareMode()) return;
       const field = unitPriceBox.dataset.unitPriceBox;
       if (field === 'rate' || field === 'chip-price') {
         this.openUnitPriceKeypad(field, { focusDom: true });
@@ -11486,6 +11950,7 @@ export class JanboApp {
 
     const feePaidRow = event.target?.closest?.('[data-fee-paid-row]');
     if (feePaidRow) {
+      if (this.isReadOnlyShareMode()) return;
       const pid = feePaidRow.dataset.feePaidRow;
       if (pid) {
         this.openFeePaidKeypad(pid, { focusDom: true });
@@ -11638,7 +12103,49 @@ export class JanboApp {
           ruleId: draft.inputMode === 'raw' ? draft.ruleId : null,
           ruleAdjustment: draft.inputMode === 'raw' ? draft.ruleAdjustment : null,
         });
+      } else if (action === 'close-readonly-share') {
+        this.exitReadOnlyShareMode();
+      } else if (action === 'open-public-share-join-modal') {
+        if (
+          !this.isReadOnlyShareMode() ||
+          !this.isCloudSyncActive() ||
+          !this.#readOnlyShareState.publicShare.guestJoinEnabled ||
+          this.#readOnlyShareState.claimableGuestSlots.length === 0
+        ) {
+          throw new Error('参加可能なゲスト枠がありません。');
+        }
+        const slots = this.#readOnlyShareState.claimableGuestSlots;
+        this.openModal({
+          type: 'publicShareJoin',
+          step: 'select',
+          token: this.#readOnlyShareState.token,
+          sessionDate: this.#readOnlyShareState.store.currentSession()?.date() ?? '',
+          claimableGuestSlots: slots.map((s) => ({ ...s })),
+          selectedSlotNo: slots[0].slotNo,
+          claimResult: null,
+          friendRequestSent: false,
+          errorMessage: null,
+        });
+      } else if (action === 'login-to-join-public-share') {
+        if (!this.isReadOnlyShareMode()) return;
+        this.#pendingShareToken = this.#readOnlyShareState.token;
+        this.#pendingShareClaimAfterLogin = true;
+        this.#readOnlyShareState = null;
+        if (this.#cloudClient.isAuthenticated() && this.#pendingCloudInitialSync) {
+          this.setActiveScreen('00400', { ledgerTab: 'account' });
+          this.openModal({
+            type: 'cloudInitialSync',
+            step: 'choose',
+            errorMessage: null,
+          });
+          this.render({ skipModal: true });
+        } else {
+          this.setActiveScreen('00400', { ledgerTab: 'account' });
+          this.showToast('ログイン後、自動的にこの対局のゲスト枠参加へ戻ります。');
+          this.render();
+        }
       } else if (action === 'open-edit-session') {
+        if (this.isReadOnlyShareMode()) return;
         const session = this.#store.currentSession();
         if (!session) return;
         this.openModal({
@@ -11656,8 +12163,10 @@ export class JanboApp {
           playerIds: [...session.participantIdsIterable()],
         });
       } else if (action === 'open-new-game-modal') {
+        if (this.isReadOnlyShareMode()) return;
         this.openNewHalfGameModal();
       } else if (action === 'open-chip-modal') {
+        if (this.isReadOnlyShareMode()) return;
         this.openChipModal(target.dataset.playerId || null);
       } else if (action === 'open-fu-guide') {
         this.openModal({ type: 'fuGuide', tab: 'child' });
@@ -11666,8 +12175,10 @@ export class JanboApp {
       } else if (action === 'scroll-to-top') {
         this.scrollToTop();
       } else if (action === 'edit-game') {
+        if (this.isReadOnlyShareMode()) return;
         this.startInlineEditGame(target.dataset.gameId);
       } else if (action === 'toggle-transfer-settled') {
+        if (this.isReadOnlyShareMode()) return;
         const session = this.#store.currentSession();
         const fromId = target.dataset.fromId;
         const toId = target.dataset.toId;
@@ -11680,8 +12191,10 @@ export class JanboApp {
         }
         this.render();
       } else if (action === 'copy-settlement-text') {
-        const session = this.#store.currentSession();
-        const text = this.#store.settleSession(session.id()).formatShareText(this.#store.players());
+        const activeStore = this.activeDisplayStore();
+        const session = activeStore.currentSession();
+        if (!session) return;
+        const text = activeStore.settleSession(session.id()).formatShareText(activeStore.players());
         this.copyTextWithFallback(text, '集計テキスト');
       } else if (action === 'clear-ledger-player-search') {
         this.#playerLedgerQuery = '';
@@ -11720,15 +12233,8 @@ export class JanboApp {
           playerId: player.id(),
           currentName: player.name(),
         });
-      } else if (action === 'go-account-display-name') {
-        this.setActiveLedgerTab('account');
-        this.render();
-        const displayNameInput = this.#root.querySelector('#account-display-name');
-        if (displayNameInput && typeof displayNameInput.focus === 'function') {
-          displayNameInput.focus();
-        }
-      } else if (action === 'open-friend-alias-modal') {
-        this.openFriendAliasModal(target.dataset.userId ?? '');
+      } else if (action === 'open-friend-detail-modal') {
+        this.openFriendDetailModal(target.dataset.userId ?? '');
       } else if (action === 'open-new-rule') {
         const baseRule = this.#store.rules().firstByFormat(this.#activeRuleFormat);
         this.openModal({
@@ -11806,12 +12312,6 @@ export class JanboApp {
           target.dataset.userId ?? '',
           Number(target.dataset.lockVersion)
         );
-      } else if (action === 'remove-friend-user') {
-        this.openConfirmRemoveFriendModal(
-          target.dataset.userId ?? '',
-          target.dataset.displayName ?? '',
-          Number(target.dataset.lockVersion)
-        );
       } else if (action === 'block-friend-user') {
         this.openConfirmBlockFriendModal(
           target.dataset.userId ?? '',
@@ -11823,6 +12323,8 @@ export class JanboApp {
           target.dataset.userId ?? '',
           Number(target.dataset.lockVersion)
         );
+      } else if (action === 'open-guest-claim-modal') {
+        this.openGuestClaimCreateModal();
       } else if (action === 'approve-guest-claim') {
         void this.handleApproveGuestClaim(
           target.dataset.claimId ?? '',
@@ -11845,37 +12347,12 @@ export class JanboApp {
         this.openConflictModal();
       } else if (action === 'discard-session-sync-error') {
         this.handleDiscardSessionSyncError(target.dataset.sessionId ?? '');
-      } else if (action === 'manual-resync-session') {
-        void this.flushPendingMutations({ userInitiated: true });
-      } else if (action === 'open-public-share-modal') {
-        const sid = String(target.dataset.sessionId ?? '').trim();
-        if (!this.isCloudSyncActive() || !sid || this.#cloudClient.sessionMeta(sid) === null) {
-          throw new Error('閲覧共有を設定できるクラウド対局ではありません。');
+      } else if (action === 'open-public-share-input-modal') {
+        if (!this.#cloudClient.isCloudAvailable()) {
+          throw new Error('file: 環境では共有 URL を開けません。');
         }
         this.openModal({
-          type: 'publicShare',
-          sessionId: sid,
-          confirmRotate: false,
-          errorMessage: null,
-          noticeMessage: null,
-        });
-      } else if (action === 'open-session-invite-modal') {
-        const sid = String(target.dataset.sessionId ?? '').trim();
-        if (!this.isCloudSyncActive() || !sid || this.#cloudClient.sessionMeta(sid) === null) {
-          throw new Error('招待を発行できるクラウド対局ではありません。');
-        }
-        this.openModal({
-          type: 'sessionInvite',
-          sessionId: sid,
-          errorMessage: null,
-        });
-      } else if (action === 'open-invite-input-modal') {
-        if (!this.isCloudSyncActive()) {
-          throw new Error('招待を受け取るにはログインが必要です。');
-        }
-        this.openModal({
-          type: 'inviteReceive',
-          step: 'input',
+          type: 'publicShareOpen',
           rawInput: '',
           errorMessage: null,
         });
@@ -11980,6 +12457,7 @@ export class JanboApp {
         this.#careerTrendSelectedKey = null;
         this.render();
       } else if (action === 'change-fee-split-mode') {
+        if (this.isReadOnlyShareMode()) return;
         if (this.#feePaidKeypad !== null) {
           this.closeFeePaidKeypad();
         }
@@ -11992,6 +12470,7 @@ export class JanboApp {
         }
         this.render();
       } else if (action === 'change-manual-fee') {
+        if (this.isReadOnlyShareMode()) return;
         if (this.#feePaidKeypad !== null) {
           this.closeFeePaidKeypad();
         }
@@ -12214,16 +12693,6 @@ export class JanboApp {
       return;
     }
 
-    if (formName === 'account-create-guest-claim') {
-      event.preventDefault();
-      const fd = new FormData(form);
-      void this.handleCreateGuestClaim(
-        String(fd.get('guestPlayerId') ?? ''),
-        String(fd.get('targetUserId') ?? '')
-      );
-      return;
-    }
-
     if (formName !== 'add-player') return;
     event.preventDefault();
     if (this.isCloudSyncActive()) {
@@ -12260,7 +12729,7 @@ export class JanboApp {
    * 処理中は全送信ボタンを非活性・`aria-busy="true"` とし、二重送信要求時は進行中の `#lastCloudActionPromise` を上書きせず `null` を返す。
    * 失敗時はエラーを握り潰さずインラインバナーおよびトーストへ明示通知する。
    * @param {() => Promise<any>} taskFn 実行する非同期処理
-   * @param {{ modalErrorTarget?: 'cloudInitialSync'|'deleteAccount'|'syncConflict'|'sessionInvite'|'publicShare'|'inviteReceive'|'friendAlias'|null }} [options] モーダル内エラー表示オプション
+   * @param {{ modalErrorTarget?: 'initialSelf'|'cloudInitialSync'|'deleteAccount'|'syncConflict'|'publicShare'|'publicShareOpen'|'publicShareJoin'|'friendDetail'|'guestClaimCreate'|'duplicateSharedSession'|null }} [options] モーダル内エラー表示オプション
    * @returns {Promise<{ ok: boolean, value?: any, error?: Error }>|null} 実行結果 Promise（二重送信抑止時は `null`）
    */
   runCloudAction(taskFn, options = {}) {
@@ -12307,16 +12776,106 @@ export class JanboApp {
   }
 
   /**
-   * クラウド `bootstrap` 応答をローカルストアへ2段階整合性検証付きで反映し、画面ドラフト・統計状態を同期する。
-   * @param {object} bootstrap `GET /api/v1/sync/bootstrap` 応答
+   * 自動再取得（`preserveViewState: true`）でストアを更新した後に、
+   * 現在のフィルター・通算成績対象プレイヤー・グラフ選択状態のうち消失したルール ID・プレイヤー ID・対象年のみを整合整理する。
    */
-  applyBootstrapToLocalStore(bootstrap) {
+  reconcileViewStateAfterBootstrap() {
+    if (
+      this.#sessionListFilter.ruleId !== '' &&
+      this.#sessionListFilter.ruleId !== GameSession.POINT_INPUT_FILTER_ID &&
+      !this.#store.rules().has(this.#sessionListFilter.ruleId)
+    ) {
+      this.#sessionListFilter.ruleId = '';
+    }
+    if (this.#sessionListFilter.selfOnly && this.#store.selfPlayer() === null) {
+      this.#sessionListFilter.selfOnly = false;
+    }
+
+    if (
+      this.#statsFilter.ruleId !== '' &&
+      this.#statsFilter.ruleId !== GameSession.POINT_INPUT_FILTER_ID &&
+      !this.#store.rules().has(this.#statsFilter.ruleId)
+    ) {
+      this.#statsFilter.ruleId = '';
+    }
+    if (this.#statsFilter.participantIds.length > 0) {
+      this.#statsFilter.participantIds = this.#statsFilter.participantIds.filter((pid) =>
+        this.#store.players().has(pid)
+      );
+    }
+
+    if (
+      this.#careerPlayerId !== null &&
+      !this.#store.players().has(this.#careerPlayerId)
+    ) {
+      this.#careerPlayerId = null;
+      this.resetCareerTrendSelection();
+      return;
+    }
+
+    if (this.#careerTrendYear !== null || this.#careerTrendSelectedKey !== null) {
+      const targetPlayer = this.#store.resolveCareerTargetPlayer(this.#careerPlayerId);
+      if (targetPlayer === null) {
+        this.resetCareerTrendSelection();
+        return;
+      }
+      if (
+        this.#statsFilter.period === 'custom' &&
+        (this.#statsFilter.startDateBadInput || this.#statsFilter.endDateBadInput)
+      ) {
+        return;
+      }
+      const criteria = this.buildStatsFilterCriteria();
+      const detail = this.#store.playerCareerDetail({
+        ...criteria,
+        playerId: targetPlayer.id(),
+      });
+      const yearlyStats = detail.yearlyStats();
+      if (yearlyStats.isEmpty()) {
+        this.#careerTrendYear = null;
+        this.#careerTrendSelectedKey = null;
+        return;
+      }
+      if (this.#careerTrendYear !== null && !yearlyStats.hasYear(this.#careerTrendYear)) {
+        this.#careerTrendYear = null;
+        this.#careerTrendSelectedKey = null;
+        return;
+      }
+      if (this.#careerTrendSelectedKey !== null) {
+        const trendView = this.resolveCareerTrendView(detail);
+        const keyStillExists =
+          trendView.granularity === 'yearly'
+            ? trendView.yearlyStats.hasYear(this.#careerTrendSelectedKey)
+            : trendView.activeMonthlyStats !== null &&
+              trendView.activeMonthlyStats.findByYearMonth(this.#careerTrendSelectedKey) !== null;
+        if (!keyStillExists) {
+          this.#careerTrendSelectedKey = null;
+        }
+      }
+    }
+  }
+
+  /**
+   * クラウド `bootstrap` 応答をローカルストアへ2段階整合性検証付きで反映し、画面ドラフト・統計状態を同期する。
+   * `preserveViewState: true`（自動再取得時）は選択中の対局・検索語・フィルター・通算成績表示状態を維持し、消失した参照 ID のみ整合整理する。
+   * @param {object} bootstrap `GET /api/v1/sync/bootstrap` 応答
+   * @param {{ preserveViewState?: boolean }} [options] 反映オプション
+   */
+  applyBootstrapToLocalStore(bootstrap, { preserveViewState = false } = {}) {
+    const previousSessionId = preserveViewState ? this.#store.currentSession()?.id() ?? null : null;
     const jsonText = this.#cloudClient.buildLocalStoreJsonFromBootstrap(bootstrap);
     this.#store.importJson(jsonText, { confirmed: true });
     this.#bootError = null;
-    this.#playerLedgerQuery = '';
-    this.#playerLedgerLimit = 20;
-    this.resetAllStatsState();
+    if (preserveViewState) {
+      if (previousSessionId !== null && this.#store.sessions().has(previousSessionId)) {
+        this.#store.selectSession(previousSessionId);
+      }
+      this.reconcileViewStateAfterBootstrap();
+    } else {
+      this.#playerLedgerQuery = '';
+      this.#playerLedgerLimit = 20;
+      this.resetAllStatsState();
+    }
     this.resetInlineDraftForCurrentSession();
     const user = this.#cloudClient.currentUser();
     this.#accountDisplayNameDraft = user ? user.displayName : null;
@@ -12331,9 +12890,15 @@ export class JanboApp {
     this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
 
     if (this.#cloudClient.hasLocalUserData(this.#store)) {
-      await this.#cloudClient.getAccount();
+      const bootstrap = await this.#cloudClient.getBootstrap();
       const user = this.#cloudClient.currentUser();
       this.#accountDisplayNameDraft = user ? user.displayName : null;
+      const activeCloudSessions = bootstrap.sessions.filter((s) => s.sessionStatus !== 'DELETED');
+      this.#pendingCloudSyncSummary = {
+        guestCount: bootstrap.guests.length,
+        ruleCount: bootstrap.rules.length,
+        sessionCount: activeCloudSessions.length,
+      };
       this.#pendingCloudInitialSync = true;
       this.showToast('ログインしました。ローカルデータの同期方式を選択してください。');
       this.openModal({
@@ -12345,47 +12910,35 @@ export class JanboApp {
     }
 
     this.#pendingCloudInitialSync = false;
+    this.#pendingCloudSyncSummary = null;
     const bootstrap = await this.#cloudClient.getBootstrap();
     this.applyBootstrapToLocalStore(bootstrap);
+    if (this.#activeModal?.type === 'initialSelf') {
+      this.closeModal({ deferPwaReload: true, force: true });
+    }
     this.showToast('ログインし、クラウドデータを読み込みました。');
-    if (this.#pendingInviteToken !== null) {
-      await this.previewPendingInviteAfterLogin();
+    if (this.#pendingShareToken !== null) {
+      await this.resumePendingShareAfterLogin();
     }
   }
 
   /**
-   * 未ログインで受け取った保留中招待トークン（`#pendingInviteToken`）に対し、ログイン・初回同期完了直後に招待プレビューを取得してモーダルを開く。
-   * プレビュー取得に失敗した場合もエラーを握り潰さず招待モーダルへ表示する。
+   * 未ログイン時または初回統合待ちで保留していた共有 URL トークン（`#pendingShareToken`）に対し、
+   * ログイン・初回同期完了直後に自動で対局共有表示（既参加なら通常対局画面、未参加＋参加希望ならゲスト枠選択モーダル）へ復帰する（`RULE-CLD-011`）。
    */
-  async previewPendingInviteAfterLogin() {
-    const token = this.#pendingInviteToken;
+  async resumePendingShareAfterLogin() {
+    const token = this.#pendingShareToken;
     if (!token) {
       return;
     }
-    this.openModal({
-      type: 'inviteReceive',
-      step: 'loading',
-      token,
-      errorMessage: null,
-    });
+    const openGuestJoinModal = this.#pendingShareClaimAfterLogin;
+    this.#pendingShareToken = null;
+    this.#pendingShareClaimAfterLogin = false;
     try {
-      const res = await this.#cloudClient.previewSessionInvite(token);
-      this.openModal({
-        type: 'inviteReceive',
-        step: 'preview',
-        token,
-        preview: res.invite,
-        errorMessage: null,
-      });
+      await this.executeOpenPublicShare(token, { openGuestJoinModal });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.#pendingInviteToken = null;
-      this.openModal({
-        type: 'inviteReceive',
-        step: 'input',
-        rawInput: token,
-        errorMessage: msg,
-      });
+      this.#inlineBannerError = msg;
       this.showToast(msg, { isError: true });
     }
   }
@@ -12400,9 +12953,10 @@ export class JanboApp {
     this.#friendSearchQuery = '';
     this.#friendSearchResult = null;
     this.#guestClaimConflictState = null;
-    this.#issuedSessionInvites.clear();
     this.#publicShareUrls.clear();
-    this.#pendingInviteToken = null;
+    this.#readOnlyShareState = null;
+    this.#pendingShareToken = null;
+    this.#pendingShareClaimAfterLogin = false;
     this.#inlineBannerNotice = null;
   }
 
@@ -12471,31 +13025,34 @@ export class JanboApp {
   /**
    * 注入された `appleAuthProvider` 経由で Sign in with Apple によるログインまたは追加認証連携を実行する。
    * プロバイダ未提供環境では暗黙補完せず明示エラーを通知する。
-   * @param {{ linkToCurrentUser: boolean }} params 実行モード
+   * @param {{ linkToCurrentUser: boolean, modalErrorTarget?: 'initialSelf'|'cloudInitialSync'|'deleteAccount'|'syncConflict'|'publicShare'|'publicShareOpen'|'publicShareJoin'|'friendDetail'|null }} params 実行モードおよびモーダル内エラー表示対象
    * @returns {Promise<any>} 実行結果
    */
   async handleAccountAppleAuth(params) {
-    return this.runCloudAction(async () => {
-      const credentials = await this.#cloudClient.obtainAppleCredentials();
-      const selfPlayer = this.#store.selfPlayer();
-      const displayName =
-        credentials.displayName ?? (!params.linkToCurrentUser && selfPlayer ? selfPlayer.name() : null);
-      const result = await this.#cloudClient.authenticateWithApple({
-        idToken: credentials.idToken,
-        authorizationCode: credentials.authorizationCode,
-        displayName,
-        linkToCurrentUser: params.linkToCurrentUser,
-      });
+    return this.runCloudAction(
+      async () => {
+        const credentials = await this.#cloudClient.obtainAppleCredentials();
+        const selfPlayer = this.#store.selfPlayer();
+        const displayName =
+          credentials.displayName ?? (!params.linkToCurrentUser && selfPlayer ? selfPlayer.name() : null);
+        const result = await this.#cloudClient.authenticateWithApple({
+          idToken: credentials.idToken,
+          authorizationCode: credentials.authorizationCode,
+          displayName,
+          linkToCurrentUser: params.linkToCurrentUser,
+        });
 
-      if (params.linkToCurrentUser) {
-        await this.#cloudClient.getAccount();
-        this.showToast('Sign in with Apple をアカウントへ追加連携しました。');
+        if (params.linkToCurrentUser) {
+          await this.#cloudClient.getAccount();
+          this.showToast('Sign in with Apple をアカウントへ追加連携しました。');
+          return result;
+        }
+
+        await this.completeCloudLoginFlow();
         return result;
-      }
-
-      await this.completeCloudLoginFlow();
-      return result;
-    });
+      },
+      { modalErrorTarget: params.modalErrorTarget ?? null }
+    );
   }
 
   /**
@@ -12606,6 +13163,109 @@ export class JanboApp {
   }
 
   /**
+   * イベント駆動（フォアグラウンド復帰・`00500` 表示・`アカウント` タブ表示）でクールダウン（既定15秒）経過時に最新クラウド状態（`GET /api/v1/sync/bootstrap`）を自動再取得する（`RULE-CLD-008`）。
+   * ログイン済み・オンライン・未送信キュー0件・競合/永久エラーなし・モーダル非表示・閲覧専用モード外の安全条件をすべて満たす場合のみ実行し、
+   * 応答到達時にモーダル開放やキュー追加が発生していれば安全に上書きをスキップする。
+   * 通信一時障害はエラーバナー対象外とし、`401` 認証失効および応答不整合エラーのみ明示通知する。
+   * @param {{ force?: boolean }} [options] 自動再取得オプション
+   * @returns {Promise<{ status: string, bootstrap?: object, error?: Error }>} 実行結果
+   */
+  refreshCloudStateIfStale(options = {}) {
+    const force = Boolean(options?.force);
+    const isSafeToRefresh = () =>
+      this.#bootError === null &&
+      this.isCloudSyncActive() &&
+      this.isNavigatorOnline() &&
+      this.#pendingMutationQueue.count() === 0 &&
+      !this.#pendingMutationQueue.hasConflict() &&
+      !this.#pendingMutationQueue.hasPermanentError() &&
+      !this.#pendingMutationQueue.isFlushing() &&
+      this.#activeModal === null &&
+      this.#unitPriceKeypad === null &&
+      this.#feePaidKeypad === null &&
+      !this.isReadOnlyShareMode() &&
+      !this.#isSubmitting;
+
+    if (!isSafeToRefresh()) {
+      const skipped = Promise.resolve({ status: 'skipped-precondition' });
+      this.#lastAutoRefreshPromise = skipped;
+      return skipped;
+    }
+    if (this.#autoRefreshPromise !== null) {
+      return this.#autoRefreshPromise;
+    }
+    if (!force) {
+      const lastSyncedAt = this.#cloudClient.lastBootstrapSyncedAt();
+      if (lastSyncedAt !== null && Date.now() - lastSyncedAt < this.#autoRefreshCooldownMs) {
+        const skipped = Promise.resolve({ status: 'skipped-cooldown' });
+        this.#lastAutoRefreshPromise = skipped;
+        return skipped;
+      }
+    }
+
+    const task = (async () => {
+      try {
+        const bootstrap = await this.#cloudClient.getBootstrap();
+        if (!isSafeToRefresh()) {
+          return { status: 'skipped-unsafe-after-fetch' };
+        }
+        const alreadySyncedAsCurrentUser =
+          typeof bootstrap.account?.user?.userId === 'string' &&
+          this.#store.selfPlayerId() === bootstrap.account.user.userId;
+        const hasCloudData =
+          bootstrap.guests.length > 0 ||
+          bootstrap.rules.length > 0 ||
+          bootstrap.sessions.length > 0 ||
+          bootstrap.friends.some((f) => f.friendStatus === 'ACCEPTED');
+        if (
+          hasCloudData ||
+          alreadySyncedAsCurrentUser ||
+          !this.#cloudClient.hasLocalUserData(this.#store)
+        ) {
+          this.applyBootstrapToLocalStore(bootstrap, { preserveViewState: true });
+        }
+        const user = this.#cloudClient.currentUser();
+        this.#accountDisplayNameDraft = user ? user.displayName : null;
+        this.render({ skipModal: true });
+        return { status: 'refreshed', bootstrap };
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        const status = err && typeof err.status === 'number' ? err.status : null;
+        const code = err && typeof err.code === 'string' ? err.code : '';
+        const isTemporaryNetworkFailure =
+          code === 'NETWORK_ERROR' ||
+          status === 0 ||
+          status === 408 ||
+          status === 429 ||
+          (status !== null && status >= 500);
+        if (isTemporaryNetworkFailure) {
+          return { status: 'failed-temporary', error };
+        }
+        if (status === 401) {
+          this.#accountOtpLoginState = { email: '', challengeId: null, expiresAt: null };
+          this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
+          this.#accountDisplayNameDraft = null;
+          this.#pendingCloudInitialSync = false;
+          this.#pendingCloudSyncSummary = null;
+          this.resetPhase2CloudUiState();
+          this.#inlineBannerError = `ログインセッションの有効期限が切れました。再度ログインしてください: ${error.message}`;
+        } else {
+          this.#inlineBannerError = `クラウド状態の自動同期に失敗しました: ${error.message}`;
+        }
+        this.showToast(this.#inlineBannerError, { isError: true });
+        this.render({ skipModal: true });
+        return { status: 'failed', error };
+      } finally {
+        this.#autoRefreshPromise = null;
+      }
+    })();
+
+    this.#autoRefreshPromise = task;
+    this.#lastAutoRefreshPromise = task;
+    return task;
+  }
+
+  /**
    * ログアウト（`POST /api/v1/auth/logout`）を実行して認証トークンと同期状態を破棄し、未ログイン状態へ復帰する。
    * @returns {Promise<any>} 実行結果
    */
@@ -12616,6 +13276,7 @@ export class JanboApp {
       this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
       this.#accountDisplayNameDraft = null;
       this.#pendingCloudInitialSync = false;
+      this.#pendingCloudSyncSummary = null;
       this.resetPhase2CloudUiState();
       this.showToast('ログアウトしました。');
       return result;
@@ -12634,12 +13295,13 @@ export class JanboApp {
         const bootstrap = await this.#cloudClient.getBootstrap();
         this.applyBootstrapToLocalStore(bootstrap);
         this.#pendingCloudInitialSync = false;
+        this.#pendingCloudSyncSummary = null;
         this.closeModal({ deferPwaReload: true, force: true });
         this.showToast(
           `ローカルデータをクラウドへ統合しました（対局 ${uploaded.uploaded.sessionCount}件・ゲスト ${uploaded.uploaded.guestCount}人）。`
         );
-        if (this.#pendingInviteToken !== null) {
-          await this.previewPendingInviteAfterLogin();
+        if (this.#pendingShareToken !== null) {
+          await this.resumePendingShareAfterLogin();
         }
         return uploaded;
       },
@@ -12657,10 +13319,11 @@ export class JanboApp {
         const bootstrap = await this.#cloudClient.getBootstrap();
         this.applyBootstrapToLocalStore(bootstrap);
         this.#pendingCloudInitialSync = false;
+        this.#pendingCloudSyncSummary = null;
         this.closeModal({ deferPwaReload: true, force: true });
         this.showToast('クラウド側のデータを読み込みました。');
-        if (this.#pendingInviteToken !== null) {
-          await this.previewPendingInviteAfterLogin();
+        if (this.#pendingShareToken !== null) {
+          await this.resumePendingShareAfterLogin();
         }
         return bootstrap;
       },
@@ -12669,7 +13332,7 @@ export class JanboApp {
   }
 
   /**
-   * 5段階アカウント削除確認モーダルからの削除確定（`DELETE /api/v1/account`）を実行する（`RULE-CLD-004`）。
+   * 4段階アカウント削除確認モーダルからの削除確定（`DELETE /api/v1/account`）を実行する（`RULE-CLD-004`）。
    * 同意チェック未選択時は拒否し、削除確定後は認証状態・未送信キューを破棄して未ログイン状態へ復帰する。
    * @returns {Promise<any>} 実行結果
    */
@@ -12689,6 +13352,7 @@ export class JanboApp {
         this.#accountOtpLinkState = { email: '', challengeId: null, expiresAt: null };
         this.#accountDisplayNameDraft = null;
         this.#pendingCloudInitialSync = false;
+        this.#pendingCloudSyncSummary = null;
         this.resetPhase2CloudUiState();
         this.closeModal({ deferPwaReload: true, force: true });
         this.showToast('アカウントを削除しました。未ログイン状態へ復帰しました。');
@@ -13337,58 +14001,132 @@ export class JanboApp {
   }
 
   /**
-   * ログイン時の新規クラウド対局作成（`POST /api/v1/sessions`）を実行し、サーバー確定スナップショットをローカルストアへ反映する。
+   * ログイン時の新規クラウド対局作成（`POST /api/v1/sessions`）を実行し、サーバー確定スナップショットをローカルストアへ反映する（`RULE-CLD-006`）。
+   * 自分以外の成立済フレンドが1人以上含まれ `skipDuplicateCheck !== true` の場合は、`GET /api/v1/sessions` で最新一覧を取得し、
+   * 同一対局日・同一フレンド参加の既存 `ACTIVE` かつ `SHARED` 対局があれば重複確認モーダル（`duplicateSharedSession`）を開く。
    * @param {object} modal 新規対局作成モーダル状態
+   * @param {{ skipDuplicateCheck?: boolean }} [options] 作成オプション
    * @returns {Promise<any>} 実行結果
    */
-  async handleCloudCreateSession(modal) {
-    return this.runCloudAction(async () => {
-      const format = GameFormat.of(modal.gameFormat);
-      const inputMode = modal.inputMode;
-      if (inputMode !== 'raw' && inputMode !== 'point') {
-        throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
-      }
-      if (!Array.isArray(modal.playerIds)) {
-        throw new Error('参加メンバーの指定が不正です。');
-      }
-      format.validateParticipantCount(modal.playerIds.length);
-      const participants = this.buildCloudParticipantInputsForCreate(modal.playerIds);
-      const sessionId = this.generateId('sess');
-      const command = {
-        mutationId: this.#cloudClient.generateMutationId(),
-        gameSessionId: sessionId,
-        gameDate: modal.date,
-        gameFormatType: format.code(),
-        memoText: modal.memo ?? '',
-        inputModeType: inputMode,
-        pointRateAmount: modal.rate,
-        chipRateAmount: modal.chipPrice,
-        tableFeeSplitType: format.defaultFeeSplitMode(modal.playerIds.length),
-        participants,
-      };
-      if (inputMode === 'raw') {
-        const baseRule = this.#store.rules().getById(modal.ruleId);
-        if (!baseRule.gameFormat().equals(format)) {
-          throw new Error('選択中の対局形式と計算ルールの対局形式が一致しません。');
+  async handleCloudCreateSession(modal, options = {}) {
+    const skipDuplicateCheck = options?.skipDuplicateCheck === true;
+    const modalErrorTarget = skipDuplicateCheck ? 'duplicateSharedSession' : null;
+    return this.runCloudAction(
+      async () => {
+        const format = GameFormat.of(modal.gameFormat);
+        const inputMode = modal.inputMode;
+        if (inputMode !== 'raw' && inputMode !== 'point') {
+          throw new Error(`未定義の入力方式である: ${String(inputMode)}`);
         }
-        command.scoringRuleId = modal.ruleId;
-        if (this.#cloudClient.ruleMeta(modal.ruleId) === null) {
-          command.baseRule = this.buildCloudRulePayload(baseRule.toRecord());
+        if (!modal.date || !/^\d{4}-\d{2}-\d{2}$/.test(String(modal.date))) {
+          throw new Error('対局日は YYYY-MM-DD 形式で指定してください。');
         }
-        if (modal.ruleAdjustment instanceof RuleAdjustment) {
-          command.ruleAdjustment = modal.ruleAdjustment.toRecord();
+        if (!Array.isArray(modal.playerIds)) {
+          throw new Error('参加メンバーの指定が不正です。');
         }
-      }
+        format.validateParticipantCount(modal.playerIds.length);
+        const participants = this.buildCloudParticipantInputsForCreate(modal.playerIds);
+        let baseRule = null;
+        if (inputMode === 'raw') {
+          baseRule = this.#store.rules().getById(modal.ruleId);
+          if (!baseRule.gameFormat().equals(format)) {
+            throw new Error('選択中の対局形式と計算ルールの対局形式が一致しません。');
+          }
+        }
 
-      const created = await this.#cloudClient.createSession(command);
-      this.#cloudClient.applySessionSnapshotToStore(this.#store, created.session);
-      this.#store.selectSession(created.session.gameSessionId);
-      this.resetInlineDraftForCurrentSession();
-      this.setActiveScreen('00100');
-      this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
-      this.showToast('新しい対局セッションを作成しました。');
-      return created;
-    });
+        const currentUser = this.#cloudClient.currentUser();
+        const selectedFriendUserIds = new Set(
+          participants
+            .filter((p) => p.participantType === 'USER' && p.userId !== currentUser?.userId)
+            .map((p) => p.userId)
+        );
+        if (!skipDuplicateCheck && selectedFriendUserIds.size > 0) {
+          const listed = await this.#cloudClient.listSessions({ syncMetadata: false });
+          const duplicates = listed.sessions.filter(
+            (s) =>
+              s &&
+              s.sessionStatus === 'ACTIVE' &&
+              s.shareScopeType === 'SHARED' &&
+              s.gameDate === modal.date &&
+              Array.isArray(s.participants) &&
+              s.participants.some(
+                (p) =>
+                  p &&
+                  p.participantType === 'USER' &&
+                  typeof p.userId === 'string' &&
+                  selectedFriendUserIds.has(p.userId)
+              )
+          );
+          if (duplicates.length > 0) {
+            this.openModal({
+              type: 'duplicateSharedSession',
+              parentSessionModal: modal,
+              gameDate: modal.date,
+              candidates: duplicates,
+              errorMessage: null,
+            });
+            return { duplicateDetected: true, candidates: duplicates };
+          }
+        }
+
+        const sessionId = this.generateId('sess');
+        const command = {
+          mutationId: this.#cloudClient.generateMutationId(),
+          gameSessionId: sessionId,
+          gameDate: modal.date,
+          gameFormatType: format.code(),
+          memoText: modal.memo ?? '',
+          inputModeType: inputMode,
+          pointRateAmount: modal.rate,
+          chipRateAmount: modal.chipPrice,
+          tableFeeSplitType: format.defaultFeeSplitMode(modal.playerIds.length),
+          participants,
+        };
+        if (inputMode === 'raw') {
+          command.scoringRuleId = modal.ruleId;
+          if (this.#cloudClient.ruleMeta(modal.ruleId) === null) {
+            command.baseRule = this.buildCloudRulePayload(baseRule.toRecord());
+          }
+          if (modal.ruleAdjustment instanceof RuleAdjustment) {
+            command.ruleAdjustment = modal.ruleAdjustment.toRecord();
+          }
+        }
+
+        const created = await this.#cloudClient.createSession(command);
+        this.#cloudClient.applySessionSnapshotToStore(this.#store, created.session);
+        this.#store.selectSession(created.session.gameSessionId);
+        this.resetInlineDraftForCurrentSession();
+        this.setActiveScreen('00100');
+        this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
+        this.showToast('新しい対局セッションを作成しました。');
+        return created;
+      },
+      { modalErrorTarget }
+    );
+  }
+
+  /**
+   * 重複確認モーダル（`duplicateSharedSession`）から既存の共有対局を開いてスコア帳画面 `00100` へ遷移する（`RULE-CLD-006`）。
+   * 対象セッションに未送信キューが存在しない場合は最新スナップショットをローカルストアへ反映し、未送信キュー保持中は既存ローカル状態を維持する。
+   * @param {string} sessionId 開く既存共有対局のセッション ID
+   */
+  handleOpenDuplicateSharedSession(sessionId) {
+    if (this.#isSubmitting) return;
+    if (!this.#activeModal || this.#activeModal.type !== 'duplicateSharedSession') return;
+    const targetId = String(sessionId ?? '').trim();
+    const candidates = Array.isArray(this.#activeModal.candidates) ? this.#activeModal.candidates : [];
+    const candidate = candidates.find((s) => s && s.gameSessionId === targetId) ?? null;
+    if (candidate === null) {
+      throw new Error(`重複候補に対象の共有対局が見つかりません: ${targetId}`);
+    }
+    if (this.#pendingMutationQueue.countForSession(targetId) === 0) {
+      this.#cloudClient.applySessionSnapshotToStore(this.#store, candidate);
+    }
+    this.#store.selectSession(targetId);
+    this.resetInlineDraftForCurrentSession();
+    this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
+    this.setActiveScreen('00100');
+    this.render();
   }
 
   /**
@@ -13410,7 +14148,7 @@ export class JanboApp {
   /**
    * フレンド申請送信（`POST /api/v1/friends/requests`）を実行する（`RULE-CLD-005`）。
    * @param {string} friendCode 相手フレンドコード
-   * @param {{ clearSearch?: boolean, fromInviteModal?: boolean }} [options] 実行オプション
+   * @param {{ clearSearch?: boolean, fromPublicShareJoinModal?: boolean }} [options] 実行オプション
    * @returns {Promise<any>} 実行結果
    */
   async handleSendFriendRequest(friendCode, options = {}) {
@@ -13422,16 +14160,16 @@ export class JanboApp {
           this.#friendSearchResult = null;
         }
         if (
-          options.fromInviteModal &&
+          options.fromPublicShareJoinModal &&
           this.#activeModal &&
-          this.#activeModal.type === 'inviteReceive'
+          this.#activeModal.type === 'publicShareJoin'
         ) {
           this.#activeModal.friendRequestSent = true;
         }
         this.showToast('フレンド申請を送信しました。');
         return result;
       },
-      { modalErrorTarget: options.fromInviteModal ? 'inviteReceive' : null }
+      { modalErrorTarget: options.fromPublicShareJoinModal ? 'publicShareJoin' : null }
     );
   }
 
@@ -13470,13 +14208,13 @@ export class JanboApp {
   }
 
   /**
-   * 成立済みフレンドの自分専用別名設定モーダルを開く（`プレイヤー` タブ・`アカウント` タブ共通、`RULE-CLD-005`）。
+   * 成立済みフレンドの詳細モーダル（表示名・アカウント名・フレンドコード・別名設定/解除・フレンド解除・ブロック）を開く（`RULE-00400-001`・`RULE-CLD-005`）。
    * 未ログイン時または成立済みフレンド不在時は暗黙補完せず明示エラーを送出する。
    * @param {string} userId 対象フレンドのユーザー ID
    */
-  openFriendAliasModal(userId) {
+  openFriendDetailModal(userId) {
     if (!this.isCloudSyncActive()) {
-      throw new Error('フレンドの別名を設定するにはログインが必要です。');
+      throw new Error('フレンド詳細を表示するにはログインが必要です。');
     }
     const targetId = typeof userId === 'string' ? userId.trim() : '';
     if (targetId.length === 0) {
@@ -13492,7 +14230,7 @@ export class JanboApp {
             f.counterpartUser.userId === targetId
         ) ?? null;
     if (friend === null) {
-      throw new Error('別名を設定できる成立済みフレンドが見つかりません。');
+      throw new Error('詳細を表示できる成立済みフレンドが見つかりません。');
     }
     const currentAlias =
       typeof friend.counterpartAliasName === 'string' &&
@@ -13500,7 +14238,7 @@ export class JanboApp {
         ? friend.counterpartAliasName.trim()
         : null;
     this.openModal({
-      type: 'friendAlias',
+      type: 'friendDetail',
       userId: friend.counterpartUser.userId,
       accountDisplayName: friend.counterpartUser.displayName,
       friendCode: friend.counterpartUser.friendCode,
@@ -13579,7 +14317,7 @@ export class JanboApp {
                 ) ?? null;
             if (
               this.#activeModal &&
-              this.#activeModal.type === 'friendAlias' &&
+              this.#activeModal.type === 'friendDetail' &&
               this.#activeModal.userId === targetId &&
               latestFriend !== null
             ) {
@@ -13598,7 +14336,7 @@ export class JanboApp {
           throw err;
         }
       },
-      { modalErrorTarget: 'friendAlias' }
+      { modalErrorTarget: 'friendDetail' }
     );
   }
 
@@ -13702,20 +14440,51 @@ export class JanboApp {
   }
 
   /**
+   * 過去ゲスト一括引き継ぎ申請の2段階確認モーダルを開く（`RULE-CLD-010`）。
+   * 未ログイン時・未引き継ぎゲスト不在時・成立済フレンド不在時はエラーを送出する。
+   */
+  openGuestClaimCreateModal() {
+    if (!this.isCloudSyncActive()) {
+      throw new Error('過去ゲスト一括引き継ぎ申請にはログインが必要です。');
+    }
+    const unclaimedGuests = this.#cloudClient
+      .guestsMeta()
+      .filter((g) => g.linkedUserId === null);
+    const acceptedFriends = this.#cloudClient
+      .friends()
+      .filter((f) => f.friendStatus === 'ACCEPTED' && f.counterpartUser);
+    if (unclaimedGuests.length === 0 || acceptedFriends.length === 0) {
+      throw new Error('未引き継ぎのゲストとフレンド登録済みの相手がいる場合に申請できます。');
+    }
+    this.openModal({
+      type: 'guestClaimCreate',
+      step: 'select',
+      guestPlayerId: unclaimedGuests[0].guestPlayerId,
+      targetUserId: acceptedFriends[0].counterpartUser.userId,
+      errorMessage: null,
+    });
+  }
+
+  /**
    * 過去ゲスト一括引き継ぎ申請（経路1：`POST /api/v1/guest-claims`）を作成する（`RULE-CLD-010`）。
+   * 送信成功時はモーダルを閉じてアカウントタブへ反映し、失敗時はモーダル内エラーバナーおよびトーストで通知する。
    * @param {string} guestPlayerId 未引き継ぎゲスト ID
    * @param {string} targetUserId 引き継ぎ先フレンドユーザー ID
    * @returns {Promise<any>} 実行結果
    */
   async handleCreateGuestClaim(guestPlayerId, targetUserId) {
-    return this.runCloudAction(async () => {
-      const result = await this.#cloudClient.createGuestClaim({
-        guestPlayerId,
-        targetUserId,
-      });
-      this.showToast('過去ゲスト一括引き継ぎ申請を送信しました。');
-      return result;
-    });
+    return this.runCloudAction(
+      async () => {
+        const result = await this.#cloudClient.createGuestClaim({
+          guestPlayerId,
+          targetUserId,
+        });
+        this.closeModal({ deferPwaReload: true, force: true });
+        this.showToast('過去ゲスト一括引き継ぎ申請を送信しました。');
+        return result;
+      },
+      { modalErrorTarget: 'guestClaimCreate' }
+    );
   }
 
   /**
@@ -13818,48 +14587,7 @@ export class JanboApp {
   }
 
   /**
-   * ゲスト枠の対局招待 URL／QR（`POST /api/v1/sessions/:id/invites`）を発行し、平文 URL をモーダル内キャッシュへ保持する（`RULE-CLD-011`）。
-   * @param {string} sessionId 対象対局セッション ID
-   * @param {number} slotNo 対象ゲスト枠番号（1〜6）
-   * @returns {Promise<any>} 実行結果
-   */
-  async handleIssueSessionInvite(sessionId, slotNo) {
-    return this.runCloudAction(
-      async () => {
-        const result = await this.#cloudClient.issueSessionInvite(sessionId, slotNo);
-        this.#issuedSessionInvites.set(`${sessionId}:${slotNo}`, result.invite);
-        this.showToast(`枠 #${slotNo} の招待 URL・QR を発行しました。`);
-        return result;
-      },
-      { modalErrorTarget: 'sessionInvite' }
-    );
-  }
-
-  /**
-   * ゲスト枠の有効招待を取り消す（`DELETE /api/v1/sessions/:id/invites/:slotNo`）（`RULE-CLD-011`）。
-   * @param {string} sessionId 対象対局セッション ID
-   * @param {number} slotNo 対象ゲスト枠番号（1〜6）
-   * @param {number} baseVersion 楽観ロックバージョン
-   * @returns {Promise<any>} 実行結果
-   */
-  async handleRevokeSessionInvite(sessionId, slotNo, baseVersion) {
-    return this.runCloudAction(
-      async () => {
-        const result = await this.#cloudClient.revokeSessionInvite(
-          sessionId,
-          slotNo,
-          Number.isSafeInteger(baseVersion) && baseVersion >= 1 ? baseVersion : null
-        );
-        this.#issuedSessionInvites.delete(`${sessionId}:${slotNo}`);
-        this.showToast(`枠 #${slotNo} の対局招待を取り消しました。`);
-        return result;
-      },
-      { modalErrorTarget: 'sessionInvite' }
-    );
-  }
-
-  /**
-   * 閲覧共有の公開 `ON`/`OFF` 切替（`PUT /api/v1/sessions/:id/public-share`）を実行する（`RULE-CLD-012`）。
+   * 対局共有の公開 `ON`/`OFF` 切替（`PUT /api/v1/sessions/:id/public-share`）を実行する（`RULE-CLD-012`）。
    * 既存設定がある場合は `baseVersion` を送信し、`409` 競合時は最新 `publicShare` を反映して通知、`410` 削除済時は削除処理と `00500` 遷移を実行する。
    * @param {string} sessionId 対象対局セッション ID
    * @param {boolean} nextEnabled 切替先の公開状態
@@ -13870,17 +14598,22 @@ export class JanboApp {
       async () => {
         const meta = this.#cloudClient.sessionMeta(sessionId);
         if (!meta) {
-          throw new Error('閲覧共有を設定できるクラウド対局ではありません。');
+          throw new Error('対局共有を設定できるクラウド対局ではありません。');
         }
         const baseVersion =
           meta.publicShare && Number.isSafeInteger(meta.publicShare.lockVersion)
             ? meta.publicShare.lockVersion
             : null;
+        /** @type {{ publicEnabled: boolean, guestJoinEnabled?: boolean, baseVersion: number|null }} */
+        const updateOptions = {
+          publicEnabled: Boolean(nextEnabled),
+          baseVersion,
+        };
+        if (!nextEnabled) {
+          updateOptions.guestJoinEnabled = false;
+        }
         try {
-          const result = await this.#cloudClient.updatePublicShare(sessionId, {
-            publicEnabled: Boolean(nextEnabled),
-            baseVersion,
-          });
+          const result = await this.#cloudClient.updatePublicShare(sessionId, updateOptions);
           this.cachePublicShareUrl(
             sessionId,
             result.publicShare.publicToken,
@@ -13896,8 +14629,8 @@ export class JanboApp {
           }
           this.showToast(
             result.publicShare.publicEnabled
-              ? '閲覧共有を公開ONにしました。'
-              : '閲覧共有を非公開（OFF）にしました。'
+              ? '対局共有を公開ONにしました。'
+              : '対局共有を非公開（OFF）にしました。'
           );
           return result;
         } catch (err) {
@@ -13928,7 +14661,76 @@ export class JanboApp {
   }
 
   /**
-   * 閲覧共有 URL の再発行（`POST /api/v1/sessions/:id/public-share/rotate`）を実行し、旧 URL を即時失効させて新 URL・QR を表示する（`RULE-CLD-012`）。
+   * 対局共有のゲスト枠参加許可 `ON`/`OFF` 切替（`PUT /api/v1/sessions/:id/public-share`）を実行する（`RULE-CLD-011`・`012`）。
+   * 公開 ON かつ未引き継ぎゲスト枠が存在する対局を対象とし、`409` 競合時・`410` 削除済時も安全に反映する。
+   * @param {string} sessionId 対象対局セッション ID
+   * @param {boolean} nextGuestJoinEnabled 切替先のゲスト枠参加許可状態
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleTogglePublicShareGuestJoin(sessionId, nextGuestJoinEnabled) {
+    return this.runCloudAction(
+      async () => {
+        const meta = this.#cloudClient.sessionMeta(sessionId);
+        if (!meta || !meta.publicShare || meta.publicShare.publicEnabled !== true) {
+          throw new Error('公開ONの対局共有設定が見つかりません。');
+        }
+        const baseVersion = Number.isSafeInteger(meta.publicShare.lockVersion)
+          ? meta.publicShare.lockVersion
+          : null;
+        try {
+          const result = await this.#cloudClient.updatePublicShare(sessionId, {
+            publicEnabled: true,
+            guestJoinEnabled: Boolean(nextGuestJoinEnabled),
+            baseVersion,
+          });
+          this.cachePublicShareUrl(
+            sessionId,
+            result.publicShare.publicToken,
+            result.shareUrl
+          );
+          if (
+            this.#activeModal &&
+            this.#activeModal.type === 'publicShare' &&
+            this.#activeModal.sessionId === sessionId
+          ) {
+            this.#activeModal.confirmRotate = false;
+            this.#activeModal.noticeMessage = null;
+          }
+          this.showToast(
+            result.publicShare.guestJoinEnabled
+              ? 'ゲスト枠の参加（引き継ぎ）を許可（ON）にしました。'
+              : 'ゲスト枠の参加（引き継ぎ）を不許可（OFF）にしました。'
+          );
+          return result;
+        } catch (err) {
+          if (err && err.status === 410) {
+            this.handleRemoteSessionDeleted(sessionId, {
+              message: 'この対局は既に削除されているため、対局一覧へ戻ります。',
+            });
+            return { deleted: true };
+          }
+          if (err && err.status === 409) {
+            const latestMeta = this.#cloudClient.sessionMeta(sessionId);
+            const latestToken = latestMeta?.publicShare?.publicToken ?? null;
+            this.pruneStalePublicShareUrls(sessionId, latestToken);
+            if (
+              this.#activeModal &&
+              this.#activeModal.type === 'publicShare' &&
+              this.#activeModal.sessionId === sessionId
+            ) {
+              this.#activeModal.confirmRotate = false;
+              this.#activeModal.noticeMessage = null;
+            }
+          }
+          throw err;
+        }
+      },
+      { modalErrorTarget: 'publicShare' }
+    );
+  }
+
+  /**
+   * 対局共有 URL の再発行（`POST /api/v1/sessions/:id/public-share/rotate`）を実行し、旧 URL を即時失効させて新 URL・QR を表示する（`RULE-CLD-012`）。
    * `409` 競合時は最新 `publicShare` を反映して通知、`410` 削除済時は削除処理と `00500` 遷移を実行する。
    * @param {string} sessionId 対象対局セッション ID
    * @returns {Promise<any>} 実行結果
@@ -13942,7 +14744,7 @@ export class JanboApp {
           !meta.publicShare ||
           !Number.isSafeInteger(meta.publicShare.lockVersion)
         ) {
-          throw new Error('再発行対象の閲覧共有設定が見つかりません。');
+          throw new Error('再発行対象の対局共有設定が見つかりません。');
         }
         try {
           const result = await this.#cloudClient.rotatePublicShare(
@@ -13961,9 +14763,9 @@ export class JanboApp {
           ) {
             this.#activeModal.confirmRotate = false;
             this.#activeModal.noticeMessage =
-              '閲覧共有URLを再発行しました。旧URLは即時に無効になりました。';
+              '共有URLを再発行しました。旧URLは即時に無効になりました。';
           }
-          this.showToast('閲覧共有URLを再発行しました。旧URLは無効になりました。');
+          this.showToast('共有URLを再発行しました。旧URLは無効になりました。');
           return result;
         } catch (err) {
           if (err && err.status === 410) {
@@ -13993,72 +14795,180 @@ export class JanboApp {
   }
 
   /**
-   * 入力または URL 抽出された招待 URL／トークンを検証し、`previewSessionInvite` を実行して招待受取モーダルを開く（`RULE-CLD-011`）。
-   * @param {string} rawInput 招待 URL またはトークン文字列
-   * @returns {Promise<any>} 実行結果
+   * 共有トークンに対して `inspectPublicShare` を実行し、既参加対局なら通常編集画面を、未参加（未ログイン含む）ならアプリ内閲覧専用画面を開く本体処理（`RULE-00900-001`・`RULE-CLD-011`）。
+   * 既存の `runCloudAction` 内外双方から共用する。
+   * @param {string} rawInputOrToken 共有 URL または公開共有トークン
+   * @param {{ parseInput?: boolean, openGuestJoinModal?: boolean }} [options] 実行オプション
+   * @returns {Promise<{ mode: 'participant'|'readOnly', sessionId: string, inspected: object }>} 開いた結果
    */
-  async openInviteReceiveModalWithToken(rawInput) {
-    return this.runCloudAction(
-      async () => {
-        const token = this.extractInviteTokenFromInput(rawInput);
-        if (!this.#cloudClient.isAuthenticated()) {
-          this.#pendingInviteToken = token;
-          this.openModal({
-            type: 'inviteReceive',
-            step: 'loginRequired',
-            token,
-            errorMessage: null,
-          });
-          return { loginRequired: true, token };
-        }
+  async executeOpenPublicShare(rawInputOrToken, options = {}) {
+    const token = options.parseInput
+      ? this.extractPublicShareTokenFromInput(rawInputOrToken)
+      : String(rawInputOrToken ?? '').trim();
+    if (token.length === 0) {
+      throw new Error('共有 URL または共有トークンを入力してください。');
+    }
+
+    const inspected = await this.#cloudClient.inspectPublicShare(token);
+    const sessionId = inspected.session.gameSessionId;
+
+    if (inspected.isParticipant === true && this.#cloudClient.isAuthenticated()) {
+      if (this.#pendingCloudInitialSync) {
+        this.#pendingShareToken = token;
+        this.#pendingShareClaimAfterLogin = Boolean(options.openGuestJoinModal);
+        const msg =
+          '初回クラウド同期の選択が未完了のため、参加中の対局を開く前に同期方式を選択してください。';
         this.openModal({
-          type: 'inviteReceive',
-          step: 'loading',
-          token,
+          type: 'cloudInitialSync',
+          step: 'choose',
           errorMessage: null,
         });
-        const res = await this.#cloudClient.previewSessionInvite(token);
-        this.#activeModal = {
-          type: 'inviteReceive',
-          step: 'preview',
-          token,
-          preview: res.invite,
-          errorMessage: null,
-        };
-        return res;
-      },
-      { modalErrorTarget: 'inviteReceive' }
+        this.showToast(msg, { isError: true });
+        return { mode: 'pendingInitialSync', sessionId, inspected };
+      }
+      if (!this.isCloudSyncActive()) {
+        throw new Error(
+          'クラウド同期が有効でないため参加中の対局を開けませんでした。アカウント設定を確認してください。'
+        );
+      }
+
+      this.#pendingShareToken = null;
+      this.#pendingShareClaimAfterLogin = false;
+      this.#readOnlyShareState = null;
+
+      if (
+        (!this.#store.sessions().has(sessionId) ||
+          this.#cloudClient.sessionMeta(sessionId) === null) &&
+        this.#pendingMutationQueue.count() === 0
+      ) {
+        const bootstrap = await this.#cloudClient.getBootstrap();
+        this.applyBootstrapToLocalStore(bootstrap);
+      }
+      if (!this.#store.sessions().has(sessionId)) {
+        throw new Error('参加中の対象対局をローカルへ同期できませんでした。未送信の変更を同期してから再度お試しください。');
+      }
+      this.#store.selectSession(sessionId);
+      this.resetInlineDraftForCurrentSession();
+      if (this.#activeModal !== null) {
+        this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
+      }
+      this.setActiveScreen('00100');
+      this.showToast('参加中の対局を開きました。');
+      return { mode: 'participant', sessionId, inspected };
+    }
+
+    const readOnlyStore = this.#cloudClient.buildReadOnlyStoreFromPublicShare(inspected.session);
+    let returnScreen = this.#readOnlyShareState?.returnScreen ?? this.#activeScreen;
+    const returnLedgerTab = this.#readOnlyShareState?.returnLedgerTab ?? this.#activeLedgerTab;
+    if (
+      (returnScreen === '00100' || returnScreen === '00200') &&
+      this.#store.currentSession() === null
+    ) {
+      returnScreen = '00500';
+    }
+
+    this.#pendingShareToken = null;
+    this.#pendingShareClaimAfterLogin = false;
+    this.#readOnlyShareState = {
+      token,
+      store: readOnlyStore,
+      sessionId,
+      publicShare: inspected.publicShare,
+      claimableGuestSlots: inspected.claimableGuestSlots,
+      returnScreen,
+      returnLedgerTab,
+    };
+
+    if (this.#activeModal !== null) {
+      this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
+    }
+    this.setActiveScreen('00100');
+
+    if (
+      options.openGuestJoinModal === true &&
+      this.isCloudSyncActive() &&
+      inspected.publicShare.guestJoinEnabled === true &&
+      inspected.claimableGuestSlots.length > 0
+    ) {
+      this.openModal({
+        type: 'publicShareJoin',
+        step: 'select',
+        token,
+        sessionDate: readOnlyStore.currentSession()?.date() ?? '',
+        claimableGuestSlots: inspected.claimableGuestSlots.map((s) => ({ ...s })),
+        selectedSlotNo: inspected.claimableGuestSlots[0].slotNo,
+        claimResult: null,
+        friendRequestSent: false,
+        errorMessage: null,
+      });
+    }
+
+    return { mode: 'readOnly', sessionId, inspected };
+  }
+
+  /**
+   * 共有 URL または共有トークンから対局を開き（`GET /api/v1/public-shares/:publicToken`）、既参加対局なら通常編集画面を、未参加（未ログイン含む）なら閲覧専用画面を開く（`RULE-00900-001`・`RULE-CLD-011`）。
+   * Universal Links・初期 URL・`00500` の `共有URLを開く` モーダルすべてを本メソッドへ一本化する。
+   * @param {string} rawInputOrToken 共有 URL または公開共有トークン
+   * @param {{ parseInput?: boolean, openGuestJoinModal?: boolean, modalErrorTarget?: 'publicShareOpen'|null }} [options] 実行オプション
+   * @returns {Promise<any>} 実行結果
+   */
+  async openPublicShareByToken(rawInputOrToken, options = {}) {
+    const modalErrorTarget =
+      options.modalErrorTarget !== undefined
+        ? options.modalErrorTarget
+        : this.#activeModal?.type === 'publicShareOpen'
+          ? 'publicShareOpen'
+          : null;
+    return this.runCloudAction(
+      () => this.executeOpenPublicShare(rawInputOrToken, options),
+      { modalErrorTarget }
     );
   }
 
   /**
-   * プレビュー表示中の対局招待を受取確定（`POST /api/v1/invites/:inviteToken/claim`）し、確定対局をローカル反映して後続導線を表示する（`RULE-CLD-011`）。
+   * 閲覧専用画面のゲスト枠参加モーダルで選択したゲスト枠を自分のアカウントへ引き継ぎ確定（`POST /api/v1/public-shares/:publicToken/claim`）し、
+   * 通常対局へ取り込んでワンタップフレンド申請・過去一括引き継ぎ案内を表示する（`RULE-CLD-011`）。
    * @returns {Promise<any>} 実行結果
    */
-  async handleClaimSessionInvite() {
-    if (!this.#activeModal || this.#activeModal.type !== 'inviteReceive' || !this.#activeModal.token) {
+  async handleClaimPublicShare() {
+    if (
+      !this.#activeModal ||
+      this.#activeModal.type !== 'publicShareJoin' ||
+      this.#activeModal.step !== 'select'
+    ) {
       return null;
     }
     const token = this.#activeModal.token;
+    const slotNo = Number(this.#activeModal.selectedSlotNo);
     return this.runCloudAction(
       async () => {
-        const result = await this.#cloudClient.claimSessionInvite(token);
-        this.#pendingInviteToken = null;
+        if (!Number.isSafeInteger(slotNo) || slotNo < 1 || slotNo > 6) {
+          throw new Error('引き継ぐゲスト枠を選択してください。');
+        }
+        const result = await this.#cloudClient.claimPublicShare(token, { slotNo });
+        this.#pendingShareToken = null;
+        this.#pendingShareClaimAfterLogin = false;
+        this.#readOnlyShareState = null;
         this.#cloudClient.applySessionSnapshotToStore(this.#store, result.session);
         this.#store.selectSession(result.session.gameSessionId);
         this.resetInlineDraftForCurrentSession();
+        this.setActiveScreen('00100');
         this.#activeModal = {
-          type: 'inviteReceive',
+          type: 'publicShareJoin',
           step: 'claimed',
           token,
+          sessionDate: result.session.gameDate,
+          claimableGuestSlots: [],
+          selectedSlotNo: slotNo,
           claimResult: result,
           friendRequestSent: false,
           errorMessage: null,
         };
-        this.showToast('対局招待を受け取り、ローカルへ反映しました。');
+        this.showToast('ゲスト枠を引き継ぎ、共有対局へ参加しました。');
         return result;
       },
-      { modalErrorTarget: 'inviteReceive' }
+      { modalErrorTarget: 'publicShareJoin' }
     );
   }
 
@@ -14532,6 +15442,7 @@ export class JanboApp {
           },
         });
       } else if (action === 'select-session-game-format' && this.#activeModal.type === 'session') {
+        if (this.#isSubmitting) return;
         if (this.#activeModal.gameFormatLocked || this.#activeModal.inputModeLocked) {
           return;
         }
@@ -14558,6 +15469,7 @@ export class JanboApp {
         }
         this.renderModal();
       } else if (action === 'select-session-input-mode' && this.#activeModal.type === 'session') {
+        if (this.#isSubmitting) return;
         if (this.#activeModal.inputModeLocked || this.#activeModal.gameFormatLocked) {
           return;
         }
@@ -14586,6 +15498,7 @@ export class JanboApp {
         }
         this.renderModal();
       } else if (action === 'open-session-rule-adjust' && this.#activeModal.type === 'session') {
+        if (this.#isSubmitting) return;
         if (this.#activeModal.inputMode !== 'raw') return;
         this.syncSessionModalFieldsFromDom();
         const baseRule = this.#store.rules().getById(this.#activeModal.ruleId);
@@ -14598,6 +15511,7 @@ export class JanboApp {
         };
         this.renderModal();
       } else if (action === 'open-session-member-picker' && this.#activeModal.type === 'session') {
+        if (this.#isSubmitting) return;
         this.syncSessionModalFieldsFromDom();
         const parentSessionModal = this.#activeModal;
         this.#activeModal = {
@@ -14700,6 +15614,7 @@ export class JanboApp {
         action === 'toggle-modal-player' &&
         (this.#activeModal.type === 'session' || this.#activeModal.type === 'sessionMemberPicker')
       ) {
+        if (this.#isSubmitting) return;
         const formatSource =
           this.#activeModal.type === 'session'
             ? this.#activeModal.gameFormat
@@ -14810,6 +15725,32 @@ export class JanboApp {
         this.#activeModal.mode === 'edit'
       ) {
         this.#lastExportPromise = this.exportSessionJson(target.dataset.sessionId);
+      } else if (
+        action === 'open-public-share-modal' &&
+        this.#activeModal.type === 'session' &&
+        this.#activeModal.mode === 'edit'
+      ) {
+        const sid = String(target.dataset.sessionId ?? this.#activeModal.sessionId ?? '').trim();
+        if (!this.isCloudSyncActive() || !sid || this.#cloudClient.sessionMeta(sid) === null) {
+          throw new Error('対局共有を設定できるクラウド対局ではありません。');
+        }
+        this.openModal({
+          type: 'publicShare',
+          sessionId: sid,
+          confirmRotate: false,
+          errorMessage: null,
+          noticeMessage: null,
+        });
+      } else if (
+        action === 'manual-resync-session' &&
+        this.#activeModal.type === 'session' &&
+        this.#activeModal.mode === 'edit'
+      ) {
+        if (this.#isSubmitting || this.#pendingMutationQueue.isFlushing()) {
+          return;
+        }
+        this.closeModal({ deferPwaReload: true, closeAll: true });
+        void this.flushPendingMutations({ userInitiated: true });
       } else if (action === 'confirm-delete-player' && this.#activeModal.type === 'editPlayer') {
         this.openConfirmDeletePlayerModal(target.dataset.playerId);
       } else if (action === 'confirm-delete-rule' && this.#activeModal.type === 'rule' && this.#activeModal.mode === 'edit') {
@@ -14832,8 +15773,20 @@ export class JanboApp {
         void this.handleAccountDeleteExecute();
       } else if (action === 'copy-friend-code' && this.#activeModal.type === 'friendCodeQr') {
         this.copyTextWithFallback(this.#activeModal.friendCode, 'フレンドコード');
-      } else if (action === 'clear-friend-alias' && this.#activeModal.type === 'friendAlias') {
+      } else if (action === 'clear-friend-alias' && this.#activeModal.type === 'friendDetail') {
         void this.handleUpdateFriendAlias(this.#activeModal.userId, null);
+      } else if (action === 'friend-detail-remove' && this.#activeModal.type === 'friendDetail') {
+        this.openConfirmRemoveFriendModal(
+          target.dataset.userId ?? this.#activeModal.userId,
+          target.dataset.displayName ?? '',
+          Number(target.dataset.lockVersion)
+        );
+      } else if (action === 'friend-detail-block' && this.#activeModal.type === 'friendDetail') {
+        this.openConfirmBlockFriendModal(
+          target.dataset.userId ?? this.#activeModal.userId,
+          target.dataset.displayName ?? '',
+          Number(target.dataset.lockVersion)
+        );
       } else if (
         action === 'resolve-conflict-accept-server' &&
         this.#activeModal.type === 'syncConflict'
@@ -14845,34 +15798,6 @@ export class JanboApp {
       ) {
         void this.handleResolveConflictOverwrite();
       } else if (
-        action === 'issue-session-invite' &&
-        this.#activeModal.type === 'sessionInvite'
-      ) {
-        void this.handleIssueSessionInvite(
-          target.dataset.sessionId ?? this.#activeModal.sessionId,
-          Number(target.dataset.slotNo)
-        );
-      } else if (
-        action === 'copy-session-invite-url' &&
-        this.#activeModal.type === 'sessionInvite'
-      ) {
-        const sid = target.dataset.sessionId ?? this.#activeModal.sessionId;
-        const slotNo = Number(target.dataset.slotNo);
-        const cached = this.#issuedSessionInvites.get(`${sid}:${slotNo}`);
-        if (!cached || !cached.inviteUrl) {
-          throw new Error('コピー対象の招待 URL が見つかりません。再発行してください。');
-        }
-        this.copyTextWithFallback(cached.inviteUrl, '対局招待URL');
-      } else if (
-        action === 'revoke-session-invite' &&
-        this.#activeModal.type === 'sessionInvite'
-      ) {
-        void this.handleRevokeSessionInvite(
-          target.dataset.sessionId ?? this.#activeModal.sessionId,
-          Number(target.dataset.slotNo),
-          Number(target.dataset.lockVersion)
-        );
-      } else if (
         action === 'toggle-public-share' &&
         this.#activeModal.type === 'publicShare'
       ) {
@@ -14880,16 +15805,23 @@ export class JanboApp {
         const nextEnabled = target.dataset.nextEnabled === 'true';
         void this.handleTogglePublicShare(sid, nextEnabled);
       } else if (
+        action === 'toggle-public-share-guest-join' &&
+        this.#activeModal.type === 'publicShare'
+      ) {
+        const sid = target.dataset.sessionId ?? this.#activeModal.sessionId;
+        const nextGuestJoin = target.dataset.nextGuestJoin === 'true';
+        void this.handleTogglePublicShareGuestJoin(sid, nextGuestJoin);
+      } else if (
         action === 'copy-public-share-url' &&
         this.#activeModal.type === 'publicShare'
       ) {
         const sid = target.dataset.sessionId ?? this.#activeModal.sessionId;
         const meta = this.#cloudClient.sessionMeta(sid);
         if (!meta || !meta.publicShare || meta.publicShare.publicEnabled !== true) {
-          throw new Error('コピー対象の閲覧共有 URL が公開されていません。');
+          throw new Error('コピー対象の共有 URL が公開されていません。');
         }
         const shareUrl = this.resolvePublicShareUrl(sid, meta.publicShare);
-        this.copyTextWithFallback(shareUrl, '閲覧共有URL');
+        this.copyTextWithFallback(shareUrl, '対局共有URL');
       } else if (
         action === 'confirm-rotate-public-share' &&
         this.#activeModal.type === 'publicShare'
@@ -14921,42 +15853,22 @@ export class JanboApp {
         const sid = target.dataset.sessionId ?? this.#activeModal.sessionId;
         void this.handleRotatePublicShare(sid);
       } else if (
-        action === 'dismiss-pending-invite' &&
-        this.#activeModal.type === 'inviteReceive'
-      ) {
-        this.#pendingInviteToken = null;
-        this.closeModal();
-      } else if (
-        action === 'go-account-login-for-invite' &&
-        this.#activeModal.type === 'inviteReceive'
-      ) {
-        this.closeModal({ deferPwaReload: true });
-        this.setActiveScreen('00400');
-        this.setActiveLedgerTab('account');
-        this.render();
-      } else if (
-        action === 'execute-claim-session-invite' &&
-        this.#activeModal.type === 'inviteReceive'
-      ) {
-        void this.handleClaimSessionInvite();
-      } else if (
-        action === 'invite-send-friend-request' &&
-        this.#activeModal.type === 'inviteReceive'
+        action === 'public-share-send-friend-request' &&
+        this.#activeModal.type === 'publicShareJoin'
       ) {
         void this.handleSendFriendRequest(target.dataset.friendCode ?? '', {
-          fromInviteModal: true,
+          fromPublicShareJoinModal: true,
         });
       } else if (
-        action === 'invite-go-account-claims' &&
-        this.#activeModal.type === 'inviteReceive'
+        action === 'public-share-go-account-claims' &&
+        this.#activeModal.type === 'publicShareJoin'
       ) {
         this.closeModal({ deferPwaReload: true });
-        this.setActiveScreen('00400');
-        this.setActiveLedgerTab('account');
+        this.setActiveScreen('00400', { ledgerTab: 'account' });
         this.render();
       } else if (
-        action === 'open-claimed-session' &&
-        this.#activeModal.type === 'inviteReceive'
+        action === 'open-claimed-public-share-session' &&
+        this.#activeModal.type === 'publicShareJoin'
       ) {
         const sid = String(target.dataset.sessionId ?? '').trim();
         if (sid && this.#store.sessions().has(sid)) {
@@ -14965,6 +15877,58 @@ export class JanboApp {
         }
         this.closeModal({ deferPwaReload: true });
         this.setActiveScreen('00100');
+        this.render();
+      } else if (
+        action === 'open-duplicate-shared-session' &&
+        this.#activeModal.type === 'duplicateSharedSession'
+      ) {
+        this.handleOpenDuplicateSharedSession(target.dataset.sessionId ?? '');
+      } else if (
+        action === 'create-duplicate-shared-session-anyway' &&
+        this.#activeModal.type === 'duplicateSharedSession'
+      ) {
+        void this.handleCloudCreateSession(this.#activeModal.parentSessionModal, {
+          skipDuplicateCheck: true,
+        });
+      } else if (
+        action === 'guest-claim-back' &&
+        this.#activeModal.type === 'guestClaimCreate'
+      ) {
+        if (this.#isSubmitting) return;
+        this.#activeModal.step = 'select';
+        this.#activeModal.errorMessage = null;
+        this.renderModal();
+      } else if (
+        action === 'guest-claim-submit' &&
+        this.#activeModal.type === 'guestClaimCreate'
+      ) {
+        void this.handleCreateGuestClaim(
+          this.#activeModal.guestPlayerId,
+          this.#activeModal.targetUserId
+        );
+      } else if (
+        action === 'initial-self-apple-login' &&
+        this.#activeModal.type === 'initialSelf'
+      ) {
+        void this.handleAccountAppleAuth({
+          linkToCurrentUser: false,
+          modalErrorTarget: 'initialSelf',
+        });
+      } else if (
+        action === 'initial-self-retry-bootstrap' &&
+        this.#activeModal.type === 'initialSelf'
+      ) {
+        void this.runCloudAction(() => this.completeCloudLoginFlow(), {
+          modalErrorTarget: 'initialSelf',
+        });
+      } else if (
+        action === 'initial-self-email-login' &&
+        this.#activeModal.type === 'initialSelf'
+      ) {
+        if (this.#isSubmitting) return;
+        this.closeModal({ deferPwaReload: true });
+        this.setActiveScreen('00400');
+        this.setActiveLedgerTab('account');
         this.render();
       }
     } catch (err) {
@@ -15087,9 +16051,21 @@ export class JanboApp {
       this.renderModal();
       return;
     }
-    if (this.#activeModal?.type === 'friendAlias' && target?.name === 'aliasName') {
+    if (this.#activeModal?.type === 'friendDetail' && target?.name === 'aliasName') {
       this.#activeModal.draftAlias = String(target.value ?? '');
       this.#activeModal.errorMessage = null;
+      return;
+    }
+    if (
+      this.#activeModal?.type === 'publicShareJoin' &&
+      target?.dataset?.action === 'select-public-share-slot'
+    ) {
+      const nextSlot = Number(target.value);
+      if (Number.isSafeInteger(nextSlot) && nextSlot >= 1 && nextSlot <= 6) {
+        this.#activeModal.selectedSlotNo = nextSlot;
+        this.#activeModal.errorMessage = null;
+        this.renderModal();
+      }
       return;
     }
     const numericMode = target?.dataset?.numericMode;
@@ -15106,6 +16082,7 @@ export class JanboApp {
       return;
     }
     if (this.#activeModal?.type === 'session' && target?.dataset?.action === 'change-session-rule') {
+      if (this.#isSubmitting) return;
       const nextRuleId = String(target.value ?? '');
       if (nextRuleId !== this.#activeModal.ruleId) {
         this.#activeModal.ruleId = nextRuleId;
@@ -15209,6 +16186,14 @@ export class JanboApp {
       }
       return;
     }
+    if (this.#activeModal?.type === 'guestClaimCreate') {
+      if (target?.name === 'guestPlayerId') {
+        this.#activeModal.guestPlayerId = String(target.value ?? '');
+      } else if (target?.name === 'targetUserId') {
+        this.#activeModal.targetUserId = String(target.value ?? '');
+      }
+      return;
+    }
     if (this.#activeModal?.type === 'rule' && target.closest('form[data-modal-form="rule"]')) {
       this.updateRuleModalPreview();
       return;
@@ -15273,15 +16258,57 @@ export class JanboApp {
     if (!formType || !this.#activeModal) return;
     event.preventDefault();
 
-    if (formType === 'invite-token-preview' && this.#activeModal.type === 'inviteReceive') {
+    if (formType === 'guest-claim-select' && this.#activeModal.type === 'guestClaimCreate') {
       const fd = new FormData(form);
-      const rawInput = String(fd.get('inviteInput') ?? '');
-      this.#activeModal.rawInput = rawInput;
-      void this.openInviteReceiveModalWithToken(rawInput);
+      const guestPlayerId = String(fd.get('guestPlayerId') ?? '').trim();
+      const targetUserId = String(fd.get('targetUserId') ?? '').trim();
+      const guestExists = this.#cloudClient
+        .guestsMeta()
+        .some((g) => g.linkedUserId === null && g.guestPlayerId === guestPlayerId);
+      const friendExists = this.#cloudClient
+        .friends()
+        .some(
+          (f) =>
+            f.friendStatus === 'ACCEPTED' &&
+            f.counterpartUser &&
+            f.counterpartUser.userId === targetUserId
+        );
+      if (!guestExists || !friendExists) {
+        this.#activeModal.errorMessage =
+          '有効な未引き継ぎゲストと引き継ぎ先フレンドを選択してください。';
+        this.renderModal();
+        return;
+      }
+      this.#activeModal.guestPlayerId = guestPlayerId;
+      this.#activeModal.targetUserId = targetUserId;
+      this.#activeModal.step = 'confirm';
+      this.#activeModal.errorMessage = null;
+      this.renderModal();
       return;
     }
 
-    if (formType === 'friend-alias' && this.#activeModal.type === 'friendAlias') {
+    if (formType === 'public-share-open' && this.#activeModal.type === 'publicShareOpen') {
+      const fd = new FormData(form);
+      const rawInput = String(fd.get('shareInput') ?? '');
+      this.#activeModal.rawInput = rawInput;
+      void this.openPublicShareByToken(rawInput, {
+        parseInput: true,
+        modalErrorTarget: 'publicShareOpen',
+      });
+      return;
+    }
+
+    if (formType === 'public-share-join' && this.#activeModal.type === 'publicShareJoin') {
+      const fd = new FormData(form);
+      const formSlot = Number(fd.get('slotNo'));
+      if (Number.isSafeInteger(formSlot) && formSlot >= 1 && formSlot <= 6) {
+        this.#activeModal.selectedSlotNo = formSlot;
+      }
+      void this.handleClaimPublicShare();
+      return;
+    }
+
+    if (formType === 'friend-detail-alias' && this.#activeModal.type === 'friendDetail') {
       const fd = new FormData(form);
       const rawAlias = String(fd.get('aliasName') ?? '');
       this.#activeModal.draftAlias = rawAlias;
@@ -15312,6 +16339,7 @@ export class JanboApp {
       this.#activeModal.mode === 'create' &&
       this.isCloudSyncActive()
     ) {
+      if (this.#isSubmitting) return;
       this.syncSessionModalFieldsFromDom();
       void this.handleCloudCreateSession(this.#activeModal);
       return;
@@ -15327,6 +16355,11 @@ export class JanboApp {
 
     try {
       if (formType === 'initial-self') {
+        if (this.#cloudClient.isAuthenticated()) {
+          throw new Error(
+            'ログイン済みのためローカル登録は実行できません。クラウドデータの読込を再試行してください。'
+          );
+        }
         const fd = new FormData(form);
         const rawName = String(fd.get('name') ?? '');
         this.#activeModal.name = rawName;

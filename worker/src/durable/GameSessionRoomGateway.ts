@@ -1,12 +1,11 @@
 import { ApiError, type ApiErrorStatus } from '../errors/ApiError.js';
 import type { SessionMutationOutcome } from '../services/GameSessionService.js';
 import type {
-  ClaimSessionInviteOutcome,
-  IssueSessionInviteOutcome,
-  RevokeSessionInviteOutcome,
-} from '../services/SessionInviteService.js';
-import type { PublicShareMutationOutcome } from '../services/SessionPublicShareService.js';
+  ClaimPublicShareOutcome,
+  PublicShareMutationOutcome,
+} from '../services/SessionPublicShareService.js';
 import { RoomMutationOutcomePacket } from './RoomMutationOutcomePacket.js';
+import { RoomPublicShareClaimOutcomePacket } from './RoomPublicShareClaimOutcomePacket.js';
 
 const ROOM_INTERNAL_ORIGIN = 'https://game-session-room.internal';
 
@@ -18,9 +17,7 @@ export const ROOM_INTERNAL_PATHS = {
   MUTATE: '/internal/mutate',
   PUBLIC_SHARE_UPSERT: '/internal/public-share',
   PUBLIC_SHARE_ROTATE: '/internal/public-share/rotate',
-  INVITE_ISSUE: '/internal/invites/issue',
-  INVITE_REVOKE: '/internal/invites/revoke',
-  INVITE_CLAIM: '/internal/invites/claim',
+  PUBLIC_SHARE_CLAIM: '/internal/public-share/claim',
   BROADCAST_REFRESH: '/internal/broadcast-refresh',
   USER_WITHDRAWN: '/internal/user-withdrawn',
 } as const;
@@ -209,128 +206,27 @@ export class GameSessionRoomGateway {
   }
 
   /**
-   * 共有対局のゲスト枠招待発行を DO の runSerialized 内で原子実行・即時配信する。
-   *
-   * @param gameSessionId 対象対局セッション ID
-   * @param userId 認証済みユーザー ID
-   * @param slotNo 対象参加枠番号
-   * @returns 検証済みの招待発行結果
-   */
-  async issueInvite(
-    gameSessionId: string,
-    userId: string,
-    slotNo: number,
-  ): Promise<IssueSessionInviteOutcome> {
-    const parsed = await this.postInternalJson(
-      gameSessionId,
-      ROOM_INTERNAL_PATHS.INVITE_ISSUE,
-      userId,
-      { slotNo },
-    );
-    if (
-      typeof parsed !== 'object' ||
-      parsed === null ||
-      Array.isArray(parsed) ||
-      typeof (parsed as Record<string, unknown>).invite !== 'object' ||
-      (parsed as Record<string, unknown>).invite === null
-    ) {
-      throw new ApiError(
-        500,
-        'ROOM_STATE_CORRUPTED',
-        '共有対局ルームの招待発行応答構造が不正です。',
-      );
-    }
-    const invite = (parsed as Record<string, unknown>).invite as Record<string, unknown>;
-    if (
-      invite.gameSessionId !== gameSessionId ||
-      invite.inviteStatus !== 'OPEN' ||
-      typeof invite.inviteToken !== 'string' ||
-      typeof invite.inviteUrl !== 'string'
-    ) {
-      throw new ApiError(
-        500,
-        'ROOM_STATE_CORRUPTED',
-        '共有対局ルームの招待発行応答項目が破損しています。',
-      );
-    }
-    return parsed as IssueSessionInviteOutcome;
-  }
-
-  /**
-   * 共有対局のゲスト枠招待取消を DO の runSerialized 内で原子実行・即時配信する。
-   *
-   * @param gameSessionId 対象対局セッション ID
-   * @param userId 認証済みユーザー ID
-   * @param slotNo 対象参加枠番号
-   * @param baseVersion 期待楽観ロックバージョン（任意）
-   * @returns 検証済みの招待取消結果
-   */
-  async revokeInvite(
-    gameSessionId: string,
-    userId: string,
-    slotNo: number,
-    baseVersion: number | null,
-  ): Promise<RevokeSessionInviteOutcome> {
-    const parsed = await this.postInternalJson(
-      gameSessionId,
-      ROOM_INTERNAL_PATHS.INVITE_REVOKE,
-      userId,
-      { slotNo, baseVersion },
-    );
-    if (
-      typeof parsed !== 'object' ||
-      parsed === null ||
-      Array.isArray(parsed) ||
-      (parsed as Record<string, unknown>).revoked !== true ||
-      (parsed as Record<string, unknown>).inviteStatus !== 'REVOKED' ||
-      (parsed as Record<string, unknown>).gameSessionId !== gameSessionId
-    ) {
-      throw new ApiError(
-        500,
-        'ROOM_STATE_CORRUPTED',
-        '共有対局ルームの招待取消応答構造が不正です。',
-      );
-    }
-    return parsed as RevokeSessionInviteOutcome;
-  }
-
-  /**
-   * 対局招待受取確定を対象対局 DO の runSerialized 内で原子実行・SQLite 冪等・即時配信する。
+   * 共有 URL からのゲスト枠参加確定を対象対局 DO の runSerialized 内で原子実行・SQLite 冪等・即時配信する。
    *
    * @param gameSessionId 対象対局セッション ID
    * @param userId 認証済み受取ユーザー ID
-   * @param inviteToken 平文招待トークン
-   * @param rawBody リクエストボディ JSON（mutationId を含む）
-   * @returns 検証済みの招待受取結果
+   * @param publicToken 公開トークン
+   * @param rawBody リクエストボディ JSON（slotNo・mutationId を含む）
+   * @returns 検証済みのゲスト枠参加確定結果
    */
-  async claimInvite(
+  async claimPublicShare(
     gameSessionId: string,
     userId: string,
-    inviteToken: string,
+    publicToken: string,
     rawBody: unknown,
-  ): Promise<ClaimSessionInviteOutcome> {
+  ): Promise<ClaimPublicShareOutcome> {
     const parsed = await this.postInternalJson(
       gameSessionId,
-      ROOM_INTERNAL_PATHS.INVITE_CLAIM,
+      ROOM_INTERNAL_PATHS.PUBLIC_SHARE_CLAIM,
       userId,
-      { inviteToken, body: rawBody },
+      { publicToken, body: rawBody },
     );
-    if (
-      typeof parsed !== 'object' ||
-      parsed === null ||
-      Array.isArray(parsed) ||
-      (parsed as Record<string, unknown>).inviteStatus !== 'CLAIMED' ||
-      typeof (parsed as Record<string, unknown>).mutationId !== 'string' ||
-      typeof (parsed as Record<string, unknown>).session !== 'object' ||
-      (parsed as Record<string, unknown>).session === null
-    ) {
-      throw new ApiError(
-        500,
-        'ROOM_STATE_CORRUPTED',
-        '共有対局ルームの招待受取応答構造が不正です。',
-      );
-    }
-    return parsed as ClaimSessionInviteOutcome;
+    return new RoomPublicShareClaimOutcomePacket(parsed).toOutcome();
   }
 
   /**
@@ -396,12 +292,13 @@ export class GameSessionRoomGateway {
     if (
       typeof shareRecord.publicToken !== 'string' ||
       typeof shareRecord.publicEnabled !== 'boolean' ||
+      typeof shareRecord.guestJoinEnabled !== 'boolean' ||
       typeof shareRecord.lockVersion !== 'number'
     ) {
       throw new ApiError(
         500,
         'ROOM_STATE_CORRUPTED',
-        '共有対局ルームの閲覧共有レコード構造が破損しています。',
+        '共有対局ルームの対局共有レコード構造が破損しています。',
       );
     }
     return raw as PublicShareMutationOutcome;

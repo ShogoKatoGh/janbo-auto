@@ -1,7 +1,7 @@
-import { GameFormat, ScoringRuleList } from '../domain/index.js';
+import { GameFormat, JanboStore, ScoringRuleList } from '../domain/index.js';
 
 /**
- * 雀卓のクラウド認証・アカウント管理・台帳/対局/フレンド/引き継ぎ/招待 API 通信およびメタデータ同期を担うクライアントクラスである。
+ * 雀卓のクラウド認証・アカウント管理・台帳/対局/フレンド/引き継ぎ/対局共有 API 通信およびメタデータ同期を担うクライアントクラスである。
  * Access Token はメモリ上のみで保持し、Refresh Token のみを指定ストレージへ保管する。
  * `file:` プロトコル実行時は外部通信をすべて遮断し、API エラーおよび 401 リフレッシュ失敗時は暗黙補完せず明示エラーを送出する。
  */
@@ -48,6 +48,8 @@ export class CloudSyncClient {
   #refreshPromise;
   /** @type {number} */
   #mutationSeq;
+  /** @type {number|null} */
+  #lastBootstrapSyncedAt;
 
   /**
    * 通信設定・トークン保管先・実行ロケーション・Apple 認証プロバイダを受け取りクラウド同期クライアントを生成する。
@@ -130,6 +132,7 @@ export class CloudSyncClient {
     this.#guestClaims = [];
     this.#refreshPromise = null;
     this.#mutationSeq = 1;
+    this.#lastBootstrapSyncedAt = null;
 
     // file: 環境では起動時にリフレッシュトークンを読み出さず完全オフライン状態を維持する
     if (!this.isFileProtocol() && this.#tokenStorage) {
@@ -173,11 +176,15 @@ export class CloudSyncClient {
   }
 
   /**
-   * メモリ上に有効な Access Token とアカウント情報を保持してログイン済みであるかを返す。
-   * @returns {boolean} ログイン済みであれば `true`
+   * アカウント情報を保持し、メモリ上の Access Token または保管済み Refresh Token によりログイン継続状態であるかを返す。
+   * `401` 失効時は `clearSession()` でアカウント情報・トークン双方を破棄するため `false` となり、一時的な通信障害で Access Token のみ失効した場合はログイン継続状態（`true`）を維持する。
+   * @returns {boolean} ログイン継続状態であれば `true`
    */
   isAuthenticated() {
-    return this.#accessToken !== null && this.#accountDetails !== null;
+    return (
+      this.#accountDetails !== null &&
+      (this.#accessToken !== null || this.hasStoredRefreshToken())
+    );
   }
 
   /**
@@ -238,6 +245,14 @@ export class CloudSyncClient {
     return this.#accountDetails
       ? this.#accountDetails.authProviders.map((provider) => ({ ...provider }))
       : [];
+  }
+
+  /**
+   * 最新の `getBootstrap()` 完了時刻（`Date.now()` エポックミリ秒）を返す。未取得またはセッション破棄後は `null` を返す。
+   * @returns {number|null} 最終 bootstrap 同期時刻（エポックミリ秒）または `null`
+   */
+  lastBootstrapSyncedAt() {
+    return this.#lastBootstrapSyncedAt;
   }
 
   /**
@@ -351,6 +366,7 @@ export class CloudSyncClient {
     this.#sessionsMeta.clear();
     this.#friends = [];
     this.#guestClaims = [];
+    this.#lastBootstrapSyncedAt = null;
     this.persistRefreshToken(null);
   }
 
@@ -432,13 +448,15 @@ export class CloudSyncClient {
 
   /**
    * 共通 JSON HTTP リクエストを実行する。
-   * 認証必須リクエストで `401 Unauthorized` を受け取った場合は、Refresh Token による1回限りのリフレッシュ後に元のリクエストを再試行する。
+   * 認証必須リクエスト（`requiresAuth: true`）または任意認証リクエスト（`optionalAuth: true` かつ Access Token 保有時）で `401 Unauthorized` を受け取った場合は、
+   * Refresh Token による1回限りのリフレッシュ後に元のリクエストを再試行する。
    * @param {{
    *   method: 'GET'|'POST'|'PUT'|'PATCH'|'DELETE',
    *   pathname: string,
    *   body?: unknown,
    *   bodyFactory?: (() => unknown)|null,
    *   requiresAuth?: boolean,
+   *   optionalAuth?: boolean,
    *   retriedAfterRefresh?: boolean
    * }} params リクエスト仕様
    * @returns {Promise<any>} 応答 JSON
@@ -451,6 +469,7 @@ export class CloudSyncClient {
       body,
       bodyFactory = null,
       requiresAuth = false,
+      optionalAuth = false,
       retriedAfterRefresh = false,
     } = params;
 
@@ -463,6 +482,7 @@ export class CloudSyncClient {
           body,
           bodyFactory,
           requiresAuth,
+          optionalAuth,
           retriedAfterRefresh: true,
         });
       }
@@ -474,10 +494,31 @@ export class CloudSyncClient {
       );
     }
 
+    if (
+      !requiresAuth &&
+      optionalAuth &&
+      this.#accessToken === null &&
+      !retriedAfterRefresh &&
+      this.hasStoredRefreshToken() &&
+      this.#accountDetails !== null
+    ) {
+      await this.refreshSession();
+      return this.requestJson({
+        method,
+        pathname,
+        body,
+        bodyFactory,
+        requiresAuth,
+        optionalAuth,
+        retriedAfterRefresh: true,
+      });
+    }
+
     const headers = {
       Accept: 'application/json',
     };
-    if (requiresAuth && this.#accessToken !== null) {
+    const shouldAttachAuth = (requiresAuth || optionalAuth) && this.#accessToken !== null;
+    if (shouldAttachAuth) {
       headers.Authorization = `Bearer ${this.#accessToken}`;
     }
 
@@ -505,7 +546,7 @@ export class CloudSyncClient {
       );
     }
 
-    if (response.status === 401 && requiresAuth && !retriedAfterRefresh) {
+    if (response.status === 401 && shouldAttachAuth && !retriedAfterRefresh) {
       if (!this.hasStoredRefreshToken()) {
         this.clearSession();
         return this.parseJsonResponse(response);
@@ -517,6 +558,7 @@ export class CloudSyncClient {
         body,
         bodyFactory,
         requiresAuth,
+        optionalAuth,
         retriedAfterRefresh: true,
       });
     }
@@ -846,7 +888,7 @@ export class CloudSyncClient {
   }
 
   /**
-   * 5段階アカウント削除（`DELETE /api/v1/account`）を実行し、確定後にローカル認証・同期状態を即時破棄する。
+   * 4段階アカウント削除（`DELETE /api/v1/account`）を実行し、確定後にローカル認証・同期状態を即時破棄する。
    * Apple 失効失敗（503）やバージョン競合（409）時は状態を握り潰さず例外を送出する。
    * @param {number|null} [baseVersion] クライアント保持の `lockVersion`
    * @returns {Promise<{ deleted: true, deletedAt: string }>} 削除完了結果
@@ -944,6 +986,7 @@ export class CloudSyncClient {
       authProviders: result.account.authProviders.map((provider) => ({ ...provider })),
     };
     this.applyBootstrapMetadata(result);
+    this.#lastBootstrapSyncedAt = Date.now();
     return result;
   }
 
@@ -1601,9 +1644,6 @@ export class CloudSyncClient {
       createdUserId: cloudSession.createdUserId,
       lockVersion: cloudSession.lockVersion,
       participants: sortedParticipants,
-      openInvites: Array.isArray(cloudSession.openInvites)
-        ? JSON.parse(JSON.stringify(cloudSession.openInvites))
-        : [],
       publicShare:
         cloudSession.publicShare && typeof cloudSession.publicShare === 'object'
           ? JSON.parse(JSON.stringify(cloudSession.publicShare))
@@ -2512,10 +2552,20 @@ export class CloudSyncClient {
   // =========================================================================
 
   /**
-   * ログイン本人が参照可能な全 ACTIVE 対局一覧（`GET /api/v1/sessions`）を取得し `#sessionsMeta` を同期する。
+   * ログイン本人が参照可能な全 ACTIVE 対局一覧（`GET /api/v1/sessions`）を取得する。
+   * `syncMetadata === true`（既定）時は全件検証後に `#sessionsMeta` を最新一覧へ同期し、
+   * `syncMetadata === false` 時は `#sessionsMeta` を一切変更せず厳格検証済みのコピーのみ返却する。
+   * @param {{ syncMetadata?: boolean }} [options] 取得オプション
    * @returns {Promise<{ sessions: Array<object> }>} 対局一覧
    */
-  async listSessions() {
+  async listSessions(options = {}) {
+    if (options !== null && typeof options !== 'object') {
+      throw new Error('listSessions のオプションはオブジェクトである必要があります。');
+    }
+    const syncMetadata = options?.syncMetadata !== undefined ? options.syncMetadata : true;
+    if (typeof syncMetadata !== 'boolean') {
+      throw new Error(`syncMetadata は真偽値である必要があります: ${String(syncMetadata)}`);
+    }
     const result = await this.requestJson({
       method: 'GET',
       pathname: '/api/v1/sessions',
@@ -2524,9 +2574,15 @@ export class CloudSyncClient {
     if (!Array.isArray(result.sessions)) {
       throw new Error('対局一覧応答の形式が不正です。');
     }
-    this.#sessionsMeta.clear();
+    const validatedMetas = [];
     for (let i = 0; i < result.sessions.length; i += 1) {
-      this.recordSessionMeta(result.sessions[i]);
+      validatedMetas.push(this.buildSessionMetaRecord(result.sessions[i]));
+    }
+    if (syncMetadata) {
+      this.#sessionsMeta.clear();
+      for (let i = 0; i < validatedMetas.length; i += 1) {
+        this.#sessionsMeta.set(validatedMetas[i].gameSessionId, validatedMetas[i]);
+      }
     }
     return { sessions: JSON.parse(JSON.stringify(result.sessions)) };
   }
@@ -3161,149 +3217,7 @@ export class CloudSyncClient {
   }
 
   // =========================================================================
-  // Phase 2 API: 対局招待 URL／QR（経路2）
-  // =========================================================================
-
-  /**
-   * ゲスト参加枠に対する対局招待リンクを発行（`POST /api/v1/sessions/:id/invites`）し `#sessionsMeta` の `openInvites` へ反映する。
-   * @param {string} gameSessionId 対象対局セッション ID
-   * @param {number} slotNo 対象ゲスト枠番号（1〜6）
-   * @returns {Promise<{ invite: object }>} 発行された招待情報（平文 `inviteToken`・`inviteUrl` を含む）
-   */
-  async issueSessionInvite(gameSessionId, slotNo) {
-    this.assertCloudAvailable();
-    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
-    if (targetId.length === 0) {
-      throw new Error('gameSessionId は非空文字列である必要があります。');
-    }
-    if (!Number.isSafeInteger(slotNo) || slotNo < 1 || slotNo > 6) {
-      throw new Error(`slotNo は 1〜6 の整数である必要があります: ${String(slotNo)}`);
-    }
-    const result = await this.requestJson({
-      method: 'POST',
-      pathname: `/api/v1/sessions/${encodeURIComponent(targetId)}/invites`,
-      body: { slotNo },
-      requiresAuth: true,
-    });
-    if (
-      !result.invite ||
-      typeof result.invite !== 'object' ||
-      typeof result.invite.inviteToken !== 'string' ||
-      typeof result.invite.inviteUrl !== 'string'
-    ) {
-      throw new Error('対局招待発行応答の形式が不正です。');
-    }
-    const meta = this.#sessionsMeta.get(targetId);
-    if (meta) {
-      const openSummary = {
-        slotNo: result.invite.slotNo,
-        issuedUserId: result.invite.issuedUserId,
-        inviteStatus: result.invite.inviteStatus,
-        expiresDatetime: result.invite.expiresDatetime,
-        lockVersion: result.invite.lockVersion,
-      };
-      meta.openInvites = [
-        ...meta.openInvites.filter((inv) => inv.slotNo !== openSummary.slotNo),
-        openSummary,
-      ];
-    }
-    return { invite: JSON.parse(JSON.stringify(result.invite)) };
-  }
-
-  /**
-   * 指定ゲスト枠の有効招待を取り消す（`DELETE /api/v1/sessions/:id/invites/:slotNo`）し `#sessionsMeta` の `openInvites` から除去する。
-   * @param {string} gameSessionId 対象対局セッション ID
-   * @param {number} slotNo 対象枠番号（1〜6）
-   * @param {number|null} [baseVersion] 任意の楽観ロックバージョン
-   * @returns {Promise<{ revoked: true, gameSessionId: string, slotNo: number, inviteStatus: 'REVOKED', lockVersion: number }>} 取消確定結果
-   */
-  async revokeSessionInvite(gameSessionId, slotNo, baseVersion = null) {
-    this.assertCloudAvailable();
-    const targetId = typeof gameSessionId === 'string' ? gameSessionId.trim() : '';
-    if (targetId.length === 0) {
-      throw new Error('gameSessionId は非空文字列である必要があります。');
-    }
-    if (!Number.isSafeInteger(slotNo) || slotNo < 1 || slotNo > 6) {
-      throw new Error(`slotNo は 1〜6 の整数である必要があります: ${String(slotNo)}`);
-    }
-    if (baseVersion !== null && (!Number.isSafeInteger(baseVersion) || baseVersion < 1)) {
-      throw new Error('対局招待取消の楽観ロックバージョンが不正です。');
-    }
-    const body = baseVersion !== null ? { baseVersion } : undefined;
-    const result = await this.requestJson({
-      method: 'DELETE',
-      pathname: `/api/v1/sessions/${encodeURIComponent(targetId)}/invites/${encodeURIComponent(String(slotNo))}`,
-      body,
-      requiresAuth: true,
-    });
-    if (result.revoked !== true || result.inviteStatus !== 'REVOKED') {
-      throw new Error('対局招待取消応答の形式が不正です。');
-    }
-    const meta = this.#sessionsMeta.get(targetId);
-    if (meta) {
-      meta.openInvites = meta.openInvites.filter((inv) => inv.slotNo !== slotNo);
-    }
-    return JSON.parse(JSON.stringify(result));
-  }
-
-  /**
-   * 招待トークンの内容・有効性・フレンド状態・未引継過去対局件数を確認（`GET /api/v1/invites/:inviteToken/claim`）する。
-   * @param {string} inviteToken 平文招待トークン
-   * @returns {Promise<{ invite: object }>} 招待確認情報
-   */
-  async previewSessionInvite(inviteToken) {
-    this.assertCloudAvailable();
-    const token = typeof inviteToken === 'string' ? inviteToken.trim() : '';
-    if (token.length === 0) {
-      throw new Error('招待トークンが未指定です。');
-    }
-    const result = await this.requestJson({
-      method: 'GET',
-      pathname: `/api/v1/invites/${encodeURIComponent(token)}/claim`,
-      requiresAuth: true,
-    });
-    if (!result.invite || typeof result.invite !== 'object') {
-      throw new Error('対局招待確認応答の形式が不正です。');
-    }
-    return { invite: JSON.parse(JSON.stringify(result.invite)) };
-  }
-
-  /**
-   * 対局招待リンクのゲスト枠を受取確定（`POST /api/v1/invites/:inviteToken/claim`）し、`#sessionsMeta` へ最新対局状態を反映する。
-   * @param {string} inviteToken 平文招待トークン
-   * @param {string|null} [mutationId] 任意の冪等更新識別子（省略時は自動採番）
-   * @returns {Promise<object>} 受取確定結果（最新 `session`・`friendStatus`・`unclaimedPastSessionCount` を含む）
-   */
-  async claimSessionInvite(inviteToken, mutationId = null) {
-    this.assertCloudAvailable();
-    const token = typeof inviteToken === 'string' ? inviteToken.trim() : '';
-    if (token.length === 0) {
-      throw new Error('招待トークンが未指定です。');
-    }
-    const resolvedMutationId =
-      typeof mutationId === 'string' && mutationId.trim().length > 0
-        ? mutationId.trim()
-        : this.generateMutationId();
-    const result = await this.requestJson({
-      method: 'POST',
-      pathname: `/api/v1/invites/${encodeURIComponent(token)}/claim`,
-      body: { mutationId: resolvedMutationId },
-      requiresAuth: true,
-    });
-    if (
-      typeof result.mutationId !== 'string' ||
-      result.inviteStatus !== 'CLAIMED' ||
-      !result.session ||
-      typeof result.session !== 'object'
-    ) {
-      throw new Error('対局招待受取応答の形式が不正です。');
-    }
-    this.recordSessionMeta(result.session);
-    return JSON.parse(JSON.stringify(result));
-  }
-
-  // =========================================================================
-  // Phase 3 API: 閲覧共有制御・WebSocket チケット・リアルタイムメタデータ同期
+  // Phase 3 API: 対局共有 URL／QR 制御・アプリ内閲覧・ゲスト枠参加・WebSocket チケット・リアルタイム同期
   // =========================================================================
 
   /**
@@ -3328,10 +3242,10 @@ export class CloudSyncClient {
   }
 
   /**
-   * 閲覧共有更新・トークン再発行 API の応答オブジェクトを厳格検証し、安全なコピーを返す。
-   * 必須項目が欠落または不正型の場合は暗黙補完せず直ちに例外を送出する。
+   * 対局共有設定更新・トークン再発行 API の応答オブジェクトを厳格検証し、安全なコピーを返す。
+   * `guestJoinEnabled` を含む必須項目が欠落または不正型の場合は暗黙補完せず直ちに例外を送出する。
    * @param {unknown} result API 応答オブジェクト
-   * @returns {{ publicShare: object, shareUrl: string }} 検証済み閲覧共有応答
+   * @returns {{ publicShare: object, shareUrl: string }} 検証済み対局共有応答
    */
   validatePublicShareOutcome(result) {
     if (!result || typeof result !== 'object' || Array.isArray(result)) {
@@ -3345,6 +3259,7 @@ export class CloudSyncClient {
       typeof share.publicToken !== 'string' ||
       share.publicToken.trim().length === 0 ||
       typeof share.publicEnabled !== 'boolean' ||
+      typeof share.guestJoinEnabled !== 'boolean' ||
       typeof share.tokenRotatedDatetime !== 'string' ||
       share.tokenRotatedDatetime.trim().length === 0 ||
       (share.expiresDatetime !== null && typeof share.expiresDatetime !== 'string') ||
@@ -3363,15 +3278,16 @@ export class CloudSyncClient {
   }
 
   /**
-   * 対局の閲覧共有設定（公開 ON／OFF・有効期限）を作成または更新（`PUT /api/v1/sessions/:id/public-share`）し、`#sessionsMeta` 内の `publicShare` を最新化する（`RULE-CLD-012`）。
-   * `expiresDatetime` は引数オブジェクトにプロパティが存在し `undefined` でない場合のみリクエスト JSON へ含める（`null` 指定で有効期限解除）。
+   * 対局の共有設定（公開 ON／OFF・ゲスト枠参加許可 ON／OFF・有効期限）を作成または更新（`PUT /api/v1/sessions/:id/public-share`）し、`#sessionsMeta` 内の `publicShare` を最新化する（`RULE-CLD-012`）。
+   * `guestJoinEnabled` および `expiresDatetime` は引数オブジェクトにプロパティが存在し `undefined` でない場合のみリクエスト JSON へ含める（`expiresDatetime: null` 指定で有効期限解除）。
    * @param {string} gameSessionId 対象対局セッション ID
    * @param {{
    *   publicEnabled: boolean,
+   *   guestJoinEnabled?: boolean,
    *   baseVersion?: number|null,
    *   expiresDatetime?: string|null
-   * }} options 閲覧共有更新オプション
-   * @returns {Promise<{ publicShare: object, shareUrl: string }>} 更新後の閲覧共有情報および共有 URL
+   * }} options 対局共有更新オプション
+   * @returns {Promise<{ publicShare: object, shareUrl: string }>} 更新後の対局共有情報および共有 URL
    */
   async updatePublicShare(gameSessionId, options) {
     this.assertCloudAvailable();
@@ -3394,6 +3310,15 @@ export class CloudSyncClient {
     const body = {
       publicEnabled: options.publicEnabled,
     };
+    if (
+      Object.prototype.hasOwnProperty.call(options, 'guestJoinEnabled') &&
+      options.guestJoinEnabled !== undefined
+    ) {
+      if (typeof options.guestJoinEnabled !== 'boolean') {
+        throw new Error('guestJoinEnabled は真偽値である必要があります。');
+      }
+      body.guestJoinEnabled = options.guestJoinEnabled;
+    }
     if (baseVersion !== null) {
       body.baseVersion = baseVersion;
     }
@@ -3452,10 +3377,10 @@ export class CloudSyncClient {
   }
 
   /**
-   * 対局の閲覧共有トークンを再発行（`POST /api/v1/sessions/:id/public-share/rotate`）して旧 URL を即時失効させ、`#sessionsMeta` 内の `publicShare` を最新化する（`RULE-CLD-012`）。
+   * 対局の共有トークンを再発行（`POST /api/v1/sessions/:id/public-share/rotate`）して旧 URL を即時失効させ、`#sessionsMeta` 内の `publicShare` を最新化する（`RULE-CLD-012`）。
    * @param {string} gameSessionId 対象対局セッション ID
-   * @param {number} baseVersion 閲覧共有設定の楽観ロックバージョン（1以上の整数必須）
-   * @returns {Promise<{ publicShare: object, shareUrl: string }>} 再発行後の閲覧共有情報および新共有 URL
+   * @param {number} baseVersion 対局共有設定の楽観ロックバージョン（1以上の整数必須）
+   * @returns {Promise<{ publicShare: object, shareUrl: string }>} 再発行後の対局共有情報および新共有 URL
    */
   async rotatePublicShare(gameSessionId, baseVersion) {
     this.assertCloudAvailable();
@@ -3497,6 +3422,631 @@ export class CloudSyncClient {
       }
       throw err;
     }
+  }
+
+  /**
+   * 公開閲覧用対局スナップショット（`PublicShareViewSessionItem`）の全必須項目・区分値・参加者スロット整合性を暗黙補完なしで厳格検証する。
+   * @param {unknown} session 検証対象の公開閲覧用対局オブジェクト
+   * @returns {Map<number, object>} スロット番号→参加者マップ
+   */
+  validatePublicShareViewSession(session) {
+    if (!session || typeof session !== 'object' || Array.isArray(session)) {
+      throw new Error('公開共有の対局スナップショットが不正です。');
+    }
+    if (typeof session.gameSessionId !== 'string' || session.gameSessionId.trim().length === 0) {
+      throw new Error('公開共有対局の gameSessionId が欠落または不正です。');
+    }
+    if (typeof session.gameDate !== 'string' || session.gameDate.trim().length === 0) {
+      throw new Error('公開共有対局の gameDate が欠落または不正です。');
+    }
+    let format;
+    try {
+      format = GameFormat.of(session.gameFormatType);
+    } catch {
+      throw new Error(`公開共有対局の gameFormatType が未定義または不正です: ${String(session.gameFormatType)}`);
+    }
+    if (session.venueName !== null && typeof session.venueName !== 'string') {
+      throw new Error('公開共有対局の venueName が不正です。');
+    }
+    if (session.inputModeType !== 'raw' && session.inputModeType !== 'point') {
+      throw new Error(`公開共有対局の inputModeType が未定義です: ${String(session.inputModeType)}`);
+    }
+    if (session.inputModeType === 'raw') {
+      const r = session.appliedRule;
+      const uma4thValid = format.isThreePlayer()
+        ? r && r.uma4thTenth === null
+        : r && Number.isSafeInteger(r.uma4thTenth);
+      if (
+        !r ||
+        typeof r !== 'object' ||
+        Array.isArray(r) ||
+        typeof r.ruleName !== 'string' ||
+        r.ruleName.trim().length === 0 ||
+        !Number.isSafeInteger(r.startScoreAmount) ||
+        !Number.isSafeInteger(r.returnScoreAmount) ||
+        !Number.isSafeInteger(r.uma1stTenth) ||
+        !Number.isSafeInteger(r.uma2ndTenth) ||
+        !Number.isSafeInteger(r.uma3rdTenth) ||
+        !uma4thValid ||
+        !Number.isSafeInteger(r.roundingUnitAmount) ||
+        typeof r.roundingMethodType !== 'string' ||
+        r.roundingMethodType.trim().length === 0 ||
+        typeof r.tieRuleType !== 'string' ||
+        r.tieRuleType.trim().length === 0 ||
+        typeof r.tobiEnabled !== 'boolean' ||
+        !Number.isSafeInteger(r.tobiBonusTenth) ||
+        typeof r.hakoshita !== 'boolean' ||
+        typeof r.yakitoriEnabled !== 'boolean' ||
+        !Number.isSafeInteger(r.yakitoriPenaltyTenth) ||
+        typeof r.yakitoriModeType !== 'string' ||
+        r.yakitoriModeType.trim().length === 0
+      ) {
+        throw new Error('公開共有対局の appliedRule 構造が不正です。');
+      }
+    } else if (session.appliedRule !== null) {
+      throw new Error('ポイント入力の公開共有対局に appliedRule は指定できません。');
+    }
+    if (!Number.isSafeInteger(session.pointRateAmount) || session.pointRateAmount < 0) {
+      throw new Error('公開共有対局の pointRateAmount が不正です。');
+    }
+    if (!Number.isSafeInteger(session.chipRateAmount) || session.chipRateAmount < 0) {
+      throw new Error('公開共有対局の chipRateAmount が不正です。');
+    }
+    const validSplitTypes = new Set(['equal', 'games', 'last', 'top', 'manual']);
+    if (!validSplitTypes.has(session.tableFeeSplitType)) {
+      throw new Error(`公開共有対局の tableFeeSplitType が未定義です: ${String(session.tableFeeSplitType)}`);
+    }
+    if (typeof session.memoText !== 'string') {
+      throw new Error('公開共有対局の memoText が不正です。');
+    }
+    if (session.shareScopeType !== 'PRIVATE' && session.shareScopeType !== 'SHARED') {
+      throw new Error(`公開共有対局の shareScopeType が未定義です: ${String(session.shareScopeType)}`);
+    }
+    if (!Number.isSafeInteger(session.lockVersion) || session.lockVersion < 1) {
+      throw new Error('公開共有対局の lockVersion が不正です。');
+    }
+    if (
+      !Array.isArray(session.participants) ||
+      session.participants.length < format.minParticipants() ||
+      session.participants.length > format.maxParticipants()
+    ) {
+      throw new Error(
+        `公開共有対局の participants は${format.minParticipants()}〜${format.maxParticipants()}人の配列である必要があります。`
+      );
+    }
+
+    const validParticipantTypes = new Set(['USER', 'GUEST', 'WITHDRAWN']);
+    const participantBySlot = new Map();
+    for (let i = 0; i < session.participants.length; i += 1) {
+      const part = session.participants[i];
+      if (
+        !part ||
+        typeof part !== 'object' ||
+        Array.isArray(part) ||
+        !Number.isSafeInteger(part.slotNo) ||
+        part.slotNo < 1 ||
+        part.slotNo > 6 ||
+        !validParticipantTypes.has(part.participantType) ||
+        typeof part.displayName !== 'string' ||
+        part.displayName.trim().length === 0 ||
+        !Number.isSafeInteger(part.chipDeltaCount) ||
+        !Number.isSafeInteger(part.tableFeePaidAmount) ||
+        !Number.isSafeInteger(part.manualTableFeeAmount) ||
+        part.manualTableFeeAmount < 0
+      ) {
+        throw new Error(`公開共有対局の参加者構造が不正です: index=${i}`);
+      }
+      if (participantBySlot.has(part.slotNo)) {
+        throw new Error(`公開共有対局の参加枠番号が重複しています: slotNo=${part.slotNo}`);
+      }
+      participantBySlot.set(part.slotNo, part);
+    }
+
+    if (!Array.isArray(session.halfGames)) {
+      throw new Error('公開共有対局の halfGames が配列ではありません。');
+    }
+    for (let i = 0; i < session.halfGames.length; i += 1) {
+      const hg = session.halfGames[i];
+      if (
+        !hg ||
+        typeof hg !== 'object' ||
+        Array.isArray(hg) ||
+        !Number.isSafeInteger(hg.halfGameNo) ||
+        hg.halfGameNo < 1 ||
+        typeof hg.halfGameId !== 'string' ||
+        hg.halfGameId.trim().length === 0 ||
+        !Number.isSafeInteger(hg.lockVersion) ||
+        hg.lockVersion < 1 ||
+        !Array.isArray(hg.entries) ||
+        hg.entries.length !== format.tableSize()
+      ) {
+        throw new Error(`公開共有対局の半荘構造が不正です: index=${i}`);
+      }
+      for (let j = 0; j < hg.entries.length; j += 1) {
+        const entry = hg.entries[j];
+        if (
+          !entry ||
+          typeof entry !== 'object' ||
+          Array.isArray(entry) ||
+          !Number.isSafeInteger(entry.slotNo) ||
+          !participantBySlot.has(entry.slotNo) ||
+          !Number.isSafeInteger(entry.tiePriorityOrder) ||
+          entry.tiePriorityOrder < 0 ||
+          entry.tiePriorityOrder > format.maxSeatOrder() ||
+          typeof entry.yakitori !== 'boolean'
+        ) {
+          throw new Error(`公開共有対局の半荘明細構造が不正です: halfGame=${hg.halfGameId}, index=${j}`);
+        }
+        if (session.inputModeType === 'raw') {
+          if (
+            !Number.isSafeInteger(entry.rawScoreAmount) ||
+            entry.directPointTenth !== null ||
+            (entry.tobiTargetSlotNo !== null &&
+              (!Number.isSafeInteger(entry.tobiTargetSlotNo) ||
+                !participantBySlot.has(entry.tobiTargetSlotNo)))
+          ) {
+            throw new Error(`公開共有対局の素点入力半荘明細が不正です: halfGame=${hg.halfGameId}, slot=${entry.slotNo}`);
+          }
+        } else {
+          if (
+            entry.rawScoreAmount !== null ||
+            !Number.isSafeInteger(entry.directPointTenth) ||
+            entry.tobiTargetSlotNo !== null ||
+            entry.yakitori !== false
+          ) {
+            throw new Error(`公開共有対局のポイント入力半荘明細が不正です: halfGame=${hg.halfGameId}, slot=${entry.slotNo}`);
+          }
+        }
+      }
+    }
+
+    if (!Array.isArray(session.settledTransfers)) {
+      throw new Error('公開共有対局の settledTransfers が配列ではありません。');
+    }
+    for (let i = 0; i < session.settledTransfers.length; i += 1) {
+      const tr = session.settledTransfers[i];
+      if (
+        !tr ||
+        typeof tr !== 'object' ||
+        Array.isArray(tr) ||
+        !Number.isSafeInteger(tr.fromSlotNo) ||
+        !participantBySlot.has(tr.fromSlotNo) ||
+        !Number.isSafeInteger(tr.toSlotNo) ||
+        !participantBySlot.has(tr.toSlotNo) ||
+        tr.fromSlotNo === tr.toSlotNo ||
+        !Number.isSafeInteger(tr.transferAmount) ||
+        tr.transferAmount < 1 ||
+        typeof tr.completedDatetime !== 'string' ||
+        tr.completedDatetime.trim().length === 0
+      ) {
+        throw new Error(`公開共有対局の settledTransfers 構造が不正です: index=${i}`);
+      }
+    }
+
+    return participantBySlot;
+  }
+
+  /**
+   * 共有 URL 参照 API（`GET /api/v1/public-shares/:publicToken`）の応答オブジェクトを厳格検証し、安全なコピーを返す。
+   * @param {unknown} result API 応答オブジェクト
+   * @returns {object} 検証済み `InspectPublicShareOutcome` 互換オブジェクト
+   */
+  validateInspectPublicShareOutcome(result) {
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      throw new Error('対局共有参照応答の形式が不正です。');
+    }
+    const share = result.publicShare;
+    if (
+      !share ||
+      typeof share !== 'object' ||
+      Array.isArray(share) ||
+      share.publicEnabled !== true ||
+      typeof share.guestJoinEnabled !== 'boolean' ||
+      (share.expiresDatetime !== null &&
+        (typeof share.expiresDatetime !== 'string' ||
+          share.expiresDatetime.trim().length === 0 ||
+          Number.isNaN(Date.parse(share.expiresDatetime.trim()))))
+    ) {
+      throw new Error('対局共有参照応答の publicShare 構造が不正です。');
+    }
+
+    const participantBySlot = this.validatePublicShareViewSession(result.session);
+
+    if (!Array.isArray(result.claimableGuestSlots)) {
+      throw new Error('対局共有参照応答の claimableGuestSlots が配列ではありません。');
+    }
+    if (!share.guestJoinEnabled && result.claimableGuestSlots.length > 0) {
+      throw new Error('ゲスト参加不許可の対局共有応答に claimableGuestSlots が含まれています。');
+    }
+    const seenClaimableSlots = new Set();
+    for (let i = 0; i < result.claimableGuestSlots.length; i += 1) {
+      const slot = result.claimableGuestSlots[i];
+      if (
+        !slot ||
+        typeof slot !== 'object' ||
+        Array.isArray(slot) ||
+        !Number.isSafeInteger(slot.slotNo) ||
+        slot.slotNo < 1 ||
+        slot.slotNo > 6 ||
+        typeof slot.displayName !== 'string' ||
+        slot.displayName.trim().length === 0
+      ) {
+        throw new Error(`対局共有参照応答の claimableGuestSlots 項目が不正です: index=${i}`);
+      }
+      if (seenClaimableSlots.has(slot.slotNo)) {
+        throw new Error(`claimableGuestSlots の枠番号が重複しています: slotNo=${slot.slotNo}`);
+      }
+      const matchedPart = participantBySlot.get(slot.slotNo);
+      if (!matchedPart || matchedPart.participantType !== 'GUEST') {
+        throw new Error(`claimableGuestSlots が未引き継ぎ GUEST 枠と一致しません: slotNo=${slot.slotNo}`);
+      }
+      seenClaimableSlots.add(slot.slotNo);
+    }
+
+    if (typeof result.isParticipant !== 'boolean') {
+      throw new Error('対局共有参照応答の isParticipant が真偽値ではありません。');
+    }
+    if (typeof result.alreadyParticipating !== 'boolean') {
+      throw new Error('対局共有参照応答の alreadyParticipating が真偽値ではありません。');
+    }
+    if (
+      result.participantSlotNo !== null &&
+      (!Number.isSafeInteger(result.participantSlotNo) ||
+        result.participantSlotNo < 1 ||
+        result.participantSlotNo > 6)
+    ) {
+      throw new Error('対局共有参照応答の participantSlotNo が不正です。');
+    }
+    if (result.alreadyParticipating) {
+      if (!result.isParticipant || result.participantSlotNo === null || !participantBySlot.has(result.participantSlotNo)) {
+        throw new Error('対局共有参照応答の参加判定と participantSlotNo が不整合です。');
+      }
+    } else if (result.participantSlotNo !== null) {
+      throw new Error('未参加応答に participantSlotNo が設定されています。');
+    }
+
+    return JSON.parse(
+      JSON.stringify({
+        publicShare: {
+          publicEnabled: share.publicEnabled,
+          guestJoinEnabled: share.guestJoinEnabled,
+          expiresDatetime: share.expiresDatetime,
+        },
+        session: result.session,
+        claimableGuestSlots: result.claimableGuestSlots,
+        isParticipant: result.isParticipant,
+        alreadyParticipating: result.alreadyParticipating,
+        participantSlotNo: result.participantSlotNo,
+      })
+    );
+  }
+
+  /**
+   * 認証不要・任意 Bearer 対応のアプリ内閲覧専用 JSON API（`GET /api/v1/public-shares/:publicToken`）を呼び出し、
+   * 公開共有対局スナップショットと参加判定・参加可能ゲスト枠一覧を厳格検証して返す（`RULE-00900-001` / `RULE-CLD-011`）。
+   * `file:` プロトコル環境では通信を遮断し、ログイン済み（`accessToken()` 保有）の場合は `Authorization: Bearer` を任意付与する（401 時は1回リフレッシュ試行）。
+   * 未ログイン時は認証ヘッダを付与せずに呼び出し、`#sessionsMeta` やローカル永続ストアは一切変更しない。
+   * @param {string} publicToken 公開共有トークン
+   * @returns {Promise<{
+   *   publicShare: { publicEnabled: true, guestJoinEnabled: boolean, expiresDatetime: string|null },
+   *   session: object,
+   *   claimableGuestSlots: Array<{ slotNo: number, displayName: string }>,
+   *   isParticipant: boolean,
+   *   alreadyParticipating: boolean,
+   *   participantSlotNo: number|null
+   * }>} 検証済み公開共有参照応答
+   */
+  async inspectPublicShare(publicToken) {
+    this.assertCloudAvailable();
+    const token = typeof publicToken === 'string' ? publicToken.trim() : '';
+    if (token.length === 0) {
+      throw new Error('公開共有トークンは非空文字列である必要があります。');
+    }
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: `/api/v1/public-shares/${encodeURIComponent(token)}`,
+      requiresAuth: false,
+      optionalAuth: true,
+    });
+    return this.validateInspectPublicShareOutcome(result);
+  }
+
+  /**
+   * 共有 URL からのゲスト枠参加確定 API（`POST /api/v1/public-shares/:publicToken/claim`）の応答オブジェクトを厳格検証する。
+   * @param {unknown} result API 応答オブジェクト
+   * @param {number} expectedSlotNo 要求した参加枠番号（1〜6）
+   * @returns {object} 検証済み `ClaimPublicShareOutcome` 互換オブジェクト
+   */
+  validateClaimPublicShareOutcome(result, expectedSlotNo) {
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      throw new Error('共有URLゲスト枠参加応答の形式が不正です。');
+    }
+    if (typeof result.mutationId !== 'string' || result.mutationId.trim().length === 0) {
+      throw new Error('共有URLゲスト枠参加応答の mutationId が欠落または不正です。');
+    }
+    if (
+      !Number.isSafeInteger(result.claimedSlotNo) ||
+      result.claimedSlotNo < 1 ||
+      result.claimedSlotNo > 6 ||
+      result.claimedSlotNo !== expectedSlotNo
+    ) {
+      throw new Error('共有URLゲスト枠参加応答の claimedSlotNo が不正または要求枠と不一致です。');
+    }
+    if (
+      typeof result.claimedDatetime !== 'string' ||
+      result.claimedDatetime.trim().length === 0 ||
+      Number.isNaN(Date.parse(result.claimedDatetime.trim()))
+    ) {
+      throw new Error('共有URLゲスト枠参加応答の claimedDatetime が欠落または不正です。');
+    }
+    if (!result.session || typeof result.session !== 'object' || Array.isArray(result.session)) {
+      throw new Error('共有URLゲスト枠参加応答の session が欠落または不正です。');
+    }
+    this.buildSessionMetaRecord(result.session);
+
+    const issuer = result.issuedUser;
+    if (
+      !issuer ||
+      typeof issuer !== 'object' ||
+      Array.isArray(issuer) ||
+      typeof issuer.userId !== 'string' ||
+      issuer.userId.trim().length === 0 ||
+      typeof issuer.friendCode !== 'string' ||
+      issuer.friendCode.trim().length === 0 ||
+      typeof issuer.displayName !== 'string' ||
+      issuer.displayName.trim().length === 0
+    ) {
+      throw new Error('共有URLゲスト枠参加応答の issuedUser 構造が不正です。');
+    }
+
+    const validFriendStatuses = new Set(['PENDING', 'ACCEPTED', 'REJECTED', 'BLOCKED', 'NONE', 'SELF']);
+    if (!validFriendStatuses.has(result.friendStatus)) {
+      throw new Error(`共有URLゲスト枠参加応答の friendStatus が未定義です: ${String(result.friendStatus)}`);
+    }
+    if (!Number.isSafeInteger(result.unclaimedPastSessionCount) || result.unclaimedPastSessionCount < 0) {
+      throw new Error('共有URLゲスト枠参加応答の unclaimedPastSessionCount が不正です。');
+    }
+
+    return JSON.parse(
+      JSON.stringify({
+        mutationId: result.mutationId,
+        claimedSlotNo: result.claimedSlotNo,
+        claimedDatetime: result.claimedDatetime,
+        session: result.session,
+        issuedUser: {
+          userId: issuer.userId,
+          friendCode: issuer.friendCode,
+          displayName: issuer.displayName,
+        },
+        friendStatus: result.friendStatus,
+        unclaimedPastSessionCount: result.unclaimedPastSessionCount,
+      })
+    );
+  }
+
+  /**
+   * 共有 URL からのゲスト枠その場参加・引き継ぎを確定（`POST /api/v1/public-shares/:publicToken/claim`、Bearer 必須）し、
+   * 応答を厳格検証のうえ `#sessionsMeta` を最新対局状態へ更新して返す（`RULE-CLD-011`）。
+   * @param {string} publicToken 公開共有トークン
+   * @param {{ slotNo: number, mutationId?: string|null }} params 参加確定パラメータ
+   * @returns {Promise<{
+   *   mutationId: string,
+   *   claimedSlotNo: number,
+   *   claimedDatetime: string,
+   *   session: object,
+   *   issuedUser: { userId: string, friendCode: string, displayName: string },
+   *   friendStatus: 'PENDING'|'ACCEPTED'|'REJECTED'|'BLOCKED'|'NONE'|'SELF',
+   *   unclaimedPastSessionCount: number
+   * }>} 参加確定結果
+   */
+  async claimPublicShare(publicToken, params) {
+    this.assertCloudAvailable();
+    const token = typeof publicToken === 'string' ? publicToken.trim() : '';
+    if (token.length === 0) {
+      throw new Error('公開共有トークンは非空文字列である必要があります。');
+    }
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('共有URLゲスト枠参加パラメータはオブジェクトである必要があります。');
+    }
+    if (!Number.isSafeInteger(params.slotNo) || params.slotNo < 1 || params.slotNo > 6) {
+      throw new Error(`slotNo は 1〜6 の整数である必要があります: ${String(params.slotNo)}`);
+    }
+
+    let resolvedMutationId;
+    if (params.mutationId === undefined || params.mutationId === null) {
+      resolvedMutationId = this.generateMutationId();
+    } else if (typeof params.mutationId === 'string' && params.mutationId.trim().length > 0) {
+      resolvedMutationId = params.mutationId.trim();
+    } else {
+      throw new Error('mutationId は非空文字列で指定してください。');
+    }
+
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: `/api/v1/public-shares/${encodeURIComponent(token)}/claim`,
+      body: {
+        slotNo: params.slotNo,
+        mutationId: resolvedMutationId,
+      },
+      requiresAuth: true,
+    });
+
+    const validated = this.validateClaimPublicShareOutcome(result, params.slotNo);
+    this.recordSessionMeta(validated.session);
+    return validated;
+  }
+
+  /**
+   * 公開閲覧用対局スナップショット（`PublicShareViewSessionItem`）から、
+   * ローカル永続ストレージを一切持たない一時的な `JanboStore`（`storage: null`）を構築して返す（`RULE-00900-001`）。
+   * ローカル保存データおよび `#sessionsMeta` を汚染せずに既存の `00100`／`00200` 描画・集計ロジックをそのまま流用するために使用する。
+   * @param {object} publicShareSessionItem `inspectPublicShare()` が返す `session`（`PublicShareViewSessionItem`）
+   * @returns {JanboStore} 永続化なしの一時閲覧専用 `JanboStore`
+   */
+  buildReadOnlyStoreFromPublicShare(publicShareSessionItem) {
+    this.validatePublicShareViewSession(publicShareSessionItem);
+
+    const sessionId = publicShareSessionItem.gameSessionId;
+    const format = GameFormat.of(publicShareSessionItem.gameFormatType);
+    /** @type {Array<object>} */
+    const ruleRecords = [];
+    let resolvedRuleId = null;
+
+    if (publicShareSessionItem.inputModeType === 'raw') {
+      const applied = publicShareSessionItem.appliedRule;
+      const frozenRuleId = `frozen_${sessionId}`;
+      ruleRecords.push({
+        id: frozenRuleId,
+        name: applied.ruleName,
+        gameFormat: format.code(),
+        isPreset: false,
+        startPoints: applied.startScoreAmount,
+        returnPoints: applied.returnScoreAmount,
+        uma: [
+          applied.uma1stTenth / 10,
+          applied.uma2ndTenth / 10,
+          applied.uma3rdTenth / 10,
+          format.isThreePlayer() ? null : applied.uma4thTenth / 10,
+        ],
+        roundingUnit: applied.roundingUnitAmount,
+        roundingMethod: applied.roundingUnitAmount === 100 ? 'none' : applied.roundingMethodType,
+        tieRule: applied.tieRuleType,
+        tobiEnabled: applied.tobiEnabled,
+        tobiBonus: applied.tobiBonusTenth / 10,
+        hakoshita: applied.hakoshita,
+        yakitoriEnabled: applied.yakitoriEnabled,
+        yakitoriPenalty: applied.yakitoriPenaltyTenth / 10,
+        yakitoriMode: applied.yakitoriModeType,
+      });
+      resolvedRuleId = frozenRuleId;
+    } else {
+      const presetRules = new ScoringRuleList();
+      presetRules.loadPresets();
+      ruleRecords.push(...presetRules.toRecords());
+    }
+
+    const usedNames = new Set();
+    const allocateUniqueName = (rawName) => {
+      const base = rawName.trim().slice(0, 16);
+      if (!usedNames.has(base)) {
+        usedNames.add(base);
+        return base;
+      }
+      let suffixNum = 2;
+      while (suffixNum < 1000) {
+        const suffix = `(${suffixNum})`;
+        const candidate = `${base.slice(0, 16 - suffix.length)}${suffix}`;
+        if (!usedNames.has(candidate)) {
+          usedNames.add(candidate);
+          return candidate;
+        }
+        suffixNum += 1;
+      }
+      throw new Error(`公開共有対局のプレイヤー名一意化に失敗しました: ${base}`);
+    };
+
+    const sortedParticipants = [...publicShareSessionItem.participants].sort(
+      (a, b) => a.slotNo - b.slotNo
+    );
+    const slotToPlayerId = new Map();
+    const players = [];
+    const sessionParticipants = [];
+    for (let idx = 0; idx < sortedParticipants.length; idx += 1) {
+      const part = sortedParticipants[idx];
+      const localPlayerId = `public_${sessionId}_s${part.slotNo}`;
+      slotToPlayerId.set(part.slotNo, localPlayerId);
+      players.push({
+        id: localPlayerId,
+        name: allocateUniqueName(part.displayName),
+      });
+      sessionParticipants.push({
+        sessionId,
+        playerId: localPlayerId,
+        orderIndex: idx,
+        chips: part.chipDeltaCount,
+        feePaid: part.tableFeePaidAmount,
+        manualFeeShare: part.manualTableFeeAmount,
+      });
+    }
+
+    const sortedHalfGames = [...publicShareSessionItem.halfGames].sort(
+      (a, b) => a.halfGameNo - b.halfGameNo
+    );
+    const halfGames = [];
+    const halfGameEntries = [];
+    for (let i = 0; i < sortedHalfGames.length; i += 1) {
+      const hg = sortedHalfGames[i];
+      halfGames.push({
+        id: hg.halfGameId,
+        sessionId,
+        gameNumber: hg.halfGameNo,
+      });
+      for (let j = 0; j < hg.entries.length; j += 1) {
+        const entry = hg.entries[j];
+        const entryPlayerId = slotToPlayerId.get(entry.slotNo);
+        if (publicShareSessionItem.inputModeType === 'raw') {
+          halfGameEntries.push({
+            halfGameId: hg.halfGameId,
+            playerId: entryPlayerId,
+            seatOrder: entry.tiePriorityOrder,
+            rawScore: entry.rawScoreAmount,
+            bustedBy:
+              entry.tobiTargetSlotNo !== null
+                ? slotToPlayerId.get(entry.tobiTargetSlotNo)
+                : null,
+            yakitori: entry.yakitori,
+          });
+        } else {
+          halfGameEntries.push({
+            halfGameId: hg.halfGameId,
+            playerId: entryPlayerId,
+            seatOrder: entry.tiePriorityOrder,
+            rawScore: null,
+            directPoint: entry.directPointTenth / 10,
+            bustedBy: null,
+            yakitori: false,
+          });
+        }
+      }
+    }
+
+    const settledTransfers = publicShareSessionItem.settledTransfers.map((tr) => ({
+      sessionId,
+      fromPlayerId: slotToPlayerId.get(tr.fromSlotNo),
+      toPlayerId: slotToPlayerId.get(tr.toSlotNo),
+      amount: tr.transferAmount,
+    }));
+
+    const sessionRecord = {
+      id: sessionId,
+      date: publicShareSessionItem.gameDate,
+      gameFormat: format.code(),
+      memo: publicShareSessionItem.memoText,
+      inputMode: publicShareSessionItem.inputModeType,
+      ruleId: resolvedRuleId,
+      ruleAdjustment: null,
+      rate: publicShareSessionItem.pointRateAmount,
+      chipPrice: publicShareSessionItem.chipRateAmount,
+      feeSplitMode: publicShareSessionItem.tableFeeSplitType,
+    };
+
+    const readOnlyStore = new JanboStore({ storage: null });
+    readOnlyStore.importJson(
+      JSON.stringify({
+        version: 1,
+        currentSessionId: sessionId,
+        selfPlayerId: null,
+        players,
+        rules: ruleRecords,
+        sessions: [sessionRecord],
+        sessionParticipants,
+        halfGames,
+        halfGameEntries,
+        settledTransfers,
+      }),
+      { confirmed: true }
+    );
+    return readOnlyStore;
   }
 
   /**

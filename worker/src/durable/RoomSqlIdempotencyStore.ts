@@ -1,8 +1,9 @@
 import { ApiError } from '../errors/ApiError.js';
 import type { SessionMutationOutcome } from '../services/GameSessionService.js';
-import type { ClaimSessionInviteOutcome } from '../services/SessionInviteService.js';
+import type { ClaimPublicShareOutcome } from '../services/SessionPublicShareService.js';
 import type { UtcTimestamp } from '../values/UtcTimestamp.js';
 import { RoomMutationOutcomePacket } from './RoomMutationOutcomePacket.js';
+import { RoomPublicShareClaimOutcomePacket } from './RoomPublicShareClaimOutcomePacket.js';
 
 /**
  * processed_mutations テーブルから復元した処理済み更新レコード構造。
@@ -21,7 +22,7 @@ interface RawProcessedMutationRow extends Record<string, SqlStorageValue> {
   readonly processed_at: string;
 }
 
-interface RawProcessedInviteClaimRow extends Record<string, SqlStorageValue> {
+interface RawProcessedPublicShareClaimRow extends Record<string, SqlStorageValue> {
   readonly response_json: string;
 }
 
@@ -30,7 +31,7 @@ interface RawConsumedTicketRow extends Record<string, SqlStorageValue> {
 }
 
 /**
- * GameSessionRoom 付設 SQLite（ctx.storage.sql）に処理済み (user_id, mutation_id)・招待受取冪等・消費済み WebSocket チケット jti を永続保持するストアクラス。
+ * GameSessionRoom 付設 SQLite（ctx.storage.sql）に処理済み (user_id, mutation_id)・共有 URL ゲスト枠参加冪等・消費済み WebSocket チケット jti を永続保持するストアクラス。
  */
 export class RoomSqlIdempotencyStore {
   private readonly sql: SqlStorage;
@@ -62,13 +63,13 @@ export class RoomSqlIdempotencyStore {
       )
     `);
     this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS processed_invite_claims (
+      CREATE TABLE IF NOT EXISTS processed_public_share_claims (
         user_id TEXT NOT NULL,
-        invite_token_hash TEXT NOT NULL,
+        public_token TEXT NOT NULL,
         mutation_id TEXT NOT NULL,
         response_json TEXT NOT NULL,
         processed_at TEXT NOT NULL,
-        PRIMARY KEY (user_id, invite_token_hash, mutation_id)
+        PRIMARY KEY (user_id, public_token, mutation_id)
       )
     `);
     this.sql.exec(`
@@ -144,24 +145,24 @@ export class RoomSqlIdempotencyStore {
   }
 
   /**
-   * 指定 (userId, inviteTokenHash, mutationId) の処理済み招待受取結果を検索・検証して返す。未処理時は null を返す。
+   * 指定 (userId, publicToken, mutationId) の処理済み共有 URL ゲスト枠参加結果を検索・検証して返す。未処理時は null を返す。
    *
    * @param userId 受取ユーザー ID
-   * @param inviteTokenHash 招待トークンハッシュ
+   * @param publicToken 公開トークン
    * @param mutationId 冪等キー（mutationId）
    * @returns 初回確定結果または null
    */
-  findProcessedInviteClaim(
+  findProcessedPublicShareClaim(
     userId: string,
-    inviteTokenHash: string,
+    publicToken: string,
     mutationId: string,
-  ): ClaimSessionInviteOutcome | null {
+  ): ClaimPublicShareOutcome | null {
     this.ensureSchema();
     const rows = this.sql
-      .exec<RawProcessedInviteClaimRow>(
-        'SELECT response_json FROM processed_invite_claims WHERE user_id = ? AND invite_token_hash = ? AND mutation_id = ?',
+      .exec<RawProcessedPublicShareClaimRow>(
+        'SELECT response_json FROM processed_public_share_claims WHERE user_id = ? AND public_token = ? AND mutation_id = ?',
         userId,
-        inviteTokenHash,
+        publicToken,
         mutationId,
       )
       .toArray();
@@ -176,48 +177,33 @@ export class RoomSqlIdempotencyStore {
       throw new ApiError(
         500,
         'ROOM_STATE_CORRUPTED',
-        'ルーム内招待受取キャッシュの JSON 解析に失敗しました。',
+        'ルーム内共有参加キャッシュの JSON 解析に失敗しました。',
       );
     }
-    if (
-      typeof parsed !== 'object' ||
-      parsed === null ||
-      Array.isArray(parsed) ||
-      (parsed as Record<string, unknown>).inviteStatus !== 'CLAIMED' ||
-      typeof (parsed as Record<string, unknown>).mutationId !== 'string' ||
-      typeof (parsed as Record<string, unknown>).session !== 'object' ||
-      (parsed as Record<string, unknown>).session === null
-    ) {
-      throw new ApiError(
-        500,
-        'ROOM_STATE_CORRUPTED',
-        'ルーム内招待受取キャッシュのデータ構造が破損しています。',
-      );
-    }
-    return parsed as ClaimSessionInviteOutcome;
+    return new RoomPublicShareClaimOutcomePacket(parsed).toOutcome();
   }
 
   /**
-   * 確定した招待受取結果をローカル SQLite へ永続記録する。
+   * 確定した共有 URL ゲスト枠参加結果をローカル SQLite へ永続記録する。
    *
    * @param userId 受取ユーザー ID
-   * @param inviteTokenHash 招待トークンハッシュ
+   * @param publicToken 公開トークン
    * @param mutationId 冪等キー（mutationId）
-   * @param outcome 受取確定結果
+   * @param outcome 参加確定結果
    * @param processedAt 確定日時（UTC）
    */
-  saveProcessedInviteClaim(
+  saveProcessedPublicShareClaim(
     userId: string,
-    inviteTokenHash: string,
+    publicToken: string,
     mutationId: string,
-    outcome: ClaimSessionInviteOutcome,
+    outcome: ClaimPublicShareOutcome,
     processedAt: UtcTimestamp,
   ): void {
     this.ensureSchema();
     this.sql.exec(
-      'INSERT OR IGNORE INTO processed_invite_claims (user_id, invite_token_hash, mutation_id, response_json, processed_at) VALUES (?, ?, ?, ?, ?)',
+      'INSERT OR IGNORE INTO processed_public_share_claims (user_id, public_token, mutation_id, response_json, processed_at) VALUES (?, ?, ?, ?, ?)',
       userId,
-      inviteTokenHash,
+      publicToken,
       mutationId,
       JSON.stringify(outcome),
       processedAt.toIsoString(),

@@ -1341,27 +1341,16 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
       'PARTICIPANT_HAS_ACTIVITY',
     );
 
-    // 7. 閲覧共有（PUBLIC_ENABLED_FLG = 1）および OPEN 招待を登録したうえで userB が DELETE_SESSION を実行
+    // 7. 対局共有（PUBLIC_ENABLED_FLG = 1, GUEST_JOIN_ENABLED_FLG = 1）を登録したうえで userB が DELETE_SESSION を実行
     const nowIso = clock.now().toIsoString();
-    await gateway.executeBatch([
-      {
-        sql: `INSERT INTO T_SESSION_PUBLIC_SHARE (
-                GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG,
-                TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION,
-                SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
-              ) VALUES ('sess-settings', 'public-token-12345678901234', 1, ?, NULL, 1, ?, ?)`,
-        bindings: [nowIso, nowIso, nowIso],
-      },
-      {
-        sql: `INSERT INTO T_SESSION_INVITE (
-                INVITE_TOKEN_HASH, GAME_SESSION_ID, PARTICIPANT_SLOT_NO,
-                ISSUED_USER_ID, INVITE_STATUS, CLAIMED_USER_ID,
-                EXPIRES_DATETIME, CLAIMED_DATETIME, LOCK_VERSION,
-                SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
-              ) VALUES ('invite-hash-open-1', 'sess-settings', 2, ?, 'OPEN', NULL, '2026-04-05T10:00:00.000Z', NULL, 1, ?, ?)`,
-        bindings: [userA.userId, nowIso, nowIso],
-      },
-    ]);
+    await gateway.execute(
+      `INSERT INTO T_SESSION_PUBLIC_SHARE (
+         GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, GUEST_JOIN_ENABLED_FLG,
+         TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION,
+         SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
+       ) VALUES ('sess-settings', 'public-token-12345678901234', 1, 1, ?, NULL, 1, ?, ?)`,
+      [nowIso, nowIso, nowIso],
+    );
 
     const delRes = await callApi(
       'POST',
@@ -1393,24 +1382,23 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
       deletedDatetime: nowIso,
     });
 
-    // DB 連動確認: SESSION_STATUS = DELETED, PUBLIC_ENABLED_FLG = 0, INVITE_STATUS = REVOKED
+    // DB 連動確認: SESSION_STATUS = DELETED, PUBLIC_ENABLED_FLG = 0, GUEST_JOIN_ENABLED_FLG = 0
     const dbCheck = await gateway.queryFirst<{
       SESSION_STATUS: string;
       DELETED_USER_ID: string;
       PUBLIC_ENABLED_FLG: number;
-      INVITE_STATUS: string;
+      GUEST_JOIN_ENABLED_FLG: number;
     }>(
-      `SELECT s.SESSION_STATUS, s.DELETED_USER_ID, ps.PUBLIC_ENABLED_FLG, inv.INVITE_STATUS
+      `SELECT s.SESSION_STATUS, s.DELETED_USER_ID, ps.PUBLIC_ENABLED_FLG, ps.GUEST_JOIN_ENABLED_FLG
          FROM T_GAME_SESSION s
         INNER JOIN T_SESSION_PUBLIC_SHARE ps ON ps.GAME_SESSION_ID = s.GAME_SESSION_ID
-        INNER JOIN T_SESSION_INVITE inv ON inv.GAME_SESSION_ID = s.GAME_SESSION_ID
         WHERE s.GAME_SESSION_ID = 'sess-settings'`,
     );
     expect(dbCheck).toEqual({
       SESSION_STATUS: 'DELETED',
       DELETED_USER_ID: userB.userId,
       PUBLIC_ENABLED_FLG: 0,
-      INVITE_STATUS: 'REVOKED',
+      GUEST_JOIN_ENABLED_FLG: 0,
     });
 
     // 8. STATE-T_GAME_SESSION-004〜006 検証
@@ -1502,7 +1490,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
     ).toHaveLength(0);
   });
 
-  it('UPDATE_SETTINGS の回帰検証: 他者ゲスト 403・SHARED 維持(WITHDRAWN/他者ゲスト)・USER 0名化/作成者不在 400・除外枠の T_SETTLED_TRANSFER/T_SESSION_INVITE 削除と同枠再利用・0半荘 raw<->point 切替・memoText 省略時維持を制御する', async () => {
+  it('UPDATE_SETTINGS の回帰検証: 他者ゲスト 403・SHARED 維持(WITHDRAWN/他者ゲスト)・USER 0名化/作成者不在 400・除外枠の T_SETTLED_TRANSFER 削除と同枠再利用・0半荘 raw<->point 切替・memoText 省略時維持を制御する', async () => {
     const userA = await registerUser('reg-a', '回帰太郎');
     const userB = await registerUser('reg-b', '回帰花子');
     await insertFriendRelation(userA.userId, userB.userId, 'ACCEPTED');
@@ -1587,7 +1575,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
     expect(backToRawBody.session.memoText).toBe('');
 
     // 3. equal 場代立替（slot 1 が 5000P 立替）により非活動枠 slot 5（g-a4）へ (5->1: 1000P) が発生
-    //    slot 5 と slot 2 を移動完了にし、さらに slot 5 へ T_SESSION_INVITE を付与した状態で slot 5 を g-a5 へ入替（同枠再利用）
+    //    slot 5 と slot 2 を移動完了にした状態で slot 5 を g-a5 へ入替（同枠再利用）
     const feeRes = await callApi(
       'POST',
       '/api/v1/sessions/sess-reg/mutations',
@@ -1629,18 +1617,7 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
     );
     expect(settle2.status).toBe(200);
 
-    const nowIso = clock.now().toIsoString();
-    await gateway.execute(
-      `INSERT INTO T_SESSION_INVITE (
-         INVITE_TOKEN_HASH, GAME_SESSION_ID, PARTICIPANT_SLOT_NO,
-         ISSUED_USER_ID, INVITE_STATUS, CLAIMED_USER_ID,
-         EXPIRES_DATETIME, CLAIMED_DATETIME, LOCK_VERSION,
-         SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME
-       ) VALUES ('invite-slot5-hash', 'sess-reg', 5, ?, 'OPEN', NULL, '2026-04-05T10:00:00.000Z', NULL, 1, ?, ?)`,
-      [userA.userId, nowIso, nowIso],
-    );
-
-    // slot 5 の g-a4 を除外し同時に g-a5 を追加（slot 5 再利用）: FK 違反せず、旧 slot 5 完了と招待が削除され、slot 2 完了のみ維持されること
+    // slot 5 の g-a4 を除外し同時に g-a5 を追加（slot 5 再利用）: FK 違反せず、旧 slot 5 完了が削除され、slot 2 完了のみ維持されること
     const swapSlot5Res = await callApi(
       'POST',
       '/api/v1/sessions/sess-reg/mutations',
@@ -1668,7 +1645,6 @@ describe('クラウド対局 CRUD・更新 Mutations API 実 SQLite 結合テス
     );
     expect(swapSlot5Body.session.settledTransfers).toHaveLength(1);
     expect(swapSlot5Body.session.settledTransfers[0]!.fromSlotNo).toBe(2);
-    expect(swapSlot5Body.session.openInvites).toHaveLength(0);
 
     // 4. UPDATE_SETTINGS での登録済み他者ゲスト g-b1 追加は 403 FOREIGN_GUEST_FORBIDDEN
     const foreignGuestUpdateRes = await callApi(

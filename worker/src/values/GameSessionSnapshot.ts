@@ -103,20 +103,9 @@ export interface RawSessionPublicShareRow {
   readonly GAME_SESSION_ID: string;
   readonly PUBLIC_TOKEN: string;
   readonly PUBLIC_ENABLED_FLG: number;
+  readonly GUEST_JOIN_ENABLED_FLG: number;
   readonly TOKEN_ROTATED_DATETIME: string;
   readonly EXPIRES_DATETIME: string | null;
-  readonly LOCK_VERSION: number;
-}
-
-/**
- * T_SESSION_INVITE テーブル（OPEN 招待）のクエリ結果行構造。
- */
-export interface RawSessionInviteRow {
-  readonly GAME_SESSION_ID: string;
-  readonly PARTICIPANT_SLOT_NO: number;
-  readonly ISSUED_USER_ID: string;
-  readonly INVITE_STATUS: string;
-  readonly EXPIRES_DATETIME: string;
   readonly LOCK_VERSION: number;
 }
 
@@ -190,25 +179,56 @@ export interface SettledTransferItem {
 }
 
 /**
- * 閲覧共有 URL 情報の応答構造。
+ * 対局共有 URL 情報の応答構造。
  */
 export interface SessionPublicShareItem {
   readonly publicToken: string;
   readonly publicEnabled: boolean;
+  readonly guestJoinEnabled: boolean;
   readonly tokenRotatedDatetime: string;
   readonly expiresDatetime: string | null;
   readonly lockVersion: number;
 }
 
 /**
- * 有効招待情報の応答構造。
+ * 公開閲覧 JSON API（GET /api/v1/public-shares/:publicToken）向けの個人情報非露出参加者構造。
  */
-export interface SessionOpenInviteItem {
+export interface PublicShareViewParticipantItem {
   readonly slotNo: number;
-  readonly issuedUserId: string;
-  readonly inviteStatus: string;
-  readonly expiresDatetime: string;
+  readonly participantType: 'USER' | 'GUEST' | 'WITHDRAWN';
+  readonly displayName: string;
+  readonly chipDeltaCount: number;
+  readonly tableFeePaidAmount: number;
+  readonly manualTableFeeAmount: number;
+}
+
+/**
+ * 公開閲覧 JSON API（GET /api/v1/public-shares/:publicToken）向けの個人情報非露出対局スナップショット構造。
+ */
+export interface PublicShareViewSessionItem {
+  readonly gameSessionId: string;
+  readonly gameDate: string;
+  readonly gameFormatType: string;
+  readonly venueName: string | null;
+  readonly inputModeType: 'raw' | 'point';
+  readonly appliedRule: AppliedRuleItem | null;
+  readonly pointRateAmount: number;
+  readonly chipRateAmount: number;
+  readonly tableFeeSplitType: 'equal' | 'games' | 'last' | 'top' | 'manual';
+  readonly memoText: string;
+  readonly shareScopeType: 'PRIVATE' | 'SHARED';
   readonly lockVersion: number;
+  readonly participants: readonly PublicShareViewParticipantItem[];
+  readonly halfGames: readonly SessionHalfGameItem[];
+  readonly settledTransfers: readonly SettledTransferItem[];
+}
+
+/**
+ * 公開共有 URL から参加可能な未引き継ぎゲスト枠の選択肢項目。
+ */
+export interface ClaimableGuestSlotItem {
+  readonly slotNo: number;
+  readonly displayName: string;
 }
 
 /**
@@ -234,7 +254,6 @@ export interface BootstrapSessionItem {
   readonly halfGames: readonly SessionHalfGameItem[];
   readonly settledTransfers: readonly SettledTransferItem[];
   readonly publicShare: SessionPublicShareItem | null;
-  readonly openInvites: readonly SessionOpenInviteItem[];
 }
 
 /**
@@ -263,7 +282,6 @@ export class GameSessionSnapshot {
   readonly halfGames: readonly SessionHalfGameItem[];
   readonly settledTransfers: readonly SettledTransferItem[];
   readonly publicShare: SessionPublicShareItem | null;
-  readonly openInvites: readonly SessionOpenInviteItem[];
 
   /**
    * D1 の親・子テーブル結果行群から対局スナップショットを生成する。
@@ -274,7 +292,6 @@ export class GameSessionSnapshot {
    * @param entryRows T_HALF_GAME_ENTRY 行一覧
    * @param transferRows T_SETTLED_TRANSFER 行一覧
    * @param publicShareRow T_SESSION_PUBLIC_SHARE 行（未作成時 null）
-   * @param openInviteRows T_SESSION_INVITE（OPEN）行一覧
    */
   constructor(
     sessionRow: RawGameSessionRow,
@@ -283,7 +300,6 @@ export class GameSessionSnapshot {
     entryRows: readonly RawHalfGameEntryRow[],
     transferRows: readonly RawSettledTransferRow[],
     publicShareRow: RawSessionPublicShareRow | null,
-    openInviteRows: readonly RawSessionInviteRow[],
   ) {
     const gameFormat = new GameFormatType(sessionRow.GAME_FORMAT_TYPE).toDomainFormat();
     this.gameSessionId = sessionRow.GAME_SESSION_ID;
@@ -394,23 +410,11 @@ export class GameSessionSnapshot {
         : {
             publicToken: publicShareRow.PUBLIC_TOKEN,
             publicEnabled: publicShareRow.PUBLIC_ENABLED_FLG === 1,
+            guestJoinEnabled: publicShareRow.GUEST_JOIN_ENABLED_FLG === 1,
             tokenRotatedDatetime: publicShareRow.TOKEN_ROTATED_DATETIME,
             expiresDatetime: publicShareRow.EXPIRES_DATETIME,
             lockVersion: publicShareRow.LOCK_VERSION,
           };
-
-    const openInvites: SessionOpenInviteItem[] = [];
-    for (let i = 0; i < openInviteRows.length; i += 1) {
-      const inv = openInviteRows[i]!;
-      openInvites.push({
-        slotNo: inv.PARTICIPANT_SLOT_NO,
-        issuedUserId: inv.ISSUED_USER_ID,
-        inviteStatus: inv.INVITE_STATUS,
-        expiresDatetime: inv.EXPIRES_DATETIME,
-        lockVersion: inv.LOCK_VERSION,
-      });
-    }
-    this.openInvites = openInvites;
   }
 
   /**
@@ -648,6 +652,66 @@ export class GameSessionSnapshot {
   }
 
   /**
+   * 対局内の未引き継ぎゲスト枠（PARTICIPANT_TYPE = 'GUEST'）を参加枠番号昇順で返す。
+   *
+   * @returns 参加可能な未引き継ぎゲスト枠一覧
+   */
+  listClaimableGuestSlots(): readonly ClaimableGuestSlotItem[] {
+    const result: ClaimableGuestSlotItem[] = [];
+    for (let i = 0; i < this.participants.length; i += 1) {
+      const p = this.participants[i]!;
+      if (p.participantType === 'GUEST') {
+        result.push({
+          slotNo: p.slotNo,
+          displayName: p.displayName,
+        });
+      }
+    }
+    return result;
+  }
+
+  /**
+   * ACTIVE 対局を公開閲覧 JSON API（GET /api/v1/public-shares/:publicToken）向けの個人情報非露出構造へ変換して返す。
+   * メールアドレス・フレンドコード・ユーザー ID・所有ユーザー ID・ゲスト ID・公開トークンは一切含めない。
+   *
+   * @returns 公開閲覧用対局スナップショット
+   */
+  toPublicViewItem(): PublicShareViewSessionItem {
+    if (this.sessionStatus !== 'ACTIVE') {
+      throw new ApiError(404, 'PUBLIC_SHARE_NOT_FOUND', 'この対局は閲覧できません。');
+    }
+    const publicParticipants: PublicShareViewParticipantItem[] = [];
+    for (let i = 0; i < this.participants.length; i += 1) {
+      const p = this.participants[i]!;
+      publicParticipants.push({
+        slotNo: p.slotNo,
+        participantType: p.participantType,
+        displayName: p.displayName,
+        chipDeltaCount: p.chipDeltaCount,
+        tableFeePaidAmount: p.tableFeePaidAmount,
+        manualTableFeeAmount: p.manualTableFeeAmount,
+      });
+    }
+    return {
+      gameSessionId: this.gameSessionId,
+      gameDate: this.gameDate,
+      gameFormatType: this.gameFormatType,
+      venueName: this.venueName,
+      inputModeType: this.inputModeType,
+      appliedRule: this.appliedRule,
+      pointRateAmount: this.pointRateAmount,
+      chipRateAmount: this.chipRateAmount,
+      tableFeeSplitType: this.tableFeeSplitType,
+      memoText: this.memoText,
+      shareScopeType: this.shareScopeType,
+      lockVersion: this.lockVersion,
+      participants: publicParticipants,
+      halfGames: this.halfGames,
+      settledTransfers: this.settledTransfers,
+    };
+  }
+
+  /**
    * ACTIVE 対局を bootstrap・対局 CRUD・409 競合応答共通の BootstrapSessionItem 形式へ変換して返す。
    *
    * @returns 対局一式応答構造
@@ -676,7 +740,6 @@ export class GameSessionSnapshot {
       halfGames: this.halfGames,
       settledTransfers: this.settledTransfers,
       publicShare: this.publicShare,
-      openInvites: this.openInvites,
     };
   }
 }

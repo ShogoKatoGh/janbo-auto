@@ -230,14 +230,32 @@ describe('D1DatabaseGateway / HealthRoute / WorkerRouter / index.ts 結合テス
             appIDs: ['TEAM123456.io.github.shogokatogh.tenbako'],
             components: [
               {
-                '/': '/invite/*',
-                comment: '対局招待リンクを iOS アプリで直接起動する',
+                '/': '/s/*',
+                comment: '対局共有リンクを iOS アプリで直接起動する',
               },
             ],
           },
         ],
       },
     });
+  });
+
+  it('廃止された旧招待エンドポイント（/api/v1/invites*・/api/v1/sessions/:id/invites*）は 404 NOT_FOUND を返す', async () => {
+    const legacyPaths = [
+      { method: 'GET', path: '/api/v1/invites/some-token/claim' },
+      { method: 'POST', path: '/api/v1/invites/some-token/claim' },
+      { method: 'POST', path: '/api/v1/sessions/sess-1/invites' },
+      { method: 'DELETE', path: '/api/v1/sessions/sess-1/invites/2' },
+    ];
+    for (const item of legacyPaths) {
+      const response = await workerEntry.fetch(
+        new Request(`https://janbo.example.com${item.path}`, { method: item.method }),
+        env,
+      );
+      expect(response.status).toBe(404);
+      const body = (await response.json()) as { error: { code: string } };
+      expect(body.error.code).toBe('NOT_FOUND');
+    }
   });
 
   it('POST /.well-known/apple-app-site-association は 405 Method Not Allowed を返す', async () => {

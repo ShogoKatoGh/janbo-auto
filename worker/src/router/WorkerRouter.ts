@@ -16,7 +16,6 @@ import { GuestClaimRepository } from '../repositories/GuestClaimRepository.js';
 import { GuestPlayerRepository } from '../repositories/GuestPlayerRepository.js';
 import { RefreshTokenRepository } from '../repositories/RefreshTokenRepository.js';
 import { ScoringRuleRepository } from '../repositories/ScoringRuleRepository.js';
-import { SessionInviteRepository } from '../repositories/SessionInviteRepository.js';
 import { SessionPublicShareRepository } from '../repositories/SessionPublicShareRepository.js';
 import { SyncRepository } from '../repositories/SyncRepository.js';
 import { UserRepository } from '../repositories/UserRepository.js';
@@ -28,7 +27,6 @@ import { GuestClaimRoute } from '../routes/GuestClaimRoute.js';
 import { GuestRoute } from '../routes/GuestRoute.js';
 import { HealthRoute } from '../routes/HealthRoute.js';
 import { RuleRoute } from '../routes/RuleRoute.js';
-import { SessionInviteRoute } from '../routes/SessionInviteRoute.js';
 import { SessionPublicShareRoute } from '../routes/SessionPublicShareRoute.js';
 import { SessionRoute } from '../routes/SessionRoute.js';
 import { SyncRoute } from '../routes/SyncRoute.js';
@@ -47,7 +45,6 @@ import { GameSessionService } from '../services/GameSessionService.js';
 import { GuestClaimService } from '../services/GuestClaimService.js';
 import { GuestPlayerService } from '../services/GuestPlayerService.js';
 import { ScoringRuleService } from '../services/ScoringRuleService.js';
-import { SessionInviteService } from '../services/SessionInviteService.js';
 import { SessionPublicShareService } from '../services/SessionPublicShareService.js';
 import { SyncService } from '../services/SyncService.js';
 
@@ -58,7 +55,7 @@ const GUESTS_PATH = '/api/v1/guests';
 const GUEST_CLAIMS_PATH = '/api/v1/guest-claims';
 const RULES_PATH = '/api/v1/rules';
 const SESSIONS_PATH = '/api/v1/sessions';
-const INVITES_PATH = '/api/v1/invites';
+const PUBLIC_SHARES_API_PATH = '/api/v1/public-shares';
 const FRIENDS_PATH = '/api/v1/friends';
 const PUBLIC_SHARE_VIEW_PATH = '/s';
 const AUTH_PATHS = new Set<string>([
@@ -390,39 +387,7 @@ export class WorkerRouter {
   }
 
   /**
-   * 対局招待 URL／QR ルート（/api/v1/sessions/:id/invites*・/api/v1/invites/:inviteToken/claim）処理用の SessionInviteRoute インスタンスを構成して返す。
-   *
-   * @returns 構成済み SessionInviteRoute
-   */
-  createSessionInviteRoute(): SessionInviteRoute {
-    const gateway = new D1DatabaseGateway(this.config.requireDb());
-    const userRepository = new UserRepository(gateway);
-    const gameSessionRepository = new GameSessionRepository(gateway);
-    const sessionInviteRepository = new SessionInviteRepository(gateway);
-    const friendRelationRepository = new FriendRelationRepository(gateway);
-    const jwtSecret = this.config.requireJwtSigningSecret();
-    const secretHasher = new SecretHasher(jwtSecret);
-    const jwtTokenSigner = new JwtTokenSigner(jwtSecret, this.config.requirePublicBaseUrl());
-    const clock = this.dependencies.clock ?? new SystemClock();
-    const rateLimiter = this.dependencies.rateLimiter ?? new InMemoryRateLimiter();
-    const idempotencyStore = this.dependencies.idempotencyStore ?? new InMemoryIdempotencyStore();
-    const sessionInviteService = new SessionInviteService({
-      config: this.config,
-      gameSessionRepository,
-      sessionInviteRepository,
-      friendRelationRepository,
-      secretHasher,
-      rateLimiter,
-      idempotencyStore,
-      clock,
-      roomGateway: this.createRequiredRoomGateway(),
-    });
-    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
-    return new SessionInviteRoute(sessionInviteService, bearerAuthenticator);
-  }
-
-  /**
-   * 閲覧共有制御 API および対局閲覧共有画面 00900（/s/:publicToken）処理用の SessionPublicShareRoute インスタンスを構成して返す。
+   * 対局共有制御 API・アプリ内閲覧 JSON API・ゲスト枠参加確定 API および対局閲覧共有画面 00900（/s/:publicToken）処理用の SessionPublicShareRoute インスタンスを構成して返す。
    *
    * @returns 構成済み SessionPublicShareRoute
    */
@@ -431,6 +396,7 @@ export class WorkerRouter {
     const userRepository = new UserRepository(gateway);
     const gameSessionRepository = new GameSessionRepository(gateway);
     const sessionPublicShareRepository = new SessionPublicShareRepository(gateway);
+    const friendRelationRepository = new FriendRelationRepository(gateway);
     const jwtTokenSigner = new JwtTokenSigner(
       this.config.requireJwtSigningSecret(),
       this.config.requirePublicBaseUrl(),
@@ -441,6 +407,8 @@ export class WorkerRouter {
       config: this.config,
       gameSessionRepository,
       sessionPublicShareRepository,
+      friendRelationRepository,
+      userRepository,
       rateLimiter,
       clock,
       roomGateway: this.createRequiredRoomGateway(),
@@ -525,13 +493,6 @@ export class WorkerRouter {
           const remainder = url.pathname.slice(`${SESSIONS_PATH}/`.length);
           const slashIndex = remainder.indexOf('/');
           const subPath = slashIndex >= 0 ? remainder.slice(slashIndex) : '';
-          if (subPath === '/invites' || subPath.startsWith('/invites/')) {
-            return await this.createSessionInviteRoute().handle(
-              request,
-              url.pathname,
-              responseHeaders,
-            );
-          }
           if (subPath === '/public-share' || subPath.startsWith('/public-share/')) {
             return await this.createSessionPublicShareRoute().handle(
               request,
@@ -544,6 +505,8 @@ export class WorkerRouter {
       }
 
       if (
+        url.pathname === PUBLIC_SHARES_API_PATH ||
+        url.pathname.startsWith(`${PUBLIC_SHARES_API_PATH}/`) ||
         url.pathname === PUBLIC_SHARE_VIEW_PATH ||
         url.pathname.startsWith(`${PUBLIC_SHARE_VIEW_PATH}/`)
       ) {
@@ -552,10 +515,6 @@ export class WorkerRouter {
           url.pathname,
           responseHeaders,
         );
-      }
-
-      if (url.pathname.startsWith(`${INVITES_PATH}/`)) {
-        return await this.createSessionInviteRoute().handle(request, url.pathname, responseHeaders);
       }
 
       if (url.pathname === FRIENDS_PATH || url.pathname.startsWith(`${FRIENDS_PATH}/`)) {

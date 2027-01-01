@@ -285,7 +285,7 @@ describe('認証 API 5エンドポイント実 SQLite 結合テスト', () => {
     );
   });
 
-  it('Sign in with Apple は実 RS256 署名検証と AES-GCM 暗号化保存を行い、同一メール自動統合を禁止し明示追加連携・409 競合を制御する', async () => {
+  it('Sign in with Apple は実 RS256 署名検証と AES-GCM 暗号化保存を行い、検証済み同一メール自動統合・非公開/未検証の分離・明示追加連携・409 競合を制御する', async () => {
     // 本物の RS256 鍵ペアで Apple ID Token を署名し LiveAppleIdentityClient 経由で結合検証
     const rsaPair = (await crypto.subtle.generateKey(
       {
@@ -310,28 +310,61 @@ describe('認証 API 5エンドポイント実 SQLite 結合テスト', () => {
       .replace(/_/g, '/');
     const pem = `-----BEGIN PRIVATE KEY-----\n${b64}${'='.repeat((4 - (b64.length % 4)) % 4)}\n-----END PRIVATE KEY-----`;
 
-    const headerPart = new Base64UrlBytes(
-      new TextEncoder().encode(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })),
-    ).toBase64Url();
-    const payloadPart = new Base64UrlBytes(
-      new TextEncoder().encode(
-        JSON.stringify({
-          iss: 'https://appleid.apple.com',
-          aud: 'io.github.shogokatogh.tenbako',
-          sub: 'apple-sub-001',
-          iat: clock.now().toEpochSeconds(),
-          exp: clock.now().toEpochSeconds() + 600,
-          email: 'shared@example.com',
-          is_private_email: false,
-        }),
-      ),
-    ).toBase64Url();
-    const sigBuf = await crypto.subtle.sign(
-      'RSASSA-PKCS1-v1_5',
-      rsaPair.privateKey,
-      new Base64UrlBytes(new TextEncoder().encode(`${headerPart}.${payloadPart}`)).toArrayBuffer(),
-    );
-    const realAppleIdToken = `${headerPart}.${payloadPart}.${new Base64UrlBytes(new Uint8Array(sigBuf)).toBase64Url()}`;
+    const signAppleIdToken = async (payload: Record<string, unknown>): Promise<string> => {
+      const headerPart = new Base64UrlBytes(
+        new TextEncoder().encode(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })),
+      ).toBase64Url();
+      const payloadPart = new Base64UrlBytes(
+        new TextEncoder().encode(JSON.stringify(payload)),
+      ).toBase64Url();
+      const sigBuf = await crypto.subtle.sign(
+        'RSASSA-PKCS1-v1_5',
+        rsaPair.privateKey,
+        new Base64UrlBytes(new TextEncoder().encode(`${headerPart}.${payloadPart}`)).toArrayBuffer(),
+      );
+      return `${headerPart}.${payloadPart}.${new Base64UrlBytes(new Uint8Array(sigBuf)).toBase64Url()}`;
+    };
+
+    const realAppleIdToken = await signAppleIdToken({
+      iss: 'https://appleid.apple.com',
+      aud: 'io.github.shogokatogh.tenbako',
+      sub: 'apple-sub-001',
+      iat: clock.now().toEpochSeconds(),
+      exp: clock.now().toEpochSeconds() + 600,
+      email: 'shared@example.com',
+      email_verified: true,
+      is_private_email: false,
+    });
+    const privateAppleIdToken = await signAppleIdToken({
+      iss: 'https://appleid.apple.com',
+      aud: 'io.github.shogokatogh.tenbako',
+      sub: 'apple-sub-private',
+      iat: clock.now().toEpochSeconds(),
+      exp: clock.now().toEpochSeconds() + 600,
+      email: 'relay999@privaterelay.appleid.com',
+      email_verified: true,
+      is_private_email: true,
+    });
+    const unverifiedAppleIdToken = await signAppleIdToken({
+      iss: 'https://appleid.apple.com',
+      aud: 'io.github.shogokatogh.tenbako',
+      sub: 'apple-sub-unverified',
+      iat: clock.now().toEpochSeconds(),
+      exp: clock.now().toEpochSeconds() + 600,
+      email: 'unverified@example.com',
+      email_verified: false,
+      is_private_email: false,
+    });
+    const reverseAppleIdToken = await signAppleIdToken({
+      iss: 'https://appleid.apple.com',
+      aud: 'io.github.shogokatogh.tenbako',
+      sub: 'apple-sub-reverse',
+      iat: clock.now().toEpochSeconds(),
+      exp: clock.now().toEpochSeconds() + 600,
+      email: 'reverse@example.com',
+      email_verified: true,
+      is_private_email: false,
+    });
 
     const liveAppleClient = new LiveAppleIdentityClient(
       'TEAM123456',
@@ -388,8 +421,8 @@ describe('認証 API 5エンドポイント実 SQLite 結合テスト', () => {
       'INVALID_DISPLAY_NAME',
     );
 
-    // 2. 未ログインで同一メール shared@example.com を持つ Apple ログインを実行 → 自動統合せず別ユーザーBが作成されること
-    const appleLoginB = await postJson(
+    // 2. 未ログインで検証済み同一実メール shared@example.com の Apple ログイン → ユーザーAへ自動統合されること
+    const appleAutoLinked = await postJson(
       '/api/v1/auth/apple',
       {
         idToken: realAppleIdToken,
@@ -400,14 +433,14 @@ describe('認証 API 5エンドポイント実 SQLite 結合テスト', () => {
       {},
       liveRouter,
     );
-    expect(appleLoginB.status).toBe(200);
-    const userB = (await appleLoginB.json()) as {
+    expect(appleAutoLinked.status).toBe(200);
+    const linkedBody = (await appleAutoLinked.json()) as {
       accessToken: string;
       isNewUser: boolean;
       user: { userId: string };
     };
-    expect(userB.isNewUser).toBe(true);
-    expect(userB.user.userId).not.toBe(userA.user.userId);
+    expect(linkedBody.isNewUser).toBe(false);
+    expect(linkedBody.user.userId).toBe(userA.user.userId);
 
     // M_USER_AUTH.APPLE_REFRESH_TOKEN_ENC が AES-GCM 暗号化保存され復号可能であること
     const storedAppleAuth = await gateway.queryFirst<{ APPLE_REFRESH_TOKEN_ENC: string }>(
@@ -423,11 +456,85 @@ describe('認証 API 5エンドポイント実 SQLite 結合テスト', () => {
     expect(credential.clientId).toBe('io.github.shogokatogh.tenbako');
     expect(credential.refreshToken).toBe('apple_rt_secret_plain_001');
 
-    // 3. ユーザーA（Bearer 付）が既にユーザーBへ紐づく apple-sub-001 を追加連携しようとすると 409 Conflict
+    // 2.5 非公開リレーメールは自動統合されず別ユーザーBとして作成されること
+    const applePrivateLogin = await postJson(
+      '/api/v1/auth/apple',
+      {
+        idToken: privateAppleIdToken,
+        authorizationCode: 'apple_auth_code_private',
+        deviceName: 'iOS Private',
+        displayName: '非公開ユーザー',
+      },
+      {},
+      liveRouter,
+    );
+    expect(applePrivateLogin.status).toBe(200);
+    const userB = (await applePrivateLogin.json()) as {
+      accessToken: string;
+      isNewUser: boolean;
+      user: { userId: string };
+    };
+    expect(userB.isNewUser).toBe(true);
+    expect(userB.user.userId).not.toBe(userA.user.userId);
+
+    // 2.6 email_verified: false の Apple トークンは同一メールの既存 EMAIL_OTP ユーザーへ自動統合されないこと
+    const otpReqUnv = await postJson('/api/v1/auth/otp/request', { email: 'unverified@example.com' }, {}, liveRouter);
+    const { challengeId: cUnv } = (await otpReqUnv.json()) as { challengeId: string };
+    const otpVerifyUnv = await postJson(
+      '/api/v1/auth/otp/verify',
+      { challengeId: cUnv, code: emailSender.lastSent()?.otpCode, deviceName: 'Web' },
+      {},
+      liveRouter,
+    );
+    const userUnv = (await otpVerifyUnv.json()) as { user: { userId: string } };
+    const appleUnvRes = await postJson(
+      '/api/v1/auth/apple',
+      {
+        idToken: unverifiedAppleIdToken,
+        authorizationCode: 'apple_auth_code_unv',
+        deviceName: 'iOS Unv',
+      },
+      {},
+      liveRouter,
+    );
+    expect(appleUnvRes.status).toBe(200);
+    const appleUnvBody = (await appleUnvRes.json()) as { isNewUser: boolean; user: { userId: string } };
+    expect(appleUnvBody.isNewUser).toBe(true);
+    expect(appleUnvBody.user.userId).not.toBe(userUnv.user.userId);
+
+    // 2.7 逆方向: 先に Apple（メール共有）で作成 → 後から同一メールで EMAIL_OTP ログインすると自動統合されること
+    const appleRevRes = await postJson(
+      '/api/v1/auth/apple',
+      {
+        idToken: reverseAppleIdToken,
+        authorizationCode: 'apple_auth_code_rev',
+        deviceName: 'iOS Rev',
+        displayName: '逆順ユーザー',
+      },
+      {},
+      liveRouter,
+    );
+    expect(appleRevRes.status).toBe(200);
+    const appleRevBody = (await appleRevRes.json()) as { isNewUser: boolean; user: { userId: string } };
+    expect(appleRevBody.isNewUser).toBe(true);
+    const otpReqRev = await postJson('/api/v1/auth/otp/request', { email: 'reverse@example.com' }, {}, liveRouter);
+    const { challengeId: cRev } = (await otpReqRev.json()) as { challengeId: string };
+    const otpVerifyRev = await postJson(
+      '/api/v1/auth/otp/verify',
+      { challengeId: cRev, code: emailSender.lastSent()?.otpCode, deviceName: 'Web Rev' },
+      {},
+      liveRouter,
+    );
+    expect(otpVerifyRev.status).toBe(200);
+    const otpRevBody = (await otpVerifyRev.json()) as { isNewUser: boolean; user: { userId: string } };
+    expect(otpRevBody.isNewUser).toBe(false);
+    expect(otpRevBody.user.userId).toBe(appleRevBody.user.userId);
+
+    // 3. ユーザーB（Bearer 付）が既にユーザーAへ紐づく apple-sub-001 を追加連携しようとすると 409 Conflict
     const conflictLink = await postJson(
       '/api/v1/auth/apple',
       { idToken: realAppleIdToken, authorizationCode: 'apple_auth_code_2' },
-      { Authorization: `Bearer ${userA.accessToken}` },
+      { Authorization: `Bearer ${userB.accessToken}` },
       liveRouter,
     );
     expect(conflictLink.status).toBe(409);

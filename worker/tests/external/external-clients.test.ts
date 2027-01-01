@@ -186,6 +186,7 @@ describe('外部連携クライアント（Resend / Apple JWKS RS256・ES256）�
           iat: now.toEpochSeconds(),
           exp: now.toEpochSeconds() + 600,
           email: 'RelayUser123@privaterelay.appleid.com',
+          email_verified: 'true',
           is_private_email: 'true',
         },
       );
@@ -197,7 +198,31 @@ describe('外部連携クライアント（Resend / Apple JWKS RS256・ES256）�
       expect(verified.subjectId).toBe('apple-sub-real-001');
       expect(verified.audience).toBe('io.github.shogokatogh.tenbako');
       expect(verified.email?.toString()).toBe('relayuser123@privaterelay.appleid.com');
+      expect(verified.emailVerified).toBe(true);
       expect(verified.isPrivateEmail).toBe(true);
+
+      // 1.5 email_verified が false の場合は未検証（emailVerified: false）として判定される
+      const unverifiedToken = await signRs256Jwt(
+        { alg: 'RS256', kid, typ: 'JWT' },
+        {
+          iss: 'https://appleid.apple.com',
+          aud: 'io.github.shogokatogh.tenbako',
+          sub: 'apple-sub-unverified',
+          iat: now.toEpochSeconds(),
+          exp: now.toEpochSeconds() + 600,
+          email: 'unverified@example.com',
+          email_verified: false,
+          is_private_email: false,
+        },
+      );
+      const unverified = await client.verifyIdToken(
+        unverifiedToken,
+        ['io.github.shogokatogh.tenbako'],
+        now,
+      );
+      expect(unverified.email?.toString()).toBe('unverified@example.com');
+      expect(unverified.emailVerified).toBe(false);
+      expect(unverified.isPrivateEmail).toBe(false);
 
       // 2. 署名改ざん → 401
       const parts = validToken.split('.');

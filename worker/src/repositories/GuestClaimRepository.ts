@@ -69,7 +69,6 @@ export interface ApproveGuestClaimResult {
   readonly approved: boolean;
   readonly transferredSlotCount: number;
   readonly updatedSessionCount: number;
-  readonly revokedInviteCount: number;
   readonly cancelledOtherClaimCount: number;
 }
 
@@ -294,7 +293,7 @@ export class GuestClaimRepository {
 
   /**
    * 過去ゲスト一括引き継ぎ承認を単一 D1 バッチトランザクションで原子実行する（STATE-T_GUEST_CLAIM_REQUEST-002）。
-   * 付随 OPEN 招待の REVOKED 化・対象 ACTIVE 対局の SHARED 化＆LOCK_VERSION + 1・全対象スロット USER 化・
+   * 対象 ACTIVE 対局の SHARED 化＆LOCK_VERSION + 1・全対象スロット USER 化・
    * 同一ゲストの他 PENDING 申請 CANCELLED 化・M_GUEST_PLAYER 連携記録・本申請 APPROVED 化を一括実行する。
    *
    * @param input 承認実行パラメータ
@@ -321,38 +320,7 @@ export class GuestClaimRepository {
     const conflictGuardBindings = [ownerUserId, guestPlayerId, targetUserId];
 
     const statements: SqlStatementInput[] = [
-      // ① 対象 ACTIVE 対局の対象ゲスト枠に付随する OPEN 招待を REVOKED 化
-      {
-        sql: `UPDATE T_SESSION_INVITE
-                 SET INVITE_STATUS = 'REVOKED',
-                     LOCK_VERSION = LOCK_VERSION + 1,
-                     SYS_UPDATED_DATETIME = ?
-               WHERE ${PENDING_CLAIM_GUARD}
-                 AND ${UNLINKED_GUEST_GUARD}
-                 AND ${NO_CONFLICT_SESSION_GUARD}
-                 AND INVITE_STATUS = 'OPEN'
-                 AND EXISTS (
-                   SELECT 1
-                     FROM T_GAME_PARTICIPANT p
-                    INNER JOIN T_GAME_SESSION s
-                       ON s.GAME_SESSION_ID = p.GAME_SESSION_ID
-                    WHERE p.GAME_SESSION_ID = T_SESSION_INVITE.GAME_SESSION_ID
-                      AND p.PARTICIPANT_SLOT_NO = T_SESSION_INVITE.PARTICIPANT_SLOT_NO
-                      AND s.SESSION_STATUS = 'ACTIVE'
-                      AND p.PARTICIPANT_TYPE = 'GUEST'
-                      AND p.OWNER_USER_ID = ?
-                      AND p.GUEST_PLAYER_ID = ?
-                 )`,
-        bindings: [
-          nowIso,
-          ...claimGuardBindings,
-          ...guestGuardBindings,
-          ...conflictGuardBindings,
-          ownerUserId,
-          guestPlayerId,
-        ],
-      },
-      // ② 対象ゲスト参加の全 ACTIVE 対局を SHARED 化 ＆ LOCK_VERSION + 1
+      // ① 対象ゲスト参加の全 ACTIVE 対局を SHARED 化 ＆ LOCK_VERSION + 1
       {
         sql: `UPDATE T_GAME_SESSION
                  SET SHARE_SCOPE_TYPE = 'SHARED',
@@ -379,7 +347,7 @@ export class GuestClaimRepository {
           guestPlayerId,
         ],
       },
-      // ③ 対象 ACTIVE 対局の対象ゲストスロットを USER 化
+      // ② 対象 ACTIVE 対局の対象ゲストスロットを USER 化
       {
         sql: `UPDATE T_GAME_PARTICIPANT
                  SET PARTICIPANT_TYPE = 'USER',
@@ -409,7 +377,7 @@ export class GuestClaimRepository {
           guestPlayerId,
         ],
       },
-      // ④ 同一ゲストに対する他 PENDING 申請を CANCELLED 化
+      // ③ 同一ゲストに対する他 PENDING 申請を CANCELLED 化
       {
         sql: `UPDATE T_GUEST_CLAIM_REQUEST
                  SET CLAIM_STATUS = 'CANCELLED',
@@ -434,7 +402,7 @@ export class GuestClaimRepository {
           claimRequestId,
         ],
       },
-      // ⑤ M_GUEST_PLAYER.LINKED_USER_ID / LINKED_DATETIME を更新
+      // ④ M_GUEST_PLAYER.LINKED_USER_ID / LINKED_DATETIME を更新
       {
         sql: `UPDATE M_GUEST_PLAYER
                  SET LINKED_USER_ID = ?,
@@ -456,7 +424,7 @@ export class GuestClaimRepository {
           guestPlayerId,
         ],
       },
-      // ⑥ 本申請を APPROVED 化（⑤の確定を前提条件に含める）
+      // ⑤ 本申請を APPROVED 化（④の確定を前提条件に含める）
       {
         sql: `UPDATE T_GUEST_CLAIM_REQUEST
                  SET CLAIM_STATUS = 'APPROVED',
@@ -494,13 +462,12 @@ export class GuestClaimRepository {
     ];
 
     const results = await this.gateway.executeBatch(statements);
-    const approveResult = results[5];
+    const approveResult = results[4];
     return {
       approved: approveResult?.meta.changes === 1,
-      revokedInviteCount: results[0]?.meta.changes ?? 0,
-      updatedSessionCount: results[1]?.meta.changes ?? 0,
-      transferredSlotCount: results[2]?.meta.changes ?? 0,
-      cancelledOtherClaimCount: results[3]?.meta.changes ?? 0,
+      updatedSessionCount: results[0]?.meta.changes ?? 0,
+      transferredSlotCount: results[1]?.meta.changes ?? 0,
+      cancelledOtherClaimCount: results[2]?.meta.changes ?? 0,
     };
   }
 

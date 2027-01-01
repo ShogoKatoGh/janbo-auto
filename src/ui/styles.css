@@ -462,18 +462,64 @@ button:focus-visible,
   color: var(--surface);
 }
 
-/* フレンド自分専用別名設定モーダル */
-.friend-alias-meta {
+/* ログイン時フレンド行のタップ可能行ボタン（44x44px 以上・フォーカス/ホバー対応） */
+.ledger-friend-row-btn {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 10px 0;
+  transition: background-color 0.12s ease;
+}
+
+.ledger-friend-row-btn:last-child {
+  border-bottom: none;
+}
+
+.ledger-friend-row-btn:hover:not(:disabled) {
+  background: var(--surface-subtle);
+}
+
+.ledger-friend-row-btn:active:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.ledger-friend-row-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.ledger-friend-row-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ledger-row-chevron {
+  flex: 0 0 auto;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+/* フレンド詳細モーダル */
+.friend-detail-meta {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 0;
+  gap: 6px;
+  padding: 10px 0;
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   min-width: 0;
 }
 
-.friend-alias-meta-row {
+.friend-detail-meta-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -482,16 +528,45 @@ button:focus-visible,
   min-width: 0;
 }
 
-.friend-alias-meta-value {
+.friend-detail-meta-value {
   font-weight: 600;
   color: var(--fg);
   min-width: 0;
 }
 
-.friend-alias-note {
+.friend-detail-note {
   margin: 0;
   font-size: 13px;
   line-height: 1.45;
+}
+
+.friend-detail-alias-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.friend-detail-alias-actions .btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.friend-detail-danger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.friend-detail-danger-actions .btn {
+  flex: 1 1 130px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .load-more-btn {
@@ -560,7 +635,7 @@ button:focus-visible,
   flex-shrink: 0;
   min-height: 44px;
   min-width: 44px;
-  padding: 6px 10px;
+  padding: 6px 8px;
   background: var(--surface);
   font-size: 13px;
   font-weight: 600;
@@ -3058,6 +3133,31 @@ button:focus-visible,
   font-weight: 700;
 }
 
+.initial-self-cloud-login {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.initial-self-section-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.initial-self-cloud-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.initial-self-cloud-actions .btn {
+  width: 100%;
+  min-height: 44px;
+}
+
 .initial-self-restore-row {
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -3527,6 +3627,20 @@ button:focus-visible,
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
+}
+
+.session-cloud-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.session-cloud-actions-row .btn {
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .data-action-grid {
@@ -4106,6 +4220,42 @@ button:focus-visible,
   gap: 8px;
 }
 
+.initial-sync-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.initial-sync-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.initial-sync-summary-label {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.initial-sync-summary-val {
+  text-align: right;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.initial-sync-summary-val strong {
+  color: var(--fg);
+}
+
 .initial-sync-actions {
   display: flex;
   flex-direction: column;
@@ -4149,25 +4299,71 @@ button:focus-visible,
   flex-shrink: 0;
 }
 
-/* Phase 2: フレンド・引き継ぎ・共有状態バー・QR・競合解決・対局招待 UI */
-.session-list-top-action.has-secondary-action {
+/* Phase 2: フレンド・引き継ぎ・共有状態バー・QR・競合解決 UI */
+.session-list-share-btn {
+  flex: 0 0 auto;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 8px;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.readonly-share-close-btn {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.readonly-share-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   min-width: 0;
   max-width: 100%;
 }
 
-.session-list-top-action.has-secondary-action .session-list-new-btn {
-  flex: 1 1 180px;
+.readonly-share-bar-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
-.session-list-invite-btn {
-  flex: 0 0 auto;
-  min-height: 44px;
-  min-width: 44px;
+.readonly-share-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.readonly-field-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  text-align: right;
+  min-width: 0;
+}
+
+.transfer-row.is-readonly {
+  cursor: default;
+}
+
+.transfer-row.is-readonly:hover {
+  background: transparent;
 }
 
 .cloud-sync-bar {
@@ -4343,55 +4539,44 @@ button:focus-visible,
   min-width: 0;
 }
 
-.invite-slot-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.invite-slot-card {
+.public-share-join-slots {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
   min-width: 0;
   max-width: 100%;
 }
 
-.invite-slot-card:last-child {
-  border-bottom: none;
-}
-
-.invite-slot-head {
+.public-share-slot-option {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
+  gap: 10px;
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  font-size: 14px;
 }
 
-.invite-slot-meta {
-  font-size: 13px;
+.public-share-slot-option.is-selected {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+  font-weight: 600;
 }
 
-.invite-url-text {
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  overflow-wrap: anywhere;
-  text-align: center;
-  color: var(--muted);
-  max-width: 100%;
-}
-
-.invite-reissue-note {
+.public-share-slot-option input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
   margin: 0;
-  font-size: 13px;
 }
 
-.invite-followup-block {
+.public-share-followup-block {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
@@ -4506,6 +4691,54 @@ button:focus-visible,
   margin: 0;
   font-size: 13px;
   line-height: 1.5;
+}
+
+.duplicate-session-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.duplicate-session-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.duplicate-session-item:last-child {
+  border-bottom: none;
+}
+
+.duplicate-session-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.duplicate-session-date {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.duplicate-session-members {
+  font-size: 13px;
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.duplicate-session-open-btn {
+  align-self: flex-start;
+  min-height: 44px;
+  min-width: 44px;
 }
 
 .scroll-top-btn {
