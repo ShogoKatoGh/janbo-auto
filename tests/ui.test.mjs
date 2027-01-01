@@ -9444,4 +9444,252 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(busyEnv.modalRoot.querySelector('[role="dialog"]'), null);
     assert.equal(busyEnv.app.cloudClient().isAuthenticated(), false);
   });
+
+  it('初回自分登録モーダルの任意アカウントログイン導線（非file表示・file非表示・メール遷移・Apple直接ログイン成功/ローカル有り統合切替・認証/読込失敗時エラーと再試行・通信中抑止）を検証する (RULE-00500-003 / RULE-00400-009)', async () => {
+    // 1. file: プロトコル環境ではログイン導線を表示しない（RULE-CLD-001）
+    const fileEnv = mountTestApp(undefined, {
+      location: { protocol: 'file:' },
+      appleAuthProvider: async () => ({
+        idToken: 'unused',
+        authorizationCode: 'unused',
+      }),
+    });
+    assert.ok(fileEnv.modalRoot.querySelector('form[data-modal-form="initial-self"]'));
+    assert.equal(fileEnv.modalRoot.querySelector('[data-initial-self-cloud-login]'), null);
+    assert.equal(fileEnv.modalRoot.querySelector('[data-action="initial-self-apple-login"]'), null);
+    assert.equal(fileEnv.modalRoot.querySelector('[data-action="initial-self-email-login"]'), null);
+
+    // 2. 非 file:・Apple未提供環境では「メールでログイン」のみ表示し、押下でモーダルを閉じて 00400 のアカウントタブを初期選択する (RULE-00400-009)
+    const webNoAppleEnv = mountTestApp(undefined, {
+      location: { protocol: 'https:' },
+      fetch: async () => createJsonResponse(200, {}),
+    });
+    assert.ok(webNoAppleEnv.modalRoot.querySelector('[data-initial-self-cloud-login]'));
+    assert.equal(webNoAppleEnv.modalRoot.querySelector('[data-action="initial-self-apple-login"]'), null);
+    const emailLoginBtn = webNoAppleEnv.modalRoot.querySelector('[data-action="initial-self-email-login"]');
+    assert.ok(emailLoginBtn);
+    assert.equal(emailLoginBtn.textContent.trim(), 'メールでログイン');
+    assert.equal(webNoAppleEnv.modalRoot.querySelectorAll('.btn-primary').length, 1);
+
+    emailLoginBtn.click();
+    assert.equal(webNoAppleEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(
+      webNoAppleEnv.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00400"]').getAttribute('aria-current'),
+      'page'
+    );
+    assert.equal(
+      webNoAppleEnv.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="account"]').getAttribute('aria-selected'),
+      'true'
+    );
+    assert.ok(webNoAppleEnv.root.querySelector('[data-ledger-panel="account"]'));
+
+    // 3. Apple提供環境: 認証キャンセル/401エラー → 認証成功・bootstrap 503失敗 → 再試行ボタン表示＆再試行成功でモーダル自動閉鎖と通信中抑止を検証
+    let appleAuthAttempt = 0;
+    let bootstrapFailOnce = true;
+    let resolveBootstrapGate = null;
+    const bootstrapGatePromise = new Promise((resolve) => {
+      resolveBootstrapGate = resolve;
+    });
+    let authCallCount = 0;
+    let bootstrapCallCount = 0;
+
+    const appleEnv = mountTestApp(undefined, {
+      location: { protocol: 'https:' },
+      appleAuthProvider: async () => {
+        appleAuthAttempt += 1;
+        if (appleAuthAttempt === 1) {
+          throw new Error('Sign in with Apple がキャンセルされました。');
+        }
+        return {
+          idToken: `apple-init-token-${appleAuthAttempt}`,
+          authorizationCode: `apple-init-code-${appleAuthAttempt}`,
+          displayName: '初回アップル',
+        };
+      },
+      fetch: async (url) => {
+        if (url === '/api/v1/auth/apple') {
+          authCallCount += 1;
+          if (authCallCount === 1) {
+            return createJsonResponse(401, {
+              error: { code: 'INVALID_APPLE_TOKEN', message: 'Apple 認証トークンが不正です。' },
+            });
+          }
+          return createJsonResponse(200, {
+            accessToken: 'at-init-apple',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-init-apple',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: {
+              userId: 'u-init-apple',
+              friendCode: 'INIT1234',
+              displayName: '初回アップル',
+              userStatus: 'ACTIVE',
+            },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap') {
+          bootstrapCallCount += 1;
+          if (bootstrapFailOnce) {
+            bootstrapFailOnce = false;
+            return createJsonResponse(503, {
+              error: { code: 'SERVICE_UNAVAILABLE', message: 'クラウド読込に失敗しました。' },
+            });
+          }
+          await bootstrapGatePromise;
+          return createJsonResponse(200, {
+            account: {
+              user: {
+                userId: 'u-init-apple',
+                friendCode: 'INIT1234',
+                displayName: '初回アップル',
+                userStatus: 'ACTIVE',
+                registeredDatetime: '2026-06-01T00:00:00.000Z',
+                lockVersion: 1,
+              },
+              authProviders: [
+                { authProviderType: 'APPLE', emailAddress: null, linkedDatetime: '2026-06-01T00:00:00.000Z' },
+              ],
+            },
+            guests: [
+              { guestPlayerId: 'g-init-1', playerName: '同期済相手', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+            ],
+            rules: [],
+            sessions: [],
+            friends: [],
+            guestClaims: [],
+            pendingApprovalCount: 0,
+          });
+        }
+        throw new Error(`未想定API: ${url}`);
+      },
+    });
+
+    assert.ok(appleEnv.modalRoot.querySelector('[data-action="initial-self-apple-login"]'));
+    assert.ok(appleEnv.modalRoot.querySelector('[data-action="initial-self-email-login"]'));
+    assert.equal(appleEnv.modalRoot.querySelectorAll('.btn-primary').length, 1);
+
+    // (a) Apple認証キャンセル時はモーダルを閉じずモーダル内エラーバナー＋トーストを表示し、背面エラーは二重表示しない
+    appleEnv.modalRoot.querySelector('[data-action="initial-self-apple-login"]').click();
+    await appleEnv.app.lastCloudActionResult();
+    assert.ok(appleEnv.modalRoot.querySelector('form[data-modal-form="initial-self"]'));
+    assert.match(appleEnv.modalRoot.querySelector('[data-initial-self-error]').textContent, /キャンセル/);
+    assert.match(appleEnv.toastRoot.textContent, /キャンセル/);
+    assert.equal(appleEnv.root.querySelector('.banner-error'), null);
+
+    // (b) サーバー認証エラー (401) 時もモーダル維持・モーダル内エラー表示
+    appleEnv.modalRoot.querySelector('[data-action="initial-self-apple-login"]').click();
+    await appleEnv.app.lastCloudActionResult();
+    assert.ok(appleEnv.modalRoot.querySelector('form[data-modal-form="initial-self"]'));
+    assert.match(appleEnv.modalRoot.querySelector('[data-initial-self-error]').textContent, /Apple 認証トークンが不正/);
+    assert.equal(appleEnv.root.querySelector('.banner-error'), null);
+
+    // (c) 認証成功後に bootstrap が 503 失敗 → モーダルを閉じずローカル登録欄・JSON取込を非表示にして再試行ボタンを唯一の .btn-primary として表示し、暗黙補完しない
+    appleEnv.modalRoot.querySelector('[data-action="initial-self-apple-login"]').click();
+    await appleEnv.app.lastCloudActionResult();
+    assert.equal(appleEnv.app.cloudClient().isAuthenticated(), true);
+    assert.ok(appleEnv.modalRoot.querySelector('form[data-modal-form="initial-self"]'));
+    assert.match(appleEnv.modalRoot.querySelector('[data-initial-self-error]').textContent, /クラウド読込に失敗/);
+    assert.equal(appleEnv.modalRoot.querySelector('[data-action="initial-self-apple-login"]'), null);
+    assert.equal(appleEnv.modalRoot.querySelector('#initial-self-name-input'), null);
+    assert.equal(appleEnv.modalRoot.querySelector('#initial-self-json-import'), null);
+    assert.equal(appleEnv.modalRoot.querySelector('button[type="submit"]'), null);
+    const retryBtn = appleEnv.modalRoot.querySelector('[data-action="initial-self-retry-bootstrap"]');
+    assert.ok(retryBtn);
+    assert.equal(retryBtn.classList.contains('btn-primary'), true);
+    assert.equal(appleEnv.modalRoot.querySelectorAll('.btn-primary').length, 1);
+
+    // 認証済み状態でフォーム直接送信が発火してもローカル登録を拒否しプレイヤー0人を維持する
+    appleEnv.modalRoot.querySelector('form[data-modal-form="initial-self"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.match(appleEnv.modalRoot.querySelector('[data-initial-self-error]').textContent, /ローカル登録は実行できません/);
+    const preRetryState = JSON.parse(appleEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(preRetryState.players.length, 0);
+    assert.equal(preRetryState.selfPlayerId, null);
+
+    // (d) 再試行通信中はモーダル閉鎖抑止・二重送信抑止され、完了後にモーダル自動閉鎖＋クラウドデータ反映
+    retryBtn.click();
+    const busyRetryBtn = appleEnv.modalRoot.querySelector('[data-action="initial-self-retry-bootstrap"]');
+    const busyCloseBtn = appleEnv.modalRoot.querySelector('.modal-header [data-action="close-modal"]');
+    assert.equal(busyRetryBtn.disabled, true);
+    assert.equal(busyRetryBtn.getAttribute('aria-busy'), 'true');
+    assert.equal(busyCloseBtn.disabled, true);
+    // 通信中に連打・背景クリック・Escape を試みても閉じない・再送信されない
+    busyRetryBtn.click();
+    appleEnv.modalRoot.querySelector('[data-action="modal-backdrop"]').click();
+    appleEnv.doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.ok(appleEnv.modalRoot.querySelector('form[data-modal-form="initial-self"]'));
+    assert.equal(bootstrapCallCount, 2);
+
+    resolveBootstrapGate();
+    await appleEnv.app.lastCloudActionResult();
+    assert.equal(appleEnv.modalRoot.querySelector('[role="dialog"]'), null);
+    const syncedState = JSON.parse(appleEnv.storage.getItem('janbo_auto_state_v1'));
+    assert.equal(syncedState.selfPlayerId, 'u-init-apple');
+    assert.ok(syncedState.players.some((p) => p.name === '初回アップル'));
+    assert.ok(syncedState.players.some((p) => p.name === '同期済相手'));
+
+    // 4. プレイヤー0人だがカスタムルールが存在する端末で初回モーダルから Apple ログインした場合は初回統合確認モーダルへ切り替わる (RULE-CLD-003)
+    const customRuleEnv = mountTestApp(
+      (store) => {
+        store.load();
+        store.duplicateRule('rule-one-three', 'rule-local-custom', 'ローカル独自ルール');
+      },
+      {
+        location: { protocol: 'https:' },
+        appleAuthProvider: async () => ({
+          idToken: 'apple-custom-rule-token',
+          authorizationCode: 'apple-custom-rule-code',
+          displayName: 'カスタム太郎',
+        }),
+        fetch: async (url) => {
+          if (url === '/api/v1/auth/apple') {
+            return createJsonResponse(200, {
+              accessToken: 'at-custom-rule',
+              accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+              refreshToken: 'rt-custom-rule',
+              refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+              user: {
+                userId: 'u-custom-rule',
+                friendCode: 'CUST1234',
+                displayName: 'カスタム太郎',
+                userStatus: 'ACTIVE',
+              },
+            });
+          }
+          if (url === '/api/v1/sync/bootstrap') {
+            return createJsonResponse(200, {
+              account: {
+                user: {
+                  userId: 'u-custom-rule',
+                  friendCode: 'CUST1234',
+                  displayName: 'カスタム太郎',
+                  userStatus: 'ACTIVE',
+                  registeredDatetime: '2026-06-01T00:00:00.000Z',
+                  lockVersion: 1,
+                },
+                authProviders: [
+                  { authProviderType: 'APPLE', emailAddress: null, linkedDatetime: '2026-06-01T00:00:00.000Z' },
+                ],
+              },
+              guests: [],
+              rules: [],
+              sessions: [],
+              friends: [],
+              guestClaims: [],
+              pendingApprovalCount: 0,
+            });
+          }
+          throw new Error(`未想定API: ${url}`);
+        },
+      }
+    );
+    assert.ok(customRuleEnv.modalRoot.querySelector('form[data-modal-form="initial-self"]'));
+    customRuleEnv.modalRoot.querySelector('[data-action="initial-self-apple-login"]').click();
+    await customRuleEnv.app.lastCloudActionResult();
+    assert.equal(
+      customRuleEnv.modalRoot.querySelector('#janbo-modal-title').textContent,
+      '初回クラウド同期の選択'
+    );
+  });
 });
