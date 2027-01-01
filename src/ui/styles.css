@@ -1899,6 +1899,10 @@ button:focus-visible,
   min-width: 0;
 }
 
+.input-mode-choice-row-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .input-mode-choice-btn {
   width: 100%;
   min-width: 44px;
@@ -2067,6 +2071,37 @@ button:focus-visible,
   gap: 8px;
   width: 100%;
   min-width: 0;
+}
+
+.rule-format-switch-3,
+.stats-format-switch-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.stats-free-sub-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.stats-free-sub-btn {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  padding: 8px 10px;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.stats-free-sub-btn[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-fg);
+  border-color: var(--primary);
 }
 
 .rule-format-switch {
@@ -4793,6 +4828,183 @@ body.is-modal-open .session-fab-btn,
 .app-shell.has-fee-paid-keypad .scroll-top-btn,
 .app-shell.has-fee-paid-keypad .session-fab-btn {
   display: none;
+}
+
+/* フリー雀荘モード UI */
+.free-score-table .sticky-col {
+  width: 56px;
+}
+
+.free-score-table .free-rank-col {
+  width: 84px;
+  text-align: center;
+}
+
+.free-score-table .free-rank-cell {
+  text-align: center;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.free-score-table .free-point-cell {
+  text-align: right;
+  font-weight: 700;
+  font-size: 15px;
+  padding-right: 12px;
+}
+
+.free-score-table tfoot th {
+  text-align: left;
+  padding-left: 12px;
+  background: var(--surface-subtle);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.free-score-table tfoot td {
+  padding-right: 12px;
+  font-size: 14px;
+}
+
+.free-rank-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.free-rank-choice-grid.is-three-player {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.free-rank-choice-btn {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  padding: 8px 6px;
+  font-size: 15px;
+  font-weight: 700;
+  background: var(--surface);
+}
+
+.free-rank-choice-btn[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-fg);
+  border-color: var(--primary);
+}
+
+.free-point-field {
+  margin-top: 10px;
+}
+
+.free-chip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.free-chip-current-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.free-settlement-net-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-strong);
+  min-width: 0;
+}
+
+.free-settlement-net-label {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.free-settlement-net-value {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.free-settlement-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.free-settlement-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  min-width: 0;
+}
+
+.free-settlement-row:last-child {
+  border-bottom: none;
+}
+
+.free-settlement-label {
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.free-settlement-value {
+  font-weight: 600;
+  text-align: right;
+  min-width: 0;
+}
+
+.free-settlement-sub {
+  font-size: 12px;
+  margin-top: 2px;
+  text-align: right;
+}
+
+.free-settlement-rank-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 10px;
+}
+
+.free-manual-fee-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.free-manual-fee-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.free-manual-fee-input {
+  width: 150px;
+  max-width: 55%;
+  min-height: 44px;
+  font-size: 16px;
+  text-align: right;
 }
 
 @media (prefers-reduced-motion: reduce) {

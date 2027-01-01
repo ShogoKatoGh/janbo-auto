@@ -1,4 +1,6 @@
 import {
+  FreeRule,
+  FreeSession,
   GameFormat,
   GameSession,
   HalfGame,
@@ -648,6 +650,10 @@ export class JanboApp {
    * }}
    */
   #statsFilter;
+  /** @type {'set'|'free'} */
+  #activeSessionKind;
+  /** @type {4|3} */
+  #statsFreeTableSize;
   /** @type {string|null} */
   #careerPlayerId;
   /** @type {'yearly'|'monthly'|null} */
@@ -925,6 +931,8 @@ export class JanboApp {
     this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#activeRuleFormat = GameFormat.FOUR_PLAYER.code();
     this.#statsGameFormat = GameFormat.FOUR_PLAYER.code();
+    this.#statsFreeTableSize = 4;
+    this.#activeSessionKind = 'set';
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
     this.#careerTrendGranularity = null;
@@ -1089,6 +1097,41 @@ export class JanboApp {
    */
   isReadOnlyShareMode() {
     return this.#readOnlyShareState !== null;
+  }
+
+  /**
+   * 現在 1日の対局画面（`00100`・`00200`）で表示中の対象がフリー対局であるかを返す。
+   * 閲覧専用共有モード時は常に `false` とする（フリー雀荘モードは共有URL対象外）。
+   * @returns {boolean} フリー対局表示中であれば `true`
+   */
+  isViewingFreeSession() {
+    return (
+      !this.isReadOnlyShareMode() &&
+      this.#activeSessionKind === 'free' &&
+      this.#store.currentFreeSession() !== null
+    );
+  }
+
+  /**
+   * 現在表示中のフリー対局セッションを返す（セット対局表示中または未選択時は `null`）。
+   * @returns {import('../domain/FreeSession.js').FreeSession|null} 表示中のフリー対局セッション
+   */
+  activeFreeSession() {
+    return this.isViewingFreeSession() ? this.#store.currentFreeSession() : null;
+  }
+
+  /**
+   * 1日の対局画面（`00100`・`00200`）に表示可能な対局（セットまたはフリー）が選択されているかを返す。
+   * @returns {boolean} 表示対象対局が存在すれば `true`
+   */
+  hasActiveSessionForView() {
+    if (this.isReadOnlyShareMode()) {
+      return this.activeDisplayStore().currentSession() !== null;
+    }
+    if (this.#activeSessionKind === 'free') {
+      return this.#store.currentFreeSession() !== null;
+    }
+    return this.#store.currentSession() !== null;
   }
 
   /**
@@ -1416,6 +1459,14 @@ export class JanboApp {
         return '場代立替・割り勘の更新';
       case 'TOGGLE_SETTLED_TRANSFER':
         return '移動完了状態の変更';
+      case 'UPDATE_MANUAL_TOTAL_FEE':
+        return 'ゲーム代合計（手動上書き）の更新';
+      case 'ADD_FREE_GAME':
+        return 'フリー半荘スコアの追加';
+      case 'UPDATE_FREE_GAME':
+        return 'フリー半荘スコアの編集';
+      case 'DELETE_FREE_GAME':
+        return 'フリー半荘の削除';
       case 'DELETE_SESSION':
         return '対局の削除';
       default:
@@ -1508,6 +1559,9 @@ export class JanboApp {
       (this.#activeScreen !== '00100' && this.#activeScreen !== '00200') ||
       !this.canResolveSessionRoomWebSocket()
     ) {
+      return null;
+    }
+    if (this.isViewingFreeSession()) {
       return null;
     }
     const session = this.#store.currentSession();
@@ -1843,6 +1897,8 @@ export class JanboApp {
   createMutationTransportClient() {
     return {
       generateMutationId: () => this.#cloudClient.generateMutationId(),
+      mutateFreeSession: (freeSessionId, command) =>
+        this.#cloudClient.mutateFreeSession(freeSessionId, command),
       mutateSession: async (sessionId, command) => {
         if (
           command.commandType !== 'DELETE_SESSION' &&
@@ -1922,6 +1978,8 @@ export class JanboApp {
             result.bootstrap.guests.length > 0 ||
             result.bootstrap.rules.length > 0 ||
             result.bootstrap.sessions.length > 0 ||
+            (result.bootstrap.freeRules ?? []).length > 0 ||
+            (result.bootstrap.freeSessions ?? []).length > 0 ||
             result.bootstrap.friends.some((f) => f.friendStatus === 'ACCEPTED');
           if (
             hasCloudData ||
@@ -2605,6 +2663,85 @@ export class JanboApp {
       keypadPlayerId !== null &&
       (this.#activeModal?.type === 'halfGame' || this.#activeModal?.type === 'chip');
 
+    if (
+      this.#activeModal?.type === 'freeHalfGame' &&
+      target?.hasAttribute?.('data-free-point-input')
+    ) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.submitFreeHalfGame();
+        return;
+      }
+      if (/^[0-9]$/.test(event.key) && this.#keypadOverwriteNext) {
+        event.preventDefault();
+        this.handleFreeHalfGameKeypadPress(event.key);
+        if (typeof target.setSelectionRange === 'function') {
+          const len = String(target.value ?? '').length;
+          target.setSelectionRange(len, len);
+        }
+        return;
+      }
+      if (event.key === '-' && this.#keypadOverwriteNext) {
+        event.preventDefault();
+        this.#keypadOverwriteNext = false;
+        this.applyFreeHalfGamePointValue('-');
+        if (typeof target.setSelectionRange === 'function') {
+          target.setSelectionRange(1, 1);
+        }
+        return;
+      }
+      if (event.key === '.' && this.#keypadOverwriteNext) {
+        event.preventDefault();
+        this.handleFreeHalfGameKeypadPress('.');
+        if (typeof target.setSelectionRange === 'function') {
+          const len = String(target.value ?? '').length;
+          target.setSelectionRange(len, len);
+        }
+        return;
+      }
+      if (
+        ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+      ) {
+        this.#keypadOverwriteNext = false;
+        return;
+      }
+    }
+
+    if (
+      this.#activeModal?.type === 'freeChip' &&
+      target?.hasAttribute?.('data-free-chip-input')
+    ) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.submitFreeChipModal();
+        return;
+      }
+      if (/^[0-9]$/.test(event.key) && this.#keypadOverwriteNext) {
+        event.preventDefault();
+        this.handleFreeChipKeypadPress(event.key);
+        if (typeof target.setSelectionRange === 'function') {
+          const len = String(target.value ?? '').length;
+          target.setSelectionRange(len, len);
+        }
+        return;
+      }
+      if (event.key === '-' && this.#keypadOverwriteNext) {
+        event.preventDefault();
+        this.#keypadOverwriteNext = false;
+        this.applyFreeChipValue('-');
+        if (typeof target.setSelectionRange === 'function') {
+          target.setSelectionRange(1, 1);
+        }
+        return;
+      }
+      if (
+        ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+      ) {
+        this.#keypadOverwriteNext = false;
+        return;
+      }
+    }
+
     if (isKeypadField) {
       if (this.#keypadActivePlayerId !== keypadPlayerId) {
         this.activateKeypadField(keypadPlayerId, { triggerAutoFill: true, focusDom: false });
@@ -2790,13 +2927,19 @@ export class JanboApp {
     if (fieldName !== 'rate' && fieldName !== 'chip-price') {
       throw new Error(`未定義の換算入力欄である: ${String(fieldName)}`);
     }
-    const session = this.#store.currentSession();
+    const isFree = this.isViewingFreeSession();
+    const session = isFree ? this.#store.currentFreeSession() : this.#store.currentSession();
     if (!session || this.#activeScreen !== '00100' || this.#activeModal !== null) return;
 
     const { focusDom = true } = options;
-    const wasOpen = this.#unitPriceKeypad !== null && this.#unitPriceKeypad.sessionId === session.id();
+    const sessionKind = isFree ? 'free' : 'set';
+    const wasOpen =
+      this.#unitPriceKeypad !== null &&
+      this.#unitPriceKeypad.sessionId === session.id() &&
+      this.#unitPriceKeypad.sessionKind === sessionKind;
     if (!wasOpen) {
       this.#unitPriceKeypad = {
+        sessionKind,
         sessionId: session.id(),
         activeField: fieldName,
         draftRate: String(session.rate()),
@@ -2839,6 +2982,7 @@ export class JanboApp {
    */
   closeUnitPriceKeypad(options = {}) {
     if (this.#unitPriceKeypad === null) return;
+    const prevKind = this.#unitPriceKeypad.sessionKind;
     this.#unitPriceKeypad = null;
     this.#keypadOverwriteNext = false;
 
@@ -2852,7 +2996,8 @@ export class JanboApp {
     for (const box of this.#root.querySelectorAll('[data-unit-price-box]')) {
       box.classList.remove('is-keypad-active');
     }
-    const session = this.#store.currentSession();
+    const session =
+      prevKind === 'free' ? this.#store.currentFreeSession() : this.#store.currentSession();
     if (session) {
       const rateInput = this.#root.querySelector('#rate-input');
       if (rateInput) {
@@ -2963,7 +3108,8 @@ export class JanboApp {
    */
   submitUnitPriceKeypad() {
     if (this.#unitPriceKeypad === null) return;
-    const session = this.#store.currentSession();
+    const isFree = this.#unitPriceKeypad.sessionKind === 'free';
+    const session = isFree ? this.#store.currentFreeSession() : this.#store.currentSession();
     if (!session || session.id() !== this.#unitPriceKeypad.sessionId) {
       this.closeUnitPriceKeypad();
       return;
@@ -2987,17 +3133,32 @@ export class JanboApp {
     try {
       const rateChanged = rateNum !== session.rate();
       const chipChanged = chipNum !== session.chipPrice();
-      if (rateChanged) {
-        this.#store.updateSessionRate(session.id(), rateNum);
-      }
-      if (chipChanged) {
-        this.#store.updateSessionChipPrice(session.id(), chipNum);
-      }
-      if (rateChanged || chipChanged) {
-        this.enqueueCloudSessionMutation(session.id(), 'UPDATE_RATES', {
-          pointRateAmount: rateNum,
-          chipRateAmount: chipNum,
-        });
+      if (isFree) {
+        if (rateChanged) {
+          this.#store.updateFreeSessionRate(session.id(), rateNum);
+        }
+        if (chipChanged) {
+          this.#store.updateFreeSessionChipPrice(session.id(), chipNum);
+        }
+        if (rateChanged || chipChanged) {
+          this.enqueueCloudFreeSessionMutation(session.id(), 'UPDATE_RATES', {
+            pointRateAmount: rateNum,
+            chipRateAmount: chipNum,
+          });
+        }
+      } else {
+        if (rateChanged) {
+          this.#store.updateSessionRate(session.id(), rateNum);
+        }
+        if (chipChanged) {
+          this.#store.updateSessionChipPrice(session.id(), chipNum);
+        }
+        if (rateChanged || chipChanged) {
+          this.enqueueCloudSessionMutation(session.id(), 'UPDATE_RATES', {
+            pointRateAmount: rateNum,
+            chipRateAmount: chipNum,
+          });
+        }
       }
       this.#unitPriceKeypad = null;
       this.#keypadOverwriteNext = false;
@@ -3717,6 +3878,8 @@ export class JanboApp {
         this.#activeModal?.type === 'friendDetail' ||
         this.#activeModal?.type === 'guestClaimCreate' ||
         this.#activeModal?.type === 'duplicateSharedSession' ||
+        ((this.#activeModal?.type === 'rule' || this.#activeModal?.type === 'freeRule') &&
+          this.isCloudSyncActive()) ||
         (this.#activeModal?.type === 'session' &&
           this.#activeModal?.mode === 'create' &&
           this.isCloudSyncActive()))
@@ -3905,6 +4068,366 @@ export class JanboApp {
   }
 
   /**
+   * フリー対局の半荘追加ポップアップ（着順1タップ＋下部固定数値キーパッドによる0.1ptスコア入力）を開く（`RULE-FREE-004`）。
+   */
+  openNewFreeHalfGameModal() {
+    const freeSession = this.#store.currentFreeSession();
+    if (!freeSession) return;
+    this.#keypadActivePlayerId = null;
+    this.#keypadOverwriteNext = true;
+    this.openModal({
+      type: 'freeHalfGame',
+      mode: 'create',
+      gameId: null,
+      title: `#${freeSession.gameCount() + 1} 半荘追加`,
+      tablePlayerCount: freeSession.tablePlayerCount(),
+      finishRank: null,
+      pointInput: '',
+    });
+  }
+
+  /**
+   * フリー対局の既存半荘編集ポップアップを開く（`RULE-FREE-004`）。
+   * @param {string} freeGameId 編集対象のフリー半荘ID
+   */
+  startEditFreeGame(freeGameId) {
+    const freeSession = this.#store.currentFreeSession();
+    if (!freeSession) return;
+    const game = freeSession.gameById(freeGameId);
+    this.#keypadActivePlayerId = null;
+    this.#keypadOverwriteNext = true;
+    this.openModal({
+      type: 'freeHalfGame',
+      mode: 'edit',
+      gameId: game.id(),
+      title: `#${game.gameNumber()} 半荘編集`,
+      tablePlayerCount: freeSession.tablePlayerCount(),
+      finishRank: game.finishRank(),
+      pointInput: game.point().format({ signed: false }),
+    });
+  }
+
+  /**
+   * フリー対局のセッション合計チップ枚数入力ポップアップを開く（`RULE-FREE-004`）。
+   */
+  openFreeChipModal() {
+    const freeSession = this.#store.currentFreeSession();
+    if (!freeSession) return;
+    this.#keypadActivePlayerId = null;
+    this.#keypadOverwriteNext = true;
+    this.openModal({
+      type: 'freeChip',
+      currentChipDelta: freeSession.chipDelta(),
+      draftChipDelta: String(freeSession.chipDelta()),
+    });
+  }
+
+  /**
+   * フリー半荘ポップアップのスコア入力値をサニタイズしてドラフトおよび入力欄DOMへ反映する。
+   * @param {string} rawNextValue 反映するスコア文字列
+   */
+  applyFreeHalfGamePointValue(rawNextValue) {
+    if (this.#activeModal?.type !== 'freeHalfGame') return;
+    const sanitized = this.sanitizeIntegerInput(rawNextValue, 'signed-decimal-1');
+    this.#activeModal.pointInput = sanitized;
+    const inputEl = this.#modalRoot.querySelector('#free-game-point-input');
+    if (inputEl && inputEl.value !== sanitized) {
+      inputEl.value = sanitized;
+    }
+    this.syncFreeHalfGameModalDom();
+    this.moveCaretToEnd(inputEl);
+  }
+
+  /**
+   * フリー半荘ポップアップ内の着順ボタン選択状態とスコア状態表示をDOM差分同期する。
+   */
+  syncFreeHalfGameModalDom() {
+    if (this.#activeModal?.type !== 'freeHalfGame') return;
+    const rank = this.#activeModal.finishRank;
+    for (const btn of this.#modalRoot.querySelectorAll('[data-action="select-free-game-rank"]')) {
+      btn.setAttribute('aria-pressed', Number(btn.dataset.finishRank) === rank ? 'true' : 'false');
+    }
+    const statusEl = this.#modalRoot.querySelector('[data-free-game-status]');
+    if (statusEl) {
+      const val = String(this.#activeModal.pointInput ?? '').trim();
+      if (rank === null) {
+        statusEl.textContent = '着順を選択し、スコア(pt)を入力してください';
+        statusEl.className = 'inline-diff-status muted';
+      } else if (val === '') {
+        statusEl.textContent = `${rank}着 / スコア(pt)を入力してください`;
+        statusEl.className = 'inline-diff-status muted';
+      } else if (!/^-?\d+(\.\d)?$/.test(val)) {
+        statusEl.textContent = 'スコアは0.1pt単位の数値で入力してください';
+        statusEl.className = 'inline-diff-status tone-negative';
+      } else {
+        const pv = new PointValue(Number(val));
+        statusEl.textContent = `${rank}着 / ${pv.format({ signed: true })}pt`;
+        statusEl.className = `inline-diff-status num tone-${pv.displayTone('signed')}`;
+      }
+    }
+  }
+
+  /**
+   * フリー半荘ポップアップの下部固定数値キーパッド押下を処理する（`RULE-00100-016`・`RULE-FREE-004`）。
+   * @param {string} key 押下キー識別子
+   */
+  handleFreeHalfGameKeypadPress(key) {
+    if (this.#activeModal?.type !== 'freeHalfGame') return;
+    if (key === 'submit') {
+      this.submitFreeHalfGame();
+      return;
+    }
+    if (key === 'prev' || key === 'next') {
+      const inputEl = this.#modalRoot.querySelector('#free-game-point-input');
+      if (inputEl && typeof inputEl.focus === 'function') {
+        inputEl.focus({ preventScroll: true });
+      }
+      this.moveCaretToEnd(inputEl);
+      return;
+    }
+
+    const current = String(this.#activeModal.pointInput ?? '').trim();
+    let nextVal = current;
+    if (/^[0-9]$/.test(key)) {
+      if (this.#keypadOverwriteNext) {
+        nextVal = key;
+        this.#keypadOverwriteNext = false;
+      } else if (current.includes('.')) {
+        nextVal = /\.\d$/.test(current) ? current : `${current}${key}`;
+      } else if (current === '' || current === '0') {
+        nextVal = key;
+      } else if (current === '-' || current === '-0') {
+        nextVal = key === '0' ? '-0' : `-${key}`;
+      } else {
+        nextVal = `${current}${key}`;
+      }
+    } else if (key === '.') {
+      if (this.#keypadOverwriteNext) {
+        nextVal = '0.';
+        this.#keypadOverwriteNext = false;
+      } else if (current === '') {
+        nextVal = '0.';
+      } else if (current === '-') {
+        nextVal = '-0.';
+      } else if (current.includes('.')) {
+        nextVal = current;
+      } else {
+        nextVal = `${current}.`;
+      }
+    } else if (key === 'sign') {
+      this.#keypadOverwriteNext = false;
+      if (current === '' || current === '0') {
+        nextVal = '-';
+      } else if (current === '-' || current === '-0') {
+        nextVal = '';
+      } else if (current.startsWith('-')) {
+        nextVal = current.slice(1);
+      } else {
+        nextVal = `-${current}`;
+      }
+    } else if (key === 'backspace') {
+      this.#keypadOverwriteNext = false;
+      nextVal = current.length > 0 ? current.slice(0, -1) : '';
+    } else if (key === 'clear') {
+      this.#keypadOverwriteNext = false;
+      nextVal = '';
+    } else {
+      throw new Error(`未定義のキーパッドキーである: ${String(key)}`);
+    }
+
+    this.applyFreeHalfGamePointValue(nextVal);
+  }
+
+  /**
+   * フリー半荘の着順・スコア入力を検証し、新規追加または更新を確定保存してクラウド同期キューへ積載する（`RULE-FREE-004`・`RULE-FREE-009`）。
+   */
+  submitFreeHalfGame() {
+    if (this.#isSubmitting || this.#activeModal?.type !== 'freeHalfGame') return;
+    const freeSession = this.#store.currentFreeSession();
+    if (!freeSession) return;
+    const modal = this.#activeModal;
+    const rank = modal.finishRank;
+    const rawPoint = String(modal.pointInput ?? '').trim();
+
+    if (
+      typeof rank !== 'number' ||
+      !Number.isSafeInteger(rank) ||
+      rank < 1 ||
+      rank > freeSession.tablePlayerCount()
+    ) {
+      this.showToast(`着順（1着〜${freeSession.tablePlayerCount()}着）を選択してください。`, {
+        isError: true,
+      });
+      return;
+    }
+    if (rawPoint === '' || !/^-?\d+(\.\d)?$/.test(rawPoint)) {
+      this.showToast('スコアは0.1pt単位の数値で入力してください。', { isError: true });
+      return;
+    }
+
+    this.#isSubmitting = true;
+    try {
+      const pointValue = new PointValue(Number(rawPoint));
+      if (modal.mode === 'edit' && modal.gameId) {
+        this.#store.updateFreeGame(freeSession.id(), modal.gameId, {
+          finishRank: rank,
+          point: pointValue,
+        });
+        this.enqueueCloudFreeSessionMutation(freeSession.id(), 'UPDATE_FREE_GAME', {
+          freeGameId: modal.gameId,
+          finishRankNo: rank,
+          directPointTenth: pointValue.tenths(),
+        });
+        this.#isSubmitting = false;
+        this.closeModal({ deferPwaReload: true });
+        this.showToast('半荘を更新しました。');
+        this.render();
+      } else {
+        const newGameId = this.generateId('fgame');
+        this.#store.addFreeGame(freeSession.id(), {
+          id: newGameId,
+          finishRank: rank,
+          point: pointValue,
+        });
+        this.enqueueCloudFreeSessionMutation(freeSession.id(), 'ADD_FREE_GAME', {
+          freeGameId: newGameId,
+          finishRankNo: rank,
+          directPointTenth: pointValue.tenths(),
+        });
+        this.#isSubmitting = false;
+        this.closeModal({ deferPwaReload: true });
+        this.showToast('半荘を追加しました。');
+        this.render();
+      }
+    } catch (err) {
+      this.#isSubmitting = false;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.showToast(msg, { isError: true });
+    } finally {
+      this.#isSubmitting = false;
+      this.applyPendingPwaReloadIfSafe();
+    }
+  }
+
+  /**
+   * フリー対局チップポップアップの入力値をサニタイズしてドラフトおよび入力欄DOMへ反映する。
+   * @param {string} rawNextValue 反映するチップ枚数文字列
+   */
+  applyFreeChipValue(rawNextValue) {
+    if (this.#activeModal?.type !== 'freeChip') return;
+    const sanitized = this.sanitizeIntegerInput(rawNextValue, 'signed-int');
+    this.#activeModal.draftChipDelta = sanitized;
+    const inputEl = this.#modalRoot.querySelector('#free-chip-delta-input');
+    if (inputEl && inputEl.value !== sanitized) {
+      inputEl.value = sanitized;
+    }
+    this.syncFreeChipModalDom();
+    this.moveCaretToEnd(inputEl);
+  }
+
+  /**
+   * フリー対局チップポップアップの入力トーン表示をDOM差分同期する。
+   */
+  syncFreeChipModalDom() {
+    if (this.#activeModal?.type !== 'freeChip') return;
+    const inputEl = this.#modalRoot.querySelector('#free-chip-delta-input');
+    if (inputEl) {
+      const tone = this.chipToneClass(this.#activeModal.draftChipDelta);
+      inputEl.classList.remove('tone-positive', 'tone-negative', 'tone-zero');
+      inputEl.classList.add(tone);
+    }
+  }
+
+  /**
+   * フリー対局チップポップアップの下部固定数値キーパッド押下を処理する（`RULE-00100-016`・`RULE-FREE-004`）。
+   * @param {string} key 押下キー識別子
+   */
+  handleFreeChipKeypadPress(key) {
+    if (this.#activeModal?.type !== 'freeChip') return;
+    if (key === 'submit') {
+      this.submitFreeChipModal();
+      return;
+    }
+    if (key === 'prev' || key === 'next') {
+      const inputEl = this.#modalRoot.querySelector('#free-chip-delta-input');
+      if (inputEl && typeof inputEl.focus === 'function') {
+        inputEl.focus({ preventScroll: true });
+      }
+      this.moveCaretToEnd(inputEl);
+      return;
+    }
+
+    const current = String(this.#activeModal.draftChipDelta ?? '').trim();
+    let nextVal = current;
+    if (/^[0-9]$/.test(key)) {
+      if (this.#keypadOverwriteNext) {
+        nextVal = key;
+        this.#keypadOverwriteNext = false;
+      } else if (current === '' || current === '0') {
+        nextVal = key;
+      } else if (current === '-' || current === '-0') {
+        nextVal = key === '0' ? '-0' : `-${key}`;
+      } else {
+        nextVal = `${current}${key}`;
+      }
+    } else if (key === 'sign') {
+      this.#keypadOverwriteNext = false;
+      if (current === '' || current === '0') {
+        nextVal = '-';
+      } else if (current === '-' || current === '-0') {
+        nextVal = '';
+      } else if (current.startsWith('-')) {
+        nextVal = current.slice(1);
+      } else {
+        nextVal = `-${current}`;
+      }
+    } else if (key === 'backspace') {
+      this.#keypadOverwriteNext = false;
+      nextVal = current.length > 0 ? current.slice(0, -1) : '';
+    } else if (key === 'clear') {
+      this.#keypadOverwriteNext = false;
+      nextVal = '';
+    } else {
+      throw new Error(`未定義のキーパッドキーである: ${String(key)}`);
+    }
+
+    this.applyFreeChipValue(nextVal);
+  }
+
+  /**
+   * フリー対局のセッション合計チップ増減枚数を検証して保存し、クラウド同期キューへ積載する（`RULE-FREE-004`・`RULE-FREE-009`）。
+   */
+  submitFreeChipModal() {
+    if (this.#isSubmitting || this.#activeModal?.type !== 'freeChip') return;
+    const freeSession = this.#store.currentFreeSession();
+    if (!freeSession) return;
+    const raw = String(this.#activeModal.draftChipDelta ?? '').trim();
+    if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+      this.showToast('チップ増減枚数は1枚単位の整数で入力してください。', { isError: true });
+      return;
+    }
+    const chipNum = Object.is(Number(raw), -0) ? 0 : Number(raw);
+    this.#isSubmitting = true;
+    try {
+      this.#store.updateFreeSessionChipDelta(freeSession.id(), chipNum);
+      this.enqueueCloudFreeSessionMutation(freeSession.id(), 'UPDATE_CHIPS', {
+        chipDeltaCount: chipNum,
+      });
+      this.#isSubmitting = false;
+      this.closeModal({ deferPwaReload: true });
+      this.showToast('チップ枚数を更新しました。');
+      this.render();
+    } catch (err) {
+      this.#isSubmitting = false;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.showToast(msg, { isError: true });
+    } finally {
+      this.#isSubmitting = false;
+      this.applyPendingPwaReloadIfSafe();
+    }
+  }
+
+  /**
    * 対局一覧画面（`00500`）の常時絞り込みバーの初期状態を生成する。
    * 通算成績画面（`00600`）の絞り込み状態とは独立して管理する。
    * @returns {{
@@ -3966,6 +4489,8 @@ export class JanboApp {
     this.#sessionListFilter = this.createInitialSessionListFilter();
     this.#activeRuleFormat = GameFormat.FOUR_PLAYER.code();
     this.#statsGameFormat = GameFormat.FOUR_PLAYER.code();
+    this.#statsFreeTableSize = 4;
+    this.#activeSessionKind = 'set';
     this.#statsFilter = this.createInitialStatsFilter();
     this.#careerPlayerId = null;
     this.#careerTrendGranularity = null;
@@ -3981,16 +4506,40 @@ export class JanboApp {
    * @param {'FOUR_PLAYER'|'THREE_PLAYER'|GameFormat} nextFormatCode 切替先の対局形式区分
    */
   setActiveRuleFormat(nextFormatCode) {
+    if (nextFormatCode === 'FREE') {
+      this.#activeRuleFormat = 'FREE';
+      return;
+    }
     const nextFormat = GameFormat.of(nextFormatCode);
     this.#activeRuleFormat = nextFormat.code();
   }
 
   /**
-   * 通算成績画面（`00600`）および対戦相手別成績画面（`00700`）で共有する集計対局形式（`FOUR_PLAYER` / `THREE_PLAYER`）を切り替える。
-   * 選択中の特定計算ルールが切替先形式と一致しない場合は `すべてのルール`（`''`）へ戻し、推移粒度および対象年選択を再判定状態へ初期化する（`RULE-00600-001`・`004`）。
-   * @param {'FOUR_PLAYER'|'THREE_PLAYER'|GameFormat} nextFormatCode 切替先の対局形式区分
+   * 通算成績画面（`00600`）および対戦相手別成績画面（`00700`）の集計対局形式（`FOUR_PLAYER` / `THREE_PLAYER` / `FREE`）を切り替える。
+   * 選択中の特定計算ルールが切替先形式（フリー時は選択中卓人数）と一致しない場合は `すべてのルール`（`''`）へ戻し、推移粒度および対象年選択を再判定状態へ初期化する（`RULE-00600-001`・`004`・`RULE-FREE-007`）。
+   * @param {'FOUR_PLAYER'|'THREE_PLAYER'|'FREE'|GameFormat} nextFormatCode 切替先の対局形式区分
    */
   setStatsGameFormat(nextFormatCode) {
+    if (nextFormatCode === 'FREE') {
+      if (this.#activeScreen === '00700') {
+        throw new Error('対戦相手別成績画面はフリー雀荘モード対象外です。');
+      }
+      if (this.#statsGameFormat === 'FREE') {
+        return;
+      }
+      this.#statsGameFormat = 'FREE';
+      if (this.#statsFilter.ruleId !== '') {
+        const ruleMatches =
+          this.#store.freeRules().has(this.#statsFilter.ruleId) &&
+          this.#store.freeRules().getById(this.#statsFilter.ruleId).tablePlayerCount() ===
+            this.#statsFreeTableSize;
+        if (!ruleMatches) {
+          this.#statsFilter.ruleId = '';
+        }
+      }
+      this.resetCareerTrendSelection();
+      return;
+    }
     const nextFormat = GameFormat.of(nextFormatCode);
     if (this.#statsGameFormat === nextFormat.code()) {
       return;
@@ -4003,6 +4552,31 @@ export class JanboApp {
       const ruleMatches =
         this.#store.rules().has(this.#statsFilter.ruleId) &&
         this.#store.rules().getById(this.#statsFilter.ruleId).gameFormat().equals(nextFormat);
+      if (!ruleMatches) {
+        this.#statsFilter.ruleId = '';
+      }
+    }
+    this.resetCareerTrendSelection();
+  }
+
+  /**
+   * 通算成績画面（`00600`）で `フリー` 選択時の卓人数サブ切替（`4` / `3`）を切り替える（`RULE-FREE-007`）。
+   * 選択中のフリー用ルールが切替先卓人数と一致しない場合は `すべてのルール`（`''`）へ戻し、推移粒度および対象年選択を再判定状態へ初期化する。
+   * @param {4|3} nextTableSize 切替先のフリー卓人数
+   */
+  setStatsFreeTableSize(nextTableSize) {
+    if (nextTableSize !== 4 && nextTableSize !== 3) {
+      throw new Error(`未定義のフリー卓人数区分である: ${String(nextTableSize)}`);
+    }
+    if (this.#statsFreeTableSize === nextTableSize) {
+      return;
+    }
+    this.#statsFreeTableSize = nextTableSize;
+    if (this.#statsGameFormat === 'FREE' && this.#statsFilter.ruleId !== '') {
+      const ruleMatches =
+        this.#store.freeRules().has(this.#statsFilter.ruleId) &&
+        this.#store.freeRules().getById(this.#statsFilter.ruleId).tablePlayerCount() ===
+          nextTableSize;
       if (!ruleMatches) {
         this.#statsFilter.ruleId = '';
       }
@@ -4128,24 +4702,48 @@ export class JanboApp {
     try {
       const isReadOnly = this.isReadOnlyShareMode();
       if (!isReadOnly) {
-        const session = this.#store.currentSession();
-        if (session && this.#inlineDraftSessionId !== session.id()) {
-          this.resetInlineDraftForCurrentSession();
-          if (this.#unitPriceKeypad !== null && this.#unitPriceKeypad.sessionId !== session.id()) {
-            this.#unitPriceKeypad = null;
-            this.#keypadOverwriteNext = false;
-          }
-          if (this.#feePaidKeypad !== null && this.#feePaidKeypad.sessionId !== session.id()) {
-            this.#feePaidKeypad = null;
-            this.#keypadOverwriteNext = false;
-          }
-        } else if (!session) {
-          this.#inlineDraft = null;
-          this.#inlineDraftSessionId = null;
-          this.#unitPriceKeypad = null;
+        if (this.#activeSessionKind === 'free') {
+          const freeSession = this.#store.currentFreeSession();
           this.#feePaidKeypad = null;
-          if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
-            this.setActiveScreen('00500');
+          if (freeSession) {
+            if (
+              this.#unitPriceKeypad !== null &&
+              (this.#unitPriceKeypad.sessionKind !== 'free' ||
+                this.#unitPriceKeypad.sessionId !== freeSession.id())
+            ) {
+              this.#unitPriceKeypad = null;
+              this.#keypadOverwriteNext = false;
+            }
+          } else {
+            this.#unitPriceKeypad = null;
+            if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+              this.setActiveScreen('00500');
+            }
+          }
+        } else {
+          const session = this.#store.currentSession();
+          if (session && this.#inlineDraftSessionId !== session.id()) {
+            this.resetInlineDraftForCurrentSession();
+            if (
+              this.#unitPriceKeypad !== null &&
+              (this.#unitPriceKeypad.sessionKind !== 'set' ||
+                this.#unitPriceKeypad.sessionId !== session.id())
+            ) {
+              this.#unitPriceKeypad = null;
+              this.#keypadOverwriteNext = false;
+            }
+            if (this.#feePaidKeypad !== null && this.#feePaidKeypad.sessionId !== session.id()) {
+              this.#feePaidKeypad = null;
+              this.#keypadOverwriteNext = false;
+            }
+          } else if (!session) {
+            this.#inlineDraft = null;
+            this.#inlineDraftSessionId = null;
+            this.#unitPriceKeypad = null;
+            this.#feePaidKeypad = null;
+            if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
+              this.setActiveScreen('00500');
+            }
           }
         }
       } else {
@@ -4207,7 +4805,7 @@ export class JanboApp {
     const showScoreAddFab =
       !this.isReadOnlyShareMode() &&
       this.#activeScreen === '00100' &&
-      this.#store.currentSession() !== null;
+      this.hasActiveSessionForView();
     const hasFloatingPrimaryFab = showSessionFab || showScoreAddFab;
     const hasFixedHeader =
       this.#activeScreen === '00500' ||
@@ -4354,6 +4952,35 @@ export class JanboApp {
       `;
     }
 
+    if (this.isViewingFreeSession()) {
+      const freeSession = this.#store.currentFreeSession();
+      if (!freeSession) {
+        throw new Error('選択中のフリー対局セッションが存在しない状態で1日の対局ヘッダーを描画できない');
+      }
+      const navItems = [
+        { id: '00100', label: 'スコア帳' },
+        { id: '00200', label: '集計' },
+      ];
+      return `
+        <header class="app-header app-header-first-tier app-header-fixed">
+          <div class="header-top header-first-tier-row session-fixed-header-row">
+            <button type="button" class="btn session-header-nav-btn header-back-btn" data-action="switch-screen" data-screen="00500" aria-label="対局一覧へ戻る" title="対局一覧へ戻る">←</button>
+            <div class="session-header-controls">
+              <nav class="nav-tabs session-header-nav" aria-label="メインナビゲーション">
+                ${navItems
+                  .map(
+                    (item) =>
+                      `<button type="button" class="tab-btn session-header-nav-btn" data-action="switch-screen" data-screen="${item.id}" ${this.#activeScreen === item.id ? 'aria-current="page"' : ''}>${item.label}</button>`
+                  )
+                  .join('')}
+              </nav>
+              <button type="button" class="btn session-header-nav-btn" data-action="open-edit-session">対局設定</button>
+            </div>
+          </div>
+        </header>
+      `;
+    }
+
     const activeStore = this.activeDisplayStore();
     const session = activeStore.currentSession();
     if (!session) {
@@ -4427,6 +5054,24 @@ export class JanboApp {
   }
 
   /**
+   * フリー対局表示時の1日の対局画面（`00100`・`00200`）の固定ヘッダー直下に配置する1行対局情報バーHTMLを組み立てる。
+   * 左端に主見出し（`<h1>`）として対局日と形式バッジ、右端に半荘数と適用ルール名を表示する。
+   * @param {import('../domain/FreeSession.js').FreeSession} freeSession 表示中のフリー対局セッション
+   * @returns {string} 対局情報バーHTML
+   */
+  renderFreeSessionInfoBarHtml(freeSession) {
+    return `
+      <div class="session-header-info" data-free-session-info-bar>
+        <div class="session-card-date-group">
+          <h1 class="app-title session-header-title num">${this.escapeHtml(freeSession.date())}</h1>
+          <span class="session-format-badge" data-session-format-badge="FREE">${this.escapeHtml(freeSession.badgeLabel())}</span>
+        </div>
+        <span class="muted num session-header-sub">${freeSession.gameCount()}半荘 / ${this.escapeHtml(freeSession.appliedRuleName())}</span>
+      </div>
+    `;
+  }
+
+  /**
    * 対局一覧画面（`00500`）のフィルターモーダルで設定された条件件数（0〜4）を返す。
    * ツールバーの `フィルター` ボタン強調および件数バッジ表示に用いる。
    * @returns {number} 適用中のフィルターモーダル条件数
@@ -4472,10 +5117,8 @@ export class JanboApp {
       throw new Error('期間指定の日付入力が不正です。実在する日付を指定してください。');
     }
     const selfPlayer = this.#store.selfPlayer();
-    const participantIds =
-      filterState.selfOnly && selfPlayer !== null ? [selfPlayer.id()] : [];
     return {
-      gameFormat: filterState.gameFormat ?? 'all',
+      formatFilter: filterState.gameFormat ?? 'all',
       period: filterState.period,
       startDate:
         filterState.period === 'custom' && filterState.startDate !== ''
@@ -4486,26 +5129,27 @@ export class JanboApp {
           ? filterState.endDate
           : null,
       ruleId: filterState.ruleId !== '' ? filterState.ruleId : null,
-      participantIds,
+      selfOnly: Boolean(filterState.selfOnly && selfPlayer !== null),
       memberQuery: filterState.memberQuery,
       referenceDate: this.#referenceDateResolver(),
     };
   }
 
   /**
-   * 対局一覧画面（`00500`）の絞り込み結果リスト領域HTML（案内バナー・件数表示・高密度対局カード一覧・空状態・エラー）を生成する。
+   * 対局一覧画面（`00500`）の絞り込み結果リスト領域HTML（案内バナー・件数表示・セットおよびフリー混在の高密度対局カード一覧・空状態・エラー）を生成する。
    * @returns {string} 対局一覧結果HTML
    */
   renderSessionListResultsHtml() {
     if (
       this.#openSwipeSessionId !== null &&
-      !this.#store.sessions().has(this.#openSwipeSessionId)
+      !this.#store.sessions().has(this.#openSwipeSessionId) &&
+      !this.#store.freeSessions().has(this.#openSwipeSessionId)
     ) {
       this.resetSwipeState();
     }
     const playerCount = this.#store.players().count();
     const selfPlayer = this.#store.selfPlayer();
-    const totalCount = this.#store.sessions().count();
+    const totalCount = this.#store.sessions().count() + this.#store.freeSessions().count();
     const hasFilter = this.hasActiveSessionListFilter();
 
     let unsetGuideHtml = '';
@@ -4535,10 +5179,10 @@ export class JanboApp {
       `;
     }
 
-    let sortedSessions;
+    let mixedSessions;
     try {
       const criteria = this.buildSessionListFilterCriteria();
-      sortedSessions = this.#store.filterSessions(criteria).sortByDateDesc();
+      mixedSessions = this.#store.listMixedSessions(criteria);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return `
@@ -4553,13 +5197,13 @@ export class JanboApp {
     const filterMetaHtml = hasFilter
       ? `
         <div class="session-filter-meta" data-session-list-filter-meta>
-          <span class="muted num">フィルター結果: ${sortedSessions.count()} / ${totalCount}件</span>
+          <span class="muted num">フィルター結果: ${mixedSessions.length} / ${totalCount}件</span>
           <button type="button" class="btn flat-row-btn" data-action="reset-session-list-filter">フィルター解除</button>
         </div>
       `
       : '';
 
-    if (sortedSessions.count() === 0) {
+    if (mixedSessions.length === 0) {
       return `
         ${unsetGuideHtml}
         ${filterMetaHtml}
@@ -4570,8 +5214,12 @@ export class JanboApp {
       `;
     }
 
-    const sessionsHtml = [...sortedSessions]
-      .map((session) => this.renderSessionCardHtml(session))
+    const sessionsHtml = mixedSessions
+      .map((entry) =>
+        entry.kind === 'free'
+          ? this.renderFreeSessionCardHtml(entry.session)
+          : this.renderSessionCardHtml(entry.session)
+      )
       .join('');
 
     return `${unsetGuideHtml}${filterMetaHtml}${sessionsHtml}`;
@@ -4587,7 +5235,7 @@ export class JanboApp {
     const canToggleSelfOnly = selfPlayer !== null;
     const isSelfOnlyActive = canToggleSelfOnly && this.#sessionListFilter.selfOnly;
     const modalFilterCount = this.activeSessionListModalFilterCount();
-    const totalCount = this.#store.sessions().count();
+    const totalCount = this.#store.sessions().count() + this.#store.freeSessions().count();
 
     const openShareBtnHtml = this.#cloudClient.isCloudAvailable()
       ? `<button type="button" class="btn session-list-share-btn" data-action="open-public-share-input-modal" aria-label="共有URLを開く" ${
@@ -4701,6 +5349,7 @@ export class JanboApp {
       <article
         class="card session-card${isSwipeOpen ? ' is-swipe-open' : ''}"
         data-session-card="${this.escapeHtml(sessionId)}"
+        data-session-kind="set"
         data-session-game-format="${this.escapeHtml(session.gameFormatCode())}"
         data-swipe-open="${isSwipeOpen ? 'true' : 'false'}"
       >
@@ -4713,6 +5362,7 @@ export class JanboApp {
             class="session-card-delete-btn"
             data-action="confirm-delete-session"
             data-session-id="${this.escapeHtml(sessionId)}"
+            data-session-kind="set"
             aria-label="${this.escapeHtml(session.date())}の対局を削除"
             tabindex="${isSwipeOpen ? '0' : '-1'}"
             ${isSwipeOpen ? '' : 'aria-hidden="true"'}
@@ -4723,6 +5373,7 @@ export class JanboApp {
           class="session-card-body"
           data-action="open-session"
           data-session-id="${this.escapeHtml(sessionId)}"
+          data-session-kind="set"
         >
           <span class="session-card-head">
             <span class="session-card-date-group">
@@ -4737,6 +5388,107 @@ export class JanboApp {
               ${leftSelfHtml}
             </span>
             ${rightSelfHtml}
+          </span>
+        </button>
+      </article>
+    `;
+  }
+
+  /**
+   * 対局一覧画面（`00500`）のフリー対局1件分の高密度独立カードHTMLを背面スワイプ削除ボタン付きで組み立てる（`RULE-FREE-006`）。
+   * 自分未設定時を含め常に適用ルール名・平均着順・純収支（`合計P`）・卓人数別着順回数（4人:1〜4着 / 3人:1〜3着）を表示する。
+   * @param {import('../domain/FreeSession.js').FreeSession} freeSession 描画対象のフリー対局セッション
+   * @returns {string} 1フリー対局独立カードのHTML
+   */
+  renderFreeSessionCardHtml(freeSession) {
+    const sessionId = freeSession.id();
+    const isSwipeOpen = this.#openSwipeSessionId === sessionId;
+    const motion = this.#swipeMotions.get(sessionId);
+    const offsetX = motion
+      ? motion.currentX
+      : isSwipeOpen
+        ? -SWIPE_CARD_CONFIG.REVEAL_WIDTH
+        : 0;
+    const isDeleteVisible = isSwipeOpen || offsetX < -0.5;
+    const settlement = freeSession.settle();
+    const gameCount = settlement.gameCount();
+    const gamesTone = gameCount > 0 ? 'tone-positive' : 'tone-zero';
+    const avgRankTone = `tone-${settlement.averageRankTone('unsigned')}`;
+    const balanceAmount = settlement.netBalance();
+    const balanceTone = `tone-${balanceAmount.displayTone('signed')}`;
+    const rankCounts = settlement.rankCounts();
+    rankCounts.validateTotalGames(gameCount);
+
+    const rankRowsHtml = [...settlement.gameFormat().ranksIterable()]
+      .map((rank) => {
+        const rankTone = `tone-${rankCounts.displayToneOf(rank, 'unsigned')}`;
+        const rankCountText = rankCounts.formatOf(rank);
+        return `
+          <span class="session-rank-row" data-session-self-rank-row="${rank}">
+            <span class="session-rank-label muted num">${rank}着</span>
+            <strong class="session-rank-count num ${rankTone}" data-session-self-rank="${rank}">${this.escapeHtml(rankCountText)}</strong>
+            <span class="session-rank-unit muted">回</span>
+          </span>
+        `;
+      })
+      .join('');
+
+    return `
+      <article
+        class="card session-card${isSwipeOpen ? ' is-swipe-open' : ''}"
+        data-session-card="${this.escapeHtml(sessionId)}"
+        data-session-kind="free"
+        data-session-game-format="FREE"
+        data-free-table-size="${freeSession.tablePlayerCount()}"
+        data-swipe-open="${isSwipeOpen ? 'true' : 'false'}"
+      >
+        <div
+          class="session-card-actions${isDeleteVisible ? ' is-visible' : ''}"
+          data-session-card-actions="${this.escapeHtml(sessionId)}"
+        >
+          <button
+            type="button"
+            class="session-card-delete-btn"
+            data-action="confirm-delete-session"
+            data-session-id="${this.escapeHtml(sessionId)}"
+            data-session-kind="free"
+            aria-label="${this.escapeHtml(freeSession.date())}のフリー対局を削除"
+            tabindex="${isSwipeOpen ? '0' : '-1'}"
+            ${isSwipeOpen ? '' : 'aria-hidden="true"'}
+          >削除</button>
+        </div>
+        <button
+          type="button"
+          class="session-card-body"
+          data-action="open-session"
+          data-session-id="${this.escapeHtml(sessionId)}"
+          data-session-kind="free"
+        >
+          <span class="session-card-head">
+            <span class="session-card-date-group">
+              <span class="session-card-date num" data-session-date>${this.escapeHtml(freeSession.date())}</span>
+              <span class="session-format-badge" data-session-format-badge="FREE">${this.escapeHtml(freeSession.badgeLabel())}</span>
+            </span>
+            <span class="session-card-games"><strong class="session-card-games-num num ${gamesTone}">${gameCount}</strong><span class="session-card-games-unit muted">半荘</span></span>
+          </span>
+          <span class="session-card-columns">
+            <span class="session-card-left">
+              <span class="session-card-members ellipsis-text" data-free-session-rule-name title="${this.escapeHtml(freeSession.appliedRuleName())}">${this.escapeHtml(freeSession.appliedRuleName())}</span>
+              <span class="session-self-metrics" data-session-self>
+                <span class="session-self-metric-row">
+                  <span class="session-self-label muted">平均着順</span>
+                  <strong class="session-self-value num ${avgRankTone}" data-session-self-avg>${this.escapeHtml(settlement.averageRankText())}</strong>
+                  <span class="session-self-unit" aria-hidden="true"></span>
+                </span>
+                <span class="session-self-metric-row">
+                  <span class="session-self-label muted">合計P</span>
+                  <span class="session-self-balance-group ${balanceTone}" data-session-self-balance><strong class="session-self-value session-self-value-balance num ${balanceTone}">${this.escapeHtml(balanceAmount.format({ signed: true, withUnit: false }))}</strong><span class="session-self-unit muted">P</span></span>
+                </span>
+              </span>
+            </span>
+            <span class="session-card-right">
+              <span class="session-self-ranks" data-session-self-ranks>${rankRowsHtml}</span>
+            </span>
           </span>
         </button>
       </article>
@@ -4765,7 +5517,7 @@ export class JanboApp {
     let count = 0;
     if (this.#statsFilter.period !== 'all') count += 1;
     if (this.#statsFilter.ruleId !== '') count += 1;
-    if (this.#statsFilter.participantIds.length > 0) count += 1;
+    if (this.#statsGameFormat !== 'FREE' && this.#statsFilter.participantIds.length > 0) count += 1;
     return count;
   }
 
@@ -4799,16 +5551,55 @@ export class JanboApp {
       periodLabel = `${this.#statsFilter.startDate || '先頭'}〜${this.#statsFilter.endDate || '末尾'}`;
     }
     let ruleLabel = '全ルール';
-    if (this.#statsFilter.ruleId === GameSession.POINT_INPUT_FILTER_ID) {
+    if (this.#statsGameFormat === 'FREE') {
+      if (this.#statsFilter.ruleId !== '' && this.#store.freeRules().has(this.#statsFilter.ruleId)) {
+        ruleLabel = this.#store.freeRules().getById(this.#statsFilter.ruleId).name();
+      }
+    } else if (this.#statsFilter.ruleId === GameSession.POINT_INPUT_FILTER_ID) {
       ruleLabel = 'ポイント入力';
     } else if (this.#statsFilter.ruleId !== '' && this.#store.rules().has(this.#statsFilter.ruleId)) {
       ruleLabel = this.#store.rules().getById(this.#statsFilter.ruleId).name();
     }
     const parts = [periodLabel, ruleLabel];
-    if (this.#statsFilter.participantIds.length > 0) {
+    if (this.#statsGameFormat !== 'FREE' && this.#statsFilter.participantIds.length > 0) {
       parts.push(`同卓${this.#statsFilter.participantIds.length}人`);
     }
     return parts.join(' / ');
+  }
+
+  /**
+   * 共通フィルター状態からフリー通算成績用の `JanboStore.freeCareerDetail` 条件オブジェクトを組み立てる（`RULE-FREE-007`）。
+   * @param {object} [filterState] 検証対象の状態（省略時は現在の `#statsFilter`）
+   * @returns {{
+   *   tablePlayerCount: 4|3,
+   *   period: 'all'|'thisMonth'|'lastMonth'|'thisYear'|'custom',
+   *   startDate: string|null,
+   *   endDate: string|null,
+   *   freeRuleId: string|null,
+   *   referenceDate: Date|string
+   * }} フリー通算成績絞り込み条件
+   */
+  buildFreeStatsFilterCriteria(filterState = this.#statsFilter) {
+    if (
+      filterState.period === 'custom' &&
+      (filterState.startDateBadInput || filterState.endDateBadInput)
+    ) {
+      throw new Error('期間指定の日付入力が不正です。実在する日付を指定してください。');
+    }
+    return {
+      tablePlayerCount: this.#statsFreeTableSize,
+      period: filterState.period,
+      startDate:
+        filterState.period === 'custom' && filterState.startDate !== ''
+          ? filterState.startDate
+          : null,
+      endDate:
+        filterState.period === 'custom' && filterState.endDate !== ''
+          ? filterState.endDate
+          : null,
+      freeRuleId: filterState.ruleId !== '' ? filterState.ruleId : null,
+      referenceDate: this.#referenceDateResolver(),
+    };
   }
 
   /**
@@ -4961,9 +5752,22 @@ export class JanboApp {
    * 選択状態は両画面の遷移間で引き継がれる（`RULE-00600-001`）。
    * @returns {string} 対局形式切替HTML
    */
-  renderStatsGameFormatSwitchHtml() {
+  renderStatsGameFormatSwitchHtml(options = {}) {
+    const includeFree = options?.includeFree !== false;
+    const freeButtonHtml = includeFree
+      ? `<button type="button" class="btn stats-format-btn" data-action="set-stats-game-format" data-game-format="FREE" aria-pressed="${this.#statsGameFormat === 'FREE' ? 'true' : 'false'}">フリー</button>`
+      : '';
+    const freeSubSwitchHtml =
+      includeFree && this.#statsGameFormat === 'FREE'
+        ? `
+          <div class="stats-free-sub-switch" role="group" aria-label="フリー卓人数切替" data-stats-free-table-switch>
+            <button type="button" class="btn stats-free-sub-btn" data-action="set-stats-free-table-size" data-table-size="4" aria-pressed="${this.#statsFreeTableSize === 4 ? 'true' : 'false'}">4人</button>
+            <button type="button" class="btn stats-free-sub-btn" data-action="set-stats-free-table-size" data-table-size="3" aria-pressed="${this.#statsFreeTableSize === 3 ? 'true' : 'false'}">3人</button>
+          </div>
+        `
+        : '';
     return `
-      <div class="stats-format-switch" role="group" aria-label="対局形式切替" data-stats-format-switch>
+      <div class="stats-format-switch${includeFree ? ' stats-format-switch-3' : ''}" role="group" aria-label="対局形式切替" data-stats-format-switch>
         ${[...GameFormat]
           .map((fmt) => {
             const code = fmt.code();
@@ -4971,7 +5775,39 @@ export class JanboApp {
             return `<button type="button" class="btn stats-format-btn" data-action="set-stats-game-format" data-game-format="${code}" aria-pressed="${isSelected ? 'true' : 'false'}">${this.escapeHtml(fmt.label())}</button>`;
           })
           .join('')}
+        ${freeButtonHtml}
       </div>
+      ${freeSubSwitchHtml}
+    `;
+  }
+
+  /**
+   * 通算成績画面（`00600`）で `フリー` 選択時の上部ツールバー（`ユーザ変更` 非表示、`フィルター`・形式切替・`4人`/`3人` サブ切替・条件要約）HTMLを組み立てる（`RULE-FREE-007`）。
+   * @returns {string} フリー通算成績ツールバーHTML
+   */
+  renderFreeCareerToolbar() {
+    const filterCount = this.activeStatsFilterCount();
+    const filterMetaHtml =
+      filterCount > 0
+        ? `
+          <div class="session-filter-meta" data-stats-filter-meta>
+            <span class="muted num ellipsis-text" data-stats-filter-summary>${this.escapeHtml(this.formatStatsFilterSummary())}</span>
+            <button type="button" class="btn flat-row-btn" data-action="reset-stats-filter">フィルター解除</button>
+          </div>
+        `
+        : '';
+    return `
+      <div class="stats-toolbar stats-toolbar-free" data-career-free-toolbar>
+        <span class="muted num">フリー個人成績</span>
+        <button
+          type="button"
+          class="btn session-toolbar-filter-btn${filterCount > 0 ? ' is-filter-active' : ''}"
+          data-action="open-stats-filter"
+          aria-pressed="${filterCount > 0 ? 'true' : 'false'}"
+        >フィルター${filterCount > 0 ? `(${filterCount})` : ''}</button>
+      </div>
+      ${this.renderStatsGameFormatSwitchHtml({ includeFree: true })}
+      ${filterMetaHtml}
     `;
   }
 
@@ -5011,19 +5847,20 @@ export class JanboApp {
           aria-pressed="${filterCount > 0 ? 'true' : 'false'}"
         >フィルター${filterCount > 0 ? `(${filterCount})` : ''}</button>
       </div>
-      ${this.renderStatsGameFormatSwitchHtml()}
+      ${this.renderStatsGameFormatSwitchHtml({ includeFree: true })}
       ${filterMetaHtml}
     `;
   }
 
   /**
    * 対戦相手別成績画面（`00700`）のヘッダー直下に表示する対局形式切替および共通フィルター1行ツールバーHTMLを組み立てる。
+   * 対戦相手別成績画面はセット対局専用のため `4人セット` / `3人セット` の2区分のみ表示する（`RULE-00700-001`）。
    * @returns {string} 対戦相手別成績フィルターツールバーHTML
    */
   renderOpponentFilterToolbar() {
     const filterCount = this.activeStatsFilterCount();
     return `
-      ${this.renderStatsGameFormatSwitchHtml()}
+      ${this.renderStatsGameFormatSwitchHtml({ includeFree: false })}
       <div class="stats-toolbar stats-toolbar-opponent" data-stats-filter-toolbar>
         <span class="stats-toolbar-summary muted num ellipsis-text" data-stats-filter-summary>${this.escapeHtml(this.formatStatsFilterSummary())}</span>
         ${
@@ -5256,6 +6093,10 @@ export class JanboApp {
    * @returns {import('../domain/PlayerCareerDetail.js').PlayerCareerDetail} プレイヤー通算成績オブジェクト
    */
   computeCurrentCareerDetail() {
+    if (this.#statsGameFormat === 'FREE') {
+      const criteria = this.buildFreeStatsFilterCriteria();
+      return this.#store.freeCareerDetail(criteria);
+    }
     const targetPlayer = this.#store.resolveCareerTargetPlayer(this.#careerPlayerId);
     if (targetPlayer === null) {
       throw new Error('プレイヤー台帳にプレイヤーが登録されていない');
@@ -5637,9 +6478,11 @@ export class JanboApp {
           </div>
         `;
 
+    const chartSubjectLabel =
+      typeof detail.playerName === 'function' ? detail.playerName() : detail.cardTitle();
     const chartAriaLabel = isYearly
-      ? `${detail.playerName()}の年別合計P推移複合グラフ`
-      : `${detail.playerName()}の${selectedYear}年 月別合計P推移複合グラフ`;
+      ? `${chartSubjectLabel}の年別合計P推移複合グラフ`
+      : `${chartSubjectLabel}の${selectedYear}年 月別合計P推移複合グラフ`;
 
     return `
       ${headerHtml}
@@ -5678,8 +6521,10 @@ export class JanboApp {
    * @returns {string} 画面 `00600` HTML
    */
   renderCareerStatsScreen() {
-    if (this.#store.players().count() === 0) {
+    const isFreeStats = this.#statsGameFormat === 'FREE';
+    if (!isFreeStats && this.#store.players().count() === 0) {
       return `
+        ${this.renderStatsGameFormatSwitchHtml({ includeFree: true })}
         <section class="empty-state" data-career-no-player>
           <h2 class="card-title">プレイヤーが登録されていません</h2>
           <p>対局一覧または設定からプレイヤーを登録すると通算成績を表示します。</p>
@@ -5691,34 +6536,58 @@ export class JanboApp {
       `;
     }
 
-    const targetPlayer = this.#store.resolveCareerTargetPlayer(this.#careerPlayerId);
-    if (targetPlayer === null) {
-      throw new Error('プレイヤー台帳にプレイヤーが登録されていない');
+    let toolbarHtml;
+    let detail;
+    let careerCardTitle;
+    let formatAttrValue;
+
+    if (isFreeStats) {
+      toolbarHtml = this.renderFreeCareerToolbar();
+      try {
+        const freeCriteria = this.buildFreeStatsFilterCriteria();
+        detail = this.#store.freeCareerDetail(freeCriteria);
+      } catch (filterErr) {
+        const msg = filterErr instanceof Error ? filterErr.message : String(filterErr);
+        return `
+          ${toolbarHtml}
+          <div class="banner banner-error" role="alert" data-stats-filter-error>
+            <span>${this.escapeHtml(msg)}</span>
+          </div>
+        `;
+      }
+      careerCardTitle = detail.cardTitle();
+      formatAttrValue = `FREE_${this.#statsFreeTableSize}`;
+    } else {
+      const targetPlayer = this.#store.resolveCareerTargetPlayer(this.#careerPlayerId);
+      if (targetPlayer === null) {
+        throw new Error('プレイヤー台帳にプレイヤーが登録されていない');
+      }
+      const isSelf = this.#store.players().isSelf(targetPlayer.id());
+
+      toolbarHtml = this.renderCareerToolbar(targetPlayer, isSelf);
+
+      let criteria;
+      try {
+        criteria = this.buildStatsFilterCriteria();
+        this.#store.filterSessions(criteria);
+      } catch (filterErr) {
+        const msg = filterErr instanceof Error ? filterErr.message : String(filterErr);
+        return `
+          ${toolbarHtml}
+          <div class="banner banner-error" role="alert" data-stats-filter-error>
+            <span>${this.escapeHtml(msg)}</span>
+          </div>
+        `;
+      }
+
+      detail = this.#store.playerCareerDetail({
+        ...criteria,
+        playerId: targetPlayer.id(),
+      });
+      const activeFormat = detail.gameFormat();
+      careerCardTitle = activeFormat.careerCardTitle();
+      formatAttrValue = activeFormat.code();
     }
-    const isSelf = this.#store.players().isSelf(targetPlayer.id());
-
-    const toolbarHtml = this.renderCareerToolbar(targetPlayer, isSelf);
-
-    let criteria;
-    try {
-      criteria = this.buildStatsFilterCriteria();
-      this.#store.filterSessions(criteria);
-    } catch (filterErr) {
-      const msg = filterErr instanceof Error ? filterErr.message : String(filterErr);
-      return `
-        ${toolbarHtml}
-        <div class="banner banner-error" role="alert" data-stats-filter-error>
-          <span>${this.escapeHtml(msg)}</span>
-        </div>
-      `;
-    }
-
-    const detail = this.#store.playerCareerDetail({
-      ...criteria,
-      playerId: targetPlayer.id(),
-    });
-    const activeFormat = detail.gameFormat();
-    const careerCardTitle = activeFormat.careerCardTitle();
 
     const rankRowsHtml = [...detail.ranksIterable()]
       .map((rank) => {
@@ -5735,6 +6604,20 @@ export class JanboApp {
         `;
       })
       .join('');
+
+    const sixthSummaryItemHtml = isFreeStats
+      ? `
+            <div class="career-summary-item">
+              <span class="muted">総ゲーム代</span>
+              <strong class="num tone-${detail.totalGameFeeTone('unsigned')}" data-summary-field="totalGameFee">${this.escapeHtml(detail.totalGameFee().format({ signed: false, withUnit: true }))}</strong>
+            </div>
+        `
+      : `
+            <div class="career-summary-item">
+              <span class="muted">飛び率</span>
+              <strong class="num tone-${detail.tobiRateTone('unsigned')}" data-summary-field="tobiRate">${this.escapeHtml(detail.tobiRateText({ withUnit: true }))}</strong>
+            </div>
+        `;
 
     const fourPlayerBodyHtml = this.#fourPlayerStatsOpen
       ? `
@@ -5761,17 +6644,14 @@ export class JanboApp {
               <span class="muted">対局数</span>
               <strong class="num tone-${detail.gamesPlayedTone('unsigned')}" data-summary-field="gamesPlayed">${this.escapeHtml(detail.formatGamesPlayed({ withUnit: true }))}</strong>
             </div>
-            <div class="career-summary-item">
-              <span class="muted">飛び率</span>
-              <strong class="num tone-${detail.tobiRateTone('unsigned')}" data-summary-field="tobiRate">${this.escapeHtml(detail.tobiRateText({ withUnit: true }))}</strong>
-            </div>
+            ${sixthSummaryItemHtml}
           </div>
         </div>
       `
       : '';
 
     const fourPlayerCardHtml = `
-      <section class="card" aria-label="${this.escapeHtml(careerCardTitle)}" data-four-player-stats-card data-career-format-stats-card="${this.escapeHtml(activeFormat.code())}">
+      <section class="card" aria-label="${this.escapeHtml(careerCardTitle)}" data-four-player-stats-card data-career-format-stats-card="${this.escapeHtml(formatAttrValue)}">
         <div class="collapsible-header-row">
           <button
             type="button"
@@ -5791,7 +6671,9 @@ export class JanboApp {
       </section>
     `;
 
-    const opponentNavBtnHtml = `
+    const opponentNavBtnHtml = isFreeStats
+      ? ''
+      : `
       <button type="button" class="btn career-opponent-nav-btn" data-action="open-opponent-stats">相手毎成績を表示</button>
     `;
 
@@ -6159,6 +7041,70 @@ export class JanboApp {
   }
 
   /**
+   * フリー対局表示時のクラウド同期状態バーHTMLを組み立てる（`RULE-FREE-009`・`RULE-CLD-008`）。
+   * フリー対局は `PRIVATE` 専用（DO不使用）のため、未同期・同期中・競合・同期エラー時のみ表示する。
+   * @param {import('../domain/FreeSession.js').FreeSession} freeSession 表示中のフリー対局セッション
+   * @returns {string} 同期状態バーHTML（通常同期済み時は空文字）
+   */
+  renderCloudFreeSessionStatusBarHtml(freeSession) {
+    if (!this.isCloudSyncActive()) {
+      return '';
+    }
+    const meta = this.#cloudClient.freeSessionMeta(freeSession.id());
+    if (!meta) {
+      return '';
+    }
+    const conflict = this.#pendingMutationQueue.conflict();
+    const hasConflict =
+      conflict !== null &&
+      conflict.targetType === 'free-session' &&
+      conflict.mutation.sessionId === freeSession.id();
+    const lastError = this.#pendingMutationQueue.lastError();
+    const hasPermanentError =
+      lastError !== null &&
+      lastError.permanent === true &&
+      lastError.targetType === 'free-session' &&
+      lastError.mutation.sessionId === freeSession.id();
+    const pendingCount = this.#pendingMutationQueue.countForFreeSession(freeSession.id());
+    const isFlushing = this.#pendingMutationQueue.isFlushing();
+    const busyAttr = isFlushing || this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+
+    if (!hasConflict && !hasPermanentError && !isFlushing && pendingCount === 0) {
+      return '';
+    }
+
+    let statusHtml = '<span class="sync-status-text muted" data-sync-status="synced">✓ 同期済み</span>';
+    let conflictActionHtml = '';
+    if (hasConflict) {
+      statusHtml =
+        '<span class="sync-status-text tone-negative" data-sync-status="conflict">⚠ 競合あり（要解決）</span>';
+      conflictActionHtml = `<button type="button" class="btn btn-danger sync-bar-btn" data-action="open-conflict-modal" ${busyAttr}>競合を解決</button>`;
+    } else if (hasPermanentError) {
+      statusHtml =
+        '<span class="sync-status-text tone-negative" data-sync-status="error">⚠ 同期エラー</span>';
+      conflictActionHtml = `<button type="button" class="btn sync-bar-btn" data-action="discard-session-sync-error" data-session-id="${this.escapeHtml(freeSession.id())}" data-session-kind="free" ${busyAttr}>未送信を破棄</button>`;
+    } else if (isFlushing) {
+      statusHtml = '<span class="sync-status-text muted" data-sync-status="syncing">同期中…</span>';
+    } else if (pendingCount > 0) {
+      statusHtml = `<span class="sync-status-text sync-status-warning" data-sync-status="pending">● 未同期 <span class="num">${pendingCount}</span>件</span>`;
+    }
+
+    const actionsHtml = conflictActionHtml
+      ? `<div class="cloud-sync-bar-actions">${conflictActionHtml}</div>`
+      : '';
+
+    return `
+      <div class="cloud-sync-bar" data-cloud-sync-bar data-share-scope="PRIVATE" role="status">
+        <div class="cloud-sync-bar-info">
+          <span class="cloud-sync-scope">クラウド保存</span>
+          ${statusHtml}
+        </div>
+        ${actionsHtml}
+      </div>
+    `;
+  }
+
+  /**
    * 共有 URL をアプリ内で閲覧専用表示しているときの上部状態バー HTML を組み立てる（`RULE-00900-001`・`RULE-CLD-011`）。
    * ゲスト参加許可 `ON` かつ未引き継ぎゲスト枠が存在する場合に限り、`自分の枠として参加`（未ログイン時は `ログインして参加`）ボタンを表示する。
    * @returns {string} 閲覧専用バー HTML（通常モード時は空文字）
@@ -6208,6 +7154,9 @@ export class JanboApp {
    * @returns {string} 画面 `00100` HTML
    */
   renderScoreLedgerScreen() {
+    if (this.isViewingFreeSession()) {
+      return this.renderFreeScoreLedgerScreen(this.#store.currentFreeSession());
+    }
     const isReadOnly = this.isReadOnlyShareMode();
     const activeStore = this.activeDisplayStore();
     const session = activeStore.currentSession();
@@ -6447,6 +7396,251 @@ export class JanboApp {
       <div class="score-guide-actions" data-score-guide-actions>
         <button type="button" class="btn" data-action="open-fu-guide">符計算</button>
         <button type="button" class="btn" data-action="open-yaku-guide">役一覧</button>
+      </div>
+    `;
+  }
+
+  /**
+   * フリー対局表示時の対局スコア帳画面（`00100`）HTMLを組み立てる（`RULE-FREE-004`・`RULE-00100-017`・`019`）。
+   * ツールバーは既存と同一の `[換算枠]`・`[チップ枠]`、スコア表は1行1半荘（`#`・`着順`・`スコア(pt)`）、フッターは `合計pt`・`チップ` 行とし、ガイド欄は4人フリー時のみ表示する。
+   * @param {import('../domain/FreeSession.js').FreeSession} freeSession 表示中のフリー対局セッション
+   * @returns {string} フリー対局スコア帳HTML
+   */
+  renderFreeScoreLedgerScreen(freeSession) {
+    if (!freeSession) {
+      return `
+        <section class="empty-state">
+          <h2 class="card-title">表示対象の対局が選択されていません</h2>
+          <p>対局一覧から対象の対局を選択してください。</p>
+          <button type="button" class="btn" data-action="switch-screen" data-screen="00500">← 対局一覧へ戻る</button>
+        </section>
+      `;
+    }
+
+    const settlement = freeSession.settle();
+    const isUnitKeypadForThis =
+      this.#unitPriceKeypad !== null &&
+      this.#unitPriceKeypad.sessionKind === 'free' &&
+      this.#unitPriceKeypad.sessionId === freeSession.id();
+    const activeUnitField = isUnitKeypadForThis ? this.#unitPriceKeypad.activeField : null;
+    const rateDisplayValue = isUnitKeypadForThis
+      ? this.#unitPriceKeypad.draftRate
+      : String(freeSession.rate());
+    const chipPriceDisplayValue = isUnitKeypadForThis
+      ? this.#unitPriceKeypad.draftChipPrice
+      : String(freeSession.chipPrice());
+    const rateActiveClass = activeUnitField === 'rate' ? ' is-keypad-active' : '';
+    const chipActiveClass = activeUnitField === 'chip-price' ? ' is-keypad-active' : '';
+
+    const gameRowsHtml = [...freeSession.gamesIterable()]
+      .map((game) => {
+        const ptTone = game.point().displayTone('signed');
+        return `
+          <tr class="game-row free-game-row" data-action="edit-free-game" data-free-game-id="${this.escapeHtml(game.id())}">
+            <th scope="row" class="sticky-col score-row-head">
+              <button type="button" class="game-row-trigger num" data-action="edit-free-game" data-free-game-id="${this.escapeHtml(game.id())}" aria-label="${game.gameNumber()}戦目を編集">#${game.gameNumber()}</button>
+            </th>
+            <td class="num free-rank-cell" data-free-game-rank="${this.escapeHtml(game.id())}">${game.finishRank()}着</td>
+            <td class="num free-point-cell tone-${ptTone}" data-free-game-point="${this.escapeHtml(game.id())}">${this.escapeHtml(game.point().format({ signed: true }))}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    const guideHtml =
+      freeSession.tablePlayerCount() === 4
+        ? `
+          <div class="score-guide-actions" data-score-guide-actions>
+            <button type="button" class="btn" data-action="open-fu-guide">符計算</button>
+            <button type="button" class="btn" data-action="open-yaku-guide">役一覧</button>
+          </div>
+        `
+        : '';
+
+    return `
+      ${this.renderFreeSessionInfoBarHtml(freeSession)}
+      ${this.renderCloudFreeSessionStatusBarHtml(freeSession)}
+      <section class="card score-card" aria-label="フリー対局スコア帳" data-free-score-card>
+        <div class="score-card-toolbar" data-score-toolbar>
+          <div class="unit-price-group" role="group" aria-label="換算・チップ設定" data-unit-price-card>
+            <div class="unit-price-box${rateActiveClass}" data-unit-price-box="rate">
+              <label for="rate-input" class="unit-price-label">換算</label>
+              <input
+                id="rate-input"
+                type="text"
+                inputmode="none"
+                autocomplete="off"
+                autocorrect="off"
+                spellcheck="false"
+                data-numeric-mode="unsigned-int"
+                data-unit-price-input="rate"
+                class="unit-price-input num"
+                aria-describedby="rate-unit"
+                value="${this.escapeHtml(rateDisplayValue)}"
+              />
+              <span id="rate-unit" class="unit-price-unit">P/pt</span>
+            </div>
+            <div class="unit-price-box${chipActiveClass}" data-unit-price-box="chip-price">
+              <label for="chip-price-input" class="unit-price-label">チップ</label>
+              <input
+                id="chip-price-input"
+                type="text"
+                inputmode="none"
+                autocomplete="off"
+                autocorrect="off"
+                spellcheck="false"
+                data-numeric-mode="unsigned-int"
+                data-unit-price-input="chip-price"
+                class="unit-price-input num"
+                aria-describedby="chip-price-unit"
+                value="${this.escapeHtml(chipPriceDisplayValue)}"
+              />
+              <span id="chip-price-unit" class="unit-price-unit">P/枚</span>
+            </div>
+          </div>
+        </div>
+        <div class="score-table-wrap">
+          <table class="score-table free-score-table" data-free-score-table>
+            <thead>
+              <tr>
+                <th scope="col" class="sticky-col">#</th>
+                <th scope="col" class="free-rank-col">着順</th>
+                <th scope="col">スコア(pt)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${gameRowsHtml || '<tr><td colspan="3" class="score-empty-row muted">右下の「＋」ボタンから記録してください</td></tr>'}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th scope="row" colspan="2">合計pt</th>
+                <td class="num tone-${settlement.totalPoints().displayTone('signed')}" data-free-footer-points>${this.escapeHtml(settlement.totalPoints().format({ signed: true }))}</td>
+              </tr>
+              <tr class="chip-row free-chip-row" data-action="open-free-chip-modal">
+                <th scope="row" colspan="2">
+                  <button type="button" class="chip-row-trigger" data-action="open-free-chip-modal" aria-label="チップ枚数を入力">チップ</button>
+                </th>
+                <td class="num chip-cell-interactive">
+                  <button type="button" class="chip-cell-btn num tone-${settlement.chipDeltaTone('signed')}" data-action="open-free-chip-modal" data-free-footer-chips aria-label="チップ枚数を入力">${this.escapeHtml(settlement.formatChipDelta({ withUnit: true }))}</button>
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
+      ${guideHtml}
+    `;
+  }
+
+  /**
+   * フリー半荘の追加・編集ポップアップ内部HTMLを組み立てる（`RULE-FREE-004`）。
+   * 卓人数（4人:1〜4着 / 3人:1〜3着）に応じた1タップ着順選択と下部固定数値キーパッド連動の0.1ptスコア入力欄を備える。
+   * @param {object} modal フリー半荘モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderFreeHalfGameModalContent(modal) {
+    const isEditing = modal.mode === 'edit';
+    const isThreePlayer = modal.tablePlayerCount === 3;
+    const ranks = isThreePlayer ? [1, 2, 3] : [1, 2, 3, 4];
+    const rankButtonsHtml = ranks
+      .map(
+        (rank) => `
+          <button
+            type="button"
+            class="btn free-rank-choice-btn num"
+            data-action="select-free-game-rank"
+            data-finish-rank="${rank}"
+            aria-pressed="${modal.finishRank === rank ? 'true' : 'false'}"
+          >${rank}着</button>
+        `
+      )
+      .join('');
+
+    return `
+      <div class="modal-header">
+        <h2 id="janbo-modal-title" class="modal-title">${this.escapeHtml(modal.title)}</h2>
+        <div class="modal-header-actions">
+          ${
+            isEditing
+              ? `<button type="button" class="btn btn-danger flat-row-btn" data-action="confirm-delete-free-game" data-free-game-id="${this.escapeHtml(modal.gameId)}">削除</button>`
+              : ''
+          }
+          <button type="button" class="btn flat-row-btn" data-action="close-modal">キャンセル</button>
+        </div>
+      </div>
+      <div class="inline-popup-body">
+        <div class="field">
+          <span class="field-label">着順</span>
+          <div class="free-rank-choice-grid${isThreePlayer ? ' is-three-player' : ''}" role="group" aria-label="着順選択" data-free-rank-choices>
+            ${rankButtonsHtml}
+          </div>
+        </div>
+        <div class="field free-point-field">
+          <label class="field-label" for="free-game-point-input">スコア (pt)</label>
+          <div class="hundreds-wrap is-keypad-active">
+            <input
+              id="free-game-point-input"
+              type="text"
+              inputmode="none"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              data-numeric-mode="signed-decimal-1"
+              data-free-point-input
+              class="hundreds-input num"
+              aria-label="スコア（0.1pt単位）"
+              value="${this.escapeHtml(modal.pointInput ?? '')}"
+              placeholder="0"
+            />
+            <span class="hundreds-suffix">pt</span>
+          </div>
+        </div>
+        <div class="inline-diff-status muted" data-free-game-status role="status" aria-live="polite"></div>
+      </div>
+    `;
+  }
+
+  /**
+   * フリー対局のセッション合計チップ増減枚数入力ポップアップ内部HTMLを組み立てる（`RULE-FREE-004`）。
+   * @param {{ currentChipDelta: number, draftChipDelta: string }} modal フリーチップモーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderFreeChipModalContent(modal) {
+    const saved = modal.currentChipDelta ?? 0;
+    const savedTone = this.chipToneClass(saved);
+    const savedText = saved > 0 ? `+${saved}枚` : `${saved}枚`;
+    const draftTone = this.chipToneClass(modal.draftChipDelta);
+    return `
+      <div class="modal-header chip-sheet-header">
+        <h2 id="janbo-modal-title" class="modal-title">チップ</h2>
+        <div class="modal-header-actions">
+          <button type="button" class="btn flat-row-btn" data-action="close-modal">キャンセル</button>
+        </div>
+      </div>
+      <div class="inline-popup-body free-chip-body">
+        <div class="free-chip-current-row">
+          <span class="muted">現在のチップ合計</span>
+          <strong class="num ${savedTone}" data-free-chip-current>${this.escapeHtml(savedText)}</strong>
+        </div>
+        <div class="field">
+          <label class="field-label" for="free-chip-delta-input">変更後（セッション合計枚数）</label>
+          <div class="hundreds-wrap is-keypad-active">
+            <input
+              id="free-chip-delta-input"
+              type="text"
+              inputmode="none"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              data-numeric-mode="signed-int"
+              data-free-chip-input
+              class="hundreds-input num ${draftTone}"
+              aria-label="セッション合計チップ枚数"
+              value="${this.escapeHtml(modal.draftChipDelta ?? '0')}"
+            />
+            <span class="hundreds-suffix">枚</span>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -7136,6 +8330,9 @@ export class JanboApp {
    * @returns {string} 画面 `00200` HTML
    */
   renderSettlementScreen() {
+    if (this.isViewingFreeSession()) {
+      return this.renderFreeSettlementScreen(this.#store.currentFreeSession());
+    }
     const isReadOnly = this.isReadOnlyShareMode();
     const activeStore = this.activeDisplayStore();
     const session = activeStore.currentSession();
@@ -7417,6 +8614,108 @@ export class JanboApp {
           </table>
         </div>
         <div class="mobile-breakdown-list flat-list">${mobileBreakdownCards}</div>
+      </section>
+    `;
+  }
+
+  /**
+   * フリー対局表示時の対局集計画面（`00200`）HTMLを組み立てる（`RULE-FREE-005`・`RULE-00100-016`）。
+   * 場代割り勘およびポイント移動リストを非表示とし、個人収支サマリー（ゲーム代合計手動上書き欄含む）と単一プライマリボタン `集計テキストをコピー` を表示する。
+   * @param {import('../domain/FreeSession.js').FreeSession} freeSession 表示中のフリー対局セッション
+   * @returns {string} フリー対局集計HTML
+   */
+  renderFreeSettlementScreen(freeSession) {
+    if (!freeSession) {
+      return `
+        <section class="empty-state">
+          <h2 class="card-title">集計対象の対局が選択されていません</h2>
+          <p>対局一覧から対象の対局を選択してください。</p>
+          <button type="button" class="btn" data-action="switch-screen" data-screen="00500">← 対局一覧へ戻る</button>
+        </section>
+      `;
+    }
+
+    const settlement = freeSession.settle();
+    const rankCounts = settlement.rankCounts();
+    const rankBreakdownHtml = [...settlement.gameFormat().ranksIterable()]
+      .map((rank) => {
+        const tone = rankCounts.displayToneOf(rank, 'unsigned');
+        return `<span class="num" data-free-rank-count="${rank}"><span class="muted">${rank}着</span> <strong class="tone-${tone}">${this.escapeHtml(rankCounts.formatOf(rank, { withUnit: true }))}</strong></span>`;
+      })
+      .join('');
+
+    const manualVal = freeSession.manualTotalFee() !== null ? String(freeSession.manualTotalFee()) : '';
+    const autoBreakdownText = `ゲーム代 ${freeSession.gameFee().toLocaleString('en-US')}P × ${settlement.gameCount()}戦 + トップ賞 ${freeSession.topPrizeFee().toLocaleString('en-US')}P × ${rankCounts.first()}回`;
+    const appliedFeeNote = settlement.isManualTotalFeeApplied() ? '（手動上書き適用中）' : '（自動計算）';
+
+    return `
+      ${this.renderFreeSessionInfoBarHtml(freeSession)}
+      ${this.renderCloudFreeSessionStatusBarHtml(freeSession)}
+      <section class="card" aria-label="個人収支サマリー" data-free-settlement-card>
+        <div class="card-header">
+          <h2 class="card-title">個人収支サマリー</h2>
+          <button type="button" class="btn btn-primary" data-action="copy-free-settlement-text">集計テキストをコピー</button>
+        </div>
+        <div class="free-settlement-net-row">
+          <span class="free-settlement-net-label">純収支</span>
+          <strong class="free-settlement-net-value num tone-${settlement.netBalance().displayTone('signed')}" data-free-net-balance>${this.escapeHtml(settlement.netBalance().format({ signed: true, withUnit: true }))}</strong>
+        </div>
+        <div class="free-settlement-list">
+          <div class="free-settlement-row">
+            <span class="free-settlement-label">半荘数</span>
+            <span class="free-settlement-value num tone-${settlement.gameCount() > 0 ? 'positive' : 'zero'}" data-free-game-count>${settlement.gameCount()}戦</span>
+          </div>
+          <div class="free-settlement-row">
+            <span class="free-settlement-label">平均着順</span>
+            <span class="free-settlement-value num tone-${settlement.averageRankTone('unsigned')}" data-free-avg-rank>${this.escapeHtml(settlement.averageRankText())}</span>
+          </div>
+          <div class="free-settlement-row">
+            <span class="free-settlement-label">着順内訳</span>
+            <span class="free-settlement-value free-settlement-rank-list" data-free-rank-breakdown>${rankBreakdownHtml}</span>
+          </div>
+          <div class="free-settlement-row">
+            <span class="free-settlement-label">合計pt</span>
+            <span class="free-settlement-value num tone-${settlement.totalPoints().displayTone('signed')}" data-free-total-points>${this.escapeHtml(`${settlement.totalPoints().format({ signed: true })}pt`)}</span>
+          </div>
+          <div class="free-settlement-row">
+            <span class="free-settlement-label">スコア換算分</span>
+            <span class="free-settlement-value num tone-${settlement.scoreAmount().displayTone('signed')}" data-free-score-amount>${this.escapeHtml(settlement.scoreAmount().format({ signed: true, withUnit: true }))}</span>
+          </div>
+          <div class="free-settlement-row">
+            <span class="free-settlement-label">チップ枚数</span>
+            <span class="free-settlement-value num tone-${settlement.chipDeltaTone('signed')}" data-free-chip-delta>${this.escapeHtml(settlement.formatChipDelta({ withUnit: true }))}</span>
+          </div>
+          <div class="free-settlement-row">
+            <span class="free-settlement-label">チップ換算分</span>
+            <span class="free-settlement-value num tone-${settlement.chipAmount().displayTone('signed')}" data-free-chip-amount>${this.escapeHtml(settlement.chipAmount().format({ signed: true, withUnit: true }))}</span>
+          </div>
+          <div class="free-settlement-row">
+            <span class="free-settlement-label">自動計算ゲーム代合計</span>
+            <div class="free-settlement-value">
+              <div class="num tone-${settlement.autoTotalFee().isPositive() ? 'positive' : 'zero'}" data-free-auto-fee>${this.escapeHtml(settlement.autoTotalFee().format({ signed: false, withUnit: true }))}</div>
+              <div class="free-settlement-sub muted num" data-free-auto-fee-breakdown>${this.escapeHtml(autoBreakdownText)}</div>
+            </div>
+          </div>
+          <div class="free-manual-fee-block">
+            <div class="free-manual-fee-row">
+              <label class="free-settlement-label" for="free-manual-total-fee-input">ゲーム代合計（手動上書き）</label>
+              <input
+                id="free-manual-total-fee-input"
+                type="text"
+                inputmode="numeric"
+                data-numeric-mode="unsigned-int"
+                data-action="change-free-manual-total-fee"
+                class="money-input free-manual-fee-input num"
+                placeholder="${this.escapeHtml(settlement.autoTotalFee().format({ withUnit: true }))}"
+                value="${this.escapeHtml(manualVal)}"
+              />
+            </div>
+          </div>
+          <div class="free-settlement-row">
+            <span class="free-settlement-label">適用ゲーム代合計</span>
+            <span class="free-settlement-value num tone-${settlement.appliedTotalFeeTone('unsigned')}" data-free-applied-fee>${this.escapeHtml(settlement.appliedTotalFee().format({ signed: false, withUnit: true }))} <span class="muted">${appliedFeeNote}</span></span>
+          </div>
+        </div>
       </section>
     `;
   }
@@ -7867,31 +9166,47 @@ export class JanboApp {
     }
 
     if (this.#activeLedgerTab === 'rules') {
-      const activeFormat = GameFormat.of(this.#activeRuleFormat);
+      const isFreeTab = this.#activeRuleFormat === 'FREE';
+      const activeFormat = isFreeTab ? null : GameFormat.of(this.#activeRuleFormat);
       const formatSwitchHtml = `
-        <div class="rule-format-switch" role="group" aria-label="計算ルールの対局形式切替" data-ledger-rule-format-switch>
+        <div class="rule-format-switch rule-format-switch-3" role="group" aria-label="計算ルールの対局形式切替" data-ledger-rule-format-switch>
           ${[...GameFormat]
             .map((fmt) => {
               const code = fmt.code();
-              const isSelected = activeFormat.equals(fmt);
+              const isSelected = activeFormat !== null && activeFormat.equals(fmt);
               return `<button type="button" class="btn rule-format-btn" data-action="switch-ledger-rule-format" data-game-format="${code}" aria-pressed="${isSelected ? 'true' : 'false'}">${this.escapeHtml(fmt.ruleTabLabel())}</button>`;
             })
             .join('')}
+          <button type="button" class="btn rule-format-btn" data-action="switch-ledger-rule-format" data-game-format="FREE" aria-pressed="${isFreeTab ? 'true' : 'false'}">フリー用</button>
         </div>
       `;
-      const rulesHtml = [...this.#store.rules().filterByFormat(activeFormat)]
-        .map((r) => {
-          return `
-            <div class="flat-row" data-ledger-rule-row="${this.escapeHtml(r.id())}" data-rule-game-format="${this.escapeHtml(r.gameFormatCode())}">
-              <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(r.name())}">${this.escapeHtml(r.name())}</span>
-              <div class="flat-row-actions">
-                <button type="button" class="btn flat-row-btn" data-action="open-edit-rule" data-rule-id="${this.escapeHtml(r.id())}">編集</button>
-                <button type="button" class="btn flat-row-btn" data-action="open-duplicate-rule" data-rule-id="${this.escapeHtml(r.id())}">複製</button>
-              </div>
-            </div>
-          `;
-        })
-        .join('');
+      const rulesHtml = isFreeTab
+        ? [...this.#store.freeRules()]
+            .map((r) => {
+              return `
+                <div class="flat-row" data-ledger-rule-row="${this.escapeHtml(r.id())}" data-ledger-free-rule-row="${this.escapeHtml(r.id())}" data-rule-game-format="FREE" data-free-table-size="${r.tablePlayerCount()}">
+                  <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(r.name())}">${this.escapeHtml(r.name())}</span>
+                  <div class="flat-row-actions">
+                    <button type="button" class="btn flat-row-btn" data-action="open-edit-free-rule" data-free-rule-id="${this.escapeHtml(r.id())}">編集</button>
+                    <button type="button" class="btn flat-row-btn" data-action="open-duplicate-free-rule" data-free-rule-id="${this.escapeHtml(r.id())}">複製</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')
+        : [...this.#store.rules().filterByFormat(activeFormat)]
+            .map((r) => {
+              return `
+                <div class="flat-row" data-ledger-rule-row="${this.escapeHtml(r.id())}" data-rule-game-format="${this.escapeHtml(r.gameFormatCode())}">
+                  <span class="flat-row-name ellipsis-text" title="${this.escapeHtml(r.name())}">${this.escapeHtml(r.name())}</span>
+                  <div class="flat-row-actions">
+                    <button type="button" class="btn flat-row-btn" data-action="open-edit-rule" data-rule-id="${this.escapeHtml(r.id())}">編集</button>
+                    <button type="button" class="btn flat-row-btn" data-action="open-duplicate-rule" data-rule-id="${this.escapeHtml(r.id())}">複製</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
 
       return `
         ${subtabsHtml}
@@ -8461,13 +9776,18 @@ export class JanboApp {
       ? `<div class="banner banner-error" role="alert" data-cloud-sync-modal-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
       : '';
 
-    const playerCount = this.#store.players().count();
-    const ruleCount = this.#store.rules().count();
-    const sessionCount = this.#store.sessions().count();
+    const localSummary = this.#cloudClient.summarizeLocalData(this.#store);
+    const playerCount = localSummary.playerCount;
+    const ruleCount = localSummary.ruleCount + (localSummary.freeRuleCount ?? 0);
+    const sessionCount = localSummary.totalSessionCount;
     const cloudSummary = this.#pendingCloudSyncSummary;
-    const cloudSessionCount = cloudSummary ? cloudSummary.sessionCount : null;
+    const cloudSessionCount = cloudSummary
+      ? (cloudSummary.totalSessionCount ?? cloudSummary.sessionCount)
+      : null;
     const cloudGuestCount = cloudSummary ? cloudSummary.guestCount : null;
-    const cloudRuleCount = cloudSummary ? cloudSummary.ruleCount : null;
+    const cloudRuleCount = cloudSummary
+      ? cloudSummary.ruleCount + (cloudSummary.freeRuleCount ?? 0)
+      : null;
 
     const summaryHtml = `
       <div class="initial-sync-summary" data-initial-sync-summary>
@@ -8731,9 +10051,17 @@ export class JanboApp {
       ? `<div class="banner banner-error" role="alert" data-sync-conflict-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
       : '';
     const commandLabel = this.formatMutationCommandLabel(conflict.mutation.commandType);
-    const latestHalfGameCount = Array.isArray(conflict.latestSession.halfGames)
-      ? conflict.latestSession.halfGames.length
-      : 0;
+    const isFreeConflict = conflict.targetType === 'free-session';
+    const latestSnap = isFreeConflict
+      ? (conflict.latestFreeSession ?? conflict.latestSession)
+      : conflict.latestSession;
+    const latestHalfGameCount = isFreeConflict
+      ? Array.isArray(latestSnap.games)
+        ? latestSnap.games.length
+        : 0
+      : Array.isArray(latestSnap.halfGames)
+        ? latestSnap.halfGames.length
+        : 0;
 
     return `
       <div class="modal-header">
@@ -8745,7 +10073,7 @@ export class JanboApp {
         <span>他の端末で対局が更新されているため、自動上書きを停止しました。解決方法を選択してください。</span>
       </div>
       <div class="conflict-meta-list">
-        <div class="kv-pair"><span class="muted">対象対局日</span><span class="num">${this.escapeHtml(conflict.latestSession.gameDate)}</span></div>
+        <div class="kv-pair"><span class="muted">対象対局日</span><span class="num">${this.escapeHtml(latestSnap.gameDate)}</span></div>
         <div class="kv-pair"><span class="muted">未送信の操作</span><span>${this.escapeHtml(commandLabel)}</span></div>
         <div class="kv-pair"><span class="muted">バージョン</span><span class="num" data-conflict-server-version="${conflict.serverVersion}">端末 v${conflict.mutation.baseVersion} → サーバー最新 v${conflict.serverVersion}</span></div>
         <div class="kv-pair"><span class="muted">サーバー最新半荘数</span><span class="num">${latestHalfGameCount}半荘</span></div>
@@ -9459,6 +10787,8 @@ export class JanboApp {
       `;
     } else if (modal.type === 'confirmSessionImport') {
       innerHtml = this.renderSessionImportModalContent(modal);
+    } else if (modal.type === 'confirmFreeSessionImport') {
+      innerHtml = this.renderFreeSessionImportModalContent(modal);
     } else if (modal.type === 'confirmBatchImport') {
       innerHtml = this.renderBatchImportModalContent(modal);
     } else if (modal.type === 'copyText') {
@@ -9501,6 +10831,8 @@ export class JanboApp {
       `;
     } else if (modal.type === 'session') {
       innerHtml = this.renderSessionModalContent(modal);
+    } else if (modal.type === 'freeSessionEdit') {
+      innerHtml = this.renderFreeSessionEditModalContent(modal);
     } else if (modal.type === 'sessionRuleAdjust') {
       innerHtml = this.renderSessionRuleAdjustModalContent(modal);
     } else if (modal.type === 'sessionMemberPicker') {
@@ -9511,10 +10843,16 @@ export class JanboApp {
       innerHtml = this.renderStatsFilterModalContent(modal);
     } else if (modal.type === 'rule') {
       innerHtml = this.renderRuleModalContent(modal);
+    } else if (modal.type === 'freeRule') {
+      innerHtml = this.renderFreeRuleModalContent(modal);
     } else if (modal.type === 'halfGame') {
       innerHtml = this.renderHalfGameModalContent(modal);
+    } else if (modal.type === 'freeHalfGame') {
+      innerHtml = this.renderFreeHalfGameModalContent(modal);
     } else if (modal.type === 'chip') {
       innerHtml = this.renderChipModalContent(modal);
+    } else if (modal.type === 'freeChip') {
+      innerHtml = this.renderFreeChipModalContent(modal);
     } else if (modal.type === 'fuGuide') {
       innerHtml = this.renderFuGuideModalContent(modal);
     } else if (modal.type === 'yakuGuide') {
@@ -9543,31 +10881,39 @@ export class JanboApp {
       innerHtml = this.renderDuplicateSharedSessionModalContent(modal);
     }
 
-    const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
+    const isInputModal =
+      modal.type === 'halfGame' ||
+      modal.type === 'chip' ||
+      modal.type === 'freeHalfGame' ||
+      modal.type === 'freeChip';
     const isStickyModal =
       modal.type === 'session' ||
+      modal.type === 'freeSessionEdit' ||
       modal.type === 'sessionRuleAdjust' ||
       modal.type === 'sessionMemberPicker' ||
       modal.type === 'sessionListFilter' ||
       modal.type === 'statsFilter' ||
       modal.type === 'rule' ||
+      modal.type === 'freeRule' ||
       modal.type === 'careerUser' ||
       modal.type === 'confirmSessionImport' ||
+      modal.type === 'confirmFreeSessionImport' ||
       modal.type === 'confirmBatchImport' ||
       modal.type === 'duplicateSharedSession';
     const panelClass = [
       'modal-panel',
       isInputModal ? 'modal-panel-input' : '',
       isStickyModal ? 'modal-panel-sticky' : '',
-      modal.type === 'halfGame' ? 'modal-panel-halfgame' : '',
-      modal.type === 'chip' ? 'modal-panel-chip' : '',
+      modal.type === 'halfGame' || modal.type === 'freeHalfGame' ? 'modal-panel-halfgame' : '',
+      modal.type === 'chip' || modal.type === 'freeChip' ? 'modal-panel-chip' : '',
       modal.type === 'fuGuide' || modal.type === 'yakuGuide' ? 'modal-panel-guide' : '',
     ]
       .filter(Boolean)
       .join(' ');
     if (isInputModal) {
       const allowDecimal =
-        modal.type === 'halfGame' && Boolean(this.#store.currentSession()?.isPointInput());
+        modal.type === 'freeHalfGame' ||
+        (modal.type === 'halfGame' && Boolean(this.#store.currentSession()?.isPointInput()));
       this.#modalRoot.innerHTML = `
         <div class="modal-backdrop modal-backdrop-keypad" data-action="modal-backdrop">
           <div class="modal-keypad-dialog" role="dialog" aria-modal="true" aria-labelledby="janbo-modal-title" data-action="modal-backdrop">
@@ -9595,11 +10941,25 @@ export class JanboApp {
       if (this.#keypadActivePlayerId) {
         this.activateKeypadField(this.#keypadActivePlayerId, { triggerAutoFill: false, focusDom: true });
       }
+    } else if (modal.type === 'freeHalfGame') {
+      this.syncFreeHalfGameModalDom();
+      const inputEl = this.#modalRoot.querySelector('#free-game-point-input');
+      if (inputEl && typeof inputEl.focus === 'function') {
+        inputEl.focus({ preventScroll: true });
+      }
+      this.moveCaretToEnd(inputEl);
     } else if (modal.type === 'chip') {
       this.syncChipModalDom();
       if (this.#keypadActivePlayerId) {
         this.activateKeypadField(this.#keypadActivePlayerId, { triggerAutoFill: false, focusDom: true });
       }
+    } else if (modal.type === 'freeChip') {
+      this.syncFreeChipModalDom();
+      const inputEl = this.#modalRoot.querySelector('#free-chip-delta-input');
+      if (inputEl && typeof inputEl.focus === 'function') {
+        inputEl.focus({ preventScroll: true });
+      }
+      this.moveCaretToEnd(inputEl);
     }
   }
 
@@ -10456,6 +11816,38 @@ export class JanboApp {
   }
 
   /**
+   * フリー対局セッション削除の共通確認モーダルを開き、承認時にフリー対局と配下フリー半荘を一括削除して `00500` へ遷移する（`RULE-FREE-003`・`RULE-FREE-006`）。
+   * ログイン済みクラウド管理対象のフリー対局は `DELETE_SESSION` を未送信キューへ積載して論理削除同期する（`RULE-FREE-009`）。
+   * @param {string} freeSessionId 削除対象のフリー対局セッションID
+   */
+  openConfirmDeleteFreeSessionModal(freeSessionId) {
+    const freeSession = this.#store.freeSessions().getById(freeSessionId);
+    const cloudMeta = this.isCloudSyncActive()
+      ? this.#cloudClient.freeSessionMeta(freeSessionId)
+      : null;
+    this.closeAllSwipeSessionCards();
+    this.openModal({
+      type: 'confirm',
+      title: 'フリー対局を削除',
+      warningMessage: null,
+      sharedDeleteWarning: false,
+      message: `「${freeSession.date()}」のフリー対局とすべての半荘記録を削除します。よろしいですか？`,
+      confirmLabel: '対局を削除する',
+      danger: true,
+      onConfirm: () => {
+        this.resetSwipeState();
+        this.#store.removeFreeSession(freeSessionId);
+        if (cloudMeta !== null && this.isCloudSyncActive()) {
+          this.enqueueCloudFreeSessionMutation(freeSessionId, 'DELETE_SESSION', null);
+        }
+        this.setActiveScreen('00500');
+        this.showToast('フリー対局を削除しました。');
+        this.render();
+      },
+    });
+  }
+
+  /**
    * 対局設定モーダル内の選択済みメンバー固定表示エリアHTMLを生成する。
    * 選択中の参加メンバー（4人セット最大6人・3人セット最大5人）を上部に表示し、タップで選択解除できるようにする。
    * @param {object} modal セッションモーダル状態
@@ -10664,6 +12056,78 @@ export class JanboApp {
    */
   renderSessionModalContent(modal) {
     const isEdit = modal.mode === 'edit';
+    const isFreeCreate = !isEdit && modal.sessionKind === 'free';
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+
+    if (isFreeCreate) {
+      const freeRules = [...this.#store.freeRules()];
+      const selectedFreeRule =
+        modal.freeRuleId && this.#store.freeRules().has(modal.freeRuleId)
+          ? this.#store.freeRules().getById(modal.freeRuleId)
+          : freeRules[0] ?? null;
+      const freeRuleOptions = freeRules
+        .map(
+          (r) =>
+            `<option value="${this.escapeHtml(r.id())}" ${selectedFreeRule && r.id() === selectedFreeRule.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+        )
+        .join('');
+      const freeRuleSummaryText = selectedFreeRule ? selectedFreeRule.formatSummary() : '';
+
+      return `
+        <form data-modal-form="session" class="modal-sticky-form" data-session-modal-kind="free">
+          <div class="modal-header modal-sticky-header">
+            <h2 id="janbo-modal-title" class="modal-title">新規対局</h2>
+            <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+          </div>
+          <div class="modal-scroll-body">
+            <div class="field">
+              <span class="field-label">対局形式</span>
+              <div class="input-mode-choice-row input-mode-choice-row-3" role="group" aria-label="対局形式" data-session-game-format-group>
+                ${[...GameFormat]
+                  .map((fmt) => {
+                    const code = fmt.code();
+                    return `<button
+                      type="button"
+                      class="btn input-mode-choice-btn"
+                      data-action="select-session-game-format"
+                      data-game-format="${code}"
+                      aria-pressed="false"
+                      ${busyAttr}
+                    >${this.escapeHtml(fmt.label())}</button>`;
+                  })
+                  .join('')}
+                <button
+                  type="button"
+                  class="btn input-mode-choice-btn"
+                  data-action="select-session-game-format"
+                  data-game-format="FREE"
+                  aria-pressed="true"
+                  ${busyAttr}
+                >フリー</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="session-date-input" class="field-label">対局日</label>
+              <input id="session-date-input" name="date" type="date" value="${this.escapeHtml(modal.date)}" required${busyAttr ? ` ${busyAttr}` : ''} />
+            </div>
+            <div class="field" data-session-free-rule-field>
+              <label for="session-free-rule-input" class="field-label">フリー用ルール</label>
+              <select id="session-free-rule-input" name="freeRuleId" data-action="change-session-free-rule" ${busyAttr}>${freeRuleOptions}</select>
+              <div class="session-rule-summary" data-session-free-rule-summary><span class="muted num">${this.escapeHtml(freeRuleSummaryText)}</span></div>
+            </div>
+            <div class="field">
+              <label for="session-memo-input" class="field-label">メモ</label>
+              <input id="session-memo-input" name="memo" type="text" placeholder="メモ（任意）" value="${this.escapeHtml(modal.memo)}"${busyAttr ? ` ${busyAttr}` : ''} />
+            </div>
+          </div>
+          <div class="modal-footer modal-sticky-footer">
+            <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+            <button type="submit" class="btn btn-primary modal-footer-submit" ${busyAttr}>対局を作成</button>
+          </div>
+        </form>
+      `;
+    }
+
     const gameFormat = GameFormat.of(modal.gameFormat);
     const inputMode = modal.inputMode;
     if (inputMode !== 'raw' && inputMode !== 'point') {
@@ -10682,7 +12146,6 @@ export class JanboApp {
     }
     const inputModeDisabledAttr = inputModeAttrParts.join(' ');
     const lockDisabledAttr = inputModeDisabledAttr;
-    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
 
     const ruleOptions = [...this.#store.rules().filterByFormat(gameFormat)]
       .map(
@@ -10709,8 +12172,19 @@ export class JanboApp {
       ? '<p class="field-hint muted" data-input-mode-lock-note>半荘が登録されているため対局形式・入力方式は変更できません</p>'
       : '';
 
+    const freeChoiceBtnHtml = !isEdit
+      ? `<button
+          type="button"
+          class="btn input-mode-choice-btn"
+          data-action="select-session-game-format"
+          data-game-format="FREE"
+          aria-pressed="false"
+          ${busyAttr}
+        >フリー</button>`
+      : '';
+
     return `
-      <form data-modal-form="session" class="modal-sticky-form">
+      <form data-modal-form="session" class="modal-sticky-form" data-session-modal-kind="set">
         <div class="modal-header modal-sticky-header">
           <h2 id="janbo-modal-title" class="modal-title">${isEdit ? '対局設定' : '新規対局'}</h2>
           <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
@@ -10718,7 +12192,7 @@ export class JanboApp {
         <div class="modal-scroll-body">
           <div class="field">
             <span class="field-label">対局形式</span>
-            <div class="input-mode-choice-row" role="group" aria-label="対局形式" data-session-game-format-group>
+            <div class="input-mode-choice-row${!isEdit ? ' input-mode-choice-row-3' : ''}" role="group" aria-label="対局形式" data-session-game-format-group>
               ${[...GameFormat]
                 .map((fmt) => {
                   const code = fmt.code();
@@ -10732,6 +12206,7 @@ export class JanboApp {
                   >${this.escapeHtml(fmt.label())}</button>`;
                 })
                 .join('')}
+              ${freeChoiceBtnHtml}
             </div>
           </div>
           <div class="field">
@@ -10798,6 +12273,85 @@ export class JanboApp {
           ${isEdit ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-session" data-session-id="${this.escapeHtml(modal.sessionId)}" ${busyAttr}>対局を削除</button>` : ''}
           <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
           <button type="submit" class="btn btn-primary${isEdit ? '' : ' modal-footer-submit'}" ${busyAttr}>${isEdit ? '保存' : '対局を作成'}</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
+   * フリー対局の対局設定モーダル内部HTMLを組み立てる（`RULE-FREE-003`・`RULE-FREE-008`・`RULE-FREE-009`）。
+   * 対局日・ルール変更（半荘1件以上時は卓人数が異なるルールを非活性＋理由1行表示）・ゲーム代単価・トップ賞単価・メモ・単一フリー対局JSON出力・削除・ログイン時手動再同期を備え、共有URL欄・参加メンバー欄は非表示とする。
+   * @param {object} modal フリー対局設定モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderFreeSessionEditModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const tableSizeLocked = Boolean(modal.tableSizeLocked);
+    const hasSelectedInCatalog = this.#store.freeRules().has(modal.freeRuleId);
+    const freeRuleOptions = [
+      ...(hasSelectedInCatalog
+        ? []
+        : [
+            `<option value="${this.escapeHtml(modal.freeRuleId)}" selected>${this.escapeHtml(modal.appliedRuleName)}（現在の設定）</option>`,
+          ]),
+      ...[...this.#store.freeRules()].map((r) => {
+        const incompatible = tableSizeLocked && r.tablePlayerCount() !== modal.tablePlayerCount;
+        return `<option value="${this.escapeHtml(r.id())}" ${r.id() === modal.freeRuleId ? 'selected' : ''} ${incompatible ? 'disabled' : ''}>${this.escapeHtml(r.name())}（${r.tablePlayerCount()}人）</option>`;
+      }),
+    ].join('');
+
+    const lockNoteHtml = tableSizeLocked
+      ? '<p class="field-hint muted" data-free-rule-lock-note>半荘が登録されているため卓人数が異なるルールへは変更できません</p>'
+      : '';
+
+    const cloudResyncRowHtml =
+      this.isCloudSyncActive() && this.#cloudClient.freeSessionMeta(modal.freeSessionId) !== null
+        ? `
+          <div class="session-cloud-actions-row" data-free-session-cloud-actions>
+            <button type="button" class="btn" data-action="manual-resync-free-session" data-free-session-id="${this.escapeHtml(modal.freeSessionId)}" ${this.#isSubmitting || this.#pendingMutationQueue.isFlushing() ? 'disabled aria-busy="true"' : ''}>再同期</button>
+          </div>
+        `
+        : '';
+
+    return `
+      <form data-modal-form="free-session-edit" class="modal-sticky-form" data-free-session-edit-form>
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">対局設定</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          <div class="field">
+            <label for="free-session-date-input" class="field-label">対局日</label>
+            <input id="free-session-date-input" name="date" type="date" value="${this.escapeHtml(modal.date)}" required${busyAttr ? ` ${busyAttr}` : ''} />
+          </div>
+          <div class="field">
+            <label for="free-session-rule-input" class="field-label">フリー用ルール</label>
+            <select id="free-session-rule-input" name="freeRuleId" data-action="change-free-session-edit-rule" ${busyAttr}>${freeRuleOptions}</select>
+            ${lockNoteHtml}
+          </div>
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="free-session-game-fee-input" class="field-label">ゲーム代単価 (P/半荘)</label>
+              <input id="free-session-game-fee-input" name="gameFee" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${this.escapeHtml(modal.gameFee)}" required${busyAttr ? ` ${busyAttr}` : ''} />
+            </div>
+            <div class="field">
+              <label for="free-session-top-prize-fee-input" class="field-label">トップ賞単価 (P/回)</label>
+              <input id="free-session-top-prize-fee-input" name="topPrizeFee" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${this.escapeHtml(modal.topPrizeFee)}" required${busyAttr ? ` ${busyAttr}` : ''} />
+            </div>
+          </div>
+          <div class="field">
+            <label for="free-session-memo-input" class="field-label">メモ</label>
+            <input id="free-session-memo-input" name="memo" type="text" placeholder="メモ（任意）" value="${this.escapeHtml(modal.memo)}"${busyAttr ? ` ${busyAttr}` : ''} />
+          </div>
+          ${cloudResyncRowHtml}
+          <div class="session-export-row">
+            <button type="button" class="btn" data-action="export-free-session-json" data-free-session-id="${this.escapeHtml(modal.freeSessionId)}" ${busyAttr}>この対局データを出力</button>
+          </div>
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          <button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-free-session" data-free-session-id="${this.escapeHtml(modal.freeSessionId)}" ${busyAttr}>対局を削除</button>
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+          <button type="submit" class="btn btn-primary" ${busyAttr}>保存</button>
         </div>
       </form>
     `;
@@ -11007,19 +12561,41 @@ export class JanboApp {
     const formatOptions = [
       { id: 'all', label: 'すべて' },
       ...[...GameFormat].map((fmt) => ({ id: fmt.code(), label: fmt.label() })),
+      { id: 'FREE', label: 'フリー' },
     ];
-    const visibleRules =
-      selectedFormat === 'all'
-        ? this.#store.rules()
-        : this.#store.rules().filterByFormat(selectedFormat);
-    const ruleOptionsHtml = [
-      `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
-      ...[...visibleRules].map(
-        (r) =>
-          `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
-      ),
-      `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${d.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
-    ].join('');
+    let ruleOptionsHtml;
+    if (selectedFormat === 'FREE') {
+      ruleOptionsHtml = [
+        `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
+        ...[...this.#store.freeRules()].map(
+          (r) =>
+            `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+        ),
+      ].join('');
+    } else if (selectedFormat === 'all') {
+      ruleOptionsHtml = [
+        `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
+        ...[...this.#store.rules()].map(
+          (r) =>
+            `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+        ),
+        `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${d.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
+        ...[...this.#store.freeRules()].map(
+          (r) =>
+            `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+        ),
+      ].join('');
+    } else {
+      const visibleRules = this.#store.rules().filterByFormat(selectedFormat);
+      ruleOptionsHtml = [
+        `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
+        ...[...visibleRules].map(
+          (r) =>
+            `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+        ),
+        `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${d.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
+      ].join('');
+    }
 
     const customDatesHtml =
       d.period === 'custom'
@@ -11110,6 +12686,7 @@ export class JanboApp {
    */
   renderStatsFilterModalContent(modal) {
     const d = modal.draft;
+    const isFreeStats = this.#statsGameFormat === 'FREE';
     const periods = [
       { id: 'all', label: '全期間' },
       { id: 'thisMonth', label: '今月' },
@@ -11117,15 +12694,29 @@ export class JanboApp {
       { id: 'thisYear', label: '今年' },
       { id: 'custom', label: '期間指定' },
     ];
-    const activeFormat = GameFormat.of(this.#statsGameFormat);
-    const ruleOptionsHtml = [
-      `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
-      ...[...this.#store.rules().filterByFormat(activeFormat)].map(
-        (r) =>
-          `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
-      ),
-      `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${d.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
-    ].join('');
+    let ruleOptionsHtml;
+    if (isFreeStats) {
+      const freeRulesForSize = this.#store
+        .freeRules()
+        .filterByTablePlayerCount(this.#statsFreeTableSize);
+      ruleOptionsHtml = [
+        `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
+        ...[...freeRulesForSize].map(
+          (r) =>
+            `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+        ),
+      ].join('');
+    } else {
+      const activeFormat = GameFormat.of(this.#statsGameFormat);
+      ruleOptionsHtml = [
+        `<option value="" ${d.ruleId === '' ? 'selected' : ''}>すべてのルール</option>`,
+        ...[...this.#store.rules().filterByFormat(activeFormat)].map(
+          (r) =>
+            `<option value="${this.escapeHtml(r.id())}" ${d.ruleId === r.id() ? 'selected' : ''}>${this.escapeHtml(r.name())}</option>`
+        ),
+        `<option value="${GameSession.POINT_INPUT_FILTER_ID}" ${d.ruleId === GameSession.POINT_INPUT_FILTER_ID ? 'selected' : ''}>ポイント入力</option>`,
+      ].join('');
+    }
 
     const customDatesHtml =
       d.period === 'custom'
@@ -11158,34 +12749,9 @@ export class JanboApp {
         ? `同卓参加メンバー（${d.participantIds.length}人指定）`
         : '同卓参加メンバー';
 
-    const errorHtml = modal.errorMessage
-      ? `<div class="banner banner-error" role="alert" data-stats-filter-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
-      : '';
-
-    return `
-      <form data-modal-form="stats-filter" class="modal-sticky-form">
-        <div class="modal-header modal-sticky-header">
-          <h2 id="janbo-modal-title" class="modal-title">フィルター</h2>
-          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
-        </div>
-        <div class="modal-scroll-body">
-          ${errorHtml}
-          <div class="field">
-            <label for="stats-filter-period" class="field-label">期間</label>
-            <select id="stats-filter-period" name="period">
-              ${periods
-                .map(
-                  (p) =>
-                    `<option value="${p.id}" ${d.period === p.id ? 'selected' : ''}>${p.label}</option>`
-                )
-                .join('')}
-            </select>
-          </div>
-          ${customDatesHtml}
-          <div class="field">
-            <label for="stats-filter-rule" class="field-label">計算ルール</label>
-            <select id="stats-filter-rule" name="ruleId">${ruleOptionsHtml}</select>
-          </div>
+    const memberSectionHtml = isFreeStats
+      ? ''
+      : `
           <div class="stats-filter-member-box">
             <span class="field-label" data-stats-selected-count>${this.escapeHtml(selectedCountLabel)}</span>
             <div data-stats-selected-list>${this.renderStatsSelectedMembersHtml(d.participantIds)}</div>
@@ -11211,6 +12777,37 @@ export class JanboApp {
             </div>
             <div data-stats-candidate-area>${this.renderStatsCandidateAreaHtml(d)}</div>
           </div>
+        `;
+
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-stats-filter-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+
+    return `
+      <form data-modal-form="stats-filter" class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">フィルター</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          ${errorHtml}
+          <div class="field">
+            <label for="stats-filter-period" class="field-label">期間</label>
+            <select id="stats-filter-period" name="period">
+              ${periods
+                .map(
+                  (p) =>
+                    `<option value="${p.id}" ${d.period === p.id ? 'selected' : ''}>${p.label}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          ${customDatesHtml}
+          <div class="field">
+            <label for="stats-filter-rule" class="field-label">${isFreeStats ? 'フリー用ルール' : '計算ルール'}</label>
+            <select id="stats-filter-rule" name="ruleId">${ruleOptionsHtml}</select>
+          </div>
+          ${memberSectionHtml}
         </div>
         <div class="modal-footer modal-sticky-footer">
           <button type="button" class="btn modal-footer-danger" data-action="reset-stats-filter-modal">リセット</button>
@@ -11307,6 +12904,79 @@ export class JanboApp {
   }
 
   /**
+   * 単一フリー対局JSONインポートの確認モーダル内部HTMLを組み立てる（`RULE-FREE-008`）。
+   * 対象フリー対局の概要・フリー計算ルール解決内訳・同一ID衝突時の上書き／別対局追加選択を表示する。
+   * @param {{ fileName: string, jsonText: string, plan: import('../domain/FreeSessionImportPlan.js').FreeSessionImportPlan }} modal フリー対局インポート確認モーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderFreeSessionImportModalContent(modal) {
+    const plan = modal.plan;
+    const submitBusyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const ruleLabel =
+      plan.ruleAction() === 'new'
+        ? `${plan.resolvedRuleName()}（新規フリー用ルールを追加）`
+        : `${plan.resolvedRuleName()}（既存ルールを使用）`;
+
+    const conflictBannerHtml = plan.hasSessionIdConflict()
+      ? `
+        <div class="banner banner-warning" role="alert" data-free-session-import-conflict>
+          <div>
+            <strong>同一フリー対局IDが既に存在します:</strong> ${this.escapeHtml(plan.existingConflictSessionDate())}（${plan.existingConflictGameCount()}半荘）を上書きするか、別対局として追加するかを選択してください。
+          </div>
+        </div>
+      `
+      : '';
+
+    const memoRowHtml =
+      plan.memo().trim().length > 0
+        ? `
+          <div class="import-summary-row">
+            <span class="import-summary-label">メモ</span>
+            <span class="import-summary-value">${this.escapeHtml(plan.memo())}</span>
+          </div>
+        `
+        : '';
+
+    const footerButtonsHtml = plan.hasSessionIdConflict()
+      ? `
+        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <button type="button" class="btn" data-action="confirm-free-session-import" data-conflict-mode="duplicate" ${submitBusyAttr}>別対局として追加</button>
+        <button type="button" class="btn btn-danger" data-action="confirm-free-session-import" data-conflict-mode="overwrite" ${submitBusyAttr}>既存対局を上書き</button>
+      `
+      : `
+        <button type="button" class="btn" data-action="close-modal">キャンセル</button>
+        <button type="button" class="btn btn-primary" data-action="confirm-free-session-import" data-conflict-mode="add" ${submitBusyAttr}>インポートする</button>
+      `;
+
+    return `
+      <div class="modal-sticky-form">
+        <div class="modal-header modal-sticky-header">
+          <h2 id="janbo-modal-title" class="modal-title">フリー対局JSONをインポート</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる">✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          <p class="modal-message">ファイル「${this.escapeHtml(modal.fileName)}」の内容を確認のうえ取り込みます。</p>
+          ${conflictBannerHtml}
+          <div class="import-summary-list" data-free-session-import-summary>
+            <div class="import-summary-row">
+              <span class="import-summary-label">対局日 / 半荘数</span>
+              <span class="import-summary-value num">${this.escapeHtml(plan.date())} / ${plan.gameCount()}半荘</span>
+            </div>
+            <div class="import-summary-row">
+              <span class="import-summary-label">形式・フリー用ルール</span>
+              <span class="import-summary-value" data-free-session-import-rule>${plan.tablePlayerCount()}人フリー / ${this.escapeHtml(ruleLabel)}</span>
+            </div>
+            ${memoRowHtml}
+          </div>
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          ${footerButtonsHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  /**
    * 全バックアップJSONの取込方式選択（既存データへマージ／上書き復元）および複数JSONファイル同時選択による一括マージの確認モーダル内部HTMLを組み立てる。
    * 選択中の衝突解決方式（`skip` / `overwrite` / `duplicate`）に応じて実取込対象の対局数・半荘数・プレイヤー紐付け／新規追加内訳・新規計算ルール内訳を即時連動表示する。
    * @param {{
@@ -11388,7 +13058,12 @@ export class JanboApp {
 
     const matchedNames = resolved ? resolved.matchedPlayerNames : [];
     const newPlayerNames = resolved ? resolved.newPlayerSpecs.map((spec) => spec.name) : [];
-    const newRuleNames = resolved ? resolved.newRuleCandidates.map((rule) => rule.name()) : [];
+    const newRuleNames = resolved
+      ? [
+          ...resolved.newRuleCandidates.map((rule) => rule.name()),
+          ...(resolved.newFreeRuleCandidates ?? []).map((rule) => rule.name()),
+        ]
+      : [];
 
     const fileCountRowHtml = !isBackup
       ? `
@@ -11593,6 +13268,104 @@ export class JanboApp {
         </div>
       </form>
     `;
+  }
+
+  /**
+   * フリー計算ルール作成・複製・編集モーダルの内部HTMLを組み立てる（`RULE-FREE-002`）。
+   * 編集モードで未参照かつ2件以上存在するルールに限り削除ボタンを表示する。
+   * @param {{ mode: 'create'|'duplicate'|'edit', freeRuleId?: string, data: object }} modal フリー計算ルールモーダル状態
+   * @returns {string} モーダル内部HTML
+   */
+  renderFreeRuleModalContent(modal) {
+    const d = modal.data;
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const titleMap = {
+      create: 'フリー計算ルール作成',
+      duplicate: 'フリー計算ルール複製',
+      edit: 'フリー計算ルール編集',
+    };
+    const canDelete = modal.mode === 'edit' && this.#store.canRemoveFreeRule(modal.freeRuleId);
+
+    return `
+      <form data-modal-form="free-rule" class="modal-sticky-form" data-free-rule-modal>
+        <div class="modal-header modal-sticky-header">
+          <div class="modal-title-group">
+            <h2 id="janbo-modal-title" class="modal-title">${titleMap[modal.mode]}</h2>
+            <span class="modal-subtitle muted">フリー用</span>
+          </div>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        <div class="modal-scroll-body">
+          <div class="field">
+            <label for="free-rule-name-input" class="field-label">ルール名</label>
+            <input id="free-rule-name-input" name="name" type="text" value="${this.escapeHtml(d.name)}" placeholder="例: 〇〇雀荘 点5" required${busyAttr ? ` ${busyAttr}` : ''} />
+          </div>
+          <div class="field">
+            <label for="free-rule-table-size" class="field-label">卓人数</label>
+            <select id="free-rule-table-size" name="tablePlayerCount" ${busyAttr}>
+              <option value="4" ${Number(d.tablePlayerCount) === 4 ? 'selected' : ''}>4人</option>
+              <option value="3" ${Number(d.tablePlayerCount) === 3 ? 'selected' : ''}>3人</option>
+            </select>
+          </div>
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="free-rule-rate-input" class="field-label">換算 (P/pt)</label>
+              <input id="free-rule-rate-input" name="rate" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${this.escapeHtml(String(d.rate))}" required${busyAttr ? ` ${busyAttr}` : ''} />
+            </div>
+            <div class="field">
+              <label for="free-rule-chip-price-input" class="field-label">チップ (P/枚)</label>
+              <input id="free-rule-chip-price-input" name="chipPrice" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${this.escapeHtml(String(d.chipPrice))}" required${busyAttr ? ` ${busyAttr}` : ''} />
+            </div>
+          </div>
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="free-rule-game-fee-input" class="field-label">ゲーム代 (P/半荘)</label>
+              <input id="free-rule-game-fee-input" name="gameFee" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${this.escapeHtml(String(d.gameFee))}" required${busyAttr ? ` ${busyAttr}` : ''} />
+            </div>
+            <div class="field">
+              <label for="free-rule-top-prize-fee-input" class="field-label">トップ賞 (P/回)</label>
+              <input id="free-rule-top-prize-fee-input" name="topPrizeFee" type="text" inputmode="numeric" data-numeric-mode="unsigned-int" class="num" value="${this.escapeHtml(String(d.topPrizeFee))}" required${busyAttr ? ` ${busyAttr}` : ''} />
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer modal-sticky-footer">
+          ${
+            canDelete
+              ? `<button type="button" class="btn btn-danger modal-footer-danger" data-action="confirm-delete-free-rule" data-free-rule-id="${this.escapeHtml(modal.freeRuleId)}" ${busyAttr}>削除</button>`
+              : ''
+          }
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>閉じる</button>
+          <button type="submit" class="btn btn-primary" ${busyAttr}>ルールを保存</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
+   * フリー計算ルールモーダルフォームから入力値を厳格パースして返す。
+   * 空欄・非整数・範囲外値は暗黙補完せず入力検証エラーを送出する。
+   * @param {HTMLFormElement} form フリー計算ルールフォーム要素
+   * @returns {{ name: string, tablePlayerCount: 4|3, rate: number, chipPrice: number, gameFee: number, topPrizeFee: number }} 検証済み入力パラメータ
+   */
+  readFreeRuleFormValues(form) {
+    const fd = new FormData(form);
+    const name = String(fd.get('name') ?? '').trim();
+    const tablePlayerCount = Number(String(fd.get('tablePlayerCount') ?? '').trim());
+    const parseNonNegInt = (fieldName, label) => {
+      const raw = String(fd.get(fieldName) ?? '').trim();
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+        throw new Error(`${label}は0以上の安全な整数で入力してください。`);
+      }
+      return Number(raw);
+    };
+    return {
+      name,
+      tablePlayerCount,
+      rate: parseNonNegInt('rate', '換算'),
+      chipPrice: parseNonNegInt('chipPrice', 'チップ換算'),
+      gameFee: parseNonNegInt('gameFee', 'ゲーム代単価'),
+      topPrizeFee: parseNonNegInt('topPrizeFee', 'トップ賞単価'),
+    };
   }
 
   /**
@@ -11819,13 +13592,18 @@ export class JanboApp {
    * 対局設定モーダル内の編集途中フォーム値を破棄せずに二重送信抑止状態を反映する。
    */
   syncModalExportBusyDom() {
-    const btn = this.#modalRoot.querySelector('[data-action="export-session-json"]');
-    if (!btn) return;
-    btn.disabled = this.#isSubmitting;
-    if (this.#isSubmitting) {
-      btn.setAttribute('aria-busy', 'true');
-    } else {
-      btn.removeAttribute('aria-busy');
+    const targets = [
+      this.#modalRoot.querySelector('[data-action="export-session-json"]'),
+      this.#modalRoot.querySelector('[data-action="export-free-session-json"]'),
+    ];
+    for (const btn of targets) {
+      if (!btn) continue;
+      btn.disabled = this.#isSubmitting;
+      if (this.#isSubmitting) {
+        btn.setAttribute('aria-busy', 'true');
+      } else {
+        btn.removeAttribute('aria-busy');
+      }
     }
   }
 
@@ -11915,6 +13693,25 @@ export class JanboApp {
   }
 
   /**
+   * 指定された単一フリー対局セッションのフリー対局JSONを生成し、`BackupFileExporter` へ環境別出力を委譲する（`RULE-FREE-008`）。
+   * @param {string} freeSessionId 出力対象のフリー対局セッションID
+   * @returns {Promise<{ mode?: string, status: 'completed'|'canceled'|'failed', fileName?: string, uri?: string, error?: Error }|null>} 出力結果
+   */
+  async exportFreeSessionJson(freeSessionId) {
+    return this.runJsonFileExport({
+      buildPayload: () => {
+        const exported = this.#store.exportFreeSessionBackup(freeSessionId);
+        return {
+          fileName: exported.fileName,
+          content: exported.content,
+          title: `雀卓 フリー対局データ (${exported.fileName})`,
+        };
+      },
+      errorPrefix: 'フリー対局JSONエクスポート失敗',
+    });
+  }
+
+  /**
    * メイン画面領域のクリックイベントをアクション別に処理する。
    * 換算枠・場代立替枠クリック時のキーパッド起動、タブ切替、ポップアップ起動、集計操作、台帳保守、およびバックアップ操作を委譲する。
    * @param {MouseEvent} event クリックイベント
@@ -11990,6 +13787,9 @@ export class JanboApp {
       } else if (action === 'set-stats-game-format') {
         this.setStatsGameFormat(target.dataset.gameFormat);
         this.render();
+      } else if (action === 'set-stats-free-table-size') {
+        this.setStatsFreeTableSize(Number(target.dataset.tableSize));
+        this.render();
       } else if (action === 'open-initial-self-modal') {
         this.openInitialSelfModal();
       } else if (action === 'open-stats-filter') {
@@ -12054,6 +13854,7 @@ export class JanboApp {
         this.render();
       } else if (action === 'open-session') {
         const sessionId = target.dataset.sessionId;
+        const sessionKind = target.dataset.sessionKind === 'free' ? 'free' : 'set';
         if (this.#activeSwipeGesture?.intent === 'horizontal') {
           return;
         }
@@ -12064,16 +13865,29 @@ export class JanboApp {
           this.closeAllSwipeSessionCards();
           return;
         }
-        this.#store.selectSession(sessionId);
-        this.resetInlineDraftForCurrentSession();
-        this.setActiveScreen('00100');
-        this.render();
+        if (sessionKind === 'free') {
+          this.#store.selectFreeSession(sessionId);
+          this.#activeSessionKind = 'free';
+          this.setActiveScreen('00100');
+          this.render();
+        } else {
+          this.#store.selectSession(sessionId);
+          this.#activeSessionKind = 'set';
+          this.resetInlineDraftForCurrentSession();
+          this.setActiveScreen('00100');
+          this.render();
+        }
       } else if (action === 'confirm-delete-session') {
         const sessionId = target.dataset.sessionId;
+        const sessionKind = target.dataset.sessionKind === 'free' ? 'free' : 'set';
         if (this.#openSwipeSessionId !== sessionId) {
           return;
         }
-        this.openConfirmDeleteSessionModal(sessionId);
+        if (sessionKind === 'free') {
+          this.openConfirmDeleteFreeSessionModal(sessionId);
+        } else {
+          this.openConfirmDeleteSessionModal(sessionId);
+        }
       } else if (action === 'open-session-list-filter') {
         this.openModal({
           type: 'sessionListFilter',
@@ -12092,14 +13906,19 @@ export class JanboApp {
         this.#sessionListFilter = this.createInitialSessionListFilter();
         this.render();
       } else if (action === 'open-new-session') {
-        const draft = this.#store.createDefaultSessionDraft(this.#referenceDateResolver());
+        const refDate = this.#referenceDateResolver();
+        const defaultKind = this.#store.defaultNewSessionKind();
+        const draft = this.#store.createDefaultSessionDraft(refDate);
+        const freeDraft = this.#store.createDefaultFreeSessionDraft(refDate);
         this.openModal({
           type: 'session',
           mode: 'create',
+          sessionKind: defaultKind === 'FREE' ? 'free' : 'set',
           sessionId: null,
           gameFormatLocked: false,
           inputModeLocked: false,
           ...draft,
+          freeRuleId: freeDraft.freeRuleId,
           ruleId: draft.inputMode === 'raw' ? draft.ruleId : null,
           ruleAdjustment: draft.inputMode === 'raw' ? draft.ruleAdjustment : null,
         });
@@ -12146,11 +13965,29 @@ export class JanboApp {
         }
       } else if (action === 'open-edit-session') {
         if (this.isReadOnlyShareMode()) return;
+        if (this.isViewingFreeSession()) {
+          const fs = this.#store.currentFreeSession();
+          if (!fs) return;
+          this.openModal({
+            type: 'freeSessionEdit',
+            freeSessionId: fs.id(),
+            date: fs.date(),
+            freeRuleId: fs.freeRuleId(),
+            appliedRuleName: fs.appliedRuleName(),
+            tablePlayerCount: fs.tablePlayerCount(),
+            tableSizeLocked: fs.gameCount() > 0,
+            gameFee: String(fs.gameFee()),
+            topPrizeFee: String(fs.topPrizeFee()),
+            memo: fs.memo(),
+          });
+          return;
+        }
         const session = this.#store.currentSession();
         if (!session) return;
         this.openModal({
           type: 'session',
           mode: 'edit',
+          sessionKind: 'set',
           sessionId: session.id(),
           date: session.date(),
           gameFormat: session.gameFormatCode(),
@@ -12164,10 +14001,17 @@ export class JanboApp {
         });
       } else if (action === 'open-new-game-modal') {
         if (this.isReadOnlyShareMode()) return;
-        this.openNewHalfGameModal();
+        if (this.isViewingFreeSession()) {
+          this.openNewFreeHalfGameModal();
+        } else {
+          this.openNewHalfGameModal();
+        }
       } else if (action === 'open-chip-modal') {
         if (this.isReadOnlyShareMode()) return;
         this.openChipModal(target.dataset.playerId || null);
+      } else if (action === 'open-free-chip-modal') {
+        if (this.isReadOnlyShareMode() || !this.isViewingFreeSession()) return;
+        this.openFreeChipModal();
       } else if (action === 'open-fu-guide') {
         this.openModal({ type: 'fuGuide', tab: 'child' });
       } else if (action === 'open-yaku-guide') {
@@ -12177,6 +14021,14 @@ export class JanboApp {
       } else if (action === 'edit-game') {
         if (this.isReadOnlyShareMode()) return;
         this.startInlineEditGame(target.dataset.gameId);
+      } else if (action === 'edit-free-game') {
+        if (this.isReadOnlyShareMode() || !this.isViewingFreeSession()) return;
+        this.startEditFreeGame(target.dataset.freeGameId);
+      } else if (action === 'copy-free-settlement-text') {
+        const fs = this.#store.currentFreeSession();
+        if (!fs) return;
+        const text = fs.settle().formatShareText();
+        this.copyTextWithFallback(text, 'フリー集計テキスト');
       } else if (action === 'toggle-transfer-settled') {
         if (this.isReadOnlyShareMode()) return;
         const session = this.#store.currentSession();
@@ -12236,11 +14088,36 @@ export class JanboApp {
       } else if (action === 'open-friend-detail-modal') {
         this.openFriendDetailModal(target.dataset.userId ?? '');
       } else if (action === 'open-new-rule') {
+        if (this.#activeRuleFormat === 'FREE') {
+          const baseFreeRule = this.#store.freeRules().first();
+          this.openModal({
+            type: 'freeRule',
+            mode: 'create',
+            data: { ...baseFreeRule.toRecord(), name: '' },
+          });
+          return;
+        }
         const baseRule = this.#store.rules().firstByFormat(this.#activeRuleFormat);
         this.openModal({
           type: 'rule',
           mode: 'create',
           data: { ...baseRule.toRecord(), name: '' },
+        });
+      } else if (action === 'open-duplicate-free-rule') {
+        const rule = this.#store.freeRules().getById(target.dataset.freeRuleId);
+        this.openModal({
+          type: 'freeRule',
+          mode: 'duplicate',
+          sourceFreeRuleId: rule.id(),
+          data: { ...rule.toRecord(), name: `${rule.name()}（複製）` },
+        });
+      } else if (action === 'open-edit-free-rule') {
+        const rule = this.#store.freeRules().getById(target.dataset.freeRuleId);
+        this.openModal({
+          type: 'freeRule',
+          mode: 'edit',
+          freeRuleId: rule.id(),
+          data: rule.toRecord(),
         });
       } else if (action === 'open-duplicate-rule') {
         const rule = this.#store.rules().getById(target.dataset.ruleId);
@@ -12346,7 +14223,10 @@ export class JanboApp {
       } else if (action === 'open-conflict-modal') {
         this.openConflictModal();
       } else if (action === 'discard-session-sync-error') {
-        this.handleDiscardSessionSyncError(target.dataset.sessionId ?? '');
+        this.handleDiscardSessionSyncError(
+          target.dataset.sessionId ?? '',
+          target.dataset.sessionKind === 'free' ? 'free' : 'set'
+        );
       } else if (action === 'open-public-share-input-modal') {
         if (!this.#cloudClient.isCloudAvailable()) {
           throw new Error('file: 環境では共有 URL を開けません。');
@@ -12399,7 +14279,7 @@ export class JanboApp {
         this.openModal({
           type: 'confirm',
           title: '全データ初期化',
-          message: 'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール8種のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？',
+          message: 'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール11種（4人用5種・3人用3種・フリー用3種）のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？',
           confirmLabel: '全データを初期化',
           danger: true,
           onConfirm: () => {
@@ -12489,6 +14369,24 @@ export class JanboApp {
           });
         }
         this.render();
+      } else if (action === 'change-free-manual-total-fee') {
+        if (this.isReadOnlyShareMode() || !this.isViewingFreeSession()) return;
+        const freeSession = this.#store.currentFreeSession();
+        if (!freeSession) return;
+        const raw = String(target.value ?? '').trim();
+        let nextVal;
+        if (raw === '') {
+          nextVal = null;
+        } else if (/^\d+$/.test(raw) && Number.isSafeInteger(Number(raw))) {
+          nextVal = Number(raw);
+        } else {
+          throw new Error('ゲーム代合計（手動上書き）は0以上の整数または空欄で入力してください。');
+        }
+        this.#store.updateFreeSessionManualTotalFee(freeSession.id(), nextVal);
+        this.enqueueCloudFreeSessionMutation(freeSession.id(), 'UPDATE_MANUAL_TOTAL_FEE', {
+          manualTotalFeeAmount: nextVal,
+        });
+        this.render();
       } else if (action === 'import-json-file') {
         this.handleImportJsonFile(target);
       }
@@ -12553,6 +14451,20 @@ export class JanboApp {
             this.#isSubmitting = false;
             this.openModal({
               type: 'confirmSessionImport',
+              fileName: files[0].name,
+              jsonText,
+              plan,
+            });
+            this.render({ skipModal: true });
+            return;
+          }
+          if (jsonType === 'free-session') {
+            const plan = this.#store.planFreeSessionImport(jsonText, {
+              idGenerator: (prefix) => this.generateId(prefix),
+            });
+            this.#isSubmitting = false;
+            this.openModal({
+              type: 'confirmFreeSessionImport',
               fileName: files[0].name,
               jsonText,
               plan,
@@ -12783,7 +14695,8 @@ export class JanboApp {
     if (
       this.#sessionListFilter.ruleId !== '' &&
       this.#sessionListFilter.ruleId !== GameSession.POINT_INPUT_FILTER_ID &&
-      !this.#store.rules().has(this.#sessionListFilter.ruleId)
+      !this.#store.rules().has(this.#sessionListFilter.ruleId) &&
+      !this.#store.freeRules().has(this.#sessionListFilter.ruleId)
     ) {
       this.#sessionListFilter.ruleId = '';
     }
@@ -12791,7 +14704,16 @@ export class JanboApp {
       this.#sessionListFilter.selfOnly = false;
     }
 
-    if (
+    if (this.#statsGameFormat === 'FREE') {
+      if (
+        this.#statsFilter.ruleId !== '' &&
+        (!this.#store.freeRules().has(this.#statsFilter.ruleId) ||
+          this.#store.freeRules().getById(this.#statsFilter.ruleId).tablePlayerCount() !==
+            this.#statsFreeTableSize)
+      ) {
+        this.#statsFilter.ruleId = '';
+      }
+    } else if (
       this.#statsFilter.ruleId !== '' &&
       this.#statsFilter.ruleId !== GameSession.POINT_INPUT_FILTER_ID &&
       !this.#store.rules().has(this.#statsFilter.ruleId)
@@ -12802,6 +14724,41 @@ export class JanboApp {
       this.#statsFilter.participantIds = this.#statsFilter.participantIds.filter((pid) =>
         this.#store.players().has(pid)
       );
+    }
+
+    if (this.#statsGameFormat === 'FREE') {
+      if (this.#careerTrendYear !== null || this.#careerTrendSelectedKey !== null) {
+        if (
+          this.#statsFilter.period === 'custom' &&
+          (this.#statsFilter.startDateBadInput || this.#statsFilter.endDateBadInput)
+        ) {
+          return;
+        }
+        const detail = this.#store.freeCareerDetail(this.buildFreeStatsFilterCriteria());
+        const yearlyStats = detail.yearlyStats();
+        if (yearlyStats.isEmpty()) {
+          this.#careerTrendYear = null;
+          this.#careerTrendSelectedKey = null;
+          return;
+        }
+        if (this.#careerTrendYear !== null && !yearlyStats.hasYear(this.#careerTrendYear)) {
+          this.#careerTrendYear = null;
+          this.#careerTrendSelectedKey = null;
+          return;
+        }
+        if (this.#careerTrendSelectedKey !== null) {
+          const trendView = this.resolveCareerTrendView(detail);
+          const keyStillExists =
+            trendView.granularity === 'yearly'
+              ? trendView.yearlyStats.hasYear(this.#careerTrendSelectedKey)
+              : trendView.activeMonthlyStats !== null &&
+                trendView.activeMonthlyStats.findByYearMonth(this.#careerTrendSelectedKey) !== null;
+          if (!keyStillExists) {
+            this.#careerTrendSelectedKey = null;
+          }
+        }
+      }
+      return;
     }
 
     if (
@@ -12863,13 +14820,36 @@ export class JanboApp {
    */
   applyBootstrapToLocalStore(bootstrap, { preserveViewState = false } = {}) {
     const previousSessionId = preserveViewState ? this.#store.currentSession()?.id() ?? null : null;
-    const jsonText = this.#cloudClient.buildLocalStoreJsonFromBootstrap(bootstrap);
-    this.#store.importJson(jsonText, { confirmed: true });
+    const previousFreeSessionId = preserveViewState
+      ? this.#store.currentFreeSession()?.id() ?? null
+      : null;
+    const previousSessionKind = preserveViewState ? this.#activeSessionKind : 'set';
+    if (
+      bootstrap &&
+      typeof bootstrap === 'object' &&
+      Array.isArray(bootstrap.guestClaims) &&
+      Number.isSafeInteger(bootstrap.pendingApprovalCount)
+    ) {
+      this.#cloudClient.applyBootstrapToStore(this.#store, bootstrap, {
+        pendingMutationQueue: this.#pendingMutationQueue,
+        preserveCurrentSelections: preserveViewState,
+      });
+    } else {
+      const jsonText = this.#cloudClient.buildLocalStoreJsonFromBootstrap(bootstrap);
+      this.#store.importJson(jsonText, { confirmed: true });
+    }
     this.#bootError = null;
     if (preserveViewState) {
       if (previousSessionId !== null && this.#store.sessions().has(previousSessionId)) {
         this.#store.selectSession(previousSessionId);
       }
+      if (
+        previousFreeSessionId !== null &&
+        this.#store.freeSessions().has(previousFreeSessionId)
+      ) {
+        this.#store.selectFreeSession(previousFreeSessionId);
+      }
+      this.#activeSessionKind = previousSessionKind;
       this.reconcileViewStateAfterBootstrap();
     } else {
       this.#playerLedgerQuery = '';
@@ -12893,12 +14873,7 @@ export class JanboApp {
       const bootstrap = await this.#cloudClient.getBootstrap();
       const user = this.#cloudClient.currentUser();
       this.#accountDisplayNameDraft = user ? user.displayName : null;
-      const activeCloudSessions = bootstrap.sessions.filter((s) => s.sessionStatus !== 'DELETED');
-      this.#pendingCloudSyncSummary = {
-        guestCount: bootstrap.guests.length,
-        ruleCount: bootstrap.rules.length,
-        sessionCount: activeCloudSessions.length,
-      };
+      this.#pendingCloudSyncSummary = this.#cloudClient.summarizeBootstrapData(bootstrap);
       this.#pendingCloudInitialSync = true;
       this.showToast('ログインしました。ローカルデータの同期方式を選択してください。');
       this.openModal({
@@ -13143,6 +15118,8 @@ export class JanboApp {
             bootstrap.guests.length > 0 ||
             bootstrap.rules.length > 0 ||
             bootstrap.sessions.length > 0 ||
+            (bootstrap.freeRules ?? []).length > 0 ||
+            (bootstrap.freeSessions ?? []).length > 0 ||
             bootstrap.friends.some((f) => f.friendStatus === 'ACCEPTED');
           if (
             hasCloudData ||
@@ -13216,6 +15193,8 @@ export class JanboApp {
           bootstrap.guests.length > 0 ||
           bootstrap.rules.length > 0 ||
           bootstrap.sessions.length > 0 ||
+          (bootstrap.freeRules ?? []).length > 0 ||
+          (bootstrap.freeSessions ?? []).length > 0 ||
           bootstrap.friends.some((f) => f.friendStatus === 'ACCEPTED');
         if (
           hasCloudData ||
@@ -13297,8 +15276,11 @@ export class JanboApp {
         this.#pendingCloudInitialSync = false;
         this.#pendingCloudSyncSummary = null;
         this.closeModal({ deferPwaReload: true, force: true });
+        const totalUploadedSessions =
+          Number(uploaded.uploaded.sessionCount ?? 0) +
+          Number(uploaded.uploaded.freeSessionCount ?? 0);
         this.showToast(
-          `ローカルデータをクラウドへ統合しました（対局 ${uploaded.uploaded.sessionCount}件・ゲスト ${uploaded.uploaded.guestCount}人）。`
+          `ローカルデータをクラウドへ統合しました（対局 ${totalUploadedSessions}件・ゲスト ${uploaded.uploaded.guestCount}人）。`
         );
         if (this.#pendingShareToken !== null) {
           await this.resumePendingShareAfterLogin();
@@ -13379,8 +15361,44 @@ export class JanboApp {
     }
     const mutationId = this.#cloudClient.generateMutationId();
     const enqueued = this.#pendingMutationQueue.enqueue({
+      targetType: 'session',
       mutationId,
       sessionId,
+      baseVersion: meta.lockVersion,
+      commandType,
+      payload,
+    });
+    if (
+      this.isNavigatorOnline() &&
+      !this.#pendingMutationQueue.hasConflict() &&
+      !this.#pendingMutationQueue.hasPermanentError() &&
+      !this.#pendingMutationQueue.isFlushing()
+    ) {
+      void this.flushPendingMutations();
+    }
+    return enqueued;
+  }
+
+  /**
+   * ログイン済みクラウド管理対象フリー対局の更新コマンドを `PendingMutationQueue`（`targetType: 'free-session'`）へ永続積載し、オンライン時は即時 `flushPendingMutations()` を起動する（`RULE-FREE-009`・`RULE-CLD-008`）。
+   * @param {string} freeSessionId 対象フリー対局セッション ID
+   * @param {string} commandType フリー対局更新コマンド区分
+   * @param {object|null} payload コマンドペイロード
+   * @returns {object|null} キューへ積載したコマンド（対象外時は `null`）
+   */
+  enqueueCloudFreeSessionMutation(freeSessionId, commandType, payload) {
+    if (!this.isCloudSyncActive()) {
+      return null;
+    }
+    const meta = this.#cloudClient.freeSessionMeta(freeSessionId);
+    if (!meta) {
+      return null;
+    }
+    const mutationId = this.#cloudClient.generateMutationId();
+    const enqueued = this.#pendingMutationQueue.enqueue({
+      targetType: 'free-session',
+      mutationId,
+      freeSessionId,
       baseVersion: meta.lockVersion,
       commandType,
       payload,
@@ -13467,18 +15485,36 @@ export class JanboApp {
     if (this.#pendingMutationQueue.count() === 0) {
       if (userInitiated) {
         this.#roomConnectBlockedSessionId = null;
-        const currentSession = this.#store.currentSession();
-        if (currentSession && this.#cloudClient.sessionMeta(currentSession.id()) !== null) {
-          const refreshPromise = this.runCloudAction(async () => {
-            const res = await this.#cloudClient.getSession(currentSession.id());
-            this.#cloudClient.applySessionSnapshotToStore(this.#store, res.session);
-            this.resetInlineDraftForCurrentSession();
-            this.showToast('クラウドの最新状態と同期しました。');
-            return { status: 'refreshed', flushedCount: 0, session: res.session };
-          });
-          if (refreshPromise) {
-            this.#lastSyncFlushPromise = refreshPromise;
-            return refreshPromise;
+        if (this.isViewingFreeSession()) {
+          const currentFree = this.#store.currentFreeSession();
+          if (currentFree && this.#cloudClient.freeSessionMeta(currentFree.id()) !== null) {
+            const refreshPromise = this.runCloudAction(async () => {
+              const res = await this.#cloudClient.getFreeSession(currentFree.id());
+              this.#cloudClient.applyFreeSessionSnapshotToStore(this.#store, res.freeSession);
+              this.#store.selectFreeSession(res.freeSession.freeSessionId);
+              this.#activeSessionKind = 'free';
+              this.showToast('クラウドの最新状態と同期しました。');
+              return { status: 'refreshed', flushedCount: 0, freeSession: res.freeSession };
+            });
+            if (refreshPromise) {
+              this.#lastSyncFlushPromise = refreshPromise;
+              return refreshPromise;
+            }
+          }
+        } else {
+          const currentSession = this.#store.currentSession();
+          if (currentSession && this.#cloudClient.sessionMeta(currentSession.id()) !== null) {
+            const refreshPromise = this.runCloudAction(async () => {
+              const res = await this.#cloudClient.getSession(currentSession.id());
+              this.#cloudClient.applySessionSnapshotToStore(this.#store, res.session);
+              this.resetInlineDraftForCurrentSession();
+              this.showToast('クラウドの最新状態と同期しました。');
+              return { status: 'refreshed', flushedCount: 0, session: res.session };
+            });
+            if (refreshPromise) {
+              this.#lastSyncFlushPromise = refreshPromise;
+              return refreshPromise;
+            }
           }
         }
       }
@@ -13489,10 +15525,30 @@ export class JanboApp {
       const transportClient = this.createMutationTransportClient();
       const flushTask = this.#pendingMutationQueue.flush(transportClient, {
         onApplied: (outcome, mutation) => {
+          if (mutation.targetType === 'free-session') {
+            if (outcome && outcome.deleted === true) {
+              this.#cloudClient.removeFreeSessionFromStore(this.#store, mutation.sessionId);
+              if (
+                (this.#activeScreen === '00100' || this.#activeScreen === '00200') &&
+                this.#activeSessionKind === 'free' &&
+                this.#store.currentFreeSession()?.id() === mutation.sessionId
+              ) {
+                this.setActiveScreen('00500');
+              }
+            } else if (
+              outcome &&
+              outcome.freeSession &&
+              this.#pendingMutationQueue.countForFreeSession(mutation.sessionId) === 0
+            ) {
+              this.#cloudClient.applyFreeSessionSnapshotToStore(this.#store, outcome.freeSession);
+            }
+            return;
+          }
           if (outcome && outcome.deleted === true) {
             this.#cloudClient.removeSessionFromStore(this.#store, mutation.sessionId);
             if (
               (this.#activeScreen === '00100' || this.#activeScreen === '00200') &&
+              this.#activeSessionKind === 'set' &&
               this.#store.currentSession()?.id() === mutation.sessionId
             ) {
               this.setActiveScreen('00500');
@@ -13500,7 +15556,7 @@ export class JanboApp {
           } else if (
             outcome &&
             outcome.session &&
-            this.#pendingMutationQueue.countForSession(mutation.sessionId) === 0
+            this.#pendingMutationQueue.countForSession(mutation.sessionId, 'session') === 0
           ) {
             this.#cloudClient.applySessionSnapshotToStore(this.#store, outcome.session);
             if (this.#store.currentSession()?.id() === mutation.sessionId) {
@@ -13559,8 +15615,16 @@ export class JanboApp {
    */
   handleResolveConflictAcceptServer() {
     const resolved = this.#pendingMutationQueue.resolveConflictByAcceptingServer();
-    this.#cloudClient.applySessionSnapshotToStore(this.#store, resolved.latestSession);
-    this.resetInlineDraftForCurrentSession();
+    if (resolved.targetType === 'free-session') {
+      const latestFree = resolved.latestFreeSession ?? resolved.latestSession;
+      this.#cloudClient.applyFreeSessionSnapshotToStore(this.#store, latestFree);
+      if (this.#activeSessionKind === 'free') {
+        this.#store.selectFreeSession(latestFree.freeSessionId);
+      }
+    } else {
+      this.#cloudClient.applySessionSnapshotToStore(this.#store, resolved.latestSession);
+      this.resetInlineDraftForCurrentSession();
+    }
     this.closeModal({ deferPwaReload: true, force: true });
     this.showToast(
       `サーバーの最新状態を取り込みました（未送信 ${resolved.discardedCount}件を破棄）。`
@@ -13572,7 +15636,7 @@ export class JanboApp {
   }
 
   /**
-   * `409 Conflict` 競合解決②「自分の変更で上書きする」を実行し、最新 `serverVersion` と新規 `mutationId` で再送信する（`RULE-CLD-009`）。
+   * `409 Conflict` 競合解決②「自分の変更で上書きする」を実行し、最新 `serverVersion` と新規 `mutationId` で再送信する（`RULE-CLD-009`・`RULE-FREE-009`）。
    * @returns {Promise<any>} 上書き再送信結果
    */
   async handleResolveConflictOverwrite() {
@@ -13583,10 +15647,33 @@ export class JanboApp {
           transportClient,
           {
             onApplied: (outcome, mutation) => {
+              if (mutation.targetType === 'free-session') {
+                if (outcome && outcome.deleted === true) {
+                  this.#cloudClient.removeFreeSessionFromStore(this.#store, mutation.sessionId);
+                  if (
+                    (this.#activeScreen === '00100' || this.#activeScreen === '00200') &&
+                    this.#activeSessionKind === 'free' &&
+                    this.#store.currentFreeSession()?.id() === mutation.sessionId
+                  ) {
+                    this.setActiveScreen('00500');
+                  }
+                } else if (
+                  outcome &&
+                  outcome.freeSession &&
+                  this.#pendingMutationQueue.countForFreeSession(mutation.sessionId) === 0
+                ) {
+                  this.#cloudClient.applyFreeSessionSnapshotToStore(
+                    this.#store,
+                    outcome.freeSession
+                  );
+                }
+                return;
+              }
               if (outcome && outcome.deleted === true) {
                 this.#cloudClient.removeSessionFromStore(this.#store, mutation.sessionId);
                 if (
                   (this.#activeScreen === '00100' || this.#activeScreen === '00200') &&
+                  this.#activeSessionKind === 'set' &&
                   this.#store.currentSession()?.id() === mutation.sessionId
                 ) {
                   this.setActiveScreen('00500');
@@ -13594,7 +15681,7 @@ export class JanboApp {
               } else if (
                 outcome &&
                 outcome.session &&
-                this.#pendingMutationQueue.countForSession(mutation.sessionId) === 0
+                this.#pendingMutationQueue.countForSession(mutation.sessionId, 'session') === 0
               ) {
                 this.#cloudClient.applySessionSnapshotToStore(this.#store, outcome.session);
                 if (this.#store.currentSession()?.id() === mutation.sessionId) {
@@ -13629,22 +15716,30 @@ export class JanboApp {
   }
 
   /**
-   * 永久エラー（`410 Gone` 等）で停止した対象セッションの未送信キューを明示破棄し、410 削除済み時はローカルからも除去する。
+   * 永久エラー（`410 Gone` 等）で停止した対象セッション（セットまたはフリー）の未送信キューを明示破棄し、410 削除済み時はローカルからも除去する。
    * @param {string} sessionId 対象対局セッション ID
+   * @param {'set'|'free'} [sessionKind='set'] 対象区分
    */
-  handleDiscardSessionSyncError(sessionId) {
+  handleDiscardSessionSyncError(sessionId, sessionKind = 'set') {
     if (!sessionId) return;
+    const isFree = sessionKind === 'free';
+    const targetType = isFree ? 'free-session' : 'session';
     const lastError = this.#pendingMutationQueue.lastError();
     const isGone =
       lastError !== null &&
+      lastError.targetType === targetType &&
       lastError.mutation.sessionId === sessionId &&
       lastError.status === 410;
-    const discarded = this.#pendingMutationQueue.discardSession(sessionId);
-    if (this.#roomConnectBlockedSessionId === sessionId) {
+    const discarded = this.#pendingMutationQueue.discardSession(sessionId, targetType);
+    if (!isFree && this.#roomConnectBlockedSessionId === sessionId) {
       this.#roomConnectBlockedSessionId = null;
     }
     if (isGone) {
-      this.#cloudClient.removeSessionFromStore(this.#store, sessionId);
+      if (isFree) {
+        this.#cloudClient.removeFreeSessionFromStore(this.#store, sessionId);
+      } else {
+        this.#cloudClient.removeSessionFromStore(this.#store, sessionId);
+      }
       if (this.#activeScreen === '00100' || this.#activeScreen === '00200') {
         this.setActiveScreen('00500');
       }
@@ -14001,6 +16096,153 @@ export class JanboApp {
   }
 
   /**
+   * ローカルのフリー計算ルール入力パラメータからクラウド API 用のフリー計算ルールペイロードを構築する。
+   * @param {{ name: string, tablePlayerCount: 4|3, rate: number, chipPrice: number, gameFee: number, topPrizeFee: number }} ruleParams フリー計算ルールパラメータ
+   * @param {object} [extra] 追加フィールド（`freeRuleId`・`isPreset`・`baseVersion`）
+   * @returns {object} クラウド API 用ペイロード
+   */
+  buildCloudFreeRulePayload(ruleParams, extra = {}) {
+    return {
+      ruleName: ruleParams.name,
+      tablePlayerCount: ruleParams.tablePlayerCount,
+      pointRateAmount: ruleParams.rate,
+      chipRateAmount: ruleParams.chipPrice,
+      gameFeeAmount: ruleParams.gameFee,
+      topPrizeFeeAmount: ruleParams.topPrizeFee,
+      ...extra,
+    };
+  }
+
+  /**
+   * ログイン時のフリー計算ルール作成・複製・更新（`POST / PATCH /api/v1/free-rules`）を実行し、確定後にローカル台帳へ反映する（`RULE-FREE-002`・`RULE-FREE-009`）。
+   * @param {{ mode: 'create'|'duplicate'|'edit', freeRuleId?: string }} modal フリー計算ルールモーダル状態
+   * @param {HTMLFormElement} form フリー計算ルールフォーム要素
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleCloudSaveFreeRule(modal, form) {
+    return this.runCloudAction(async () => {
+      const params = this.readFreeRuleFormValues(form);
+      if (modal.mode === 'create' || modal.mode === 'duplicate') {
+        const newRuleId = this.generateId('frule');
+        new FreeRule({ id: newRuleId, isPreset: false, ...params });
+        const result = await this.#cloudClient.createFreeRule(
+          this.buildCloudFreeRulePayload(params, {
+            freeRuleId: newRuleId,
+            isPreset: false,
+          })
+        );
+        this.#store.addFreeRule({
+          id: result.freeRule.freeRuleId,
+          isPreset: Boolean(result.freeRule.isPreset),
+          ...params,
+        });
+        this.closeModal({ deferPwaReload: true, force: true });
+        this.showToast(
+          modal.mode === 'duplicate'
+            ? '複製したフリー計算ルールを保存しました。'
+            : 'フリー計算ルールを作成しました。'
+        );
+        return result;
+      }
+
+      const existingLocal = this.#store.freeRules().getById(modal.freeRuleId);
+      new FreeRule({ id: modal.freeRuleId, isPreset: existingLocal.isPreset(), ...params });
+      const ruleMeta = this.#cloudClient.freeRuleMeta(modal.freeRuleId);
+      if (ruleMeta !== null) {
+        const result = await this.#cloudClient.updateFreeRule(
+          modal.freeRuleId,
+          this.buildCloudFreeRulePayload(params, {
+            isPreset: ruleMeta.isPreset,
+            baseVersion: ruleMeta.lockVersion,
+          })
+        );
+        this.#store.updateFreeRule(modal.freeRuleId, params);
+        this.closeModal({ deferPwaReload: true, force: true });
+        this.showToast('フリー計算ルールを更新しました。');
+        return result;
+      }
+
+      this.#store.updateFreeRule(modal.freeRuleId, params);
+      this.closeModal({ deferPwaReload: true, force: true });
+      this.showToast('フリー計算ルールを更新しました。');
+      return { localOnly: true };
+    });
+  }
+
+  /**
+   * ログイン時のフリー計算ルール削除（`DELETE /api/v1/free-rules/:freeRuleId`）を実行し、確定後にローカル台帳および絞り込みから除去する（`RULE-FREE-002`・`RULE-FREE-009`）。
+   * @param {string} freeRuleId 削除対象フリー計算ルール ID
+   * @returns {Promise<any>} 実行結果
+   */
+  async handleCloudDeleteFreeRule(freeRuleId) {
+    return this.runCloudAction(async () => {
+      const rule = this.#store.freeRules().getById(freeRuleId);
+      const ruleMeta = this.#cloudClient.freeRuleMeta(freeRuleId);
+      if (ruleMeta !== null) {
+        await this.#cloudClient.deleteFreeRule(freeRuleId, ruleMeta.lockVersion);
+      }
+      this.#store.removeFreeRule(rule.id());
+      if (this.#statsFilter.ruleId === rule.id()) {
+        this.#statsFilter.ruleId = '';
+      }
+      if (this.#sessionListFilter.ruleId === rule.id()) {
+        this.#sessionListFilter.ruleId = '';
+      }
+      this.showToast(`「${rule.name()}」を削除しました。`);
+      return { deleted: true, freeRuleId };
+    });
+  }
+
+  /**
+   * ログイン時の新規クラウドフリー対局作成（`POST /api/v1/free-sessions`）を実行し、確定スナップショットをローカルストアへ反映して `00100` へ遷移する（`RULE-FREE-003`・`RULE-FREE-009`）。
+   * @param {object} modal 新規対局作成モーダル状態（`sessionKind === 'free'`）
+   * @returns {Promise<any>} 作成確定結果
+   */
+  async handleCloudCreateFreeSession(modal) {
+    return this.runCloudAction(async () => {
+      const freeRule = this.#store.freeRules().getById(modal.freeRuleId);
+      const newFreeSessionId = this.generateId('fsess');
+      new FreeSession({
+        id: newFreeSessionId,
+        date: modal.date,
+        freeRuleId: freeRule.id(),
+        appliedRuleName: freeRule.name(),
+        tablePlayerCount: freeRule.tablePlayerCount(),
+        rate: freeRule.rate(),
+        chipPrice: freeRule.chipPrice(),
+        gameFee: freeRule.gameFee(),
+        topPrizeFee: freeRule.topPrizeFee(),
+        memo: modal.memo,
+      });
+
+      const hasCloudRule = this.#cloudClient.freeRuleMeta(freeRule.id()) !== null;
+      const command = {
+        freeSessionId: newFreeSessionId,
+        gameDate: modal.date,
+        freeRuleId: freeRule.id(),
+        memoText: modal.memo,
+        ...(!hasCloudRule
+          ? {
+              baseRule: this.buildCloudFreeRulePayload(freeRule.toRecord(), {
+                freeRuleId: freeRule.id(),
+                isPreset: freeRule.isPreset(),
+              }),
+            }
+          : {}),
+      };
+
+      const result = await this.#cloudClient.createFreeSession(command);
+      this.#cloudClient.applyFreeSessionSnapshotToStore(this.#store, result.freeSession);
+      this.#store.selectFreeSession(result.freeSession.freeSessionId);
+      this.#activeSessionKind = 'free';
+      this.setActiveScreen('00100');
+      this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
+      this.showToast('新しいフリー対局を作成しました。');
+      return result;
+    });
+  }
+
+  /**
    * ログイン時の新規クラウド対局作成（`POST /api/v1/sessions`）を実行し、サーバー確定スナップショットをローカルストアへ反映する（`RULE-CLD-006`）。
    * 自分以外の成立済フレンドが1人以上含まれ `skipDuplicateCheck !== true` の場合は、`GET /api/v1/sessions` で最新一覧を取得し、
    * 同一対局日・同一フレンド参加の既存 `ACTIVE` かつ `SHARED` 対局があれば重複確認モーダル（`duplicateSharedSession`）を開く。
@@ -14095,6 +16337,7 @@ export class JanboApp {
         const created = await this.#cloudClient.createSession(command);
         this.#cloudClient.applySessionSnapshotToStore(this.#store, created.session);
         this.#store.selectSession(created.session.gameSessionId);
+        this.#activeSessionKind = 'set';
         this.resetInlineDraftForCurrentSession();
         this.setActiveScreen('00100');
         this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
@@ -14123,6 +16366,7 @@ export class JanboApp {
       this.#cloudClient.applySessionSnapshotToStore(this.#store, candidate);
     }
     this.#store.selectSession(targetId);
+    this.#activeSessionKind = 'set';
     this.resetInlineDraftForCurrentSession();
     this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
     this.setActiveScreen('00100');
@@ -14848,6 +17092,7 @@ export class JanboApp {
         throw new Error('参加中の対象対局をローカルへ同期できませんでした。未送信の変更を同期してから再度お試しください。');
       }
       this.#store.selectSession(sessionId);
+      this.#activeSessionKind = 'set';
       this.resetInlineDraftForCurrentSession();
       if (this.#activeModal !== null) {
         this.closeModal({ deferPwaReload: true, closeAll: true, force: true });
@@ -14952,6 +17197,7 @@ export class JanboApp {
         this.#readOnlyShareState = null;
         this.#cloudClient.applySessionSnapshotToStore(this.#store, result.session);
         this.#store.selectSession(result.session.gameSessionId);
+        this.#activeSessionKind = 'set';
         this.resetInlineDraftForCurrentSession();
         this.setActiveScreen('00100');
         this.#activeModal = {
@@ -15298,6 +17544,28 @@ export class JanboApp {
         this.showToast(toastMsg);
         this.render();
         this.applyPendingPwaReloadIfSafe();
+      } else if (
+        action === 'confirm-free-session-import' &&
+        this.#activeModal.type === 'confirmFreeSessionImport'
+      ) {
+        if (this.#isSubmitting) return;
+        const modal = this.#activeModal;
+        const conflictMode = target.dataset.conflictMode;
+        const result = this.#store.importFreeSessionJson(modal.jsonText, {
+          confirmed: true,
+          conflictMode,
+          idGenerator: (prefix) => this.generateId(prefix),
+        });
+        this.closeModal({ deferPwaReload: true });
+        const toastMsg =
+          result.action === 'overwritten'
+            ? `${result.plan.date()} のフリー対局を上書きインポートしました。`
+            : result.action === 'duplicated'
+              ? `${result.plan.date()} のフリー対局を別対局としてインポートしました。`
+              : `${result.plan.date()} のフリー対局をインポートしました。`;
+        this.showToast(toastMsg);
+        this.render();
+        this.applyPendingPwaReloadIfSafe();
       } else if (action === 'select-batch-conflict-mode' && this.#activeModal.type === 'confirmBatchImport') {
         const nextMode = target.dataset.conflictMode;
         if (!['skip', 'overwrite', 'duplicate'].includes(nextMode)) {
@@ -15377,6 +17645,45 @@ export class JanboApp {
         (this.#activeModal.type === 'halfGame' || this.#activeModal.type === 'chip')
       ) {
         this.handleKeypadPress(target.dataset.keypadKey);
+      } else if (action === 'keypad-press' && this.#activeModal.type === 'freeHalfGame') {
+        this.handleFreeHalfGameKeypadPress(target.dataset.keypadKey);
+      } else if (action === 'keypad-press' && this.#activeModal.type === 'freeChip') {
+        this.handleFreeChipKeypadPress(target.dataset.keypadKey);
+      } else if (
+        action === 'select-free-game-rank' &&
+        this.#activeModal.type === 'freeHalfGame'
+      ) {
+        const nextRank = Number(target.dataset.finishRank);
+        if (
+          !Number.isSafeInteger(nextRank) ||
+          nextRank < 1 ||
+          nextRank > this.#activeModal.tablePlayerCount
+        ) {
+          throw new Error(`着順が卓人数の範囲外である: ${String(target.dataset.finishRank)}`);
+        }
+        this.#activeModal.finishRank = nextRank;
+        this.syncFreeHalfGameModalDom();
+      } else if (
+        action === 'confirm-delete-free-game' &&
+        this.#activeModal.type === 'freeHalfGame'
+      ) {
+        const freeGameId = target.dataset.freeGameId;
+        this.openModal({
+          type: 'confirm',
+          title: '半荘を削除',
+          message: 'この半荘を削除し、残りの半荘番号を1から再採番します。よろしいですか？',
+          confirmLabel: '削除する',
+          danger: true,
+          onConfirm: () => {
+            const freeSession = this.#store.currentFreeSession();
+            this.#store.removeFreeGame(freeSession.id(), freeGameId);
+            this.enqueueCloudFreeSessionMutation(freeSession.id(), 'DELETE_FREE_GAME', {
+              freeGameId,
+            });
+            this.showToast('半荘を削除しました。');
+            this.render();
+          },
+        });
       } else if (action === 'toggle-inline-participant' && this.#activeModal.type === 'halfGame') {
         this.handleInlineParticipantToggle(target.dataset.playerId);
       } else if (action === 'set-tie-winner' && this.#activeModal.type === 'halfGame') {
@@ -15446,11 +17753,32 @@ export class JanboApp {
         if (this.#activeModal.gameFormatLocked || this.#activeModal.inputModeLocked) {
           return;
         }
-        const nextFormat = GameFormat.of(target.dataset.gameFormat);
-        if (this.#activeModal.gameFormat === nextFormat.code()) {
+        const rawFormat = String(target.dataset.gameFormat ?? '').trim();
+        if (rawFormat === 'FREE') {
+          if (this.#activeModal.mode === 'edit') {
+            return;
+          }
+          if (this.#activeModal.sessionKind === 'free') {
+            return;
+          }
+          this.syncSessionModalFieldsFromDom();
+          this.#activeModal.sessionKind = 'free';
+          if (
+            !this.#activeModal.freeRuleId ||
+            !this.#store.freeRules().has(this.#activeModal.freeRuleId)
+          ) {
+            this.#activeModal.freeRuleId = this.#store.defaultFreeRuleId();
+          }
+          this.renderModal();
+          return;
+        }
+        const nextFormat = GameFormat.of(rawFormat);
+        const wasFree = this.#activeModal.sessionKind === 'free';
+        if (!wasFree && this.#activeModal.gameFormat === nextFormat.code()) {
           return;
         }
         this.syncSessionModalFieldsFromDom();
+        this.#activeModal.sessionKind = 'set';
         this.#activeModal.gameFormat = nextFormat.code();
         if (this.#activeModal.inputMode === 'raw') {
           const currentRuleMatches =
@@ -15726,6 +18054,31 @@ export class JanboApp {
       ) {
         this.#lastExportPromise = this.exportSessionJson(target.dataset.sessionId);
       } else if (
+        action === 'export-free-session-json' &&
+        this.#activeModal.type === 'freeSessionEdit'
+      ) {
+        this.#lastExportPromise = this.exportFreeSessionJson(target.dataset.freeSessionId);
+      } else if (
+        action === 'manual-resync-free-session' &&
+        this.#activeModal.type === 'freeSessionEdit'
+      ) {
+        if (this.#isSubmitting || this.#pendingMutationQueue.isFlushing()) {
+          return;
+        }
+        this.closeModal({ deferPwaReload: true, closeAll: true });
+        void this.flushPendingMutations({ userInitiated: true });
+      } else if (
+        action === 'confirm-delete-free-session' &&
+        this.#activeModal.type === 'freeSessionEdit'
+      ) {
+        this.openConfirmDeleteFreeSessionModal(target.dataset.freeSessionId);
+      } else if (
+        action === 'confirm-delete-free-rule' &&
+        this.#activeModal.type === 'freeRule' &&
+        this.#activeModal.mode === 'edit'
+      ) {
+        this.openConfirmDeleteFreeRuleModal(target.dataset.freeRuleId);
+      } else if (
         action === 'open-public-share-modal' &&
         this.#activeModal.type === 'session' &&
         this.#activeModal.mode === 'edit'
@@ -15873,6 +18226,7 @@ export class JanboApp {
         const sid = String(target.dataset.sessionId ?? '').trim();
         if (sid && this.#store.sessions().has(sid)) {
           this.#store.selectSession(sid);
+          this.#activeSessionKind = 'set';
           this.resetInlineDraftForCurrentSession();
         }
         this.closeModal({ deferPwaReload: true });
@@ -16014,8 +18368,39 @@ export class JanboApp {
   }
 
   /**
+   * フリー計算ルール削除の共通確認モーダルを開く（`RULE-FREE-002`・`RULE-FREE-009`）。
+   * 承認後にローカル台帳（ログイン時はクラウド API 経由）からの削除および絞り込み条件からの解除を実行する。
+   * @param {string} freeRuleId 削除対象のフリー計算ルールID
+   */
+  openConfirmDeleteFreeRuleModal(freeRuleId) {
+    const rule = this.#store.freeRules().getById(freeRuleId);
+    this.openModal({
+      type: 'confirm',
+      title: 'フリー計算ルールを削除',
+      message: `フリー計算ルール「${rule.name()}」を削除します。よろしいですか？`,
+      confirmLabel: '削除する',
+      danger: true,
+      onConfirm: () => {
+        if (this.isCloudSyncActive() && this.#cloudClient.freeRuleMeta(rule.id()) !== null) {
+          void this.handleCloudDeleteFreeRule(rule.id());
+          return;
+        }
+        this.#store.removeFreeRule(rule.id());
+        if (this.#statsFilter.ruleId === rule.id()) {
+          this.#statsFilter.ruleId = '';
+        }
+        if (this.#sessionListFilter.ruleId === rule.id()) {
+          this.#sessionListFilter.ruleId = '';
+        }
+        this.showToast(`「${rule.name()}」を削除しました。`);
+        this.render();
+      },
+    });
+  }
+
+  /**
    * 対局設定モーダル内の現在入力値を再描画前にモーダル状態へ退避する。
-   * 日付・計算ルール・メモの入力状態を保持する。
+   * 日付・計算ルール・フリー用ルール・メモの入力状態を保持する。
    */
   syncSessionModalFieldsFromDom() {
     const form = this.#modalRoot.querySelector('form[data-modal-form="session"]');
@@ -16027,6 +18412,12 @@ export class JanboApp {
       if (nextRuleId !== this.#activeModal.ruleId) {
         this.#activeModal.ruleId = nextRuleId;
         this.#activeModal.ruleAdjustment = null;
+      }
+    }
+    if (form.querySelector('#session-free-rule-input')) {
+      const nextFreeRuleId = String(fd.get('freeRuleId') ?? '');
+      if (nextFreeRuleId !== '') {
+        this.#activeModal.freeRuleId = nextFreeRuleId;
       }
     }
     this.#activeModal.memo = String(fd.get('memo') ?? '');
@@ -16094,6 +18485,54 @@ export class JanboApp {
       }
       return;
     }
+    if (
+      this.#activeModal?.type === 'session' &&
+      target?.dataset?.action === 'change-session-free-rule'
+    ) {
+      if (this.#isSubmitting) return;
+      const nextFreeRuleId = String(target.value ?? '');
+      if (this.#store.freeRules().has(nextFreeRuleId)) {
+        this.#activeModal.freeRuleId = nextFreeRuleId;
+        const summaryEl = this.#modalRoot.querySelector('[data-session-free-rule-summary]');
+        if (summaryEl) {
+          const rule = this.#store.freeRules().getById(nextFreeRuleId);
+          summaryEl.innerHTML = `<span class="muted num">${this.escapeHtml(rule.formatSummary())}</span>`;
+        }
+      }
+      return;
+    }
+    if (
+      this.#activeModal?.type === 'freeSessionEdit' &&
+      target?.dataset?.action === 'change-free-session-edit-rule'
+    ) {
+      if (this.#isSubmitting) return;
+      const nextFreeRuleId = String(target.value ?? '');
+      if (this.#store.freeRules().has(nextFreeRuleId)) {
+        const nextRule = this.#store.freeRules().getById(nextFreeRuleId);
+        if (
+          this.#activeModal.tableSizeLocked &&
+          nextRule.tablePlayerCount() !== this.#activeModal.tablePlayerCount
+        ) {
+          target.value = this.#activeModal.freeRuleId;
+          this.showToast('半荘が登録されているため卓人数が異なるルールへは変更できません。', {
+            isError: true,
+          });
+          return;
+        }
+        this.#activeModal.freeRuleId = nextFreeRuleId;
+        this.#activeModal.gameFee = String(nextRule.gameFee());
+        this.#activeModal.topPrizeFee = String(nextRule.topPrizeFee());
+        const gameFeeInput = this.#modalRoot.querySelector('#free-session-game-fee-input');
+        if (gameFeeInput) {
+          gameFeeInput.value = this.#activeModal.gameFee;
+        }
+        const topPrizeInput = this.#modalRoot.querySelector('#free-session-top-prize-fee-input');
+        if (topPrizeInput) {
+          topPrizeInput.value = this.#activeModal.topPrizeFee;
+        }
+      }
+      return;
+    }
     if (this.#activeModal?.type === 'sessionMemberPicker' && target?.hasAttribute?.('data-session-member-search')) {
       this.#activeModal.memberQuery = String(target.value ?? '');
       this.syncSessionMemberPickerDom();
@@ -16151,21 +18590,27 @@ export class JanboApp {
         this.#activeModal.draft.endDate = String(target.value ?? '').trim();
       } else if (target?.name === 'gameFormat') {
         const nextFormatVal = String(target.value ?? '').trim();
-        if (nextFormatVal !== 'all') {
+        if (nextFormatVal !== 'all' && nextFormatVal !== 'FREE') {
           GameFormat.of(nextFormatVal);
         }
         this.#activeModal.draft.gameFormat = nextFormatVal;
-        if (
-          nextFormatVal !== 'all' &&
-          this.#activeModal.draft.ruleId !== '' &&
-          this.#activeModal.draft.ruleId !== GameSession.POINT_INPUT_FILTER_ID
-        ) {
-          const targetFmt = GameFormat.of(nextFormatVal);
-          const ruleMatches =
-            this.#store.rules().has(this.#activeModal.draft.ruleId) &&
-            this.#store.rules().getById(this.#activeModal.draft.ruleId).gameFormat().equals(targetFmt);
-          if (!ruleMatches) {
-            this.#activeModal.draft.ruleId = '';
+        const currentRuleId = this.#activeModal.draft.ruleId;
+        if (currentRuleId !== '') {
+          if (nextFormatVal === 'FREE') {
+            if (!this.#store.freeRules().has(currentRuleId)) {
+              this.#activeModal.draft.ruleId = '';
+            }
+          } else if (
+            nextFormatVal !== 'all' &&
+            currentRuleId !== GameSession.POINT_INPUT_FILTER_ID
+          ) {
+            const targetFmt = GameFormat.of(nextFormatVal);
+            const ruleMatches =
+              this.#store.rules().has(currentRuleId) &&
+              this.#store.rules().getById(currentRuleId).gameFormat().equals(targetFmt);
+            if (!ruleMatches) {
+              this.#activeModal.draft.ruleId = '';
+            }
           }
         }
         this.renderModal();
@@ -16244,6 +18689,23 @@ export class JanboApp {
         this.#activeModal.lastEditedPlayerId = pid;
         this.syncChipModalDom();
       }
+    }
+    if (
+      this.#activeModal?.type === 'freeHalfGame' &&
+      target?.hasAttribute?.('data-free-point-input')
+    ) {
+      this.#keypadOverwriteNext = false;
+      this.#activeModal.pointInput = String(target.value ?? '').trim();
+      this.syncFreeHalfGameModalDom();
+      return;
+    }
+    if (
+      this.#activeModal?.type === 'freeChip' &&
+      target?.hasAttribute?.('data-free-chip-input')
+    ) {
+      this.#keypadOverwriteNext = false;
+      this.#activeModal.draftChipDelta = String(target.value ?? '').trim();
+      this.syncFreeChipModalDom();
     }
   }
 
@@ -16341,12 +18803,21 @@ export class JanboApp {
     ) {
       if (this.#isSubmitting) return;
       this.syncSessionModalFieldsFromDom();
+      if (this.#activeModal.sessionKind === 'free') {
+        void this.handleCloudCreateFreeSession(this.#activeModal);
+        return;
+      }
       void this.handleCloudCreateSession(this.#activeModal);
       return;
     }
 
     if (formType === 'rule' && this.isCloudSyncActive()) {
       void this.handleCloudSaveRule(this.#activeModal, form);
+      return;
+    }
+
+    if (formType === 'free-rule' && this.isCloudSyncActive()) {
+      void this.handleCloudSaveFreeRule(this.#activeModal, form);
       return;
     }
 
@@ -16392,7 +18863,7 @@ export class JanboApp {
         const endDateBadInput =
           period === 'custom' && Boolean(endEl?.validity?.badInput || this.#activeModal.draft.endDateBadInput);
         const rawGameFormat = String(fd.get('gameFormat') ?? 'all').trim();
-        if (rawGameFormat !== 'all') {
+        if (rawGameFormat !== 'all' && rawGameFormat !== 'FREE') {
           GameFormat.of(rawGameFormat);
         }
         const nextFilter = {
@@ -16407,7 +18878,7 @@ export class JanboApp {
           endDateBadInput,
         };
         const criteria = this.buildSessionListFilterCriteria(nextFilter);
-        this.#store.filterSessions(criteria);
+        this.#store.listMixedSessions(criteria);
         this.#sessionListFilter = nextFilter;
         this.#isSubmitting = false;
         this.closeModal({ deferPwaReload: true });
@@ -16425,7 +18896,11 @@ export class JanboApp {
         const endDateBadInput =
           period === 'custom' && Boolean(endEl?.validity?.badInput || this.#activeModal.draft.endDateBadInput);
         const ruleId = String(fd.get('ruleId') ?? '').trim();
-        if (ruleId !== '' && ruleId !== GameSession.POINT_INPUT_FILTER_ID) {
+        if (this.#statsGameFormat === 'FREE') {
+          if (ruleId !== '') {
+            this.#store.freeRules().getById(ruleId);
+          }
+        } else if (ruleId !== '' && ruleId !== GameSession.POINT_INPUT_FILTER_ID) {
           this.#store.rules().getById(ruleId);
         }
         const nextFilter = {
@@ -16433,14 +18908,20 @@ export class JanboApp {
           startDate: period === 'custom' ? String(fd.get('startDate') ?? '').trim() : '',
           endDate: period === 'custom' ? String(fd.get('endDate') ?? '').trim() : '',
           ruleId,
-          participantIds: [...this.#activeModal.draft.participantIds],
+          participantIds:
+            this.#statsGameFormat === 'FREE' ? [] : [...this.#activeModal.draft.participantIds],
           memberQuery: '',
           startDateBadInput,
           endDateBadInput,
         };
         try {
-          const criteria = this.buildStatsFilterCriteria(nextFilter);
-          this.#store.filterSessions(criteria);
+          if (this.#statsGameFormat === 'FREE') {
+            const freeCriteria = this.buildFreeStatsFilterCriteria(nextFilter);
+            this.#store.freeCareerDetail(freeCriteria);
+          } else {
+            const criteria = this.buildStatsFilterCriteria(nextFilter);
+            this.#store.filterSessions(criteria);
+          }
         } catch (filterErr) {
           const msg = filterErr instanceof Error ? filterErr.message : String(filterErr);
           this.#activeModal.draft = {
@@ -16496,6 +18977,21 @@ export class JanboApp {
       } else if (formType === 'session') {
         this.syncSessionModalFieldsFromDom();
         const modal = this.#activeModal;
+        if (modal.mode === 'create' && modal.sessionKind === 'free') {
+          this.#store.createFreeSession({
+            id: this.generateId('fsess'),
+            date: modal.date,
+            freeRuleId: modal.freeRuleId,
+            memo: modal.memo,
+          });
+          this.#isSubmitting = false;
+          this.#activeSessionKind = 'free';
+          this.setActiveScreen('00100');
+          this.closeModal({ deferPwaReload: true, closeAll: true });
+          this.showToast('新しいフリー対局を作成しました。');
+          this.render();
+          return;
+        }
         const gameFormat = GameFormat.of(modal.gameFormat).code();
         const inputMode = modal.inputMode;
         if (inputMode !== 'raw' && inputMode !== 'point') {
@@ -16518,6 +19014,7 @@ export class JanboApp {
             chipPrice: modal.chipPrice,
           });
           this.#isSubmitting = false;
+          this.#activeSessionKind = 'set';
           this.resetInlineDraftForCurrentSession();
           this.setActiveScreen('00100');
           this.closeModal({ deferPwaReload: true, closeAll: true });
@@ -16542,6 +19039,61 @@ export class JanboApp {
           this.showToast('対局設定を更新しました。');
           this.render();
         }
+      } else if (formType === 'free-session-edit' && this.#activeModal.type === 'freeSessionEdit') {
+        const modal = this.#activeModal;
+        const fd = new FormData(form);
+        const date = String(fd.get('date') ?? '').trim();
+        const freeRuleId = String(fd.get('freeRuleId') ?? '').trim();
+        const gameFeeRaw = String(fd.get('gameFee') ?? '').trim();
+        const topPrizeFeeRaw = String(fd.get('topPrizeFee') ?? '').trim();
+        const memo = String(fd.get('memo') ?? '');
+        if (!/^\d+$/.test(gameFeeRaw) || !Number.isSafeInteger(Number(gameFeeRaw))) {
+          throw new Error('ゲーム代単価は0以上の安全な整数で入力してください。');
+        }
+        if (!/^\d+$/.test(topPrizeFeeRaw) || !Number.isSafeInteger(Number(topPrizeFeeRaw))) {
+          throw new Error('トップ賞単価は0以上の安全な整数で入力してください。');
+        }
+        const gameFee = Number(gameFeeRaw);
+        const topPrizeFee = Number(topPrizeFeeRaw);
+        const currentFs = this.#store.freeSessions().getById(modal.freeSessionId);
+        const ruleChanged = freeRuleId !== currentFs.freeRuleId();
+        this.#store.updateFreeSessionSettings(modal.freeSessionId, {
+          date,
+          freeRuleId,
+          gameFee,
+          topPrizeFee,
+          memo,
+        });
+        if (this.isCloudSyncActive() && this.#cloudClient.freeSessionMeta(modal.freeSessionId) !== null) {
+          const cloudPayload = {
+            gameDate: date,
+            gameFeeAmount: gameFee,
+            topPrizeFeeAmount: topPrizeFee,
+            memoText: memo,
+          };
+          if (ruleChanged) {
+            cloudPayload.freeRuleId = freeRuleId;
+            if (
+              this.#cloudClient.freeRuleMeta(freeRuleId) === null &&
+              this.#store.freeRules().has(freeRuleId)
+            ) {
+              const nextRule = this.#store.freeRules().getById(freeRuleId);
+              cloudPayload.baseRule = this.buildCloudFreeRulePayload(nextRule.toRecord(), {
+                freeRuleId: nextRule.id(),
+                isPreset: nextRule.isPreset(),
+              });
+            }
+          }
+          this.enqueueCloudFreeSessionMutation(
+            modal.freeSessionId,
+            'UPDATE_SETTINGS',
+            cloudPayload
+          );
+        }
+        this.#isSubmitting = false;
+        this.closeModal({ deferPwaReload: true, closeAll: true });
+        this.showToast('対局設定を更新しました。');
+        this.render();
       } else if (formType === 'rule') {
         const modal = this.#activeModal;
         const params = this.readRuleFormValues(form);
@@ -16562,6 +19114,28 @@ export class JanboApp {
           this.#isSubmitting = false;
           this.closeModal({ deferPwaReload: true });
           this.showToast('計算ルールを更新しました。');
+          this.render();
+        }
+      } else if (formType === 'free-rule') {
+        const modal = this.#activeModal;
+        const params = this.readFreeRuleFormValues(form);
+        if (modal.mode === 'create') {
+          this.#store.addFreeRule({ id: this.generateId('frule'), ...params });
+          this.#isSubmitting = false;
+          this.closeModal({ deferPwaReload: true });
+          this.showToast('フリー計算ルールを作成しました。');
+          this.render();
+        } else if (modal.mode === 'duplicate') {
+          this.#store.addFreeRule({ id: this.generateId('frule'), ...params });
+          this.#isSubmitting = false;
+          this.closeModal({ deferPwaReload: true });
+          this.showToast('複製したフリー計算ルールを保存しました。');
+          this.render();
+        } else if (modal.mode === 'edit') {
+          this.#store.updateFreeRule(modal.freeRuleId, params);
+          this.#isSubmitting = false;
+          this.closeModal({ deferPwaReload: true });
+          this.showToast('フリー計算ルールを更新しました。');
           this.render();
         }
       }
