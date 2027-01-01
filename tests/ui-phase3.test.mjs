@@ -1613,7 +1613,7 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
     });
     env.root.querySelector('[data-action="open-edit-session"]').click();
     env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
-    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局を共有（URL・QR）');
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '閲覧・参加用URL（QR）');
 
     ws.receiveJson({
       type: 'session_deleted',
@@ -2046,8 +2046,14 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
 
     // 00200 の対局設定モーダルから対局共有モーダルを起動
     env.root.querySelector('[data-action="open-edit-session"]').click();
-    env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
-    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局を共有（URL・QR）');
+    const shareModalTriggerBtn = env.modalRoot.querySelector('[data-action="open-public-share-modal"]');
+    assert.equal(shareModalTriggerBtn.textContent.trim(), '閲覧・参加用URL（QR）');
+    shareModalTriggerBtn.click();
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '閲覧・参加用URL（QR）');
+    assert.equal(
+      env.modalRoot.querySelector('[data-public-share-audience-note]').textContent,
+      '参加中のフレンドの対局一覧には自動共有されます。URL・QRは未フレンドの同卓者やアプリ未導入の方・観戦者向けです。'
+    );
     assert.equal(env.modalRoot.querySelector('[data-public-share-status]').getAttribute('data-public-share-status'), 'off');
     assert.equal(env.modalRoot.querySelector('[data-public-share-url]'), null);
 
@@ -2061,13 +2067,17 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
     // 二重クリックしてもAPI呼び出しは増えず、Escapeでも閉じられない
     busyToggleBtn.click();
     env.doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true }));
-    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局を共有（URL・QR）');
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '閲覧・参加用URL（QR）');
     assert.equal(apiCalls.length, 1);
     assert.deepEqual(apiCalls[0], { kind: 'update', body: { publicEnabled: true } });
 
-    // 完了後に公開 ON・ゲスト枠参加許可（初期 OFF）・URL・QRコード表示・コピー動作
+    // 完了後に公開 ON・案内文継続表示・ゲスト枠参加許可（初期 OFF）・URL・QRコード表示・コピー動作
     releaseFirstToggle();
     await pendingTogglePromise;
+    assert.equal(
+      env.modalRoot.querySelector('[data-public-share-audience-note]').textContent,
+      '参加中のフレンドの対局一覧には自動共有されます。URL・QRは未フレンドの同卓者やアプリ未導入の方・観戦者向けです。'
+    );
     assert.equal(env.modalRoot.querySelector('[data-public-share-status]').getAttribute('data-public-share-status'), 'on');
     assert.equal(
       env.modalRoot.querySelector('[data-public-share-guest-join-status]').getAttribute('data-public-share-guest-join-status'),
@@ -2144,7 +2154,7 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
     env.root.querySelector('[data-action="open-edit-session"]').click();
     assert.ok(env.modalRoot.querySelector('[data-action="open-public-share-modal"]'));
     env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
-    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局を共有（URL・QR）');
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '閲覧・参加用URL（QR）');
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
     env.root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
     env.root.querySelector('[data-action="open-edit-session"]').click();

@@ -1639,6 +1639,9 @@ describe('UI検証 Phase 2: 00100・00200・00500 同期・オフラインキュ
             pendingApprovalCount: 0,
           });
         }
+        if (url === '/api/v1/sessions' && method === 'GET') {
+          return createJsonResponse(200, { sessions: [] });
+        }
         if (url === '/api/v1/sessions' && method === 'POST') {
           const created = createCloudSessionSnapshot({
             gameSessionId: body.gameSessionId,
@@ -2422,6 +2425,12 @@ describe('UI検証 Phase 2: 対局共有URL一本化・アプリ内閲覧専用�
     assert.equal(openShareBtn.textContent.trim(), '共有URL');
     assert.equal(openShareBtn.getAttribute('aria-label'), '共有URLを開く');
     openShareBtn.click();
+    const openShareGuideEl = queryEnv.modalRoot.querySelector('[data-public-share-open-guide]');
+    assert.ok(openShareGuideEl, '共有URLを開くモーダル内にフレンド自動共有案内が表示されること');
+    assert.equal(
+      openShareGuideEl.textContent,
+      '参加済みのフレンド対局は自動で一覧に表示されます。未フレンドの対局や閲覧用URLを開くときに入力してください。'
+    );
     queryEnv.modalRoot.querySelector('#modal-public-share-input').value = 'https://jantaku.app/invite/old-token';
     queryEnv.modalRoot.querySelector('form[data-modal-form="public-share-open"]').dispatchEvent(
       new FakeEvent('submit', { bubbles: true, cancelable: true })
@@ -3117,6 +3126,9 @@ describe('UI検証 Phase 2 監査強化: 00600回帰・起動/再取得同期整
             guestClaims: [],
             pendingApprovalCount: 0,
           });
+        }
+        if (url === '/api/v1/sessions' && method === 'GET') {
+          return createJsonResponse(200, { sessions: [] });
         }
         if (url === '/api/v1/sessions' && method === 'POST') {
           createRequests.push(body);
@@ -4281,5 +4293,472 @@ describe('UI検証: ログイン時プレイヤー台帳5種別バッジ・ア�
     const appSource = readFileSync(resolve(rootDir, 'src/ui/JanboApp.js'), 'utf8');
     assert.doesNotMatch(appSource, /go-account-display-name/, '廃止アクション go-account-display-name が残存しないこと');
     assert.doesNotMatch(appSource, /account-create-guest-claim/, '廃止フォーム account-create-guest-claim が残存しないこと');
+  });
+});
+
+describe('UI検証: 新規対局作成時の同日・重複フレンド確認モーダル (RULE-CLD-006)', () => {
+  it('PRIVATE対局の照合スキップ・通信エラー停止・session送信中ガード・重複検知と候補表示(別名優先)・戻って修正・既存を開く(ローカル未反映/未送信キュー保護)・別対局作成(送信中ガード/失敗維持/成功)・CSS基準を一貫検証する', async () => {
+    const baseRule = createSampleRule('rule-dup-base', '定番ワンスリー (10-30)', 0, 1);
+    let listSessionsMode = 'ok';
+    let listSessionsCallCount = 0;
+    let createSessionCallCount = 0;
+    let createSessionFailOnce = false;
+    let holdListSessions = false;
+    let resolveListSessions = null;
+    let holdCreateSession = false;
+    let resolveCreateSession = null;
+
+    const existingRemoteShared = createCloudSessionSnapshot({
+      gameSessionId: 'sess-remote-shared-1',
+      gameDate: '2026-07-01',
+      memoText: 'フレンドが先に作成',
+      shareScopeType: 'SHARED',
+      sessionStatus: 'ACTIVE',
+      lockVersion: 3,
+      pointRateAmount: 50,
+      chipRateAmount: 100,
+      participants: [
+        { slotNo: 1, participantType: 'USER', userId: 'u-alice', ownerUserId: null, guestPlayerId: null, displayName: 'アリス', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 2, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '自分', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 3, participantType: 'GUEST', userId: null, ownerUserId: 'u-alice', guestPlayerId: 'g-alice-1', displayName: '先方ゲストC', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 4, participantType: 'GUEST', userId: null, ownerUserId: 'u-alice', guestPlayerId: 'g-alice-2', displayName: '先方ゲストD', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+      ],
+      halfGames: [
+        {
+          halfGameId: 'hg-remote-1',
+          halfGameNo: 1,
+          lockVersion: 1,
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 35000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 25000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 20000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 4, tiePriorityOrder: 3, rawScoreAmount: 20000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+          ],
+        },
+      ],
+    });
+    const queuedLocalShared = createCloudSessionSnapshot({
+      gameSessionId: 'sess-queued-shared-1',
+      gameDate: '2026-07-01',
+      memoText: 'サーバー側レート50',
+      shareScopeType: 'SHARED',
+      sessionStatus: 'ACTIVE',
+      lockVersion: 2,
+      pointRateAmount: 50,
+      chipRateAmount: 100,
+      participants: [
+        { slotNo: 1, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '自分', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 2, participantType: 'USER', userId: 'u-bob', ownerUserId: null, guestPlayerId: null, displayName: 'ボブ', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 3, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-1', displayName: 'ゲスト1', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 4, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-2', displayName: 'ゲスト2', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+      ],
+      halfGames: [],
+    });
+    const queuedServerSharedV5 = createCloudSessionSnapshot({
+      ...queuedLocalShared,
+      lockVersion: 5,
+    });
+    const unrelatedOtherDate = createCloudSessionSnapshot({
+      gameSessionId: 'sess-other-date',
+      gameDate: '2026-06-30',
+      shareScopeType: 'SHARED',
+      sessionStatus: 'ACTIVE',
+      participants: existingRemoteShared.participants,
+    });
+    const unrelatedPrivate = createCloudSessionSnapshot({
+      gameSessionId: 'sess-private-same-day',
+      gameDate: '2026-07-01',
+      shareScopeType: 'PRIVATE',
+      sessionStatus: 'ACTIVE',
+      participants: [
+        { slotNo: 1, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '自分', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 2, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-1', displayName: 'ゲスト1', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 3, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-2', displayName: 'ゲスト2', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 4, participantType: 'GUEST', userId: null, ownerUserId: 'u-self', guestPlayerId: 'g-3', displayName: 'ゲスト3', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+      ],
+    });
+
+    let serverSessionsList = [
+      existingRemoteShared,
+      queuedServerSharedV5,
+      unrelatedOtherDate,
+      unrelatedPrivate,
+    ];
+
+    const env = mountPhase2TestApp(undefined, {
+      referenceDate: '2026-07-01',
+      fetch: async (url, init = {}) => {
+        const method = init.method ?? 'GET';
+        const body = init.body ? JSON.parse(init.body) : null;
+        if (url === '/api/v1/auth/otp/request') {
+          return createJsonResponse(202, { challengeId: 'ch-dup', expiresAt: '2026-07-01T00:10:00.000Z' });
+        }
+        if (url === '/api/v1/auth/otp/verify') {
+          return createJsonResponse(200, {
+            accessToken: 'at-dup',
+            accessTokenExpiresAt: '2026-07-01T00:15:00.000Z',
+            refreshToken: 'rt-dup',
+            refreshTokenExpiresAt: '2026-07-31T00:00:00.000Z',
+            user: { userId: 'u-self', friendCode: 'SELF0001', displayName: '自分', userStatus: 'ACTIVE' },
+          });
+        }
+        if (url === '/api/v1/sync/bootstrap') {
+          return createJsonResponse(200, {
+            account: {
+              user: { userId: 'u-self', friendCode: 'SELF0001', displayName: '自分', userStatus: 'ACTIVE', lockVersion: 1 },
+              authProviders: [{ authProviderType: 'EMAIL_OTP', emailAddress: 'self@example.com' }],
+            },
+            guests: [
+              { guestPlayerId: 'g-1', playerName: 'ゲスト1', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+              { guestPlayerId: 'g-2', playerName: 'ゲスト2', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+              { guestPlayerId: 'g-3', playerName: 'ゲスト3', linkedUserId: null, linkedDatetime: null, lockVersion: 1 },
+            ],
+            rules: [baseRule],
+            // existingRemoteShared はローカル未反映（フレンドが別端末で直前に作成した想定）
+            sessions: [queuedLocalShared],
+            friends: [
+              {
+                requesterUserId: 'u-self',
+                addresseeUserId: 'u-alice',
+                friendStatus: 'ACCEPTED',
+                blockedByUserId: null,
+                requestedDatetime: '2026-06-01T00:00:00.000Z',
+                respondedDatetime: '2026-06-01T01:00:00.000Z',
+                counterpartAliasName: 'アリちゃん',
+                lockVersion: 2,
+                counterpartUser: { userId: 'u-alice', friendCode: 'ALIC1111', displayName: 'アリス', userStatus: 'ACTIVE' },
+              },
+              {
+                requesterUserId: 'u-self',
+                addresseeUserId: 'u-bob',
+                friendStatus: 'ACCEPTED',
+                blockedByUserId: null,
+                requestedDatetime: '2026-06-01T00:00:00.000Z',
+                respondedDatetime: '2026-06-01T01:00:00.000Z',
+                counterpartAliasName: null,
+                lockVersion: 2,
+                counterpartUser: { userId: 'u-bob', friendCode: 'BOB22222', displayName: 'ボブ', userStatus: 'ACTIVE' },
+              },
+            ],
+            guestClaims: [],
+            pendingApprovalCount: 0,
+          });
+        }
+        if (url === '/api/v1/sessions' && method === 'GET') {
+          listSessionsCallCount += 1;
+          const respond = () => {
+            if (listSessionsMode === 'error') {
+              return createJsonResponse(503, {
+                error: { code: 'SERVICE_UNAVAILABLE', message: '一時的に一覧を取得できません。' },
+              });
+            }
+            return createJsonResponse(200, { sessions: serverSessionsList });
+          };
+          if (holdListSessions) {
+            holdListSessions = false;
+            return await new Promise((resolve) => {
+              resolveListSessions = () => resolve(respond());
+            });
+          }
+          return respond();
+        }
+        if (url === '/api/v1/sessions' && method === 'POST') {
+          createSessionCallCount += 1;
+          const respond = () => {
+            if (createSessionFailOnce) {
+              createSessionFailOnce = false;
+              return createJsonResponse(500, {
+                error: { code: 'INTERNAL_ERROR', message: '対局作成に失敗しました。' },
+              });
+            }
+            const hasFriend = body.participants.some(
+              (p) => p.participantType === 'USER' && p.userId !== 'u-self'
+            );
+            const created = createCloudSessionSnapshot({
+              gameSessionId: body.gameSessionId,
+              gameDate: body.gameDate,
+              memoText: body.memoText,
+              pointRateAmount: body.pointRateAmount,
+              chipRateAmount: body.chipRateAmount,
+              shareScopeType: hasFriend ? 'SHARED' : 'PRIVATE',
+              lockVersion: 1,
+              participants: body.participants.map((p, idx) => ({
+                slotNo: idx + 1,
+                participantType: p.participantType,
+                userId: p.participantType === 'USER' ? p.userId : null,
+                ownerUserId: p.participantType === 'GUEST' ? p.ownerUserId : null,
+                guestPlayerId: p.participantType === 'GUEST' ? p.guestPlayerId : null,
+                displayName:
+                  p.userId === 'u-self'
+                    ? '自分'
+                    : p.userId === 'u-alice'
+                      ? 'アリス'
+                      : p.userId === 'u-bob'
+                        ? 'ボブ'
+                        : p.guestPlayerId,
+                chipDeltaCount: 0,
+                tableFeePaidAmount: 0,
+                manualTableFeeAmount: 0,
+              })),
+            });
+            return createJsonResponse(201, { mutationId: body.mutationId, session: created });
+          };
+          if (holdCreateSession) {
+            holdCreateSession = false;
+            return await new Promise((resolve) => {
+              resolveCreateSession = () => resolve(respond());
+            });
+          }
+          return respond();
+        }
+        throw new Error(`未想定API: ${method} ${url}`);
+      },
+    });
+
+    env.modalRoot.querySelector('[data-action="close-modal"]').click();
+    await loginViaEmailOtp(env);
+    env.root.querySelector('.first-tier-nav [data-action="switch-screen"][data-screen="00500"]').click();
+
+    const selectSessionPlayers = (targetIds) => {
+      env.modalRoot.querySelector('[data-action="open-session-member-picker"]').click();
+      // 選択済みチップで対象外を解除
+      for (const chip of env.modalRoot.querySelectorAll('[data-session-selected-list] [data-action="toggle-modal-player"]')) {
+        const pid = chip.getAttribute('data-player-id');
+        if (!targetIds.includes(pid)) chip.click();
+      }
+      // 未選択の対象メンバーを選択
+      for (const pid of targetIds) {
+        const alreadySelected = env.modalRoot.querySelector(
+          `[data-session-selected-list] [data-action="toggle-modal-player"][data-player-id="${pid}"]`
+        );
+        if (!alreadySelected) {
+          env.modalRoot
+            .querySelector(`[data-session-candidate-area] [data-action="toggle-modal-player"][data-player-id="${pid}"]`)
+            .click();
+        }
+      }
+      env.modalRoot.querySelector('[data-action="apply-session-member-picker"]').click();
+    };
+
+    // 1. 自分＋ゲスト3人のみ（PRIVATE）は listSessions() を呼ばずそのまま新規作成される
+    env.root.querySelector('[data-action="open-new-session"]').click();
+    selectSessionPlayers(['u-self', 'g-1', 'g-2', 'g-3']);
+    env.modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    assert.equal(listSessionsCallCount, 0, 'PRIVATE対局作成時は GET /api/v1/sessions を呼ばないこと');
+    assert.equal(createSessionCallCount, 1);
+
+    // 2. フレンド（u-alice）入り作成で GET /api/v1/sessions 通信エラー時は POST を呼ばずエラー停止
+    env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    env.root.querySelector('[data-action="open-new-session"]').click();
+    selectSessionPlayers(['u-self', 'u-alice', 'g-1', 'g-2']);
+    env.modalRoot.querySelector('#session-memo-input').value = '入力保持メモ';
+    listSessionsMode = 'error';
+    env.modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    assert.equal(listSessionsCallCount, 1);
+    assert.equal(createSessionCallCount, 1, '照合失敗時は POST /api/v1/sessions を実行しないこと');
+    assert.match(env.root.querySelector('.banner-error[role="alert"]').textContent, /一時的に一覧を取得できません/);
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '新規対局');
+
+    // 3. フレンド入り作成の通信中ガード（sessionモーダル: disabled/aria-busy・連打抑止・バックドロップ/Escape非閉鎖）→ 重複検知モーダル表示
+    listSessionsMode = 'ok';
+    holdListSessions = true;
+    env.modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    const busyCreateSubmit = env.modalRoot.querySelector('button[type="submit"]');
+    const busyCreateCancel = env.modalRoot.querySelector('.modal-footer [data-action="close-modal"]');
+    const busyCreateHeaderClose = env.modalRoot.querySelector('.modal-header [data-action="close-modal"]');
+    const busyRawBtn = env.modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="raw"]');
+    const busyPointBtn = env.modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="point"]');
+    const busyDateInput = env.modalRoot.querySelector('#session-date-input');
+    const busyMemoInput = env.modalRoot.querySelector('#session-memo-input');
+    const busyRuleAdjustBtn = env.modalRoot.querySelector('[data-action="open-session-rule-adjust"]');
+    const busyMemberPickerBtn = env.modalRoot.querySelector('[data-action="open-session-member-picker"]');
+    const busyMemberChip = env.modalRoot.querySelector('[data-session-selected-list] [data-action="toggle-modal-player"][data-player-id="u-alice"]');
+    assert.equal(busyCreateSubmit.disabled, true);
+    assert.equal(busyCreateSubmit.getAttribute('aria-busy'), 'true');
+    assert.equal(busyCreateCancel.disabled, true);
+    assert.equal(busyCreateHeaderClose.disabled, true);
+    assert.equal(busyRawBtn.disabled, true);
+    assert.equal(busyRawBtn.getAttribute('aria-busy'), 'true');
+    assert.equal(busyPointBtn.disabled, true);
+    assert.equal(busyPointBtn.getAttribute('aria-busy'), 'true');
+    assert.equal(busyDateInput.disabled, true);
+    assert.equal(busyMemoInput.disabled, true);
+    assert.equal(busyRuleAdjustBtn.disabled, true);
+    assert.equal(busyMemberPickerBtn.disabled, true);
+    assert.equal(busyMemberChip.disabled, true);
+    // 通信中に直接イベント送出しても入力方式切替・ルール調整・メンバー選択・メンバー解除は一切実行されない
+    busyPointBtn.dispatchEvent(new FakeEvent('click', { bubbles: true }));
+    busyRuleAdjustBtn.dispatchEvent(new FakeEvent('click', { bubbles: true }));
+    busyMemberPickerBtn.dispatchEvent(new FakeEvent('click', { bubbles: true }));
+    busyMemberChip.dispatchEvent(new FakeEvent('click', { bubbles: true }));
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '新規対局');
+    assert.equal(env.modalRoot.querySelector('[data-session-selected-count]').textContent, '参加メンバー（4人）');
+    // 連打しても照合APIは1回のみで、disabled 入力値によるモーダル値破壊も起きない
+    env.modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    assert.equal(listSessionsCallCount, 2);
+    // 通信中はバックドロップ・Escape・閉じるボタンで閉じない
+    env.modalRoot.querySelector('[data-action="modal-backdrop"]').click();
+    busyCreateCancel.click();
+    env.doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '新規対局');
+
+    resolveListSessions();
+    await env.app.lastCloudActionResult();
+    assert.equal(createSessionCallCount, 1, '重複検知時は POST /api/v1/sessions を実行しないこと');
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '同じ日の共有対局があります');
+    // 重複照合（listSessions({ syncMetadata: false })）で既存 #sessionsMeta が上書き・追加されていないことを検証
+    assert.equal(
+      env.app.cloudClient().sessionMeta('sess-queued-shared-1').lockVersion,
+      2,
+      '重複照合で既存セッションの lockVersion(2) がサーバー値(5)へ上書きされないこと'
+    );
+    assert.equal(
+      env.app.cloudClient().sessionMeta('sess-remote-shared-1'),
+      null,
+      '重複照合のみで未反映セッションが sessionMeta へ追加されないこと'
+    );
+
+    // 重複候補は u-alice が参加する同日 ACTIVE SHARED の1件のみ（別日/DELETED/PRIVATE/u-bobのみは除外）
+    const dupItems = env.modalRoot.querySelectorAll('[data-duplicate-session-item]');
+    assert.equal(dupItems.length, 1);
+    const dupItem = env.modalRoot.querySelector('[data-duplicate-session-item="sess-remote-shared-1"]');
+    assert.ok(dupItem);
+    assert.equal(dupItem.querySelector('.duplicate-session-date').textContent, '2026-07-01');
+    assert.equal(dupItem.querySelector('[data-duplicate-session-halfgames]').textContent, '1半荘');
+    // フレンド別名「アリちゃん」優先表示を確認
+    assert.match(dupItem.querySelector('[data-duplicate-session-members]').textContent, /アリちゃん/);
+
+    // 4. 「戻って修正」で入力値（メモ・日付・メンバー・入力方式）を保持したまま親の新規対局モーダルへ復帰
+    env.modalRoot.querySelector('.modal-footer [data-action="close-modal"]').click();
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '新規対局');
+    assert.equal(env.modalRoot.querySelector('#session-memo-input').value, '入力保持メモ');
+    assert.equal(env.modalRoot.querySelector('#session-date-input').value, '2026-07-01');
+    assert.equal(
+      env.modalRoot.querySelector('[data-action="select-session-input-mode"][data-input-mode="raw"]').getAttribute('aria-pressed'),
+      'true'
+    );
+    assert.equal(env.modalRoot.querySelector('[data-session-selected-count]').textContent, '参加メンバー（4人）');
+
+    // 5. 再度重複検知 → 「この対局を開く」でローカル未反映だった共有対局をローカルストアと sessionMeta 双方へ取り込み 00100 を開く
+    env.modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    assert.equal(
+      JSON.parse(env.storage.getItem('janbo_auto_state_v1')).sessions.some((s) => s.id === 'sess-remote-shared-1'),
+      false,
+      '開く前はローカル未反映であること'
+    );
+    assert.equal(env.app.cloudClient().sessionMeta('sess-remote-shared-1'), null);
+    env.modalRoot.querySelector('[data-action="open-duplicate-shared-session"][data-session-id="sess-remote-shared-1"]').click();
+    assert.equal(env.modalRoot.querySelector('[role="dialog"]'), null);
+    assert.equal(
+      JSON.parse(env.storage.getItem('janbo_auto_state_v1')).sessions.some((s) => s.id === 'sess-remote-shared-1'),
+      true,
+      '「この対局を開く」でローカルへ反映されること'
+    );
+    assert.equal(
+      env.app.cloudClient().sessionMeta('sess-remote-shared-1').lockVersion,
+      3,
+      '未送信キュー0件の対象対局を開くと sessionMeta も最新反映されること'
+    );
+    assert.equal(
+      env.app.cloudClient().sessionMeta('sess-queued-shared-1').lockVersion,
+      2,
+      '他セッションの sessionMeta は上書きされないこと'
+    );
+    assert.ok(env.root.querySelector('[data-unit-price-box="rate"]'), '00100 対局スコア帳画面へ遷移すること');
+
+    // 6. 未送信キュー保持中セッション（sess-queued-shared-1: ローカル lockVersion=2・レート90、サーバー lockVersion=5・レート50）では既存ローカル状態も sessionMeta も上書きせず保持して開く
+    env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    env.root.querySelector('[data-action="open-session"][data-session-id="sess-queued-shared-1"]').click();
+    env.navigator.onLine = false;
+    env.root.querySelector('[data-unit-price-box="rate"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="9"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="0"]').click();
+    env.root.querySelector('[data-unit-price-keypad] [data-keypad-key="submit"]').click();
+    assert.equal(env.app.pendingMutationQueue().countForSession('sess-queued-shared-1'), 1);
+    env.navigator.onLine = true;
+
+    env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    env.root.querySelector('[data-action="open-new-session"]').click();
+    selectSessionPlayers(['u-self', 'u-bob', 'g-1', 'g-2']);
+    env.modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    assert.ok(env.modalRoot.querySelector('[data-duplicate-session-item="sess-queued-shared-1"]'));
+    assert.equal(
+      env.app.cloudClient().sessionMeta('sess-queued-shared-1').lockVersion,
+      2,
+      '未送信キュー保持中セッションの重複照合後も lockVersion=2 が維持されること'
+    );
+    env.modalRoot.querySelector('[data-action="open-duplicate-shared-session"][data-session-id="sess-queued-shared-1"]').click();
+    assert.equal(env.modalRoot.querySelector('[role="dialog"]'), null);
+    const preservedSession = JSON.parse(env.storage.getItem('janbo_auto_state_v1')).sessions.find(
+      (s) => s.id === 'sess-queued-shared-1'
+    );
+    assert.equal(preservedSession.rate, 90, '未送信キュー保持中セッションはサーバー候補のレート50で上書きしないこと');
+    assert.equal(
+      env.app.cloudClient().sessionMeta('sess-queued-shared-1').lockVersion,
+      2,
+      '未送信キュー保持中セッションを「この対局を開く」で開いた後も sessionMeta.lockVersion=2 が維持されること'
+    );
+
+    // 7. 「別対局として新規作成」: 1回目500エラー時はモーダル維持＋エラー表示、2回目送信中ガード（disabled/aria-busy・連打抑止・バックドロップ/Escape非閉鎖）→ 成功で作成完了
+    env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
+    env.root.querySelector('[data-action="open-new-session"]').click();
+    selectSessionPlayers(['u-self', 'u-alice', 'g-1', 'g-2']);
+    env.modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    await env.app.lastCloudActionResult();
+    const listCountBeforeAnyway = listSessionsCallCount;
+
+    createSessionFailOnce = true;
+    env.modalRoot.querySelector('[data-action="create-duplicate-shared-session-anyway"]').click();
+    await env.app.lastCloudActionResult();
+    assert.equal(listSessionsCallCount, listCountBeforeAnyway, 'skipDuplicateCheck時は GET /api/v1/sessions を再呼出しないこと');
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '同じ日の共有対局があります');
+    assert.match(env.modalRoot.querySelector('[data-duplicate-session-error]').textContent, /対局作成に失敗しました/);
+
+    holdCreateSession = true;
+    const createCountBeforeBusy = createSessionCallCount;
+    env.modalRoot.querySelector('[data-action="create-duplicate-shared-session-anyway"]').click();
+    const busyAnywayBtn = env.modalRoot.querySelector('[data-action="create-duplicate-shared-session-anyway"]');
+    const busyOpenDupBtn = env.modalRoot.querySelector('[data-action="open-duplicate-shared-session"]');
+    const busyDupBackBtn = env.modalRoot.querySelector('.modal-footer [data-action="close-modal"]');
+    assert.equal(busyAnywayBtn.disabled, true);
+    assert.equal(busyAnywayBtn.getAttribute('aria-busy'), 'true');
+    assert.equal(busyOpenDupBtn.disabled, true);
+    assert.equal(busyDupBackBtn.disabled, true);
+    // 連打しても1回のみ、バックドロップ・Escape・戻るでも閉じない
+    busyAnywayBtn.click();
+    busyAnywayBtn.click();
+    assert.equal(createSessionCallCount, createCountBeforeBusy + 1);
+    env.modalRoot.querySelector('[data-action="modal-backdrop"]').click();
+    busyDupBackBtn.click();
+    env.doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '同じ日の共有対局があります');
+
+    resolveCreateSession();
+    await env.app.lastCloudActionResult();
+    assert.equal(env.modalRoot.querySelector('[role="dialog"]'), null, '別対局作成完了時は全モーダルを閉じること');
+    assert.ok(env.root.querySelector('[data-unit-price-box="rate"]'));
+
+    // 8. CSS 定量基準確認
+    const cssText = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
+    assert.match(cssText, /\.duplicate-session-open-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
+    assert.match(cssText, /\.duplicate-session-item\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
   });
 });

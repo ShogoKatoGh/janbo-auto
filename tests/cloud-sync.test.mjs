@@ -1719,6 +1719,51 @@ describe('CloudSyncClient: Phase 2 全24 API契約・メタデータ・スロッ
     assert.equal(frozenEntries.length, 1);
     assert.equal(frozenEntries[0].name, '新凍結ルール');
     assert.deepEqual(frozenEntries[0].uma, [30, 10, -10, -30]);
+
+    // listSessions({ syncMetadata: false }) は既存 #sessionsMeta を一切変更せず厳格検証済みのコピーのみ返却する
+    let listResponsePayload = {
+      sessions: [
+        buildSampleCloudSession({ gameSessionId: 'sess-keep-v2', lockVersion: 5 }),
+        buildSampleCloudSession({ gameSessionId: 'sess-remote-only', lockVersion: 3 }),
+      ],
+    };
+    const { client: metaGuardClient } = await createAuthenticatedClient(async (url, init) => {
+      if (url === '/api/v1/sessions' && init.method === 'GET') {
+        return createJsonResponse(200, listResponsePayload);
+      }
+      throw new Error(`未想定API: ${init.method} ${url}`);
+    });
+    metaGuardClient.recordSessionMeta(
+      buildSampleCloudSession({ gameSessionId: 'sess-keep-v2', lockVersion: 2 })
+    );
+    const listedNoSync = await metaGuardClient.listSessions({ syncMetadata: false });
+    assert.equal(listedNoSync.sessions.length, 2);
+    assert.equal(listedNoSync.sessions[0].lockVersion, 5);
+    assert.equal(
+      metaGuardClient.sessionMeta('sess-keep-v2').lockVersion,
+      2,
+      'syncMetadata: false は既存 sessionMeta の lockVersion を上書きしないこと'
+    );
+    assert.equal(
+      metaGuardClient.sessionMeta('sess-remote-only'),
+      null,
+      'syncMetadata: false は新規セッションを sessionMeta へ追加しないこと'
+    );
+    // syncMetadata: false でも不正な応答（非 ACTIVE 等）は拒否しつつ既存メタデータを破壊しない
+    listResponsePayload = {
+      sessions: [
+        buildSampleCloudSession({
+          gameSessionId: 'sess-bad-deleted',
+          sessionStatus: 'DELETED',
+          lockVersion: 1,
+        }),
+      ],
+    };
+    await assert.rejects(
+      () => metaGuardClient.listSessions({ syncMetadata: false }),
+      /ACTIVE/
+    );
+    assert.equal(metaGuardClient.sessionMeta('sess-keep-v2').lockVersion, 2);
   });
 
   it('file:プロトコル遮断および401時の1回リフレッシュ再試行をPhase 2 APIでも維持する', async () => {
