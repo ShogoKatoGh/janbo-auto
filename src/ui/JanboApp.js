@@ -3705,7 +3705,8 @@ export class JanboApp {
         this.#activeModal?.type === 'publicShare' ||
         this.#activeModal?.type === 'publicShareOpen' ||
         this.#activeModal?.type === 'publicShareJoin' ||
-        this.#activeModal?.type === 'friendDetail')
+        this.#activeModal?.type === 'friendDetail' ||
+        this.#activeModal?.type === 'guestClaimCreate')
     );
   }
 
@@ -4536,9 +4537,9 @@ export class JanboApp {
     const totalCount = this.#store.sessions().count();
 
     const openShareBtnHtml = this.#cloudClient.isCloudAvailable()
-      ? `<button type="button" class="btn session-list-share-btn" data-action="open-public-share-input-modal" ${
+      ? `<button type="button" class="btn session-list-share-btn" data-action="open-public-share-input-modal" aria-label="共有URLを開く" ${
           this.#isSubmitting || this.isCloudSessionRestoring() ? 'disabled aria-busy="true"' : ''
-        }>共有URLを開く</button>`
+        }>共有URL</button>`
       : '';
 
     return `
@@ -5988,7 +5989,8 @@ export class JanboApp {
 
   /**
    * ログインかつクラウド対局表示時のみ描画する控えめな共有状態バー HTML を組み立てる（`RULE-CLD-007`・`008`・`009`・`011`・`012`）。
-   * 未ログイン時・初回統合待ち時・クラウド未同期対局時は空文字を返す。
+   * 未ログイン時・初回統合待ち時・クラウド未同期対局時・通常の同期済み時および初回接続中（`connecting` / `reconnecting`）は空文字を返し、
+   * 競合・同期エラー・同期中・未同期件数あり・他者オンライン接続中（2人以上）のみ表示する。
    * @param {import('../domain/GameSession.js').GameSession} session 現在表示中の対局セッション
    * @returns {string} 共有状態バー HTML または空文字
    */
@@ -6016,36 +6018,26 @@ export class JanboApp {
     const isRoomActiveForSession =
       meta.shareScopeType === 'SHARED' &&
       this.#sessionRoomConnection.activeSessionId() === session.id();
-    const connState = isRoomActiveForSession
-      ? this.#sessionRoomConnection.connectionState()
-      : 'disconnected';
     const onlineCount =
       isRoomActiveForSession && this.#sessionRoomConnection.isConnected()
         ? this.#sessionRoomConnection.onlineCount()
         : 0;
     const isOtherOnline =
       isRoomActiveForSession && this.#sessionRoomConnection.isConnected() && onlineCount >= 2;
-    const isRoomConnecting =
-      isRoomActiveForSession && (connState === 'connecting' || connState === 'reconnecting');
 
     if (
       !hasSessionConflict &&
       !hasSessionPermanentError &&
       !isFlushing &&
       pendingCount === 0 &&
-      !isOtherOnline &&
-      !isRoomConnecting
+      !isOtherOnline
     ) {
       return '';
     }
 
-    let presenceHtml = '';
-    if (isOtherOnline) {
-      presenceHtml = `<span class="sync-presence-text muted" data-room-online-count="${onlineCount}">オンライン <span class="num">${onlineCount}</span>人</span>`;
-    } else if (isRoomConnecting) {
-      const connLabel = connState === 'reconnecting' ? '再接続中…' : '接続中…';
-      presenceHtml = `<span class="sync-presence-text muted" data-room-connection-state="${connState}">${connLabel}</span>`;
-    }
+    const presenceHtml = isOtherOnline
+      ? `<span class="sync-presence-text muted" data-room-online-count="${onlineCount}">オンライン <span class="num">${onlineCount}</span>人</span>`
+      : '';
 
     let statusHtml = '<span class="sync-status-text muted" data-sync-status="synced">✓ 同期済み</span>';
     let conflictActionHtml = '';
@@ -7590,7 +7582,7 @@ export class JanboApp {
    * 設定・台帳管理画面（`00400`）のプレイヤー台帳一覧HTMLを現在の検索語と表示上限で絞り込んで生成する。
    * 1人1行のフラット構成とし、初期上限20件を超過する分は `さらに表示` ボタンで20件ずつ追加表示する。
    * 未ログイン時は `自分`・`編集` の2ボタン構成を維持し、ログイン時（`isCloudSyncActive()`）は `自分` 切替ボタンを非表示にして
-   * 3種類の種別バッジ（`自分`・`フレンド`・`ゲスト`）と種別ごとの操作ボタンを表示する（`RULE-00400-001`）。
+   * 3種類の種別バッジ（`自分`・`フレンド`・`ゲスト`）を表示し、本人行はバッジと表示名のみ・フレンド行は詳細モーダル起動ボタン・自己所有未引き継ぎゲスト行は `編集` ボタンを表示する（`RULE-00400-001`）。
    * @returns {string} プレイヤー台帳一覧HTML
    */
   renderLedgerPlayerItems() {
@@ -7662,12 +7654,10 @@ export class JanboApp {
           `;
         }
 
-        let actionsHtml = '';
-        if (classified.kind === 'self') {
-          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="go-account-display-name" ${busyAttr}>アカウント</button></div>`;
-        } else if (classified.kind === 'guest') {
-          actionsHtml = `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}" ${busyAttr}>編集</button></div>`;
-        }
+        const actionsHtml =
+          classified.kind === 'guest'
+            ? `<div class="flat-row-actions"><button type="button" class="btn flat-row-btn" data-action="open-edit-player" data-player-id="${this.escapeHtml(player.id())}" ${busyAttr}>編集</button></div>`
+            : '';
 
         return `
           <div class="flat-row" data-ledger-player-row="${this.escapeHtml(player.id())}" data-ledger-player-kind="${classified.kind}">
@@ -8258,44 +8248,11 @@ export class JanboApp {
         : '';
 
     const canCreateGuestClaim = unclaimedGuests.length > 0 && acceptedFriends.length > 0;
-    const createGuestClaimFormHtml = canCreateGuestClaim
+    const createGuestClaimActionHtml = canCreateGuestClaim
       ? `
-        <form data-form="account-create-guest-claim" class="form-grid">
-          <div class="form-grid form-grid-2">
-            <div class="field">
-              <label for="guest-claim-guest-select" class="field-label">未引き継ぎゲスト</label>
-              <select id="guest-claim-guest-select" name="guestPlayerId" required>
-                ${unclaimedGuests
-                  .map(
-                    (g) =>
-                      `<option value="${this.escapeHtml(g.guestPlayerId)}">${this.escapeHtml(g.playerName)}</option>`
-                  )
-                  .join('')}
-              </select>
-            </div>
-            <div class="field">
-              <label for="guest-claim-friend-select" class="field-label">引き継ぎ先フレンド</label>
-              <select id="guest-claim-friend-select" name="targetUserId" required>
-                ${acceptedFriends
-                  .map((f) => {
-                    const aliasName =
-                      typeof f.counterpartAliasName === 'string' &&
-                      f.counterpartAliasName.trim().length > 0
-                        ? f.counterpartAliasName.trim()
-                        : null;
-                    const label = aliasName
-                      ? `${aliasName}（${f.counterpartUser.displayName}）`
-                      : f.counterpartUser.displayName;
-                    return `<option value="${this.escapeHtml(f.counterpartUser.userId)}">${this.escapeHtml(label)}</option>`;
-                  })
-                  .join('')}
-              </select>
-            </div>
-          </div>
-          <div class="account-action-row">
-            <button type="submit" class="btn" ${busyAttr}>引き継ぎ申請を送信</button>
-          </div>
-        </form>
+        <div class="account-action-row">
+          <button type="button" class="btn" data-action="open-guest-claim-modal" ${busyAttr}>過去ゲストを引き継ぐ</button>
+        </div>
       `
       : '<p class="muted account-empty-note">未引き継ぎのゲストとフレンド登録済みの相手がいる場合に申請できます。</p>';
 
@@ -8365,7 +8322,7 @@ export class JanboApp {
           <h2 class="card-title">過去ゲスト一括引き継ぎ</h2>
           ${guestClaimConflictHtml}
           ${incomingClaimsHtml}
-          ${createGuestClaimFormHtml}
+          ${createGuestClaimActionHtml}
           ${outgoingClaimsHtml}
         </section>
 
@@ -8834,7 +8791,108 @@ export class JanboApp {
   }
 
   /**
-   * 対局一覧画面 `00500` の `共有URLを開く` ボタンから起動する共有 URL／トークン入力モーダル HTML を組み立てる（`RULE-00900-001`・`RULE-CLD-012`）。
+   * 過去ゲスト一括引き継ぎ申請の2段階確認モーダル HTML を組み立てる（`RULE-CLD-010`）。
+   * `step: 'select'` で未引き継ぎゲストと引き継ぎ先フレンドを選択し、`step: 'confirm'` で対象ゲスト名とフレンド名を明示した確認文の承認後に申請を送信する。
+   * @param {{ step: 'select'|'confirm', guestPlayerId: string, targetUserId: string, errorMessage?: string|null }} modal 過去ゲスト引き継ぎ作成モーダル状態
+   * @returns {string} モーダル内部 HTML
+   */
+  renderGuestClaimCreateModalContent(modal) {
+    const busyAttr = this.#isSubmitting ? 'disabled aria-busy="true"' : '';
+    const errorHtml = modal.errorMessage
+      ? `<div class="banner banner-error" role="alert" data-guest-claim-modal-error><span>${this.escapeHtml(modal.errorMessage)}</span></div>`
+      : '';
+    const unclaimedGuests = this.#cloudClient
+      .guestsMeta()
+      .filter((g) => g.linkedUserId === null);
+    const acceptedFriends = this.#cloudClient
+      .friends()
+      .filter((f) => f.friendStatus === 'ACCEPTED' && f.counterpartUser);
+    const formatFriendLabel = (friend) => {
+      const aliasName =
+        typeof friend.counterpartAliasName === 'string' &&
+        friend.counterpartAliasName.trim().length > 0
+          ? friend.counterpartAliasName.trim()
+          : null;
+      return aliasName
+        ? `${aliasName}（${friend.counterpartUser.displayName}）`
+        : friend.counterpartUser.displayName;
+    };
+
+    if (modal.step === 'confirm') {
+      const selectedGuest =
+        unclaimedGuests.find((g) => g.guestPlayerId === modal.guestPlayerId) ?? null;
+      const selectedFriend =
+        acceptedFriends.find((f) => f.counterpartUser.userId === modal.targetUserId) ?? null;
+      const missingTargetErrorHtml =
+        selectedGuest === null || selectedFriend === null
+          ? '<div class="banner banner-error" role="alert" data-guest-claim-modal-error><span>選択されたゲストまたはフレンドが見つかりません。戻って選択し直してください。</span></div>'
+          : '';
+      const confirmMessageHtml =
+        selectedGuest !== null && selectedFriend !== null
+          ? `<p class="modal-message" data-guest-claim-confirm-message>ゲスト『${this.escapeHtml(selectedGuest.playerName)}』が参加している過去の対局実績を、フレンド『${this.escapeHtml(formatFriendLabel(selectedFriend))}』へ一括引き継ぎ申請します。よろしいですか？</p>`
+          : '';
+      const submitDisabledAttr =
+        this.#isSubmitting || selectedGuest === null || selectedFriend === null
+          ? 'disabled'
+          : '';
+      const submitBusyAttr = this.#isSubmitting ? ' aria-busy="true"' : '';
+      return `
+        <div class="modal-header">
+          <h2 id="janbo-modal-title" class="modal-title">過去ゲスト一括引き継ぎの確認</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        ${errorHtml || missingTargetErrorHtml}
+        ${confirmMessageHtml}
+        <div class="modal-footer">
+          <button type="button" class="btn" data-action="guest-claim-back" ${busyAttr}>戻る</button>
+          <button type="button" class="btn btn-primary" data-action="guest-claim-submit" ${submitDisabledAttr}${submitBusyAttr}>引き継ぎ申請を送信</button>
+        </div>
+      `;
+    }
+
+    return `
+      <form data-modal-form="guest-claim-select" class="form-grid">
+        <div class="modal-header">
+          <h2 id="janbo-modal-title" class="modal-title">過去ゲストを引き継ぐ</h2>
+          <button type="button" class="btn btn-ghost" data-action="close-modal" aria-label="閉じる" ${busyAttr}>✕</button>
+        </div>
+        ${errorHtml}
+        <div class="field">
+          <label for="guest-claim-guest-select" class="field-label">未引き継ぎゲスト</label>
+          <select id="guest-claim-guest-select" name="guestPlayerId" required ${busyAttr}>
+            ${unclaimedGuests
+              .map(
+                (g) =>
+                  `<option value="${this.escapeHtml(g.guestPlayerId)}"${
+                    g.guestPlayerId === modal.guestPlayerId ? ' selected' : ''
+                  }>${this.escapeHtml(g.playerName)}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="guest-claim-friend-select" class="field-label">引き継ぎ先フレンド</label>
+          <select id="guest-claim-friend-select" name="targetUserId" required ${busyAttr}>
+            ${acceptedFriends
+              .map(
+                (f) =>
+                  `<option value="${this.escapeHtml(f.counterpartUser.userId)}"${
+                    f.counterpartUser.userId === modal.targetUserId ? ' selected' : ''
+                  }>${this.escapeHtml(formatFriendLabel(f))}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-action="close-modal" ${busyAttr}>キャンセル</button>
+          <button type="submit" class="btn btn-primary" ${busyAttr}>確認へ進む</button>
+        </div>
+      </form>
+    `;
+  }
+
+  /**
+   * 対局一覧画面 `00500` の `共有URL` ボタンから起動する共有 URL／トークン入力モーダル HTML を組み立てる（`RULE-00900-001`・`RULE-CLD-012`）。
    * 未ログイン利用者を含め、`file:` 以外の全利用者が `/s/<publicToken>`・`?share=<publicToken>`・平文トークンからアプリ内閲覧専用画面を開ける。
    * @param {{ rawInput?: string, errorMessage?: string|null }} modal 共有 URL 入力モーダル状態
    * @returns {string} モーダル内部 HTML
@@ -9290,6 +9348,8 @@ export class JanboApp {
       innerHtml = this.renderPublicShareOpenModalContent(modal);
     } else if (modal.type === 'publicShareJoin') {
       innerHtml = this.renderPublicShareJoinModalContent(modal);
+    } else if (modal.type === 'guestClaimCreate') {
+      innerHtml = this.renderGuestClaimCreateModalContent(modal);
     }
 
     const isInputModal = modal.type === 'halfGame' || modal.type === 'chip';
@@ -11871,13 +11931,6 @@ export class JanboApp {
           playerId: player.id(),
           currentName: player.name(),
         });
-      } else if (action === 'go-account-display-name') {
-        this.setActiveLedgerTab('account');
-        this.render();
-        const displayNameInput = this.#root.querySelector('#account-display-name');
-        if (displayNameInput && typeof displayNameInput.focus === 'function') {
-          displayNameInput.focus();
-        }
       } else if (action === 'open-friend-detail-modal') {
         this.openFriendDetailModal(target.dataset.userId ?? '');
       } else if (action === 'open-new-rule') {
@@ -11968,6 +12021,8 @@ export class JanboApp {
           target.dataset.userId ?? '',
           Number(target.dataset.lockVersion)
         );
+      } else if (action === 'open-guest-claim-modal') {
+        this.openGuestClaimCreateModal();
       } else if (action === 'approve-guest-claim') {
         void this.handleApproveGuestClaim(
           target.dataset.claimId ?? '',
@@ -12336,16 +12391,6 @@ export class JanboApp {
       return;
     }
 
-    if (formName === 'account-create-guest-claim') {
-      event.preventDefault();
-      const fd = new FormData(form);
-      void this.handleCreateGuestClaim(
-        String(fd.get('guestPlayerId') ?? ''),
-        String(fd.get('targetUserId') ?? '')
-      );
-      return;
-    }
-
     if (formName !== 'add-player') return;
     event.preventDefault();
     if (this.isCloudSyncActive()) {
@@ -12382,7 +12427,7 @@ export class JanboApp {
    * 処理中は全送信ボタンを非活性・`aria-busy="true"` とし、二重送信要求時は進行中の `#lastCloudActionPromise` を上書きせず `null` を返す。
    * 失敗時はエラーを握り潰さずインラインバナーおよびトーストへ明示通知する。
    * @param {() => Promise<any>} taskFn 実行する非同期処理
-   * @param {{ modalErrorTarget?: 'initialSelf'|'cloudInitialSync'|'deleteAccount'|'syncConflict'|'publicShare'|'publicShareOpen'|'publicShareJoin'|'friendDetail'|null }} [options] モーダル内エラー表示オプション
+   * @param {{ modalErrorTarget?: 'initialSelf'|'cloudInitialSync'|'deleteAccount'|'syncConflict'|'publicShare'|'publicShareOpen'|'publicShareJoin'|'friendDetail'|'guestClaimCreate'|null }} [options] モーダル内エラー表示オプション
    * @returns {Promise<{ ok: boolean, value?: any, error?: Error }>|null} 実行結果 Promise（二重送信抑止時は `null`）
    */
   runCloudAction(taskFn, options = {}) {
@@ -13986,20 +14031,51 @@ export class JanboApp {
   }
 
   /**
+   * 過去ゲスト一括引き継ぎ申請の2段階確認モーダルを開く（`RULE-CLD-010`）。
+   * 未ログイン時・未引き継ぎゲスト不在時・成立済フレンド不在時はエラーを送出する。
+   */
+  openGuestClaimCreateModal() {
+    if (!this.isCloudSyncActive()) {
+      throw new Error('過去ゲスト一括引き継ぎ申請にはログインが必要です。');
+    }
+    const unclaimedGuests = this.#cloudClient
+      .guestsMeta()
+      .filter((g) => g.linkedUserId === null);
+    const acceptedFriends = this.#cloudClient
+      .friends()
+      .filter((f) => f.friendStatus === 'ACCEPTED' && f.counterpartUser);
+    if (unclaimedGuests.length === 0 || acceptedFriends.length === 0) {
+      throw new Error('未引き継ぎのゲストとフレンド登録済みの相手がいる場合に申請できます。');
+    }
+    this.openModal({
+      type: 'guestClaimCreate',
+      step: 'select',
+      guestPlayerId: unclaimedGuests[0].guestPlayerId,
+      targetUserId: acceptedFriends[0].counterpartUser.userId,
+      errorMessage: null,
+    });
+  }
+
+  /**
    * 過去ゲスト一括引き継ぎ申請（経路1：`POST /api/v1/guest-claims`）を作成する（`RULE-CLD-010`）。
+   * 送信成功時はモーダルを閉じてアカウントタブへ反映し、失敗時はモーダル内エラーバナーおよびトーストで通知する。
    * @param {string} guestPlayerId 未引き継ぎゲスト ID
    * @param {string} targetUserId 引き継ぎ先フレンドユーザー ID
    * @returns {Promise<any>} 実行結果
    */
   async handleCreateGuestClaim(guestPlayerId, targetUserId) {
-    return this.runCloudAction(async () => {
-      const result = await this.#cloudClient.createGuestClaim({
-        guestPlayerId,
-        targetUserId,
-      });
-      this.showToast('過去ゲスト一括引き継ぎ申請を送信しました。');
-      return result;
-    });
+    return this.runCloudAction(
+      async () => {
+        const result = await this.#cloudClient.createGuestClaim({
+          guestPlayerId,
+          targetUserId,
+        });
+        this.closeModal({ deferPwaReload: true, force: true });
+        this.showToast('過去ゲスト一括引き継ぎ申請を送信しました。');
+        return result;
+      },
+      { modalErrorTarget: 'guestClaimCreate' }
+    );
   }
 
   /**
@@ -15345,6 +15421,22 @@ export class JanboApp {
         this.setActiveScreen('00100');
         this.render();
       } else if (
+        action === 'guest-claim-back' &&
+        this.#activeModal.type === 'guestClaimCreate'
+      ) {
+        if (this.#isSubmitting) return;
+        this.#activeModal.step = 'select';
+        this.#activeModal.errorMessage = null;
+        this.renderModal();
+      } else if (
+        action === 'guest-claim-submit' &&
+        this.#activeModal.type === 'guestClaimCreate'
+      ) {
+        void this.handleCreateGuestClaim(
+          this.#activeModal.guestPlayerId,
+          this.#activeModal.targetUserId
+        );
+      } else if (
         action === 'initial-self-apple-login' &&
         this.#activeModal.type === 'initialSelf'
       ) {
@@ -15603,6 +15695,14 @@ export class JanboApp {
       }
       return;
     }
+    if (this.#activeModal?.type === 'guestClaimCreate') {
+      if (target?.name === 'guestPlayerId') {
+        this.#activeModal.guestPlayerId = String(target.value ?? '');
+      } else if (target?.name === 'targetUserId') {
+        this.#activeModal.targetUserId = String(target.value ?? '');
+      }
+      return;
+    }
     if (this.#activeModal?.type === 'rule' && target.closest('form[data-modal-form="rule"]')) {
       this.updateRuleModalPreview();
       return;
@@ -15666,6 +15766,35 @@ export class JanboApp {
     const formType = form?.dataset?.modalForm;
     if (!formType || !this.#activeModal) return;
     event.preventDefault();
+
+    if (formType === 'guest-claim-select' && this.#activeModal.type === 'guestClaimCreate') {
+      const fd = new FormData(form);
+      const guestPlayerId = String(fd.get('guestPlayerId') ?? '').trim();
+      const targetUserId = String(fd.get('targetUserId') ?? '').trim();
+      const guestExists = this.#cloudClient
+        .guestsMeta()
+        .some((g) => g.linkedUserId === null && g.guestPlayerId === guestPlayerId);
+      const friendExists = this.#cloudClient
+        .friends()
+        .some(
+          (f) =>
+            f.friendStatus === 'ACCEPTED' &&
+            f.counterpartUser &&
+            f.counterpartUser.userId === targetUserId
+        );
+      if (!guestExists || !friendExists) {
+        this.#activeModal.errorMessage =
+          '有効な未引き継ぎゲストと引き継ぎ先フレンドを選択してください。';
+        this.renderModal();
+        return;
+      }
+      this.#activeModal.guestPlayerId = guestPlayerId;
+      this.#activeModal.targetUserId = targetUserId;
+      this.#activeModal.step = 'confirm';
+      this.#activeModal.errorMessage = null;
+      this.renderModal();
+      return;
+    }
 
     if (formType === 'public-share-open' && this.#activeModal.type === 'publicShareOpen') {
       const fd = new FormData(form);
