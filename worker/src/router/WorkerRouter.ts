@@ -10,6 +10,8 @@ import { LiveAppleIdentityClient } from '../external/LiveAppleIdentityClient.js'
 import { ResendEmailSender } from '../external/ResendEmailSender.js';
 import { AccountDeletionRepository } from '../repositories/AccountDeletionRepository.js';
 import { EmailOtpRepository } from '../repositories/EmailOtpRepository.js';
+import { FreeRuleRepository } from '../repositories/FreeRuleRepository.js';
+import { FreeSessionRepository } from '../repositories/FreeSessionRepository.js';
 import { FriendRelationRepository } from '../repositories/FriendRelationRepository.js';
 import { GameSessionRepository } from '../repositories/GameSessionRepository.js';
 import { GuestClaimRepository } from '../repositories/GuestClaimRepository.js';
@@ -22,6 +24,8 @@ import { UserRepository } from '../repositories/UserRepository.js';
 import { AccountRoute } from '../routes/AccountRoute.js';
 import { AppleAppSiteAssociationRoute } from '../routes/AppleAppSiteAssociationRoute.js';
 import { AuthRoute } from '../routes/AuthRoute.js';
+import { FreeRuleRoute } from '../routes/FreeRuleRoute.js';
+import { FreeSessionRoute } from '../routes/FreeSessionRoute.js';
 import { FriendRoute } from '../routes/FriendRoute.js';
 import { GuestClaimRoute } from '../routes/GuestClaimRoute.js';
 import { GuestRoute } from '../routes/GuestRoute.js';
@@ -40,6 +44,8 @@ import type { RateLimiter } from '../security/RateLimiter.js';
 import { SecretHasher } from '../security/SecretHasher.js';
 import { AccountService } from '../services/AccountService.js';
 import { AuthService } from '../services/AuthService.js';
+import { FreeRuleService } from '../services/FreeRuleService.js';
+import { FreeSessionService } from '../services/FreeSessionService.js';
 import { FriendService } from '../services/FriendService.js';
 import { GameSessionService } from '../services/GameSessionService.js';
 import { GuestClaimService } from '../services/GuestClaimService.js';
@@ -54,7 +60,9 @@ const ACCOUNT_PATH = '/api/v1/account';
 const GUESTS_PATH = '/api/v1/guests';
 const GUEST_CLAIMS_PATH = '/api/v1/guest-claims';
 const RULES_PATH = '/api/v1/rules';
+const FREE_RULES_PATH = '/api/v1/free-rules';
 const SESSIONS_PATH = '/api/v1/sessions';
+const FREE_SESSIONS_PATH = '/api/v1/free-sessions';
 const PUBLIC_SHARES_API_PATH = '/api/v1/public-shares';
 const FRIENDS_PATH = '/api/v1/friends';
 const PUBLIC_SHARE_VIEW_PATH = '/s';
@@ -222,6 +230,8 @@ export class WorkerRouter {
     const guestPlayerRepository = new GuestPlayerRepository(gateway);
     const scoringRuleRepository = new ScoringRuleRepository(gateway);
     const gameSessionRepository = new GameSessionRepository(gateway);
+    const freeRuleRepository = new FreeRuleRepository(gateway);
+    const freeSessionRepository = new FreeSessionRepository(gateway);
     const friendRelationRepository = new FriendRelationRepository(gateway);
     const guestClaimRepository = new GuestClaimRepository(gateway);
     const syncRepository = new SyncRepository(gateway);
@@ -236,6 +246,8 @@ export class WorkerRouter {
       guestPlayerRepository,
       scoringRuleRepository,
       gameSessionRepository,
+      freeRuleRepository,
+      freeSessionRepository,
       friendRelationRepository,
       guestClaimRepository,
       syncRepository,
@@ -331,6 +343,54 @@ export class WorkerRouter {
     });
     const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
     return new RuleRoute(scoringRuleService, bearerAuthenticator);
+  }
+
+  /**
+   * フリー計算ルール台帳ルート（/api/v1/free-rules*）処理用の FreeRuleRoute インスタンスを構成して返す。
+   *
+   * @returns 構成済み FreeRuleRoute
+   */
+  createFreeRuleRoute(): FreeRuleRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const freeRuleRepository = new FreeRuleRepository(gateway);
+    const jwtTokenSigner = new JwtTokenSigner(
+      this.config.requireJwtSigningSecret(),
+      this.config.requirePublicBaseUrl(),
+    );
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const freeRuleService = new FreeRuleService({
+      freeRuleRepository,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new FreeRuleRoute(freeRuleService, bearerAuthenticator);
+  }
+
+  /**
+   * フリー対局ルート（/api/v1/free-sessions*）処理用の FreeSessionRoute インスタンスを構成して返す（DO 不使用）。
+   *
+   * @returns 構成済み FreeSessionRoute
+   */
+  createFreeSessionRoute(): FreeSessionRoute {
+    const gateway = new D1DatabaseGateway(this.config.requireDb());
+    const userRepository = new UserRepository(gateway);
+    const freeRuleRepository = new FreeRuleRepository(gateway);
+    const freeSessionRepository = new FreeSessionRepository(gateway);
+    const jwtTokenSigner = new JwtTokenSigner(
+      this.config.requireJwtSigningSecret(),
+      this.config.requirePublicBaseUrl(),
+    );
+    const clock = this.dependencies.clock ?? new SystemClock();
+    const idempotencyStore = this.dependencies.idempotencyStore ?? new InMemoryIdempotencyStore();
+    const freeSessionService = new FreeSessionService({
+      freeSessionRepository,
+      freeRuleRepository,
+      idempotencyStore,
+      clock,
+    });
+    const bearerAuthenticator = new BearerAuthenticator(jwtTokenSigner, userRepository, clock);
+    return new FreeSessionRoute(freeSessionService, bearerAuthenticator);
   }
 
   /**
@@ -486,6 +546,14 @@ export class WorkerRouter {
 
       if (url.pathname === RULES_PATH || url.pathname.startsWith(`${RULES_PATH}/`)) {
         return await this.createRuleRoute().handle(request, url.pathname, responseHeaders);
+      }
+
+      if (url.pathname === FREE_RULES_PATH || url.pathname.startsWith(`${FREE_RULES_PATH}/`)) {
+        return await this.createFreeRuleRoute().handle(request, url.pathname, responseHeaders);
+      }
+
+      if (url.pathname === FREE_SESSIONS_PATH || url.pathname.startsWith(`${FREE_SESSIONS_PATH}/`)) {
+        return await this.createFreeSessionRoute().handle(request, url.pathname, responseHeaders);
       }
 
       if (url.pathname === SESSIONS_PATH || url.pathname.startsWith(`${SESSIONS_PATH}/`)) {

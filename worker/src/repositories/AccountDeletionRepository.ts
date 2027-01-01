@@ -128,6 +128,23 @@ export class AccountDeletionRepository {
                )`,
       bindings: [userId, expectedLockVersion, userId],
     });
+    // ② 退会者所有のフリー対局（ACTIVE・DELETED 双方）を T_FREE_GAME → T_FREE_SESSION の順で物理削除
+    statements.push({
+      sql: `DELETE FROM T_FREE_GAME
+             WHERE ${ACTIVE_LOCK_GUARD}
+               AND FREE_SESSION_ID IN (
+                 SELECT FREE_SESSION_ID
+                   FROM T_FREE_SESSION
+                  WHERE OWNER_USER_ID = ?
+               )`,
+      bindings: [userId, expectedLockVersion, userId],
+    });
+    statements.push({
+      sql: `DELETE FROM T_FREE_SESSION
+             WHERE ${ACTIVE_LOCK_GUARD}
+               AND OWNER_USER_ID = ?`,
+      bindings: [userId, expectedLockVersion, userId],
+    });
 
     // ③ TARGET_USER_ID = 退会者の PENDING 引き継ぎ申請を CANCELLED へ連動更新し、OWNER_USER_ID = 退会者の申請を状態問わず全件物理削除
     statements.push({
@@ -157,6 +174,12 @@ export class AccountDeletionRepository {
     });
     statements.push({
       sql: `DELETE FROM M_SCORING_RULE
+             WHERE ${ACTIVE_LOCK_GUARD}
+               AND OWNER_USER_ID = ?`,
+      bindings: [userId, expectedLockVersion, userId],
+    });
+    statements.push({
+      sql: `DELETE FROM M_FREE_RULE
              WHERE ${ACTIVE_LOCK_GUARD}
                AND OWNER_USER_ID = ?`,
       bindings: [userId, expectedLockVersion, userId],

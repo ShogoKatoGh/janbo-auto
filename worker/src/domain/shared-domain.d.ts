@@ -254,3 +254,99 @@ declare module '*src/domain/GameSession.js' {
     settle(rule?: ScoringRule | null): SettlementResult;
   }
 }
+
+declare module '*src/domain/FreeRule.js' {
+  import type { GameFormat } from '*src/domain/GameFormat.js';
+  import type { PointAmount } from '*src/domain/PointAmount.js';
+
+  export interface DomainFreeRuleParams {
+    readonly id: string;
+    readonly name: string;
+    readonly tablePlayerCount: 3 | 4;
+    readonly isPreset?: boolean;
+    readonly rate: number | PointAmount;
+    readonly chipPrice: number | PointAmount;
+    readonly gameFee: number | PointAmount;
+    readonly topPrizeFee: number | PointAmount;
+  }
+
+  export class FreeRule {
+    constructor(params: DomainFreeRuleParams);
+    id(): string;
+    name(): string;
+    tablePlayerCount(): 3 | 4;
+    gameFormat(): GameFormat;
+    isPreset(): boolean;
+    rate(): number;
+    chipPrice(): number;
+    gameFee(): number;
+    topPrizeFee(): number;
+  }
+}
+
+declare module '*src/domain/FreeGame.js' {
+  import type { PointValue } from '*src/domain/PointValue.js';
+
+  export interface DomainFreeGameParams {
+    readonly id: string;
+    readonly gameNumber: number;
+    readonly tablePlayerCount: 3 | 4;
+    readonly finishRank: number;
+    readonly point: number | PointValue;
+  }
+
+  export class FreeGame {
+    constructor(params: DomainFreeGameParams);
+    id(): string;
+    gameNumber(): number;
+    tablePlayerCount(): 3 | 4;
+    finishRank(): number;
+    point(): PointValue;
+  }
+}
+
+declare module '*src/domain/FreeSettlementResult.js' {
+  import type { AverageRank } from '*src/domain/AverageRank.js';
+  import type { PointAmount } from '*src/domain/PointAmount.js';
+  import type { PointValue } from '*src/domain/PointValue.js';
+
+  export class FreeSettlementResult {
+    gameCount(): number;
+    averageRank(): AverageRank | null;
+    totalPoints(): PointValue;
+    scoreAmount(): PointAmount;
+    chipAmount(): PointAmount;
+    autoTotalFee(): PointAmount;
+    appliedTotalFee(): PointAmount;
+    netBalance(): PointAmount;
+  }
+}
+
+declare module '*src/domain/FreeSession.js' {
+  import type { FreeGame, DomainFreeGameParams } from '*src/domain/FreeGame.js';
+  import type { FreeSettlementResult } from '*src/domain/FreeSettlementResult.js';
+
+  export interface DomainFreeSessionParams {
+    readonly id: string;
+    readonly date: string;
+    readonly freeRuleId: string;
+    readonly appliedRuleName: string;
+    readonly tablePlayerCount: 3 | 4;
+    readonly rate: number;
+    readonly chipPrice: number;
+    readonly gameFee: number;
+    readonly topPrizeFee: number;
+    readonly chipDelta?: number;
+    readonly manualTotalFee?: number | null;
+    readonly memo?: string;
+    readonly games?: readonly (FreeGame | DomainFreeGameParams)[];
+  }
+
+  export class FreeSession {
+    constructor(params: DomainFreeSessionParams);
+    id(): string;
+    date(): string;
+    tablePlayerCount(): 3 | 4;
+    settle(): FreeSettlementResult;
+  }
+}

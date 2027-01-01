@@ -1,5 +1,7 @@
 import type { Clock } from '../clock/Clock.js';
 import type { JsonRequestBody } from '../http/JsonRequestBody.js';
+import type { FreeRuleRepository } from '../repositories/FreeRuleRepository.js';
+import type { FreeSessionRepository } from '../repositories/FreeSessionRepository.js';
 import type { FriendRelationRepository } from '../repositories/FriendRelationRepository.js';
 import type { GameSessionRepository } from '../repositories/GameSessionRepository.js';
 import type { GuestClaimRepository } from '../repositories/GuestClaimRepository.js';
@@ -12,6 +14,8 @@ import {
   type AccountDetailsView,
   AccountProfileSnapshot,
 } from '../values/AccountProfileSnapshot.js';
+import type { FreeRuleItem } from '../values/FreeRuleSpec.js';
+import type { BootstrapFreeSessionItem } from '../values/FreeSessionSnapshot.js';
 import type { BootstrapFriendItem } from '../values/FriendRelationList.js';
 import type { BootstrapSessionItem } from '../values/GameSessionSnapshot.js';
 import type { BootstrapGuestClaimItem } from '../values/GuestClaimList.js';
@@ -29,6 +33,9 @@ export interface InitialUploadOutcome {
     readonly ruleCount: number;
     readonly sessionCount: number;
     readonly halfGameCount: number;
+    readonly freeRuleCount: number;
+    readonly freeSessionCount: number;
+    readonly freeGameCount: number;
   };
 }
 
@@ -40,6 +47,8 @@ export interface BootstrapOutcome {
   readonly guests: readonly GuestPlayerItem[];
   readonly rules: readonly ScoringRuleItem[];
   readonly sessions: readonly BootstrapSessionItem[];
+  readonly freeRules: readonly FreeRuleItem[];
+  readonly freeSessions: readonly BootstrapFreeSessionItem[];
   readonly friends: readonly BootstrapFriendItem[];
   readonly guestClaims: readonly BootstrapGuestClaimItem[];
   readonly pendingApprovalCount: number;
@@ -53,6 +62,8 @@ export class SyncService {
   private readonly guestPlayerRepository: GuestPlayerRepository;
   private readonly scoringRuleRepository: ScoringRuleRepository;
   private readonly gameSessionRepository: GameSessionRepository;
+  private readonly freeRuleRepository: FreeRuleRepository;
+  private readonly freeSessionRepository: FreeSessionRepository;
   private readonly friendRelationRepository: FriendRelationRepository;
   private readonly guestClaimRepository: GuestClaimRepository;
   private readonly syncRepository: SyncRepository;
@@ -67,6 +78,8 @@ export class SyncService {
     readonly guestPlayerRepository: GuestPlayerRepository;
     readonly scoringRuleRepository: ScoringRuleRepository;
     readonly gameSessionRepository: GameSessionRepository;
+    readonly freeRuleRepository: FreeRuleRepository;
+    readonly freeSessionRepository: FreeSessionRepository;
     readonly friendRelationRepository: FriendRelationRepository;
     readonly guestClaimRepository: GuestClaimRepository;
     readonly syncRepository: SyncRepository;
@@ -77,6 +90,8 @@ export class SyncService {
     this.guestPlayerRepository = dependencies.guestPlayerRepository;
     this.scoringRuleRepository = dependencies.scoringRuleRepository;
     this.gameSessionRepository = dependencies.gameSessionRepository;
+    this.freeRuleRepository = dependencies.freeRuleRepository;
+    this.freeSessionRepository = dependencies.freeSessionRepository;
     this.friendRelationRepository = dependencies.friendRelationRepository;
     this.guestClaimRepository = dependencies.guestClaimRepository;
     this.syncRepository = dependencies.syncRepository;
@@ -126,6 +141,10 @@ export class SyncService {
     const sessions = await this.gameSessionRepository.listVisibleActiveSessions(
       authenticatedUser.userId,
     );
+    const freeRules = await this.freeRuleRepository.listByOwner(authenticatedUser.userId);
+    const freeSessions = await this.freeSessionRepository.listActiveByOwner(
+      authenticatedUser.userId,
+    );
     const friends = await this.friendRelationRepository.listByUser(authenticatedUser.userId);
     const guestClaims = await this.guestClaimRepository.listByUser(authenticatedUser.userId);
 
@@ -134,6 +153,8 @@ export class SyncService {
       guests,
       rules,
       sessions,
+      freeRules,
+      freeSessions,
       friends: friends.toResponseItems(),
       guestClaims: guestClaims.toResponseItems(),
       pendingApprovalCount:
