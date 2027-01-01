@@ -1,4 +1,4 @@
-import { GameFormat, JanboStore, ScoringRuleList } from '../domain/index.js';
+import { FreeRuleList, GameFormat, JanboStore, ScoringRuleList } from '../domain/index.js';
 
 /**
  * 雀卓のクラウド認証・アカウント管理・台帳/対局/フレンド/引き継ぎ/対局共有 API 通信およびメタデータ同期を担うクライアントクラスである。
@@ -40,6 +40,10 @@ export class CloudSyncClient {
   #rulesMeta;
   /** @type {Map<string, object>} */
   #sessionsMeta;
+  /** @type {Map<string, object>} */
+  #freeRulesMeta;
+  /** @type {Map<string, object>} */
+  #freeSessionsMeta;
   /** @type {Array<object>} */
   #friends;
   /** @type {Array<object>} */
@@ -128,6 +132,8 @@ export class CloudSyncClient {
     this.#guestsMeta = new Map();
     this.#rulesMeta = new Map();
     this.#sessionsMeta = new Map();
+    this.#freeRulesMeta = new Map();
+    this.#freeSessionsMeta = new Map();
     this.#friends = [];
     this.#guestClaims = [];
     this.#refreshPromise = null;
@@ -364,6 +370,8 @@ export class CloudSyncClient {
     this.#guestsMeta.clear();
     this.#rulesMeta.clear();
     this.#sessionsMeta.clear();
+    this.#freeRulesMeta.clear();
+    this.#freeSessionsMeta.clear();
     this.#friends = [];
     this.#guestClaims = [];
     this.#lastBootstrapSyncedAt = null;
@@ -928,10 +936,21 @@ export class CloudSyncClient {
   }
 
   /**
-   * 初回ローカルデータ一式を `POST /api/v1/sync/initial-upload` へ冪等アップロードする。
+   * 初回ローカルデータ一式（セット関連およびフリー計算ルール・フリー対局を含む）を `POST /api/v1/sync/initial-upload` へ冪等アップロードする。
    * @param {import('../domain/JanboStore.js').JanboStore} store 送信元ローカルストア
    * @param {{ mutationId?: string }} [options] アップロードオプション
-   * @returns {Promise<{ mutationId: string, uploaded: { guestCount: number, ruleCount: number, sessionCount: number, halfGameCount: number } }>} アップロード結果
+   * @returns {Promise<{
+   *   mutationId: string,
+   *   uploaded: {
+   *     guestCount: number,
+   *     ruleCount: number,
+   *     sessionCount: number,
+   *     halfGameCount: number,
+   *     freeRuleCount?: number,
+   *     freeSessionCount?: number,
+   *     freeGameCount?: number
+   *   }
+   * }>} アップロード結果
    */
   async initialUpload(store, options = {}) {
     this.assertCloudAvailable();
@@ -974,6 +993,8 @@ export class CloudSyncClient {
       !Array.isArray(result.guests) ||
       !Array.isArray(result.rules) ||
       !Array.isArray(result.sessions) ||
+      (result.freeRules !== undefined && !Array.isArray(result.freeRules)) ||
+      (result.freeSessions !== undefined && !Array.isArray(result.freeSessions)) ||
       !Array.isArray(result.friends) ||
       !Array.isArray(result.guestClaims) ||
       !Number.isSafeInteger(result.pendingApprovalCount) ||
@@ -1008,36 +1029,139 @@ export class CloudSyncClient {
   }
 
   /**
-   * 端末内のローカルストアに初回ログイン統合確認が必要な既存データ（プレイヤー・対局・初期プリセット以外のルール変更）が存在するかを判定する。
-   * 初期状態（プレイヤー0人・対局0件・プリセット8種そのまま）のときのみ `false` を返す（`RULE-CLD-003`）。
+   * 端末内のローカルストアに初回ログイン統合確認が必要な既存データ（プレイヤー・セット対局・フリー対局・初期プリセット以外のルール変更）が存在するかを判定する。
+   * 初期状態（プレイヤー0人・セット対局0件・フリー対局0件・セットプリセット8種およびフリープリセット3種そのまま）のときのみ `false` を返す（`RULE-CLD-003`）。
    * @param {import('../domain/JanboStore.js').JanboStore} store 判定対象のローカルストア
    * @returns {boolean} 既存ローカルデータが存在すれば `true`
    */
   hasLocalUserData(store) {
-    if (!store || typeof store.players !== 'function' || typeof store.rules !== 'function' || typeof store.sessions !== 'function') {
+    if (
+      !store ||
+      typeof store.players !== 'function' ||
+      typeof store.rules !== 'function' ||
+      typeof store.sessions !== 'function' ||
+      typeof store.freeRules !== 'function' ||
+      typeof store.freeSessions !== 'function'
+    ) {
       throw new Error('ローカルデータ判定対象の JanboStore が不正である');
     }
-    if (store.players().count() > 0 || store.sessions().count() > 0) {
+    if (
+      store.players().count() > 0 ||
+      store.sessions().count() > 0 ||
+      store.freeSessions().count() > 0
+    ) {
       return true;
     }
     const defaultRules = new ScoringRuleList();
     defaultRules.loadPresets();
     const currentRuleRecords = store.rules().toRecords();
     const defaultRuleRecords = defaultRules.toRecords();
-    if (currentRuleRecords.length !== defaultRuleRecords.length) {
+    if (
+      currentRuleRecords.length !== defaultRuleRecords.length ||
+      JSON.stringify(currentRuleRecords) !== JSON.stringify(defaultRuleRecords)
+    ) {
       return true;
     }
-    return JSON.stringify(currentRuleRecords) !== JSON.stringify(defaultRuleRecords);
+    const defaultFreeRules = new FreeRuleList();
+    defaultFreeRules.loadPresets();
+    const currentFreeRuleRecords = store.freeRules().toRecords();
+    const defaultFreeRuleRecords = defaultFreeRules.toRecords();
+    if (currentFreeRuleRecords.length !== defaultFreeRuleRecords.length) {
+      return true;
+    }
+    return JSON.stringify(currentFreeRuleRecords) !== JSON.stringify(defaultFreeRuleRecords);
   }
 
   /**
-   * ローカルの `JanboStore` 一式を `POST /api/v1/sync/initial-upload`（`InitialUploadPayload`）契約のリクエスト JSON へ変換する。
+   * 初回ログイン統合確認モーダル等で使用する端末内ローカルストアのデータ件数サマリーを返す（`RULE-CLD-003`）。
+   * セット対局件数・フリー対局件数および合算対局件数を含める。
+   * @param {import('../domain/JanboStore.js').JanboStore} store 集計対象のローカルストア
+   * @returns {{
+   *   playerCount: number,
+   *   ruleCount: number,
+   *   sessionCount: number,
+   *   freeRuleCount: number,
+   *   freeSessionCount: number,
+   *   totalSessionCount: number
+   * }} ローカル件数サマリー
+   */
+  summarizeLocalData(store) {
+    if (
+      !store ||
+      typeof store.players !== 'function' ||
+      typeof store.rules !== 'function' ||
+      typeof store.sessions !== 'function' ||
+      typeof store.freeRules !== 'function' ||
+      typeof store.freeSessions !== 'function'
+    ) {
+      throw new Error('ローカル件数サマリー対象の JanboStore が不正である');
+    }
+    const sessionCount = store.sessions().count();
+    const freeSessionCount = store.freeSessions().count();
+    return {
+      playerCount: store.players().count(),
+      ruleCount: store.rules().count(),
+      sessionCount,
+      freeRuleCount: store.freeRules().count(),
+      freeSessionCount,
+      totalSessionCount: sessionCount + freeSessionCount,
+    };
+  }
+
+  /**
+   * `GET /api/v1/sync/bootstrap` 応答からクラウド側データ件数サマリー（セット対局・フリー対局・合算対局件数を含む）を返す（`RULE-CLD-003`）。
+   * @param {object} bootstrap `getBootstrap()` 応答オブジェクト
+   * @returns {{
+   *   guestCount: number,
+   *   ruleCount: number,
+   *   sessionCount: number,
+   *   freeRuleCount: number,
+   *   freeSessionCount: number,
+   *   totalSessionCount: number
+   * }} クラウド件数サマリー
+   */
+  summarizeBootstrapData(bootstrap) {
+    if (
+      !bootstrap ||
+      typeof bootstrap !== 'object' ||
+      !Array.isArray(bootstrap.guests) ||
+      !Array.isArray(bootstrap.rules) ||
+      !Array.isArray(bootstrap.sessions) ||
+      (bootstrap.freeRules !== undefined && !Array.isArray(bootstrap.freeRules)) ||
+      (bootstrap.freeSessions !== undefined && !Array.isArray(bootstrap.freeSessions))
+    ) {
+      throw new Error('クラウド件数サマリー対象の bootstrap データが不正である');
+    }
+    const activeSessions = bootstrap.sessions.filter((s) => s && s.sessionStatus !== 'DELETED');
+    const freeRules = bootstrap.freeRules ?? [];
+    const freeSessions = (bootstrap.freeSessions ?? []).filter(
+      (fs) => fs && fs.sessionStatus !== 'DELETED'
+    );
+    return {
+      guestCount: bootstrap.guests.length,
+      ruleCount: bootstrap.rules.length,
+      sessionCount: activeSessions.length,
+      freeRuleCount: freeRules.length,
+      freeSessionCount: freeSessions.length,
+      totalSessionCount: activeSessions.length + freeSessions.length,
+    };
+  }
+
+  /**
+   * ローカルの `JanboStore` 一式（セット関連およびフリー計算ルール・フリー対局）を `POST /api/v1/sync/initial-upload`（`InitialUploadPayload`）契約のリクエスト JSON へ変換する。
    * @param {import('../domain/JanboStore.js').JanboStore} store 変換元ローカルストア
    * @param {string} [mutationId] 冪等更新識別子（省略時は自動採番）
    * @returns {object} `InitialUploadPayload` 互換オブジェクト
    */
   buildInitialUploadPayload(store, mutationId) {
-    if (!store || typeof store.players !== 'function' || typeof store.rules !== 'function' || typeof store.sessions !== 'function') {
+    if (
+      !store ||
+      typeof store.players !== 'function' ||
+      typeof store.rules !== 'function' ||
+      typeof store.sessions !== 'function' ||
+      typeof store.freeRules !== 'function' ||
+      typeof store.freeSessions !== 'function'
+    ) {
       throw new Error('アップロード変換対象の JanboStore が不正である');
     }
     const resolvedMutationId =
@@ -1126,12 +1250,44 @@ export class CloudSyncClient {
       });
     }
 
+    const freeRules = store.freeRules().toRecords();
+    const freeSessions = [];
+    for (const freeSession of store.freeSessions()) {
+      const bundle = freeSession.toStoreRecords();
+      const fsRec = bundle.freeSessionRecord;
+      const sortedFreeGames = [...bundle.freeGameRecords].sort(
+        (a, b) => a.gameNumber - b.gameNumber
+      );
+      freeSessions.push({
+        id: fsRec.id,
+        date: fsRec.date,
+        freeRuleId: fsRec.freeRuleId,
+        appliedRuleName: fsRec.appliedRuleName,
+        tablePlayerCount: fsRec.tablePlayerCount,
+        rate: fsRec.rate,
+        chipPrice: fsRec.chipPrice,
+        gameFee: fsRec.gameFee,
+        topPrizeFee: fsRec.topPrizeFee,
+        chipDelta: fsRec.chipDelta,
+        manualTotalFee: fsRec.manualTotalFee,
+        memo: fsRec.memo,
+        games: sortedFreeGames.map((gRec) => ({
+          id: gRec.id,
+          gameNumber: gRec.gameNumber,
+          finishRank: gRec.finishRank,
+          point: gRec.point,
+        })),
+      });
+    }
+
     return {
       mutationId: resolvedMutationId,
       selfPlayerId: store.selfPlayerId(),
       players,
       rules,
       sessions,
+      freeRules,
+      freeSessions,
     };
   }
 
@@ -1154,6 +1310,8 @@ export class CloudSyncClient {
       !Array.isArray(bootstrap.guests) ||
       !Array.isArray(bootstrap.rules) ||
       !Array.isArray(bootstrap.sessions) ||
+      (bootstrap.freeRules !== undefined && !Array.isArray(bootstrap.freeRules)) ||
+      (bootstrap.freeSessions !== undefined && !Array.isArray(bootstrap.freeSessions)) ||
       !Array.isArray(bootstrap.friends)
     ) {
       throw new Error('bootstrap データの必須構造が欠落している');
@@ -1320,10 +1478,40 @@ export class CloudSyncClient {
       settledTransfers.push(...converted.settledTransferRecords);
     }
 
+    const rawFreeRules = bootstrap.freeRules ?? [];
+    const sortedFreeRules = [...rawFreeRules]
+      .map((fr) => this.buildFreeRuleMetaRecord(fr))
+      .sort((a, b) => a.displayOrder - b.displayOrder);
+    const freeRuleRecords = sortedFreeRules.map((fr) => ({
+      id: fr.freeRuleId,
+      name: fr.ruleName,
+      tablePlayerCount: fr.tablePlayerCount,
+      isPreset: fr.isPreset,
+      rate: fr.pointRateAmount,
+      chipPrice: fr.chipRateAmount,
+      gameFee: fr.gameFeeAmount,
+      topPrizeFee: fr.topPrizeFeeAmount,
+    }));
+    if (freeRuleRecords.length === 0) {
+      const presetFreeRules = new FreeRuleList();
+      presetFreeRules.loadPresets();
+      freeRuleRecords.push(...presetFreeRules.toRecords());
+    }
+
+    const freeSessionRecords = [];
+    const freeGameRecords = [];
+    const rawFreeSessions = bootstrap.freeSessions ?? [];
+    for (let i = 0; i < rawFreeSessions.length; i += 1) {
+      const convertedFree = this.convertCloudFreeSessionToLocalRecords(rawFreeSessions[i]);
+      freeSessionRecords.push(convertedFree.freeSessionRecord);
+      freeGameRecords.push(...convertedFree.freeGameRecords);
+    }
+
     return JSON.stringify(
       {
         version: 1,
         currentSessionId: sessionRecords.length > 0 ? sessionRecords[0].id : null,
+        currentFreeSessionId: freeSessionRecords.length > 0 ? freeSessionRecords[0].id : null,
         selfPlayerId,
         players: [...playerById.values()],
         rules: ruleRecords,
@@ -1332,6 +1520,9 @@ export class CloudSyncClient {
         halfGames,
         halfGameEntries,
         settledTransfers,
+        freeRules: freeRuleRecords,
+        freeSessions: freeSessionRecords,
+        freeGames: freeGameRecords,
       },
       null,
       2
@@ -1405,6 +1596,51 @@ export class CloudSyncClient {
       throw new Error('gameSessionId は非空文字列である必要があります。');
     }
     const found = this.#sessionsMeta.get(gameSessionId.trim()) ?? null;
+    return found === null ? null : JSON.parse(JSON.stringify(found));
+  }
+
+  /**
+   * クラウド側のフリー計算ルール台帳メタデータ一覧を `displayOrder` 昇順のディープコピーで返す。
+   * @returns {Array<object>} フリー計算ルールメタデータ配列
+   */
+  freeRulesMeta() {
+    const items = [...this.#freeRulesMeta.values()].sort(
+      (a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)
+    );
+    return JSON.parse(JSON.stringify(items));
+  }
+
+  /**
+   * 指定フリー計算ルール ID のクラウドメタデータを返す。未保持時は `null` を返す。
+   * @param {string} freeRuleId フリー計算ルール ID
+   * @returns {object|null} フリー計算ルールメタデータまたは `null`
+   */
+  freeRuleMeta(freeRuleId) {
+    if (typeof freeRuleId !== 'string' || freeRuleId.trim().length === 0) {
+      throw new Error('freeRuleId は非空文字列である必要があります。');
+    }
+    const found = this.#freeRulesMeta.get(freeRuleId.trim()) ?? null;
+    return found === null ? null : JSON.parse(JSON.stringify(found));
+  }
+
+  /**
+   * クラウド側のフリー対局メタデータ一覧のディープコピーを返す。
+   * @returns {Array<object>} フリー対局メタデータ配列
+   */
+  freeSessionsMeta() {
+    return JSON.parse(JSON.stringify([...this.#freeSessionsMeta.values()]));
+  }
+
+  /**
+   * 指定フリー対局 ID のクラウドメタデータを返す。未保持時は `null` を返す。
+   * @param {string} freeSessionId フリー対局セッション ID
+   * @returns {object|null} フリー対局メタデータまたは `null`
+   */
+  freeSessionMeta(freeSessionId) {
+    if (typeof freeSessionId !== 'string' || freeSessionId.trim().length === 0) {
+      throw new Error('freeSessionId は非空文字列である必要があります。');
+    }
+    const found = this.#freeSessionsMeta.get(freeSessionId.trim()) ?? null;
     return found === null ? null : JSON.parse(JSON.stringify(found));
   }
 
@@ -1718,6 +1954,268 @@ export class CloudSyncClient {
   }
 
   /**
+   * フリー計算ルール応答項目（`FreeRuleItem`）を厳格検証しメタデータレコードを構築して返す。
+   * @param {unknown} freeRule フリー計算ルール応答項目
+   * @returns {object} 検証済みフリー計算ルールメタデータ
+   */
+  buildFreeRuleMetaRecord(freeRule) {
+    if (!freeRule || typeof freeRule !== 'object' || Array.isArray(freeRule)) {
+      throw new Error('フリー計算ルールメタデータの対象オブジェクトが不正です。');
+    }
+    if (typeof freeRule.freeRuleId !== 'string' || freeRule.freeRuleId.trim().length === 0) {
+      throw new Error('フリー計算ルールメタデータの freeRuleId が欠落または不正です。');
+    }
+    if (typeof freeRule.ruleName !== 'string' || freeRule.ruleName.trim().length === 0) {
+      throw new Error(`フリー計算ルールメタデータの ruleName が欠落または不正です: ${freeRule.freeRuleId}`);
+    }
+    if (freeRule.tablePlayerCount !== 3 && freeRule.tablePlayerCount !== 4) {
+      throw new Error(
+        `フリー計算ルールメタデータの tablePlayerCount が不正です: ${String(freeRule.tablePlayerCount)}`
+      );
+    }
+    if (typeof freeRule.isPreset !== 'boolean') {
+      throw new Error(`フリー計算ルールメタデータの isPreset が真偽値ではありません: ${freeRule.freeRuleId}`);
+    }
+    const nonNegativeIntFields = [
+      'pointRateAmount',
+      'chipRateAmount',
+      'gameFeeAmount',
+      'topPrizeFeeAmount',
+      'displayOrder',
+    ];
+    for (let i = 0; i < nonNegativeIntFields.length; i += 1) {
+      const key = nonNegativeIntFields[i];
+      if (!Number.isSafeInteger(freeRule[key]) || freeRule[key] < 0) {
+        throw new Error(
+          `フリー計算ルールメタデータの ${key} が不正です: ${String(freeRule[key])}`
+        );
+      }
+    }
+    if (!Number.isSafeInteger(freeRule.lockVersion) || freeRule.lockVersion < 1) {
+      throw new Error(
+        `フリー計算ルールメタデータの lockVersion が不正です: ${String(freeRule.lockVersion)}`
+      );
+    }
+    return JSON.parse(
+      JSON.stringify({
+        freeRuleId: freeRule.freeRuleId,
+        ruleName: freeRule.ruleName,
+        tablePlayerCount: freeRule.tablePlayerCount,
+        isPreset: freeRule.isPreset,
+        pointRateAmount: freeRule.pointRateAmount,
+        chipRateAmount: freeRule.chipRateAmount,
+        gameFeeAmount: freeRule.gameFeeAmount,
+        topPrizeFeeAmount: freeRule.topPrizeFeeAmount,
+        displayOrder: freeRule.displayOrder,
+        lockVersion: freeRule.lockVersion,
+      })
+    );
+  }
+
+  /**
+   * フリー計算ルール台帳レコード1件を厳格検証し `#freeRulesMeta` へ反映する。
+   * @param {object} freeRule フリー計算ルール応答項目
+   * @returns {object} 記録したフリー計算ルールメタデータのコピー
+   */
+  recordFreeRuleMeta(freeRule) {
+    const meta = this.buildFreeRuleMetaRecord(freeRule);
+    this.#freeRulesMeta.set(meta.freeRuleId, meta);
+    return JSON.parse(JSON.stringify(meta));
+  }
+
+  /**
+   * クラウドフリー対局スナップショット（`BootstrapFreeSessionItem`）の全必須項目・区分値・配下フリー半荘を暗黙補完なしで厳格検証し、
+   * メタデータオブジェクトを構築して返す。`sessionStatus !== 'ACTIVE'` や必須項目欠落時は即座に例外を送出する。
+   * @param {unknown} cloudFreeSession クラウドフリー対局スナップショット
+   * @returns {object} 検証済みフリー対局メタデータ
+   */
+  buildFreeSessionMetaRecord(cloudFreeSession) {
+    if (
+      !cloudFreeSession ||
+      typeof cloudFreeSession !== 'object' ||
+      Array.isArray(cloudFreeSession)
+    ) {
+      throw new Error('フリー対局メタデータの対象オブジェクトが不正です。');
+    }
+    if (
+      typeof cloudFreeSession.freeSessionId !== 'string' ||
+      cloudFreeSession.freeSessionId.trim().length === 0
+    ) {
+      throw new Error('フリー対局メタデータの freeSessionId が欠落または不正です。');
+    }
+    if (
+      typeof cloudFreeSession.ownerUserId !== 'string' ||
+      cloudFreeSession.ownerUserId.trim().length === 0
+    ) {
+      throw new Error(
+        `フリー対局メタデータの ownerUserId が欠落または不正です: ${cloudFreeSession.freeSessionId}`
+      );
+    }
+    if (
+      typeof cloudFreeSession.gameDate !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(cloudFreeSession.gameDate)
+    ) {
+      throw new Error(
+        `フリー対局メタデータの gameDate が欠落または不正です: ${cloudFreeSession.freeSessionId}`
+      );
+    }
+    if (
+      typeof cloudFreeSession.freeRuleId !== 'string' ||
+      cloudFreeSession.freeRuleId.trim().length === 0
+    ) {
+      throw new Error(
+        `フリー対局メタデータの freeRuleId が欠落または不正です: ${cloudFreeSession.freeSessionId}`
+      );
+    }
+    if (
+      typeof cloudFreeSession.appliedRuleName !== 'string' ||
+      cloudFreeSession.appliedRuleName.trim().length === 0
+    ) {
+      throw new Error(
+        `フリー対局メタデータの appliedRuleName が欠落または不正です: ${cloudFreeSession.freeSessionId}`
+      );
+    }
+    const tablePlayerCount = cloudFreeSession.appliedTablePlayerCount;
+    if (tablePlayerCount !== 3 && tablePlayerCount !== 4) {
+      throw new Error(
+        `フリー対局メタデータの appliedTablePlayerCount が不正です: ${String(tablePlayerCount)}`
+      );
+    }
+    const nonNegativeIntFields = [
+      'pointRateAmount',
+      'chipRateAmount',
+      'gameFeeAmount',
+      'topPrizeFeeAmount',
+    ];
+    for (let i = 0; i < nonNegativeIntFields.length; i += 1) {
+      const key = nonNegativeIntFields[i];
+      if (!Number.isSafeInteger(cloudFreeSession[key]) || cloudFreeSession[key] < 0) {
+        throw new Error(
+          `フリー対局メタデータの ${key} が不正です: ${String(cloudFreeSession[key])}`
+        );
+      }
+    }
+    if (!Number.isSafeInteger(cloudFreeSession.chipDeltaCount)) {
+      throw new Error(
+        `フリー対局メタデータの chipDeltaCount が不正です: ${String(cloudFreeSession.chipDeltaCount)}`
+      );
+    }
+    if (
+      cloudFreeSession.manualTotalFeeAmount !== null &&
+      (!Number.isSafeInteger(cloudFreeSession.manualTotalFeeAmount) ||
+        cloudFreeSession.manualTotalFeeAmount < 0)
+    ) {
+      throw new Error(
+        `フリー対局メタデータの manualTotalFeeAmount が不正です: ${String(cloudFreeSession.manualTotalFeeAmount)}`
+      );
+    }
+    if (typeof cloudFreeSession.memoText !== 'string') {
+      throw new Error(
+        `フリー対局メタデータの memoText が文字列ではありません: ${cloudFreeSession.freeSessionId}`
+      );
+    }
+    if (cloudFreeSession.sessionStatus !== 'ACTIVE') {
+      throw new Error(
+        `有効（ACTIVE）以外のフリー対局スナップショットは反映できません: status=${String(cloudFreeSession.sessionStatus)}`
+      );
+    }
+    if (
+      cloudFreeSession.deletedDatetime !== undefined &&
+      cloudFreeSession.deletedDatetime !== null &&
+      typeof cloudFreeSession.deletedDatetime !== 'string'
+    ) {
+      throw new Error(
+        `フリー対局メタデータの deletedDatetime が不正です: ${cloudFreeSession.freeSessionId}`
+      );
+    }
+    if (!Number.isSafeInteger(cloudFreeSession.lockVersion) || cloudFreeSession.lockVersion < 1) {
+      throw new Error(
+        `フリー対局メタデータの lockVersion が不正です: ${String(cloudFreeSession.lockVersion)}`
+      );
+    }
+    if (!Array.isArray(cloudFreeSession.games)) {
+      throw new Error(
+        `フリー対局メタデータの games が配列ではありません: ${cloudFreeSession.freeSessionId}`
+      );
+    }
+
+    const seenGameIds = new Set();
+    const seenGameNos = new Set();
+    for (let i = 0; i < cloudFreeSession.games.length; i += 1) {
+      const g = cloudFreeSession.games[i];
+      if (
+        !g ||
+        typeof g !== 'object' ||
+        Array.isArray(g) ||
+        !Number.isSafeInteger(g.halfGameNo) ||
+        g.halfGameNo < 1 ||
+        typeof g.freeGameId !== 'string' ||
+        g.freeGameId.trim().length === 0 ||
+        !Number.isSafeInteger(g.finishRankNo) ||
+        g.finishRankNo < 1 ||
+        g.finishRankNo > tablePlayerCount ||
+        !Number.isSafeInteger(g.directPointTenth) ||
+        !Number.isSafeInteger(g.lockVersion) ||
+        g.lockVersion < 1
+      ) {
+        throw new Error(
+          `フリー対局メタデータの半荘構造が不正です: session=${cloudFreeSession.freeSessionId}, index=${i}`
+        );
+      }
+      if (seenGameIds.has(g.freeGameId)) {
+        throw new Error(`フリー対局メタデータの freeGameId が重複しています: ${g.freeGameId}`);
+      }
+      if (seenGameNos.has(g.halfGameNo)) {
+        throw new Error(`フリー対局メタデータの halfGameNo が重複しています: ${g.halfGameNo}`);
+      }
+      seenGameIds.add(g.freeGameId);
+      seenGameNos.add(g.halfGameNo);
+    }
+
+    return {
+      freeSessionId: cloudFreeSession.freeSessionId,
+      ownerUserId: cloudFreeSession.ownerUserId,
+      gameDate: cloudFreeSession.gameDate,
+      freeRuleId: cloudFreeSession.freeRuleId,
+      appliedRuleName: cloudFreeSession.appliedRuleName,
+      appliedTablePlayerCount: tablePlayerCount,
+      pointRateAmount: cloudFreeSession.pointRateAmount,
+      chipRateAmount: cloudFreeSession.chipRateAmount,
+      gameFeeAmount: cloudFreeSession.gameFeeAmount,
+      topPrizeFeeAmount: cloudFreeSession.topPrizeFeeAmount,
+      chipDeltaCount: cloudFreeSession.chipDeltaCount,
+      manualTotalFeeAmount: cloudFreeSession.manualTotalFeeAmount,
+      memoText: cloudFreeSession.memoText,
+      sessionStatus: cloudFreeSession.sessionStatus,
+      lockVersion: cloudFreeSession.lockVersion,
+      gameCount: cloudFreeSession.games.length,
+    };
+  }
+
+  /**
+   * クラウドフリー対局スナップショット（`BootstrapFreeSessionItem`）からメタデータを厳格検証して抽出し `#freeSessionsMeta` へ反映する。
+   * @param {object} cloudFreeSession クラウドフリー対局スナップショット
+   * @returns {object} 記録したフリー対局メタデータのコピー
+   */
+  recordFreeSessionMeta(cloudFreeSession) {
+    const meta = this.buildFreeSessionMetaRecord(cloudFreeSession);
+    this.#freeSessionsMeta.set(meta.freeSessionId, meta);
+    return JSON.parse(JSON.stringify(meta));
+  }
+
+  /**
+   * 論理削除確定や `410 Gone` 時に対象フリー対局のメタデータを `#freeSessionsMeta` から除去する。
+   * @param {string} freeSessionId 除去対象のフリー対局セッション ID
+   * @returns {boolean} メタデータが存在し除去された場合 `true`
+   */
+  removeFreeSessionMeta(freeSessionId) {
+    if (typeof freeSessionId !== 'string' || freeSessionId.trim().length === 0) {
+      throw new Error('freeSessionId は非空文字列である必要があります。');
+    }
+    return this.#freeSessionsMeta.delete(freeSessionId.trim());
+  }
+
+  /**
    * `GET /api/v1/sync/bootstrap` の応答一式から全クラウドメタデータを一括同期する。
    * @param {object} bootstrap `getBootstrap()` 応答オブジェクト
    */
@@ -1733,6 +2231,16 @@ export class CloudSyncClient {
     this.#sessionsMeta.clear();
     for (let i = 0; i < bootstrap.sessions.length; i += 1) {
       this.recordSessionMeta(bootstrap.sessions[i]);
+    }
+    this.#freeRulesMeta.clear();
+    const freeRules = bootstrap.freeRules ?? [];
+    for (let i = 0; i < freeRules.length; i += 1) {
+      this.recordFreeRuleMeta(freeRules[i]);
+    }
+    this.#freeSessionsMeta.clear();
+    const freeSessions = bootstrap.freeSessions ?? [];
+    for (let i = 0; i < freeSessions.length; i += 1) {
+      this.recordFreeSessionMeta(freeSessions[i]);
     }
     this.#friends = JSON.parse(JSON.stringify(bootstrap.friends));
     this.#guestClaims = JSON.parse(JSON.stringify(bootstrap.guestClaims));
@@ -2161,6 +2669,7 @@ export class CloudSyncClient {
     const nextPayload = {
       version: 1,
       currentSessionId: currentData.currentSessionId ?? sessionId,
+      currentFreeSessionId: currentData.currentFreeSessionId ?? null,
       selfPlayerId: currentData.selfPlayerId ?? null,
       players: [...playerById.values()],
       rules: ruleRecords,
@@ -2181,6 +2690,9 @@ export class CloudSyncClient {
         ...currentData.settledTransfers.filter((tr) => tr.sessionId !== sessionId),
         ...converted.settledTransferRecords,
       ],
+      freeRules: currentData.freeRules ?? [],
+      freeSessions: currentData.freeSessions ?? [],
+      freeGames: currentData.freeGames ?? [],
     };
 
     store.importJson(JSON.stringify(nextPayload), { confirmed: true });
@@ -2213,6 +2725,291 @@ export class CloudSyncClient {
       return true;
     }
     return false;
+  }
+
+  /**
+   * 単一のクラウドフリー対局スナップショット（`BootstrapFreeSessionItem`）を、ローカル `JanboStore` 互換の2ストアレコード群へ変換する。
+   * @param {object} cloudFreeSession クラウド単一フリー対局スナップショット
+   * @returns {{ freeSessionRecord: object, freeGameRecords: Array<object> }} 変換済みローカルレコード群
+   */
+  convertCloudFreeSessionToLocalRecords(cloudFreeSession) {
+    this.buildFreeSessionMetaRecord(cloudFreeSession);
+    const freeSessionId = cloudFreeSession.freeSessionId;
+    const sortedGames = [...cloudFreeSession.games].sort((a, b) => a.halfGameNo - b.halfGameNo);
+    const freeGameRecords = sortedGames.map((g) => ({
+      id: g.freeGameId,
+      freeSessionId,
+      gameNumber: g.halfGameNo,
+      finishRank: g.finishRankNo,
+      point: g.directPointTenth === 0 ? 0 : g.directPointTenth / 10,
+    }));
+    const freeSessionRecord = {
+      id: freeSessionId,
+      date: cloudFreeSession.gameDate,
+      freeRuleId: cloudFreeSession.freeRuleId,
+      appliedRuleName: cloudFreeSession.appliedRuleName,
+      tablePlayerCount: cloudFreeSession.appliedTablePlayerCount,
+      rate: cloudFreeSession.pointRateAmount,
+      chipPrice: cloudFreeSession.chipRateAmount,
+      gameFee: cloudFreeSession.gameFeeAmount,
+      topPrizeFee: cloudFreeSession.topPrizeFeeAmount,
+      chipDelta: Object.is(cloudFreeSession.chipDeltaCount, -0)
+        ? 0
+        : cloudFreeSession.chipDeltaCount,
+      manualTotalFee: cloudFreeSession.manualTotalFeeAmount,
+      memo: cloudFreeSession.memoText,
+    };
+    return {
+      freeSessionRecord,
+      freeGameRecords,
+    };
+  }
+
+  /**
+   * サーバーから取得した単一フリー対局スナップショット（`BootstrapFreeSessionItem`）を、
+   * 既存のセット対局データおよび他フリー対局と整合させたままローカル `JanboStore` へ2段階検証付きで反映し、`#freeSessionsMeta` を最新化する。
+   * @param {import('../domain/JanboStore.js').JanboStore} store 反映先ローカルストア
+   * @param {object} cloudFreeSession クラウド単一フリー対局スナップショット
+   * @returns {{ freeSessionId: string, lockVersion: number }} 反映結果
+   */
+  applyFreeSessionSnapshotToStore(store, cloudFreeSession) {
+    if (
+      !store ||
+      typeof store.exportJson !== 'function' ||
+      typeof store.importJson !== 'function'
+    ) {
+      throw new Error('反映先の JanboStore が不正です。');
+    }
+
+    const currentData = JSON.parse(store.exportJson());
+    const converted = this.convertCloudFreeSessionToLocalRecords(cloudFreeSession);
+    const freeSessionId = cloudFreeSession.freeSessionId;
+
+    const existingFreeSessions = Array.isArray(currentData.freeSessions)
+      ? currentData.freeSessions
+      : [];
+    const existingFreeGames = Array.isArray(currentData.freeGames) ? currentData.freeGames : [];
+
+    const nextFreeSessions = [];
+    let replaced = false;
+    for (let i = 0; i < existingFreeSessions.length; i += 1) {
+      if (existingFreeSessions[i].id === freeSessionId) {
+        nextFreeSessions.push(converted.freeSessionRecord);
+        replaced = true;
+      } else {
+        nextFreeSessions.push(existingFreeSessions[i]);
+      }
+    }
+    if (!replaced) {
+      nextFreeSessions.unshift(converted.freeSessionRecord);
+    }
+
+    const nextPayload = {
+      version: 1,
+      currentSessionId: currentData.currentSessionId ?? null,
+      currentFreeSessionId: currentData.currentFreeSessionId ?? freeSessionId,
+      selfPlayerId: currentData.selfPlayerId ?? null,
+      players: currentData.players,
+      rules: currentData.rules,
+      sessions: currentData.sessions,
+      sessionParticipants: currentData.sessionParticipants,
+      halfGames: currentData.halfGames,
+      halfGameEntries: currentData.halfGameEntries,
+      settledTransfers: currentData.settledTransfers,
+      freeRules: Array.isArray(currentData.freeRules) ? currentData.freeRules : [],
+      freeSessions: nextFreeSessions,
+      freeGames: [
+        ...existingFreeGames.filter((fg) => fg.freeSessionId !== freeSessionId),
+        ...converted.freeGameRecords,
+      ],
+    };
+
+    store.importJson(JSON.stringify(nextPayload), { confirmed: true });
+    this.recordFreeSessionMeta(cloudFreeSession);
+
+    return {
+      freeSessionId,
+      lockVersion: cloudFreeSession.lockVersion,
+    };
+  }
+
+  /**
+   * 論理削除確定や `410 Gone` 時に、対象フリー対局をローカル `JanboStore` および `#freeSessionsMeta` から除去する。
+   * @param {import('../domain/JanboStore.js').JanboStore} store 対象ローカルストア
+   * @param {string} freeSessionId 除去対象のフリー対局セッション ID
+   * @returns {boolean} ローカルストアから削除された場合 `true`
+   */
+  removeFreeSessionFromStore(store, freeSessionId) {
+    if (
+      !store ||
+      typeof store.freeSessions !== 'function' ||
+      typeof store.removeFreeSession !== 'function'
+    ) {
+      throw new Error('操作対象の JanboStore が不正です。');
+    }
+    if (typeof freeSessionId !== 'string' || freeSessionId.trim().length === 0) {
+      throw new Error('freeSessionId は非空文字列である必要があります。');
+    }
+    const targetId = freeSessionId.trim();
+    this.#freeSessionsMeta.delete(targetId);
+    if (store.freeSessions().has(targetId)) {
+      store.removeFreeSession(targetId);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * クラウド `GET /api/v1/sync/bootstrap` 応答（セット関連および `freeRules`・`freeSessions`）をローカル `JanboStore` へ整合反映し、
+   * クラウドメタデータを同期する。`pendingMutationQueue` または `protectedFreeSessionIds` で未送信変更が保持されているフリー対局は、
+   * クラウド値で上書きせずローカルストア側の状態（ローカル編集・ローカル削除を含む）を保護する（`RULE-FREE-009` / `RULE-CLD-008`）。
+   * @param {import('../domain/JanboStore.js').JanboStore} store 反映先ローカルストア
+   * @param {object} bootstrap `GET /api/v1/sync/bootstrap` 応答オブジェクト
+   * @param {{
+   *   pendingMutationQueue?: { listForTargetType?: Function, list?: Function }|null,
+   *   protectedFreeSessionIds?: Iterable<string>|null,
+   *   preserveCurrentSelections?: boolean
+   * }} [options] 保護・選択維持オプション
+   * @returns {{
+   *   sessionCount: number,
+   *   freeRuleCount: number,
+   *   freeSessionCount: number,
+   *   protectedFreeSessionIds: string[]
+   * }} 同期反映結果
+   */
+  applyBootstrapToStore(store, bootstrap, options = {}) {
+    if (
+      !store ||
+      typeof store.exportJson !== 'function' ||
+      typeof store.importJson !== 'function'
+    ) {
+      throw new Error('反映先の JanboStore が不正です。');
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new Error('applyBootstrapToStore のオプションはオブジェクトである必要があります。');
+    }
+    const {
+      pendingMutationQueue = null,
+      protectedFreeSessionIds = null,
+      preserveCurrentSelections = false,
+    } = options;
+
+    if (
+      !bootstrap ||
+      typeof bootstrap !== 'object' ||
+      !Array.isArray(bootstrap.guestClaims) ||
+      !Number.isSafeInteger(bootstrap.pendingApprovalCount) ||
+      bootstrap.pendingApprovalCount < 0
+    ) {
+      throw new Error('bootstrap データの必須構造が欠落している');
+    }
+
+    const currentData = JSON.parse(store.exportJson());
+    const nextPayload = JSON.parse(this.buildLocalStoreJsonFromBootstrap(bootstrap));
+
+    /** @type {Set<string>} */
+    const protectedFreeIdSet = new Set();
+    /** @type {Set<string>} */
+    const pendingDeletedFreeIdSet = new Set();
+
+    if (pendingMutationQueue !== null && pendingMutationQueue !== undefined) {
+      if (
+        typeof pendingMutationQueue !== 'object' ||
+        (typeof pendingMutationQueue.listForTargetType !== 'function' &&
+          typeof pendingMutationQueue.list !== 'function')
+      ) {
+        throw new Error(
+          'pendingMutationQueue は listForTargetType または list メソッドを持つオブジェクトである必要があります。'
+        );
+      }
+      const pendingFreeItems =
+        typeof pendingMutationQueue.listForTargetType === 'function'
+          ? pendingMutationQueue.listForTargetType('free-session')
+          : pendingMutationQueue.list().filter((item) => item.targetType === 'free-session');
+      for (let i = 0; i < pendingFreeItems.length; i += 1) {
+        const item = pendingFreeItems[i];
+        protectedFreeIdSet.add(item.sessionId);
+        if (item.commandType === 'DELETE_SESSION') {
+          pendingDeletedFreeIdSet.add(item.sessionId);
+        }
+      }
+    }
+
+    if (protectedFreeSessionIds !== null && protectedFreeSessionIds !== undefined) {
+      for (const rawId of protectedFreeSessionIds) {
+        if (typeof rawId !== 'string' || rawId.trim().length === 0) {
+          throw new Error('protectedFreeSessionIds には非空文字列のみ指定できます。');
+        }
+        protectedFreeIdSet.add(rawId.trim());
+      }
+    }
+
+    if (protectedFreeIdSet.size > 0) {
+      const localFreeSessions = Array.isArray(currentData.freeSessions)
+        ? currentData.freeSessions
+        : [];
+      const localFreeGames = Array.isArray(currentData.freeGames) ? currentData.freeGames : [];
+      const localFreeSessionById = new Map();
+      for (let i = 0; i < localFreeSessions.length; i += 1) {
+        localFreeSessionById.set(localFreeSessions[i].id, localFreeSessions[i]);
+      }
+
+      const mergedFreeSessions = nextPayload.freeSessions.filter(
+        (fs) => !protectedFreeIdSet.has(fs.id)
+      );
+      const mergedFreeGames = nextPayload.freeGames.filter(
+        (fg) => !protectedFreeIdSet.has(fg.freeSessionId)
+      );
+
+      for (const protectedId of protectedFreeIdSet) {
+        const localSession = localFreeSessionById.get(protectedId) ?? null;
+        if (localSession !== null) {
+          mergedFreeSessions.unshift(localSession);
+          for (let i = 0; i < localFreeGames.length; i += 1) {
+            if (localFreeGames[i].freeSessionId === protectedId) {
+              mergedFreeGames.push(localFreeGames[i]);
+            }
+          }
+        } else if (!pendingDeletedFreeIdSet.has(protectedId)) {
+          // ローカルに存在せず削除キューもない保護対象は、bootstrap 側の最新をそのまま維持しない（既に除外済み）
+        }
+      }
+
+      nextPayload.freeSessions = mergedFreeSessions;
+      nextPayload.freeGames = mergedFreeGames;
+    }
+
+    if (
+      preserveCurrentSelections &&
+      currentData.currentSessionId &&
+      nextPayload.sessions.some((s) => s.id === currentData.currentSessionId)
+    ) {
+      nextPayload.currentSessionId = currentData.currentSessionId;
+    }
+
+    if (
+      preserveCurrentSelections &&
+      currentData.currentFreeSessionId &&
+      nextPayload.freeSessions.some((fs) => fs.id === currentData.currentFreeSessionId)
+    ) {
+      nextPayload.currentFreeSessionId = currentData.currentFreeSessionId;
+    } else if (
+      nextPayload.currentFreeSessionId !== null &&
+      !nextPayload.freeSessions.some((fs) => fs.id === nextPayload.currentFreeSessionId)
+    ) {
+      nextPayload.currentFreeSessionId =
+        nextPayload.freeSessions.length > 0 ? nextPayload.freeSessions[0].id : null;
+    }
+
+    store.importJson(JSON.stringify(nextPayload), { confirmed: true });
+    this.applyBootstrapMetadata(bootstrap);
+
+    return {
+      sessionCount: nextPayload.sessions.length,
+      freeRuleCount: nextPayload.freeRules.length,
+      freeSessionCount: nextPayload.freeSessions.length,
+      protectedFreeSessionIds: [...protectedFreeIdSet],
+    };
   }
 
   // =========================================================================
@@ -4139,5 +4936,468 @@ export class CloudSyncClient {
 
     const basePath = parsed.pathname.replace(/\/+$/, '');
     return `${wsProtocol}//${parsed.host}${basePath}/api/v1/sessions/${encodeURIComponent(targetId)}/ws?ticket=${encodeURIComponent(targetTicket)}`;
+  }
+
+  // =========================================================================
+  // Phase 5 API: フリー雀荘モード（フリー計算ルール CRUD・フリー対局 CRUD/更新）
+  // =========================================================================
+
+  /**
+   * クラウド REST API へ送信するフリー計算ルールペイロード（`createFreeRule` / `updateFreeRule` / `baseRule`）の全制約を厳格検証する（`RULE-FREE-002`）。
+   * 卓人数（`3` または `4`）、非空ルール名、および非負整数単価群を検証し、不正時は通信を行わず例外を送出する。
+   * @param {unknown} rulePayload 検証対象のフリー計算ルールペイロード
+   * @param {{ label?: string }} [options] 検証オプション
+   */
+  validateCloudFreeRulePayload(rulePayload, options = {}) {
+    const { label = 'フリー計算ルール' } = options;
+    if (!rulePayload || typeof rulePayload !== 'object' || Array.isArray(rulePayload)) {
+      throw new Error(`${label} パラメータはオブジェクトである必要があります。`);
+    }
+    if (
+      rulePayload.freeRuleId !== undefined &&
+      rulePayload.freeRuleId !== null &&
+      (typeof rulePayload.freeRuleId !== 'string' || rulePayload.freeRuleId.trim().length === 0)
+    ) {
+      throw new Error(`${label} の freeRuleId は非空文字列である必要があります。`);
+    }
+    if (typeof rulePayload.ruleName !== 'string' || rulePayload.ruleName.trim().length === 0) {
+      throw new Error(`${label} の ruleName は非空文字列である必要があります。`);
+    }
+    if (rulePayload.tablePlayerCount !== 3 && rulePayload.tablePlayerCount !== 4) {
+      throw new Error(
+        `${label} の tablePlayerCount は 3 または 4 である必要があります: ${String(rulePayload.tablePlayerCount)}`
+      );
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(rulePayload, 'isPreset') &&
+      rulePayload.isPreset !== undefined &&
+      typeof rulePayload.isPreset !== 'boolean'
+    ) {
+      throw new Error(`${label} の isPreset は真偽値である必要があります。`);
+    }
+    const nonNegativeIntFields = [
+      ['pointRateAmount', '換算単価'],
+      ['chipRateAmount', 'チップ単価'],
+      ['gameFeeAmount', 'ゲーム代単価'],
+      ['topPrizeFeeAmount', 'トップ賞単価'],
+    ];
+    for (let i = 0; i < nonNegativeIntFields.length; i += 1) {
+      const [key, fieldLabel] = nonNegativeIntFields[i];
+      if (!Number.isSafeInteger(rulePayload[key]) || rulePayload[key] < 0) {
+        throw new Error(
+          `${label} の ${fieldLabel}（${key}）は 0 以上の整数である必要があります: ${String(rulePayload[key])}`
+        );
+      }
+    }
+  }
+
+  /**
+   * 本人所有のフリー計算ルール台帳一覧（`GET /api/v1/free-rules`）を取得し `#freeRulesMeta` を同期する（`RULE-FREE-009`）。
+   * @returns {Promise<{ freeRules: Array<object> }>} フリー計算ルール一覧
+   */
+  async listFreeRules() {
+    this.assertCloudAvailable();
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: '/api/v1/free-rules',
+      requiresAuth: true,
+    });
+    if (!Array.isArray(result.freeRules)) {
+      throw new Error('フリー計算ルール一覧応答の形式が不正です。');
+    }
+    const validatedMetas = [];
+    for (let i = 0; i < result.freeRules.length; i += 1) {
+      validatedMetas.push(this.buildFreeRuleMetaRecord(result.freeRules[i]));
+    }
+    this.#freeRulesMeta.clear();
+    for (let i = 0; i < validatedMetas.length; i += 1) {
+      this.#freeRulesMeta.set(validatedMetas[i].freeRuleId, validatedMetas[i]);
+    }
+    return { freeRules: this.freeRulesMeta() };
+  }
+
+  /**
+   * 本人のフリー計算ルール台帳の先頭へ新規ルールを登録（`POST /api/v1/free-rules`）し `#freeRulesMeta` を同期する（`RULE-FREE-002` / `RULE-FREE-009`）。
+   * @param {object} rulePayload フリー計算ルール仕様オブジェクト
+   * @returns {Promise<{ freeRule: object }>} 作成されたフリー計算ルール
+   */
+  async createFreeRule(rulePayload) {
+    this.assertCloudAvailable();
+    this.validateCloudFreeRulePayload(rulePayload, { label: 'フリー計算ルール登録' });
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: '/api/v1/free-rules',
+      body: rulePayload,
+      requiresAuth: true,
+    });
+    if (!result.freeRule || typeof result.freeRule !== 'object') {
+      throw new Error('フリー計算ルール登録応答の形式が不正です。');
+    }
+    const validated = this.buildFreeRuleMetaRecord(result.freeRule);
+    for (const [id, existing] of this.#freeRulesMeta.entries()) {
+      if (id !== validated.freeRuleId && Number.isSafeInteger(existing.displayOrder)) {
+        existing.displayOrder += 1;
+      }
+    }
+    this.#freeRulesMeta.set(validated.freeRuleId, validated);
+    return { freeRule: JSON.parse(JSON.stringify(validated)) };
+  }
+
+  /**
+   * `LOCK_VERSION` 楽観ロック付きでフリー計算ルールを更新（`PATCH /api/v1/free-rules/:freeRuleId`）し `#freeRulesMeta` を同期する（`RULE-FREE-009`）。
+   * `409 Conflict` 応答に `details.freeRule` が含まれる場合は最新メタデータを同期したうえで明示エラーを送出する。
+   * @param {string} freeRuleId 更新対象フリー計算ルール ID
+   * @param {object} rulePayload 更新仕様オブジェクト（`baseVersion` 必須）
+   * @returns {Promise<{ freeRule: object }>} 更新後フリー計算ルール
+   */
+  async updateFreeRule(freeRuleId, rulePayload) {
+    this.assertCloudAvailable();
+    const targetId = typeof freeRuleId === 'string' ? freeRuleId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('freeRuleId は非空文字列である必要があります。');
+    }
+    if (!rulePayload || typeof rulePayload !== 'object' || Array.isArray(rulePayload)) {
+      throw new Error('フリー計算ルール更新パラメータはオブジェクトである必要があります。');
+    }
+    if (!Number.isSafeInteger(rulePayload.baseVersion) || rulePayload.baseVersion < 1) {
+      throw new Error('フリー計算ルール更新の楽観ロックバージョンが不正です。');
+    }
+    this.validateCloudFreeRulePayload(rulePayload, { label: 'フリー計算ルール更新' });
+    try {
+      const result = await this.requestJson({
+        method: 'PATCH',
+        pathname: `/api/v1/free-rules/${encodeURIComponent(targetId)}`,
+        body: rulePayload,
+        requiresAuth: true,
+      });
+      if (!result.freeRule || typeof result.freeRule !== 'object') {
+        throw new Error('フリー計算ルール更新応答の形式が不正です。');
+      }
+      const recorded = this.recordFreeRuleMeta(result.freeRule);
+      return { freeRule: recorded };
+    } catch (err) {
+      if (
+        err &&
+        err.status === 409 &&
+        err.details &&
+        typeof err.details === 'object' &&
+        err.details.freeRule
+      ) {
+        this.recordFreeRuleMeta(err.details.freeRule);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * フリー計算ルールを台帳から物理削除（`DELETE /api/v1/free-rules/:freeRuleId`）し `#freeRulesMeta` から除去する（`RULE-FREE-002` / `RULE-FREE-009`）。
+   * @param {string} freeRuleId 削除対象フリー計算ルール ID
+   * @param {number|null} [baseVersion] 任意の楽観ロックバージョン
+   * @returns {Promise<{ deleted: true, freeRuleId: string }>} 削除確定結果
+   */
+  async deleteFreeRule(freeRuleId, baseVersion = null) {
+    this.assertCloudAvailable();
+    const targetId = typeof freeRuleId === 'string' ? freeRuleId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('freeRuleId は非空文字列である必要があります。');
+    }
+    if (baseVersion !== null && (!Number.isSafeInteger(baseVersion) || baseVersion < 1)) {
+      throw new Error('フリー計算ルール削除の楽観ロックバージョンが不正です。');
+    }
+    const body = baseVersion !== null ? { baseVersion } : undefined;
+    try {
+      const result = await this.requestJson({
+        method: 'DELETE',
+        pathname: `/api/v1/free-rules/${encodeURIComponent(targetId)}`,
+        body,
+        requiresAuth: true,
+      });
+      if (result.deleted !== true || result.freeRuleId !== targetId) {
+        throw new Error('フリー計算ルール削除応答の形式が不正です。');
+      }
+      this.#freeRulesMeta.delete(targetId);
+      return {
+        deleted: true,
+        freeRuleId: targetId,
+      };
+    } catch (err) {
+      if (
+        err &&
+        err.status === 409 &&
+        err.details &&
+        typeof err.details === 'object' &&
+        err.details.freeRule
+      ) {
+        this.recordFreeRuleMeta(err.details.freeRule);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * ログイン本人が所有する全 ACTIVE フリー対局一覧（`GET /api/v1/free-sessions`）を取得する（`RULE-FREE-009`）。
+   * `syncMetadata === true`（既定）時は全件検証後に `#freeSessionsMeta` を最新一覧へ同期し、
+   * `syncMetadata === false` 時は `#freeSessionsMeta` を変更せず厳格検証済みのコピーのみ返却する。
+   * @param {{ syncMetadata?: boolean }} [options] 取得オプション
+   * @returns {Promise<{ freeSessions: Array<object> }>} フリー対局一覧
+   */
+  async listFreeSessions(options = {}) {
+    this.assertCloudAvailable();
+    if (options !== null && typeof options !== 'object') {
+      throw new Error('listFreeSessions のオプションはオブジェクトである必要があります。');
+    }
+    const syncMetadata = options?.syncMetadata !== undefined ? options.syncMetadata : true;
+    if (typeof syncMetadata !== 'boolean') {
+      throw new Error(`syncMetadata は真偽値である必要があります: ${String(syncMetadata)}`);
+    }
+    const result = await this.requestJson({
+      method: 'GET',
+      pathname: '/api/v1/free-sessions',
+      requiresAuth: true,
+    });
+    if (!Array.isArray(result.freeSessions)) {
+      throw new Error('フリー対局一覧応答の形式が不正です。');
+    }
+    const validatedMetas = [];
+    for (let i = 0; i < result.freeSessions.length; i += 1) {
+      validatedMetas.push(this.buildFreeSessionMetaRecord(result.freeSessions[i]));
+    }
+    if (syncMetadata) {
+      this.#freeSessionsMeta.clear();
+      for (let i = 0; i < validatedMetas.length; i += 1) {
+        this.#freeSessionsMeta.set(validatedMetas[i].freeSessionId, validatedMetas[i]);
+      }
+    }
+    return { freeSessions: JSON.parse(JSON.stringify(result.freeSessions)) };
+  }
+
+  /**
+   * 単一フリー対局の詳細スナップショット（`GET /api/v1/free-sessions/:id`）を取得し `#freeSessionsMeta` を最新化する（`RULE-FREE-009`）。
+   * 対象フリー対局が論理削除済み（`410 Gone`）の場合は `#freeSessionsMeta` から除去したうえで `410` エラーを送出する。
+   * @param {string} freeSessionId 対象フリー対局セッション ID
+   * @returns {Promise<{ freeSession: object }>} フリー対局詳細
+   */
+  async getFreeSession(freeSessionId) {
+    this.assertCloudAvailable();
+    const targetId = typeof freeSessionId === 'string' ? freeSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('freeSessionId は非空文字列である必要があります。');
+    }
+    try {
+      const result = await this.requestJson({
+        method: 'GET',
+        pathname: `/api/v1/free-sessions/${encodeURIComponent(targetId)}`,
+        requiresAuth: true,
+      });
+      if (!result.freeSession || typeof result.freeSession !== 'object') {
+        throw new Error('フリー対局詳細応答の形式が不正です。');
+      }
+      this.recordFreeSessionMeta(result.freeSession);
+      return { freeSession: JSON.parse(JSON.stringify(result.freeSession)) };
+    } catch (err) {
+      if (err && err.status === 410) {
+        this.#freeSessionsMeta.delete(targetId);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * 新規クラウドフリー対局を `mutationId` 冪等で作成（`POST /api/v1/free-sessions`）し `#freeSessionsMeta` へ反映する（`RULE-FREE-009`）。
+   * @param {object} command フリー対局作成コマンドオブジェクト
+   * @returns {Promise<{ mutationId: string, freeSession: object }>} 作成確定結果
+   */
+  async createFreeSession(command) {
+    this.assertCloudAvailable();
+    if (!command || typeof command !== 'object' || Array.isArray(command)) {
+      throw new Error('フリー対局作成パラメータはオブジェクトである必要があります。');
+    }
+    if (typeof command.gameDate !== 'string' || command.gameDate.trim().length === 0) {
+      throw new Error('フリー対局作成の gameDate は必須です。');
+    }
+    if (typeof command.freeRuleId !== 'string' || command.freeRuleId.trim().length === 0) {
+      throw new Error('フリー対局作成の freeRuleId は必須です。');
+    }
+    if (command.baseRule !== undefined && command.baseRule !== null) {
+      this.validateCloudFreeRulePayload(command.baseRule, { label: 'baseRule' });
+    }
+    const mutationId =
+      typeof command.mutationId === 'string' && command.mutationId.trim().length > 0
+        ? command.mutationId.trim()
+        : this.generateMutationId();
+    const payload = {
+      ...command,
+      mutationId,
+    };
+    const result = await this.requestJson({
+      method: 'POST',
+      pathname: '/api/v1/free-sessions',
+      body: payload,
+      requiresAuth: true,
+    });
+    if (
+      typeof result.mutationId !== 'string' ||
+      !result.freeSession ||
+      typeof result.freeSession !== 'object'
+    ) {
+      throw new Error('フリー対局作成応答の形式が不正です。');
+    }
+    this.recordFreeSessionMeta(result.freeSession);
+    return JSON.parse(JSON.stringify(result));
+  }
+
+  /**
+   * フリー対局更新コマンド（`POST /api/v1/free-sessions/:id/mutations`）を `baseVersion`・`mutationId` 付きで送信する（`RULE-FREE-009`）。
+   * - `409 Conflict`（バージョン競合）受信時は `RULE-CLD-009` に従い `#freeSessionsMeta` を自動上書きせず、
+   *   最新スナップショット（応答未同梱時は `GET /api/v1/free-sessions/:id` で取得）を `err.details.freeSession` / `err.details.latestSnapshot` へ格納して送出する。
+   * - `410 Gone`（論理削除済み）受信時は `#freeSessionsMeta` から除去したうえで `410` エラーを送出する。
+   * @param {string} freeSessionId 対象フリー対局セッション ID
+   * @param {{
+   *   mutationId?: string,
+   *   baseVersion: number,
+   *   commandType: string,
+   *   payload?: object|null
+   * }} command 更新コマンド
+   * @returns {Promise<object>} 更新確定結果または論理削除確定結果
+   */
+  async mutateFreeSession(freeSessionId, command) {
+    this.assertCloudAvailable();
+    const targetId = typeof freeSessionId === 'string' ? freeSessionId.trim() : '';
+    if (targetId.length === 0) {
+      throw new Error('freeSessionId は非空文字列である必要があります。');
+    }
+    if (!command || typeof command !== 'object' || Array.isArray(command)) {
+      throw new Error('フリー対局更新コマンドはオブジェクトである必要があります。');
+    }
+    const commandType =
+      typeof command.commandType === 'string' ? command.commandType.trim() : '';
+    if (commandType.length === 0) {
+      throw new Error('commandType は非空文字列である必要があります。');
+    }
+    if (!Number.isSafeInteger(command.baseVersion) || command.baseVersion < 1) {
+      throw new Error('フリー対局更新の baseVersion は 1 以上の整数である必要があります。');
+    }
+    const mutationId =
+      typeof command.mutationId === 'string' && command.mutationId.trim().length > 0
+        ? command.mutationId.trim()
+        : this.generateMutationId();
+
+    const body = {
+      mutationId,
+      baseVersion: command.baseVersion,
+      commandType,
+    };
+    if (command.payload !== undefined && command.payload !== null) {
+      if (typeof command.payload !== 'object' || Array.isArray(command.payload)) {
+        throw new Error('payload はオブジェクトまたは null である必要があります。');
+      }
+      if (
+        commandType === 'UPDATE_SETTINGS' &&
+        command.payload.baseRule !== undefined &&
+        command.payload.baseRule !== null
+      ) {
+        this.validateCloudFreeRulePayload(command.payload.baseRule, {
+          label: 'UPDATE_SETTINGS の baseRule',
+        });
+      }
+      body.payload = command.payload;
+    }
+
+    let result;
+    try {
+      result = await this.requestJson({
+        method: 'POST',
+        pathname: `/api/v1/free-sessions/${encodeURIComponent(targetId)}/mutations`,
+        body,
+        requiresAuth: true,
+      });
+    } catch (err) {
+      if (err && err.status === 410) {
+        this.#freeSessionsMeta.delete(targetId);
+        throw err;
+      }
+      if (err && err.status === 409) {
+        if (err.code === 'FREE_SESSION_ALREADY_DELETED') {
+          this.#freeSessionsMeta.delete(targetId);
+          throw err;
+        }
+        const details =
+          err.details && typeof err.details === 'object' && !Array.isArray(err.details)
+            ? err.details
+            : null;
+        let latestSnapshot =
+          details &&
+          details.freeSession &&
+          typeof details.freeSession === 'object' &&
+          !Array.isArray(details.freeSession)
+            ? details.freeSession
+            : details &&
+                details.latestSnapshot &&
+                typeof details.latestSnapshot === 'object' &&
+                !Array.isArray(details.latestSnapshot)
+              ? details.latestSnapshot
+              : null;
+
+        let fetchedFallback = false;
+        if (latestSnapshot === null && err.code === 'VERSION_CONFLICT') {
+          let fetched;
+          try {
+            fetched = await this.requestJson({
+              method: 'GET',
+              pathname: `/api/v1/free-sessions/${encodeURIComponent(targetId)}`,
+              requiresAuth: true,
+            });
+          } catch (fetchErr) {
+            if (fetchErr && fetchErr.status === 410) {
+              this.#freeSessionsMeta.delete(targetId);
+            }
+            throw fetchErr;
+          }
+          if (!fetched || !fetched.freeSession || typeof fetched.freeSession !== 'object') {
+            throw new Error('409 Conflict 後のフリー対局最新スナップショット取得応答が不正です。');
+          }
+          latestSnapshot = fetched.freeSession;
+          fetchedFallback = true;
+        }
+
+        if (latestSnapshot !== null) {
+          this.buildFreeSessionMetaRecord(latestSnapshot);
+          const snapshotCopy = JSON.parse(JSON.stringify(latestSnapshot));
+          err.details = {
+            ...(details ?? {}),
+            currentVersion: fetchedFallback
+              ? snapshotCopy.lockVersion
+              : details && Number.isSafeInteger(details.currentVersion)
+                ? details.currentVersion
+                : snapshotCopy.lockVersion,
+            latestSnapshot: snapshotCopy,
+            freeSession: JSON.parse(JSON.stringify(snapshotCopy)),
+          };
+        }
+        throw err;
+      }
+      throw err;
+    }
+
+    if (result.commandType === 'DELETE_SESSION' && result.deleted === true) {
+      if (
+        result.freeSessionId !== targetId ||
+        result.sessionStatus !== 'DELETED' ||
+        !Number.isSafeInteger(result.lockVersion)
+      ) {
+        throw new Error('フリー対局論理削除応答の形式が不正です。');
+      }
+      this.#freeSessionsMeta.delete(targetId);
+      return JSON.parse(JSON.stringify(result));
+    }
+    if (
+      !result.freeSession ||
+      typeof result.freeSession !== 'object' ||
+      !Number.isSafeInteger(result.lockVersion)
+    ) {
+      throw new Error('フリー対局更新応答の形式が不正です。');
+    }
+    this.recordFreeSessionMeta(result.freeSession);
+    return JSON.parse(JSON.stringify(result));
   }
 }

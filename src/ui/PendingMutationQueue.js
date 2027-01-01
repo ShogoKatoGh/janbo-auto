@@ -1,5 +1,12 @@
 /**
- * `POST /api/v1/sessions/:id/mutations` へキューイング可能な対局更新コマンド種別一覧である。
+ * `PendingMutationQueue` が扱う更新対象区分（セット対局またはフリー対局）である。
+ * 既存永続データで省略されている場合は既定値 `'session'` として後方互換読込する。
+ * @type {ReadonlySet<string>}
+ */
+const PENDING_MUTATION_ALLOWED_TARGET_TYPES = Object.freeze(new Set(['session', 'free-session']));
+
+/**
+ * `POST /api/v1/sessions/:id/mutations` へキューイング可能なセット対局更新コマンド種別一覧である。
  * @type {ReadonlySet<string>}
  */
 const PENDING_MUTATION_ALLOWED_COMMAND_TYPES = Object.freeze(
@@ -17,9 +24,26 @@ const PENDING_MUTATION_ALLOWED_COMMAND_TYPES = Object.freeze(
 );
 
 /**
- * 共有対局のオフライン未送信変更コマンド（`pendingMutations`）を端末内永続ストアへ FIFO 順序保持し、
+ * `POST /api/v1/free-sessions/:id/mutations` へキューイング可能なフリー対局更新コマンド種別一覧である。
+ * @type {ReadonlySet<string>}
+ */
+const PENDING_FREE_MUTATION_ALLOWED_COMMAND_TYPES = Object.freeze(
+  new Set([
+    'UPDATE_SETTINGS',
+    'UPDATE_RATES',
+    'UPDATE_CHIPS',
+    'UPDATE_MANUAL_TOTAL_FEE',
+    'ADD_FREE_GAME',
+    'UPDATE_FREE_GAME',
+    'DELETE_FREE_GAME',
+    'DELETE_SESSION',
+  ])
+);
+
+/**
+ * セット対局およびフリー対局のオフライン未送信変更コマンド（`pendingMutations`）を端末内永続ストアへ FIFO 順序保持し、
  * 再接続時の順次送信・一時障害時の未同期保持・`409 Conflict` 自動送信停止および2択競合解決を担うキュー一覧クラスである。
- * `RULE-CLD-008`・`RULE-CLD-009`・`RULE-CMN-005` に従い、読込破損・書込失敗・永久エラーを暗黙補完や握り潰しせず明示エラーとして扱う。
+ * `RULE-CLD-008`・`RULE-CLD-009`・`RULE-FREE-009`・`RULE-CMN-005` に従い、読込破損・書込失敗・永久エラーを暗黙補完や握り潰しせず明示エラーとして扱う。
  */
 export class PendingMutationQueue {
   /** @type {{ getItem: Function, setItem: Function, removeItem?: Function }|null} */
@@ -28,11 +52,11 @@ export class PendingMutationQueue {
   #storageKey;
   /** @type {() => string} */
   #clock;
-  /** @type {Array<{ mutationId: string, sessionId: string, baseVersion: number, commandType: string, payload: object|null, enqueuedAt: string }>} */
+  /** @type {Array<{ targetType: 'session'|'free-session', mutationId: string, sessionId: string, baseVersion: number, commandType: string, payload: object|null, enqueuedAt: string }>} */
   #items;
-  /** @type {{ mutation: object, serverVersion: number, latestSession: object, message: string, code: string }|null} */
+  /** @type {{ targetType: 'session'|'free-session', mutation: object, serverVersion: number, latestSession: object, latestFreeSession?: object, message: string, code: string }|null} */
   #conflict;
-  /** @type {{ mutation: object, status: number, code: string, message: string, details: unknown, permanent: boolean }|null} */
+  /** @type {{ targetType: 'session'|'free-session', mutation: object, status: number, code: string, message: string, details: unknown, permanent: boolean }|null} */
   #lastError;
   /** @type {boolean} */
   #flushing;
@@ -136,22 +160,50 @@ export class PendingMutationQueue {
   }
 
   /**
-   * 変更コマンド1件の必須項目・型・区分値を検証し、外部参照から隔離されたディープコピーを返す。
-   * 不正値や欠落がある場合は暗黙補完せず明示エラーを送出する。
+   * 変更コマンド1件の必須項目・型・対象区分・コマンド種別を検証し、外部参照から隔離されたディープコピーを返す。
+   * `targetType` 省略時は既存セット対局互換として `'session'` を適用し、不正値や欠落がある場合は暗黙補完せず明示エラーを送出する。
    * @param {unknown} rawCommand 検証対象コマンド
    * @param {{ requireEnqueuedAt?: boolean }} [options] 検証オプション
-   * @returns {{ mutationId: string, sessionId: string, baseVersion: number, commandType: string, payload: object|null, enqueuedAt: string }} 正規化済みコマンド
+   * @returns {{ targetType: 'session'|'free-session', mutationId: string, sessionId: string, baseVersion: number, commandType: string, payload: object|null, enqueuedAt: string }} 正規化済みコマンド
    */
   normalizeCommand(rawCommand, options = {}) {
     const { requireEnqueuedAt = false } = options;
     if (rawCommand === null || typeof rawCommand !== 'object' || Array.isArray(rawCommand)) {
       throw new Error('未送信コマンドはオブジェクトである必要があります。');
     }
+    let targetType = 'session';
+    if (rawCommand.targetType !== undefined) {
+      if (
+        typeof rawCommand.targetType !== 'string' ||
+        !PENDING_MUTATION_ALLOWED_TARGET_TYPES.has(rawCommand.targetType.trim())
+      ) {
+        throw new Error(`未送信コマンドの targetType が未定義です: ${String(rawCommand.targetType)}`);
+      }
+      targetType = rawCommand.targetType.trim();
+    }
     const mutationId = typeof rawCommand.mutationId === 'string' ? rawCommand.mutationId.trim() : '';
     if (mutationId.length === 0) {
       throw new Error('未送信コマンドの mutationId は非空文字列である必要があります。');
     }
-    const sessionId = typeof rawCommand.sessionId === 'string' ? rawCommand.sessionId.trim() : '';
+    let rawSessionId = rawCommand.sessionId;
+    if (targetType === 'free-session' && rawCommand.freeSessionId !== undefined) {
+      if (
+        typeof rawCommand.freeSessionId !== 'string' ||
+        rawCommand.freeSessionId.trim().length === 0
+      ) {
+        throw new Error('未送信コマンドの freeSessionId は非空文字列である必要があります。');
+      }
+      const trimmedFreeSessionId = rawCommand.freeSessionId.trim();
+      if (rawSessionId === undefined) {
+        rawSessionId = trimmedFreeSessionId;
+      } else if (
+        typeof rawSessionId === 'string' &&
+        rawSessionId.trim() !== trimmedFreeSessionId
+      ) {
+        throw new Error('未送信コマンドの sessionId と freeSessionId が一致しません。');
+      }
+    }
+    const sessionId = typeof rawSessionId === 'string' ? rawSessionId.trim() : '';
     if (sessionId.length === 0) {
       throw new Error('未送信コマンドの sessionId は非空文字列である必要があります。');
     }
@@ -160,7 +212,11 @@ export class PendingMutationQueue {
     }
     const commandType =
       typeof rawCommand.commandType === 'string' ? rawCommand.commandType.trim() : '';
-    if (!PENDING_MUTATION_ALLOWED_COMMAND_TYPES.has(commandType)) {
+    const allowedCommands =
+      targetType === 'free-session'
+        ? PENDING_FREE_MUTATION_ALLOWED_COMMAND_TYPES
+        : PENDING_MUTATION_ALLOWED_COMMAND_TYPES;
+    if (!allowedCommands.has(commandType)) {
       throw new Error(`未送信コマンドの commandType が未定義です: ${String(rawCommand.commandType)}`);
     }
 
@@ -206,6 +262,7 @@ export class PendingMutationQueue {
     }
 
     return {
+      targetType,
       mutationId,
       sessionId,
       baseVersion: rawCommand.baseVersion,
@@ -219,14 +276,16 @@ export class PendingMutationQueue {
    * 変更コマンドを検証して FIFO キュー末尾へ追加し、端末内永続ストアへ即時保存する。
    * 保存に失敗した場合はメモリ上のキューを元状態へ戻し、例外をそのまま送出する。
    * @param {{
+   *   targetType?: 'session'|'free-session',
    *   mutationId: string,
-   *   sessionId: string,
+   *   sessionId?: string,
+   *   freeSessionId?: string,
    *   baseVersion: number,
    *   commandType: string,
    *   payload?: object|null,
    *   enqueuedAt?: string
    * }} command 追加する変更コマンド
-   * @returns {{ mutationId: string, sessionId: string, baseVersion: number, commandType: string, payload: object|null, enqueuedAt: string }} 追加されたコマンドのコピー
+   * @returns {{ targetType: 'session'|'free-session', mutationId: string, sessionId: string, baseVersion: number, commandType: string, payload: object|null, enqueuedAt: string }} 追加されたコマンドのコピー
    */
   enqueue(command) {
     const normalized = this.normalizeCommand(command, { requireEnqueuedAt: false });
@@ -255,21 +314,44 @@ export class PendingMutationQueue {
 
   /**
    * 指定対局セッションに属する未送信コマンド件数を返す。
+   * `targetType` を指定した場合は対象区分（`'session'` / `'free-session'`）も一致するもののみ集計する。
    * @param {string} sessionId 対局セッション ID
+   * @param {'session'|'free-session'|null} [targetType] 対象区分（省略時は全区分横断）
    * @returns {number} 該当セッションの未送信コマンド件数
    */
-  countForSession(sessionId) {
+  countForSession(sessionId, targetType = null) {
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error('sessionId は非空文字列である必要があります。');
+    }
+    if (targetType !== null && targetType !== undefined) {
+      if (
+        typeof targetType !== 'string' ||
+        !PENDING_MUTATION_ALLOWED_TARGET_TYPES.has(targetType)
+      ) {
+        throw new Error(`targetType が未定義です: ${String(targetType)}`);
+      }
     }
     const targetId = sessionId.trim();
     let total = 0;
     for (let i = 0; i < this.#items.length; i += 1) {
-      if (this.#items[i].sessionId === targetId) {
+      const item = this.#items[i];
+      if (
+        item.sessionId === targetId &&
+        (targetType === null || targetType === undefined || item.targetType === targetType)
+      ) {
         total += 1;
       }
     }
     return total;
+  }
+
+  /**
+   * 指定フリー対局セッションに属する未送信コマンド件数を返す。
+   * @param {string} freeSessionId フリー対局セッション ID
+   * @returns {number} 該当フリー対局の未送信コマンド件数
+   */
+  countForFreeSession(freeSessionId) {
+    return this.countForSession(freeSessionId, 'free-session');
   }
 
   /**
@@ -292,22 +374,65 @@ export class PendingMutationQueue {
   }
 
   /**
-   * 指定対局セッションに属する未送信コマンド一覧のディープコピー配列を FIFO 順で返す。
-   * @param {string} sessionId 対局セッション ID
-   * @returns {Array<object>} 該当セッションの未送信コマンド配列
+   * 指定対象区分（`'session'` または `'free-session'`）に属する未送信コマンド一覧を FIFO 順のディープコピーで返す。
+   * @param {'session'|'free-session'} targetType 対象区分
+   * @returns {Array<object>} 該当区分の未送信コマンド配列
    */
-  listForSession(sessionId) {
-    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
-      throw new Error('sessionId は非空文字列である必要があります。');
+  listForTargetType(targetType) {
+    if (
+      typeof targetType !== 'string' ||
+      !PENDING_MUTATION_ALLOWED_TARGET_TYPES.has(targetType)
+    ) {
+      throw new Error(`targetType が未定義です: ${String(targetType)}`);
     }
-    const targetId = sessionId.trim();
     const matched = [];
     for (let i = 0; i < this.#items.length; i += 1) {
-      if (this.#items[i].sessionId === targetId) {
+      if (this.#items[i].targetType === targetType) {
         matched.push(this.#items[i]);
       }
     }
     return JSON.parse(JSON.stringify(matched));
+  }
+
+  /**
+   * 指定対局セッションに属する未送信コマンド一覧のディープコピー配列を FIFO 順で返す。
+   * @param {string} sessionId 対局セッション ID
+   * @param {'session'|'free-session'|null} [targetType] 対象区分（省略時は全区分横断）
+   * @returns {Array<object>} 該当セッションの未送信コマンド配列
+   */
+  listForSession(sessionId, targetType = null) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      throw new Error('sessionId は非空文字列である必要があります。');
+    }
+    if (targetType !== null && targetType !== undefined) {
+      if (
+        typeof targetType !== 'string' ||
+        !PENDING_MUTATION_ALLOWED_TARGET_TYPES.has(targetType)
+      ) {
+        throw new Error(`targetType が未定義です: ${String(targetType)}`);
+      }
+    }
+    const targetId = sessionId.trim();
+    const matched = [];
+    for (let i = 0; i < this.#items.length; i += 1) {
+      const item = this.#items[i];
+      if (
+        item.sessionId === targetId &&
+        (targetType === null || targetType === undefined || item.targetType === targetType)
+      ) {
+        matched.push(item);
+      }
+    }
+    return JSON.parse(JSON.stringify(matched));
+  }
+
+  /**
+   * 指定フリー対局セッションに属する未送信コマンド一覧を FIFO 順のディープコピーで返す。
+   * @param {string} freeSessionId フリー対局セッション ID
+   * @returns {Array<object>} 該当フリー対局の未送信コマンド配列
+   */
+  listForFreeSession(freeSessionId) {
+    return this.listForSession(freeSessionId, 'free-session');
   }
 
   /**
@@ -329,7 +454,7 @@ export class PendingMutationQueue {
 
   /**
    * 現在の `409 Conflict` 競合状態のコピーを返す。競合なしの場合は `null` を返す。
-   * @returns {{ mutation: object, serverVersion: number, latestSession: object, message: string, code: string }|null} 競合状態
+   * @returns {{ targetType: 'session'|'free-session', mutation: object, serverVersion: number, latestSession: object, latestFreeSession?: object, message: string, code: string }|null} 競合状態
    */
   conflict() {
     return this.#conflict === null ? null : JSON.parse(JSON.stringify(this.#conflict));
@@ -337,7 +462,7 @@ export class PendingMutationQueue {
 
   /**
    * 直近の送信エラー状態（一時障害または永久エラー）のコピーを返す。エラーなし時は `null` を返す。
-   * @returns {{ mutation: object, status: number, code: string, message: string, details: unknown, permanent: boolean }|null} エラー状態
+   * @returns {{ targetType: 'session'|'free-session', mutation: object, status: number, code: string, message: string, details: unknown, permanent: boolean }|null} エラー状態
    */
   lastError() {
     return this.#lastError === null ? null : JSON.parse(JSON.stringify(this.#lastError));
@@ -386,25 +511,45 @@ export class PendingMutationQueue {
         : 'クラウド同期の送信に失敗しました。';
     const details = err && typeof err === 'object' && 'details' in err ? err.details : null;
 
+    const targetType = item && item.targetType === 'free-session' ? 'free-session' : 'session';
+
     if (status === 409 && details !== null && typeof details === 'object' && !Array.isArray(details)) {
       const serverVersion = Number.isSafeInteger(details.currentVersion)
         ? details.currentVersion
         : Number.isSafeInteger(details.serverVersion)
           ? details.serverVersion
           : null;
+      const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
       const latestSession =
-        details.session && typeof details.session === 'object' && !Array.isArray(details.session)
-          ? details.session
-          : details.latestSession &&
-              typeof details.latestSession === 'object' &&
-              !Array.isArray(details.latestSession)
-            ? details.latestSession
-            : null;
+        targetType === 'free-session'
+          ? isObj(details.freeSession)
+            ? details.freeSession
+            : isObj(details.latestSnapshot)
+              ? details.latestSnapshot
+              : isObj(details.latestFreeSession)
+                ? details.latestFreeSession
+                : isObj(details.latestSession)
+                  ? details.latestSession
+                  : isObj(details.session)
+                    ? details.session
+                    : null
+          : isObj(details.session)
+            ? details.session
+            : isObj(details.latestSession)
+              ? details.latestSession
+              : isObj(details.latestSnapshot)
+                ? details.latestSnapshot
+                : null;
       if (serverVersion !== null && serverVersion >= 1 && latestSession !== null) {
+        const snapshotCopy = JSON.parse(JSON.stringify(latestSession));
         this.#conflict = {
+          targetType,
           mutation: JSON.parse(JSON.stringify(item)),
           serverVersion,
-          latestSession: JSON.parse(JSON.stringify(latestSession)),
+          latestSession: snapshotCopy,
+          ...(targetType === 'free-session'
+            ? { latestFreeSession: JSON.parse(JSON.stringify(snapshotCopy)) }
+            : {}),
           message,
           code,
         };
@@ -415,6 +560,7 @@ export class PendingMutationQueue {
 
     const isTemporary = status === 0 || code === 'NETWORK_ERROR' || status >= 500;
     this.#lastError = {
+      targetType,
       mutation: JSON.parse(JSON.stringify(item)),
       status,
       code,
@@ -429,20 +575,20 @@ export class PendingMutationQueue {
   }
 
   /**
-   * 確定した先頭コマンドと同一セッションに属する後続コマンド群の `baseVersion` を確定後の最新バージョンへ繰り上げる。
+   * 確定した先頭コマンドと同一対象区分・同一セッションに属する後続コマンド群の `baseVersion` を確定後の最新バージョンへ繰り上げる。
    * 通常送信時は旧 `baseVersion` 一致分のみを、競合上書き解決時は確定前バージョン以下の後続分を繰り上げる。
    * @param {string} sessionId 対象対局セッション ID
    * @param {number} previousBaseVersion 確定コマンドの基準バージョン
    * @param {number} nextLockVersion サーバー確定後の最新 `lockVersion`
-   * @param {{ includeOlder?: boolean }} [options] 繰り上げ範囲オプション
+   * @param {{ includeOlder?: boolean, targetType?: 'session'|'free-session' }} [options] 繰り上げ範囲オプション
    */
   advanceSubsequentBaseVersions(sessionId, previousBaseVersion, nextLockVersion, options = {}) {
-    const { includeOlder = false } = options;
+    const { includeOlder = false, targetType = 'session' } = options;
     if (!Number.isSafeInteger(nextLockVersion) || nextLockVersion <= previousBaseVersion) {
       return;
     }
     for (let i = 0; i < this.#items.length; i += 1) {
-      if (this.#items[i].sessionId !== sessionId) {
+      if (this.#items[i].sessionId !== sessionId || this.#items[i].targetType !== targetType) {
         continue;
       }
       const shouldAdvance = includeOlder
@@ -455,13 +601,38 @@ export class PendingMutationQueue {
   }
 
   /**
-   * 未送信キューを先頭から FIFO 順でクラウドへ順次送信する（`RULE-CLD-008` / `RULE-CLD-009`）。
+   * コマンドの対象区分（`'session'` / `'free-session'`）に応じたクラウド更新 API メソッドを実行する。
+   * @param {{ mutateSession?: Function, mutateFreeSession?: Function }} cloudClient クライアント
+   * @param {{ targetType: 'session'|'free-session', sessionId: string, mutationId: string, baseVersion: number, commandType: string, payload: object|null }} item 送信対象コマンド
+   * @returns {Promise<object>} サーバー確定応答
+   */
+  async dispatchMutation(cloudClient, item) {
+    const commandPayload = {
+      mutationId: item.mutationId,
+      baseVersion: item.baseVersion,
+      commandType: item.commandType,
+      payload: item.payload,
+    };
+    if (item.targetType === 'free-session') {
+      if (typeof cloudClient.mutateFreeSession !== 'function') {
+        throw new Error('フリー対局の送信には mutateFreeSession メソッドを持つ cloudClient が必要です。');
+      }
+      return cloudClient.mutateFreeSession(item.sessionId, commandPayload);
+    }
+    if (typeof cloudClient.mutateSession !== 'function') {
+      throw new Error('セット対局の送信には mutateSession メソッドを持つ cloudClient が必要です。');
+    }
+    return cloudClient.mutateSession(item.sessionId, commandPayload);
+  }
+
+  /**
+   * 未送信キューを先頭から FIFO 順でクラウドへ順次送信する（`RULE-CLD-008` / `RULE-CLD-009` / `RULE-FREE-009`）。
    * - 既に競合状態または未解決の永久エラー状態にある場合は送信を行わず即停止する。
    * - 送信成功したコマンドのみキュー先頭から除去して永続化する。
    * - 通信断・5xx 時はコマンドを破棄せず保持し、`deferred` として一時停止する。
    * - `409 Conflict` 受信時は自動送信を即停止し、競合状態を保持して `conflict` を返す（自動上書き禁止）。
    * - `410 Gone` / `403 Forbidden` 等の永久エラー時は握り潰さず永久エラー状態を保持して `error` を返す。
-   * @param {{ mutateSession: Function }} cloudClient `CloudSyncClient` インスタンス
+   * @param {{ mutateSession?: Function, mutateFreeSession?: Function }} cloudClient `CloudSyncClient` インスタンス
    * @param {{
    *   onApplied?: (outcome: object, mutation: object) => void,
    *   onConflict?: (conflict: object) => void,
@@ -476,8 +647,14 @@ export class PendingMutationQueue {
    * }>} 送信実行結果
    */
   async flush(cloudClient, callbacks = {}) {
-    if (!cloudClient || typeof cloudClient.mutateSession !== 'function') {
-      throw new Error('flush には mutateSession メソッドを持つ cloudClient が必要です。');
+    if (
+      !cloudClient ||
+      (typeof cloudClient.mutateSession !== 'function' &&
+        typeof cloudClient.mutateFreeSession !== 'function')
+    ) {
+      throw new Error(
+        'flush には mutateSession または mutateFreeSession メソッドを持つ cloudClient が必要です。'
+      );
     }
     if (callbacks === null || typeof callbacks !== 'object' || Array.isArray(callbacks)) {
       throw new Error('flush の callbacks はオブジェクトである必要があります。');
@@ -514,12 +691,7 @@ export class PendingMutationQueue {
         const headCopy = JSON.parse(JSON.stringify(head));
         let outcome;
         try {
-          outcome = await cloudClient.mutateSession(head.sessionId, {
-            mutationId: head.mutationId,
-            baseVersion: head.baseVersion,
-            commandType: head.commandType,
-            payload: head.payload,
-          });
+          outcome = await this.dispatchMutation(cloudClient, head);
         } catch (err) {
           const classified = this.classifyAndRecordError(err, headCopy);
           if (classified.kind === 'conflict') {
@@ -560,7 +732,9 @@ export class PendingMutationQueue {
           outcome.deleted !== true &&
           Number.isSafeInteger(outcome.lockVersion)
         ) {
-          this.advanceSubsequentBaseVersions(head.sessionId, head.baseVersion, outcome.lockVersion);
+          this.advanceSubsequentBaseVersions(head.sessionId, head.baseVersion, outcome.lockVersion, {
+            targetType: head.targetType,
+          });
         }
         try {
           this.save();
@@ -585,15 +759,24 @@ export class PendingMutationQueue {
   }
 
   /**
-   * 競合解決操作①「最新を取り込む」を実行する（`RULE-CLD-009`）。
-   * 競合対象セッションに属する未送信キュー全件および競合状態を破棄して永続化し、サーバー最新スナップショットを返す。
+   * 競合解決操作①「最新を取り込む」を実行する（`RULE-CLD-009` / `RULE-FREE-009`）。
+   * 競合対象セッション（同一対象区分・同一セッション ID）に属する未送信キュー全件および競合状態を破棄して永続化し、サーバー最新スナップショットを返す。
    * 競合状態が存在しない場合は明示エラーを送出する。
-   * @returns {{ sessionId: string, discardedCount: number, serverVersion: number, latestSession: object }} 取り込み用解決結果
+   * @returns {{
+   *   targetType: 'session'|'free-session',
+   *   sessionId: string,
+   *   freeSessionId?: string,
+   *   discardedCount: number,
+   *   serverVersion: number,
+   *   latestSession: object,
+   *   latestFreeSession?: object
+   * }} 取り込み用解決結果
    */
   resolveConflictByAcceptingServer() {
     if (this.#conflict === null) {
       throw new Error('解決対象の競合状態が存在しません。');
     }
+    const targetType = this.#conflict.targetType;
     const targetSessionId = this.#conflict.mutation.sessionId;
     const serverVersion = this.#conflict.serverVersion;
     const latestSession = JSON.parse(JSON.stringify(this.#conflict.latestSession));
@@ -602,7 +785,7 @@ export class PendingMutationQueue {
     const remaining = [];
     let discardedCount = 0;
     for (let i = 0; i < this.#items.length; i += 1) {
-      if (this.#items[i].sessionId === targetSessionId) {
+      if (this.#items[i].sessionId === targetSessionId && this.#items[i].targetType === targetType) {
         discardedCount += 1;
       } else {
         remaining.push(this.#items[i]);
@@ -618,12 +801,23 @@ export class PendingMutationQueue {
     }
 
     this.#conflict = null;
-    if (this.#lastError !== null && this.#lastError.mutation.sessionId === targetSessionId) {
+    if (
+      this.#lastError !== null &&
+      this.#lastError.mutation.sessionId === targetSessionId &&
+      this.#lastError.targetType === targetType
+    ) {
       this.#lastError = null;
     }
 
     return {
+      targetType,
       sessionId: targetSessionId,
+      ...(targetType === 'free-session'
+        ? {
+            freeSessionId: targetSessionId,
+            latestFreeSession: JSON.parse(JSON.stringify(latestSession)),
+          }
+        : {}),
       discardedCount,
       serverVersion,
       latestSession,
@@ -631,10 +825,10 @@ export class PendingMutationQueue {
   }
 
   /**
-   * 競合解決操作②「自分の変更で上書き」を実行する（`RULE-CLD-009`）。
+   * 競合解決操作②「自分の変更で上書き」を実行する（`RULE-CLD-009` / `RULE-FREE-009`）。
    * 競合コマンドの `baseVersion` を最新 `serverVersion` へ、`mutationId` を新規採番値へ差し替えて永続化したうえで再送信する。
    * 再度の `409 Conflict` 受信時は最新の競合状態へ更新し、通信断・永久エラー時も状態を握り潰さず保持する。
-   * @param {{ mutateSession: Function, generateMutationId: Function }} cloudClient `CloudSyncClient` インスタンス
+   * @param {{ mutateSession?: Function, mutateFreeSession?: Function, generateMutationId: Function }} cloudClient `CloudSyncClient` インスタンス
    * @param {{
    *   onApplied?: (outcome: object, mutation: object) => void,
    *   onConflict?: (conflict: object) => void,
@@ -653,13 +847,18 @@ export class PendingMutationQueue {
     if (this.#conflict === null) {
       throw new Error('解決対象の競合状態が存在しません。');
     }
+    const targetType = this.#conflict.targetType;
+    const requiredMutateFn =
+      targetType === 'free-session' ? cloudClient?.mutateFreeSession : cloudClient?.mutateSession;
     if (
       !cloudClient ||
-      typeof cloudClient.mutateSession !== 'function' ||
+      typeof requiredMutateFn !== 'function' ||
       typeof cloudClient.generateMutationId !== 'function'
     ) {
       throw new Error(
-        'resolveConflictByOverwriting には mutateSession および generateMutationId を持つ cloudClient が必要です。'
+        targetType === 'free-session'
+          ? 'resolveConflictByOverwriting には mutateFreeSession および generateMutationId を持つ cloudClient が必要です。'
+          : 'resolveConflictByOverwriting には mutateSession および generateMutationId を持つ cloudClient が必要です。'
       );
     }
     if (callbacks === null || typeof callbacks !== 'object' || Array.isArray(callbacks)) {
@@ -712,12 +911,7 @@ export class PendingMutationQueue {
     try {
       let outcome;
       try {
-        outcome = await cloudClient.mutateSession(updatedItem.sessionId, {
-          mutationId: updatedItem.mutationId,
-          baseVersion: updatedItem.baseVersion,
-          commandType: updatedItem.commandType,
-          payload: updatedItem.payload,
-        });
+        outcome = await this.dispatchMutation(cloudClient, updatedItem);
       } catch (err) {
         const classified = this.classifyAndRecordError(err, updatedCopy);
         if (classified.kind === 'conflict') {
@@ -759,7 +953,7 @@ export class PendingMutationQueue {
           updatedItem.sessionId,
           Math.max(previousBaseVersion, updatedItem.baseVersion),
           outcome.lockVersion,
-          { includeOlder: true }
+          { includeOlder: true, targetType: updatedItem.targetType }
         );
       }
       try {
@@ -784,19 +978,31 @@ export class PendingMutationQueue {
 
   /**
    * 指定対局セッションに属する未送信コマンドおよび該当セッションの競合・エラー状態をすべて破棄して永続化する。
+   * `targetType` を指定した場合は対象区分（`'session'` / `'free-session'`）も一致するもののみ破棄する。
    * @param {string} sessionId 破棄対象の対局セッション ID
+   * @param {'session'|'free-session'|null} [targetType] 対象区分（省略時は全区分横断）
    * @returns {number} 破棄したコマンド件数
    */
-  discardSession(sessionId) {
+  discardSession(sessionId, targetType = null) {
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error('sessionId は非空文字列である必要があります。');
     }
+    if (targetType !== null && targetType !== undefined) {
+      if (
+        typeof targetType !== 'string' ||
+        !PENDING_MUTATION_ALLOWED_TARGET_TYPES.has(targetType)
+      ) {
+        throw new Error(`targetType が未定義です: ${String(targetType)}`);
+      }
+    }
     const targetId = sessionId.trim();
+    const matchesTarget = (itemTargetType) =>
+      targetType === null || targetType === undefined || itemTargetType === targetType;
     const backupItems = JSON.parse(JSON.stringify(this.#items));
     const remaining = [];
     let removedCount = 0;
     for (let i = 0; i < this.#items.length; i += 1) {
-      if (this.#items[i].sessionId === targetId) {
+      if (this.#items[i].sessionId === targetId && matchesTarget(this.#items[i].targetType)) {
         removedCount += 1;
       } else {
         remaining.push(this.#items[i]);
@@ -809,13 +1015,30 @@ export class PendingMutationQueue {
       this.#items = backupItems;
       throw saveErr;
     }
-    if (this.#conflict !== null && this.#conflict.mutation.sessionId === targetId) {
+    if (
+      this.#conflict !== null &&
+      this.#conflict.mutation.sessionId === targetId &&
+      matchesTarget(this.#conflict.targetType)
+    ) {
       this.#conflict = null;
     }
-    if (this.#lastError !== null && this.#lastError.mutation.sessionId === targetId) {
+    if (
+      this.#lastError !== null &&
+      this.#lastError.mutation.sessionId === targetId &&
+      matchesTarget(this.#lastError.targetType)
+    ) {
       this.#lastError = null;
     }
     return removedCount;
+  }
+
+  /**
+   * 指定フリー対局セッションに属する未送信コマンドおよび該当セッションの競合・エラー状態をすべて破棄して永続化する。
+   * @param {string} freeSessionId 破棄対象のフリー対局セッション ID
+   * @returns {number} 破棄したコマンド件数
+   */
+  discardFreeSession(freeSessionId) {
+    return this.discardSession(freeSessionId, 'free-session');
   }
 
   /**
