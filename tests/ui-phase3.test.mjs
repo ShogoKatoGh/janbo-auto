@@ -743,7 +743,6 @@ function createCloudSessionSnapshot(overrides = {}) {
     ],
     halfGames: [],
     settledTransfers: [],
-    openInvites: [],
     publicShare: null,
     ...overrides,
   };
@@ -1136,6 +1135,9 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
     assert.equal(wsTicketCalls.length, 1);
     assert.match(env.root.querySelector('[data-room-online-count]').textContent, /オンライン 2人/);
 
+    env.sockets[0].receiveJson({ type: 'presence', onlineCount: 1 });
+    assert.equal(env.root.querySelector('[data-cloud-sync-bar]'), null, '他者オンライン接続なし（onlineCount < 2）かつ同期済み時は共有バー非表示');
+
     env.sockets[0].receiveJson({ type: 'presence', onlineCount: 3 });
     assert.equal(
       env.root.querySelector('[data-room-online-count]').getAttribute('data-room-online-count'),
@@ -1293,8 +1295,9 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
       onlineCount: 2,
     });
 
-    // 閲覧共有モーダルを開いた状態で、他端末からの session_updated（半荘追加＋publicShare ON）を受信
-    env.root.querySelector('[data-action="open-public-share-modal"]').click();
+    // 対局設定モーダルから対局共有モーダルを開いた状態で、他端末からの session_updated（半荘追加＋publicShare ON）を受信
+    env.root.querySelector('[data-action="open-edit-session"]').click();
+    env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
     assert.equal(env.modalRoot.querySelector('[data-public-share-status]').getAttribute('data-public-share-status'), 'off');
 
     const remoteUpdatedV2 = createCloudSessionSnapshot({
@@ -1319,6 +1322,7 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
       publicShare: {
         publicToken: 'tok-remote-live-0001',
         publicEnabled: true,
+        guestJoinEnabled: false,
         tokenRotatedDatetime: '2026-07-10T12:05:00.000Z',
         expiresDatetime: null,
         lockVersion: 1,
@@ -1337,7 +1341,7 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
     assert.equal(persisted.halfGames.length, 1);
     assert.equal(persisted.halfGames[0].id, 'hg-remote-1');
 
-    // 開いていた閲覧共有モーダルも最新 publicShare（ON・URL・QR）へ即時追従する
+    // 開いていた対局共有モーダルも最新 publicShare（ON・URL・QR）へ即時追従する
     assert.equal(env.modalRoot.querySelector('[data-public-share-status]').getAttribute('data-public-share-status'), 'on');
     assert.equal(
       env.modalRoot.querySelector('[data-public-share-url]').textContent,
@@ -1354,6 +1358,7 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
       publicShare: {
         publicToken: 'tok-remote-rotated-0002',
         publicEnabled: true,
+        guestJoinEnabled: false,
         tokenRotatedDatetime: '2026-07-10T12:06:00.000Z',
         expiresDatetime: null,
         lockVersion: 2,
@@ -1598,8 +1603,9 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
       commandType: 'UPDATE_RATES',
       payload: { pointRateAmount: 400, chipRateAmount: 100 },
     });
-    env.root.querySelector('[data-action="open-public-share-modal"]').click();
-    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '閲覧共有（URL・QR）');
+    env.root.querySelector('[data-action="open-edit-session"]').click();
+    env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局を共有（URL・QR）');
 
     ws.receiveJson({
       type: 'session_deleted',
@@ -1686,6 +1692,7 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
             publicShare: {
               publicToken: 'tok-cached-before-del',
               publicEnabled: true,
+              guestJoinEnabled: false,
               tokenRotatedDatetime: '2026-07-10T12:00:00.000Z',
               expiresDatetime: null,
               lockVersion: 1,
@@ -1728,8 +1735,9 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
       onlineCount: 2,
     });
 
-    // 公開 ON でカスタム shareUrl をキャッシュに積む
-    env.root.querySelector('[data-action="open-public-share-modal"]').click();
+    // 公開 ON でカスタム shareUrl をキャッシュに積む（対局設定モーダル → 対局を共有）
+    env.root.querySelector('[data-action="open-edit-session"]').click();
+    env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
     env.modalRoot.querySelector('[data-action="toggle-public-share"]').click();
     await env.app.lastCloudActionResult();
     assert.equal(
@@ -1978,9 +1986,16 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
               releaseFirstToggle = resolvePromise;
             });
           }
+          const nextGuestJoin =
+            body.publicEnabled === false
+              ? false
+              : body.guestJoinEnabled !== undefined
+                ? Boolean(body.guestJoinEnabled)
+                : Boolean(publicShareState?.guestJoinEnabled ?? false);
           publicShareState = {
             publicToken: publicShareState ? publicShareState.publicToken : 'tok-pub-initial-1111',
             publicEnabled: body.publicEnabled,
+            guestJoinEnabled: nextGuestJoin,
             tokenRotatedDatetime: '2026-07-10T12:00:00.000Z',
             expiresDatetime: null,
             lockVersion: publicShareState ? publicShareState.lockVersion + 1 : 1,
@@ -2010,17 +2025,21 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
     await loginViaEmailOtp(env);
 
-    // クラウド未登録のローカル対局が混在しても、その対局には閲覧共有ボタンを出さない
-    // まず PRIVATE 対局を 00100 と 00200 で確認
+    // まず PRIVATE 対局を 00100 と 00200 で確認（上部バー非表示・対局設定モーダル内に集約）
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     env.root.querySelector('[data-action="open-session"][data-session-id="sess-priv-share"]').click();
-    assert.ok(env.root.querySelector('[data-action="open-public-share-modal"]'));
-    env.root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
-    assert.ok(env.root.querySelector('[data-action="open-public-share-modal"]'));
+    assert.equal(env.root.querySelector('[data-action="open-public-share-modal"]'), null, '00100 上部バーには常時ボタンを置かない');
+    env.root.querySelector('[data-action="open-edit-session"]').click();
+    assert.ok(env.modalRoot.querySelector('[data-action="open-public-share-modal"]'));
+    env.modalRoot.querySelector('[data-action="close-modal"]').click();
 
-    // 00200 から閲覧共有モーダルを起動
-    env.root.querySelector('[data-action="open-public-share-modal"]').click();
-    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '閲覧共有（URL・QR）');
+    env.root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
+    assert.equal(env.root.querySelector('[data-action="open-public-share-modal"]'), null, '00200 上部バーには常時ボタンを置かない');
+
+    // 00200 の対局設定モーダルから対局共有モーダルを起動
+    env.root.querySelector('[data-action="open-edit-session"]').click();
+    env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局を共有（URL・QR）');
     assert.equal(env.modalRoot.querySelector('[data-public-share-status]').getAttribute('data-public-share-status'), 'off');
     assert.equal(env.modalRoot.querySelector('[data-public-share-url]'), null);
 
@@ -2034,19 +2053,35 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
     // 二重クリックしてもAPI呼び出しは増えず、Escapeでも閉じられない
     busyToggleBtn.click();
     env.doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true }));
-    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '閲覧共有（URL・QR）');
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局を共有（URL・QR）');
     assert.equal(apiCalls.length, 1);
     assert.deepEqual(apiCalls[0], { kind: 'update', body: { publicEnabled: true } });
 
-    // 完了後に公開 ON・URL・QRコード表示・コピー動作
+    // 完了後に公開 ON・ゲスト枠参加許可（初期 OFF）・URL・QRコード表示・コピー動作
     releaseFirstToggle();
     await pendingTogglePromise;
     assert.equal(env.modalRoot.querySelector('[data-public-share-status]').getAttribute('data-public-share-status'), 'on');
+    assert.equal(
+      env.modalRoot.querySelector('[data-public-share-guest-join-status]').getAttribute('data-public-share-guest-join-status'),
+      'off'
+    );
     assert.equal(
       env.modalRoot.querySelector('[data-public-share-url]').textContent,
       'https://janbo.example.com/s/tok-pub-initial-1111'
     );
     assert.ok(env.modalRoot.querySelector('[data-public-share-qr] svg'));
+
+    // 未引き継ぎゲスト枠があるため「ゲスト枠の参加（引き継ぎ）を許可」ON/OFF 切替が可能
+    env.modalRoot.querySelector('[data-action="toggle-public-share-guest-join"]').click();
+    await env.app.lastCloudActionResult();
+    assert.deepEqual(apiCalls[1], {
+      kind: 'update',
+      body: { publicEnabled: true, guestJoinEnabled: true, baseVersion: 1 },
+    });
+    assert.equal(
+      env.modalRoot.querySelector('[data-public-share-guest-join-status]').getAttribute('data-public-share-guest-join-status'),
+      'on'
+    );
 
     env.modalRoot.querySelector('[data-action="copy-public-share-url"]').click();
     assert.equal(
@@ -2059,17 +2094,17 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
     const confirmBox = env.modalRoot.querySelector('[data-public-share-rotate-confirm]');
     assert.ok(confirmBox);
     assert.match(confirmBox.textContent, /旧URLは即時に無効/);
-    assert.equal(apiCalls.length, 1);
+    assert.equal(apiCalls.length, 2);
 
     env.modalRoot.querySelector('[data-action="cancel-rotate-public-share"]').click();
     assert.equal(env.modalRoot.querySelector('[data-public-share-rotate-confirm]'), null);
-    assert.equal(apiCalls.length, 1);
+    assert.equal(apiCalls.length, 2);
 
     env.modalRoot.querySelector('[data-action="confirm-rotate-public-share"]').click();
     env.modalRoot.querySelector('[data-action="execute-rotate-public-share"]').click();
     await env.app.lastCloudActionResult();
-    assert.equal(apiCalls.length, 2);
-    assert.deepEqual(apiCalls[1], { kind: 'rotate', body: { baseVersion: 1 } });
+    assert.equal(apiCalls.length, 3);
+    assert.deepEqual(apiCalls[2], { kind: 'rotate', body: { baseVersion: 2 } });
     assert.equal(
       env.modalRoot.querySelector('[data-public-share-url]').textContent,
       'https://janbo.example.com/s/tok-pub-rotated-2222'
@@ -2082,25 +2117,31 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
     assert.equal(env.modalRoot.querySelector('[data-public-share-notice]'), null);
     env.modalRoot.querySelector('[data-action="cancel-rotate-public-share"]').click();
 
-    // 公開 OFF 切替（既存設定ありのため baseVersion: 2 を送信）
+    // 公開 OFF 切替（既存設定ありのため baseVersion: 3・guestJoinEnabled: false を送信）
     env.modalRoot.querySelector('[data-action="toggle-public-share"]').click();
     await env.app.lastCloudActionResult();
-    assert.equal(apiCalls.length, 3);
-    assert.deepEqual(apiCalls[2], { kind: 'update', body: { publicEnabled: false, baseVersion: 2 } });
+    assert.equal(apiCalls.length, 4);
+    assert.deepEqual(apiCalls[3], {
+      kind: 'update',
+      body: { publicEnabled: false, guestJoinEnabled: false, baseVersion: 3 },
+    });
     assert.equal(env.modalRoot.querySelector('[data-public-share-status]').getAttribute('data-public-share-status'), 'off');
     assert.equal(env.modalRoot.querySelector('[data-public-share-url]'), null);
     assert.equal(env.modalRoot.querySelector('[data-public-share-qr]'), null);
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
 
-    // SHARED 対局でも 00100・00200 双方に閲覧共有ボタンが表示されモーダル起動可能
+    // SHARED 対局でも 00100・00200 双方の対局設定モーダルから対局共有モーダルを起動可能
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     env.root.querySelector('[data-action="open-session"][data-session-id="sess-shared-share"]').click();
-    assert.ok(env.root.querySelector('[data-action="open-public-share-modal"]'));
-    env.root.querySelector('[data-action="open-public-share-modal"]').click();
-    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '閲覧共有（URL・QR）');
+    env.root.querySelector('[data-action="open-edit-session"]').click();
+    assert.ok(env.modalRoot.querySelector('[data-action="open-public-share-modal"]'));
+    env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '対局を共有（URL・QR）');
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
     env.root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
-    assert.ok(env.root.querySelector('[data-action="open-public-share-modal"]'));
+    env.root.querySelector('[data-action="open-edit-session"]').click();
+    assert.ok(env.modalRoot.querySelector('[data-action="open-public-share-modal"]'));
+    env.modalRoot.querySelector('[data-action="close-modal"]').click();
     env.app.sessionRoomConnection().disconnect();
   });
 
@@ -2113,6 +2154,7 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
       publicShare: {
         publicToken: 'tok-v1-stale',
         publicEnabled: true,
+        guestJoinEnabled: false,
         tokenRotatedDatetime: '2026-07-10T11:00:00.000Z',
         expiresDatetime: null,
         lockVersion: 1,
@@ -2180,6 +2222,7 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
                   publicShare: {
                     publicToken: 'tok-v2-from-toggle-409',
                     publicEnabled: true,
+                    guestJoinEnabled: false,
                     tokenRotatedDatetime: '2026-07-10T11:20:00.000Z',
                     expiresDatetime: null,
                     lockVersion: 2,
@@ -2208,6 +2251,7 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
                   publicShare: {
                     publicToken: 'tok-v3-latest-from-server',
                     publicEnabled: true,
+                    guestJoinEnabled: false,
                     tokenRotatedDatetime: '2026-07-10T11:30:00.000Z',
                     expiresDatetime: null,
                     lockVersion: 3,
@@ -2242,7 +2286,8 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
     await loginViaEmailOtp(env);
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     env.root.querySelector('[data-action="open-session"][data-session-id="sess-conflict-410"]').click();
-    env.root.querySelector('[data-action="open-public-share-modal"]').click();
+    env.root.querySelector('[data-action="open-edit-session"]').click();
+    env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
 
     // 初期 URL（v1）が表示されている
     assert.equal(
@@ -2254,7 +2299,7 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
     env.modalRoot.querySelector('[data-action="toggle-public-share"]').click();
     await env.app.lastCloudActionResult();
     assert.equal(updateCalls.length, 1);
-    assert.deepEqual(updateCalls[0], { publicEnabled: false, baseVersion: 1 });
+    assert.deepEqual(updateCalls[0], { publicEnabled: false, guestJoinEnabled: false, baseVersion: 1 });
     assert.match(env.modalRoot.querySelector('[data-public-share-error]').textContent, /他端末で公開状態が変更/);
     assert.equal(
       env.modalRoot.querySelector('[data-public-share-url]').textContent,
@@ -2288,7 +2333,8 @@ describe('UI検証 Phase 3: 閲覧共有モーダル（00100・00200×PRIVATE/SH
 
     // 2b. updatePublicShare（公開 ON/OFF）での 410 削除済: 削除処理＆00500 遷移
     env.root.querySelector('[data-action="open-session"][data-session-id="sess-toggle-410"]').click();
-    env.root.querySelector('[data-action="open-public-share-modal"]').click();
+    env.root.querySelector('[data-action="open-edit-session"]').click();
+    env.modalRoot.querySelector('[data-action="open-public-share-modal"]').click();
     env.modalRoot.querySelector('[data-action="toggle-public-share"]').click();
     await env.app.lastCloudActionResult();
     assert.equal(env.modalRoot.querySelector('[role="dialog"]'), null);

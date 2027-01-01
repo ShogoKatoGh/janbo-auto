@@ -14,6 +14,10 @@ const FRIEND_ALIAS_MIGRATION_SQL = readFileSync(
   resolve(CURRENT_DIR, '../../migrations/0002_friend_alias.sql'),
   'utf-8',
 );
+const UNIFY_PUBLIC_SHARE_MIGRATION_SQL = readFileSync(
+  resolve(CURRENT_DIR, '../../migrations/0003_unify_public_share.sql'),
+  'utf-8',
+);
 
 const EXPECTED_TABLES = [
   'M_GUEST_PLAYER',
@@ -28,7 +32,6 @@ const EXPECTED_TABLES = [
   'T_HALF_GAME',
   'T_HALF_GAME_ENTRY',
   'T_REFRESH_TOKEN',
-  'T_SESSION_INVITE',
   'T_SESSION_PUBLIC_SHARE',
   'T_SETTLED_TRANSFER',
 ];
@@ -44,25 +47,27 @@ const EXPECTED_INDEXES = [
   'IDX_T_GAME_SESSION_STATUS_DATE',
   'IDX_T_GUEST_CLAIM_TARGET_STATUS',
   'IDX_T_REFRESH_TOKEN_USER_EXPIRES',
-  'IDX_T_SESSION_INVITE_STATUS_EXPIRES',
   'IDX_T_SESSION_PUBLIC_SHARE_ACTIVE_TOKEN',
   'UX_T_GAME_PARTICIPANT_SESSION_GUEST',
   'UX_T_GAME_PARTICIPANT_SESSION_USER',
   'UX_T_GUEST_CLAIM_PENDING',
-  'UX_T_SESSION_INVITE_OPEN_SLOT',
 ];
 
 const NOW = '2026-04-01T12:00:00.000Z';
 const LATER = '2026-04-02T12:00:00.000Z';
 
-describe('全マイグレーション（0001_initial.sql + 0002_friend_alias.sql）全15テーブル・16インデックスと物理制約検証', () => {
+describe('全マイグレーション（0001〜0003）全14テーブル・14インデックスと物理制約検証', () => {
   let db: SqliteD1Database;
   let gateway: D1DatabaseGateway;
 
   beforeEach(() => {
     db = new SqliteD1Database(':memory:');
     const applied = db.applyMigrationsDirectory();
-    expect(applied).toEqual(['0001_initial.sql', '0002_friend_alias.sql']);
+    expect(applied).toEqual([
+      '0001_initial.sql',
+      '0002_friend_alias.sql',
+      '0003_unify_public_share.sql',
+    ]);
     gateway = new D1DatabaseGateway(db);
   });
 
@@ -70,18 +75,18 @@ describe('全マイグレーション（0001_initial.sql + 0002_friend_alias.sql
     db.close();
   });
 
-  it('全15テーブルと全16インデックスが正本 DDL どおり作成される', async () => {
+  it('全14テーブルと全14インデックスが正本 DDL どおり作成される', async () => {
     const tables = await gateway.queryAll<{ name: string }>(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
     );
     expect(tables.map((row) => row.name)).toEqual(EXPECTED_TABLES);
-    expect(tables).toHaveLength(15);
+    expect(tables).toHaveLength(14);
 
     const indexes = await gateway.queryAll<{ name: string }>(
       `SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex_%' ORDER BY name`,
     );
     expect(indexes.map((row) => row.name)).toEqual(EXPECTED_INDEXES);
-    expect(indexes).toHaveLength(16);
+    expect(indexes).toHaveLength(14);
   });
 
   it('M_USER / M_USER_AUTH / T_EMAIL_OTP / T_REFRESH_TOKEN の PK・UK・FK・CHECK 制約を検証する', async () => {
@@ -329,7 +334,7 @@ describe('全マイグレーション（0001_initial.sql + 0002_friend_alias.sql
     ).rejects.toThrow();
   });
 
-  it('対局系テーブル・部分一意インデックス4種・ON UPDATE CASCADE を実 SQLite で検証する', async () => {
+  it('対局系テーブル・部分一意インデックス3種・ON UPDATE CASCADE を実 SQLite で検証する', async () => {
     await gateway.executeBatch([
       {
         sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
@@ -559,48 +564,35 @@ describe('全マイグレーション（0001_initial.sql + 0002_friend_alias.sql
       ['claim-2', 'u-1', 'g-1', 'u-2', 'PENDING', LATER, null, 1, LATER, LATER],
     );
 
-    // 部分一意インデックス④: UX_T_SESSION_INVITE_OPEN_SLOT
-    await gateway.execute(
-      `INSERT INTO T_SESSION_INVITE (INVITE_TOKEN_HASH, GAME_SESSION_ID, PARTICIPANT_SLOT_NO, ISSUED_USER_ID, INVITE_STATUS, CLAIMED_USER_ID, EXPIRES_DATETIME, CLAIMED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ['inv-hash-1', 's-raw', 2, 'u-1', 'OPEN', null, LATER, null, 1, NOW, NOW],
-    );
-    await expect(
-      gateway.execute(
-        `INSERT INTO T_SESSION_INVITE (INVITE_TOKEN_HASH, GAME_SESSION_ID, PARTICIPANT_SLOT_NO, ISSUED_USER_ID, INVITE_STATUS, CLAIMED_USER_ID, EXPIRES_DATETIME, CLAIMED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ['inv-hash-2', 's-raw', 2, 'u-1', 'OPEN', null, LATER, null, 1, NOW, NOW],
-      ),
-    ).rejects.toThrow();
-    // REVOKED 化すれば同一スロットへ再発行（新規 OPEN）可能
-    await gateway.execute(
-      `UPDATE T_SESSION_INVITE SET INVITE_STATUS = 'REVOKED' WHERE INVITE_TOKEN_HASH = ?`,
-      ['inv-hash-1'],
-    );
-    await gateway.execute(
-      `INSERT INTO T_SESSION_INVITE (INVITE_TOKEN_HASH, GAME_SESSION_ID, PARTICIPANT_SLOT_NO, ISSUED_USER_ID, INVITE_STATUS, CLAIMED_USER_ID, EXPIRES_DATETIME, CLAIMED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ['inv-hash-2', 's-raw', 2, 'u-1', 'OPEN', null, LATER, null, 1, NOW, NOW],
-    );
-
-    // T_SESSION_PUBLIC_SHARE: 正常登録・トークン長不足（21文字）拒否・UK 重複拒否
+    // T_SESSION_PUBLIC_SHARE: 正常登録（GUEST_JOIN_ENABLED_FLG 既定 0）・1/0 CHECK 制約・トークン長不足（21文字）拒否・UK 重複拒否
     await gateway.execute(
       `INSERT INTO T_SESSION_PUBLIC_SHARE (GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ['s-raw', '0123456789abcdef012345', 1, NOW, null, 1, NOW, NOW],
     );
+    const createdShare = await gateway.queryFirst<{ GUEST_JOIN_ENABLED_FLG: number }>(
+      `SELECT GUEST_JOIN_ENABLED_FLG FROM T_SESSION_PUBLIC_SHARE WHERE GAME_SESSION_ID = 's-raw'`,
+    );
+    expect(createdShare?.GUEST_JOIN_ENABLED_FLG).toBe(0);
+
     await expect(
       gateway.execute(
-        `INSERT INTO T_SESSION_PUBLIC_SHARE (GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        ['s-point', '0123456789abcdef01234', 1, NOW, null, 1, NOW, NOW],
+        `UPDATE T_SESSION_PUBLIC_SHARE SET GUEST_JOIN_ENABLED_FLG = 2 WHERE GAME_SESSION_ID = 's-raw'`,
+      ),
+    ).rejects.toThrow();
+
+    await expect(
+      gateway.execute(
+        `INSERT INTO T_SESSION_PUBLIC_SHARE (GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, GUEST_JOIN_ENABLED_FLG, TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ['s-point', '0123456789abcdef01234', 1, 0, NOW, null, 1, NOW, NOW],
       ),
     ).rejects.toThrow();
     await expect(
       gateway.execute(
-        `INSERT INTO T_SESSION_PUBLIC_SHARE (GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        ['s-point', '0123456789abcdef012345', 1, NOW, null, 1, NOW, NOW],
+        `INSERT INTO T_SESSION_PUBLIC_SHARE (GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, GUEST_JOIN_ENABLED_FLG, TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ['s-point', '0123456789abcdef012345', 1, 1, NOW, null, 1, NOW, NOW],
       ),
     ).rejects.toThrow();
 
@@ -756,6 +748,83 @@ describe('全マイグレーション（0001_initial.sql + 0002_friend_alias.sql
           WHERE REQUESTER_USER_ID = 'u-1' AND ADDRESSEE_USER_ID = 'u-2'`,
         [LATER],
       );
+    } finally {
+      upgradeDb.close();
+    }
+  });
+
+  it('0003_unify_public_share.sql は T_SESSION_INVITE を廃止し、既存 T_SESSION_PUBLIC_SHARE 行へ GUEST_JOIN_ENABLED_FLG = 0 を追加して移行する', async () => {
+    const upgradeDb = new SqliteD1Database(':memory:');
+    try {
+      upgradeDb.applySql(INITIAL_MIGRATION_SQL);
+      upgradeDb.applySql(FRIEND_ALIAS_MIGRATION_SQL);
+      const upgradeGateway = new D1DatabaseGateway(upgradeDb);
+
+      await upgradeGateway.executeBatch([
+        {
+          sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('u-1', 'AAAA2345', '太郎', 'ACTIVE', ?, NULL, 1, ?, ?)`,
+          bindings: [NOW, NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO M_GUEST_PLAYER (OWNER_USER_ID, GUEST_PLAYER_ID, PLAYER_NAME, LINKED_USER_ID, LINKED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('u-1', 'g-1', 'ゲストA', NULL, NULL, 1, ?, ?)`,
+          bindings: [NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO T_GAME_SESSION (GAME_SESSION_ID, GAME_DATE, GAME_FORMAT_TYPE, VENUE_NAME, INPUT_MODE_TYPE, SCORING_RULE_ID, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, TABLE_FEE_SPLIT_TYPE, MEMO_TEXT, SHARE_SCOPE_TYPE, SESSION_STATUS, CREATED_USER_ID, DELETED_USER_ID, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('s-mig-3', '2026-04-01', 'FOUR_PLAYER', NULL, 'point', NULL, 50, 100, 'equal', '', 'PRIVATE', 'ACTIVE', 'u-1', NULL, NULL, 1, ?, ?)`,
+          bindings: [NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO T_GAME_PARTICIPANT (GAME_SESSION_ID, PARTICIPANT_SLOT_NO, PARTICIPANT_TYPE, USER_ID, OWNER_USER_ID, GUEST_PLAYER_ID, PARTICIPANT_DISPLAY_NAME, CHIP_DELTA_COUNT, TABLE_FEE_PAID_AMOUNT, MANUAL_TABLE_FEE_AMOUNT, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('s-mig-3', 1, 'GUEST', NULL, 'u-1', 'g-1', 'ゲストA', 0, 0, 0, ?, ?)`,
+          bindings: [NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO T_SESSION_INVITE (INVITE_TOKEN_HASH, GAME_SESSION_ID, PARTICIPANT_SLOT_NO, ISSUED_USER_ID, INVITE_STATUS, CLAIMED_USER_ID, EXPIRES_DATETIME, CLAIMED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('legacy-inv-hash', 's-mig-3', 1, 'u-1', 'OPEN', NULL, ?, NULL, 1, ?, ?)`,
+          bindings: [LATER, NOW, NOW],
+        },
+        {
+          sql: `INSERT INTO T_SESSION_PUBLIC_SHARE (GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+                VALUES ('s-mig-3', 'existing_public_token_123456', 1, ?, NULL, 2, ?, ?)`,
+          bindings: [NOW, NOW, NOW],
+        },
+      ]);
+
+      upgradeDb.applySql(UNIFY_PUBLIC_SHARE_MIGRATION_SQL);
+
+      const inviteTable = await upgradeGateway.queryFirst<{ name: string }>(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'T_SESSION_INVITE'`,
+      );
+      expect(inviteTable).toBeNull();
+
+      const shareRow = await upgradeGateway.queryFirst<{
+        PUBLIC_TOKEN: string;
+        PUBLIC_ENABLED_FLG: number;
+        GUEST_JOIN_ENABLED_FLG: number;
+        LOCK_VERSION: number;
+      }>(
+        `SELECT PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, GUEST_JOIN_ENABLED_FLG, LOCK_VERSION
+           FROM T_SESSION_PUBLIC_SHARE
+          WHERE GAME_SESSION_ID = 's-mig-3'`,
+      );
+      expect(shareRow).toEqual({
+        PUBLIC_TOKEN: 'existing_public_token_123456',
+        PUBLIC_ENABLED_FLG: 1,
+        GUEST_JOIN_ENABLED_FLG: 0,
+        LOCK_VERSION: 2,
+      });
+
+      await upgradeGateway.execute(
+        `UPDATE T_SESSION_PUBLIC_SHARE SET GUEST_JOIN_ENABLED_FLG = 1 WHERE GAME_SESSION_ID = 's-mig-3'`,
+      );
+      await expect(
+        upgradeGateway.execute(
+          `UPDATE T_SESSION_PUBLIC_SHARE SET GUEST_JOIN_ENABLED_FLG = -1 WHERE GAME_SESSION_ID = 's-mig-3'`,
+        ),
+      ).rejects.toThrow();
     } finally {
       upgradeDb.close();
     }

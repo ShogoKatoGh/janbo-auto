@@ -147,9 +147,67 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
     await assert.rejects(() => unavailable.authorize(), /認証プロバイダ未設定/);
   });
 
-  it('JanboApp Universal Links: コールドスタート getLaunchUrl と復帰時 appUrlOpen の招待URLを処理し、非招待URLを無視し、リスナ解除できる', async () => {
+  it('JanboApp Universal Links & appStateChange: コールドスタート getLaunchUrl と復帰時 appUrlOpen の共有URL(/s/・?share=)を処理し、旧/invite/を無視し、appStateChange自動再取得とリスナ解除できる', async () => {
     let appUrlOpenCallback = null;
-    let removed = false;
+    let appStateChangeCallback = null;
+    let removedCount = 0;
+    const makePublicShareInspectPayload = (sessionId, guestJoinEnabled = true) => ({
+      publicShare: {
+        publicEnabled: true,
+        guestJoinEnabled,
+        expiresDatetime: null,
+      },
+      session: {
+        gameSessionId: sessionId,
+        gameDate: '2026-12-31',
+        gameFormatType: 'FOUR_PLAYER',
+        venueName: null,
+        inputModeType: 'raw',
+        appliedRule: {
+          ruleName: '定番ワンスリー (10-30)',
+          startScoreAmount: 25000,
+          returnScoreAmount: 30000,
+          uma1stTenth: 300,
+          uma2ndTenth: 100,
+          uma3rdTenth: -100,
+          uma4thTenth: -300,
+          roundingUnitAmount: 1000,
+          roundingMethodType: 'goshya',
+          tieRuleType: 'split',
+          tobiEnabled: true,
+          tobiBonusTenth: 100,
+          hakoshita: true,
+          yakitoriEnabled: false,
+          yakitoriPenaltyTenth: 0,
+          yakitoriModeType: 'top',
+        },
+        pointRateAmount: 50,
+        chipRateAmount: 100,
+        tableFeeSplitType: 'equal',
+        memoText: '',
+        shareScopeType: 'PRIVATE',
+        lockVersion: 1,
+        participants: [
+          { slotNo: 1, participantType: 'USER', displayName: 'ホストA', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          { slotNo: 2, participantType: 'GUEST', displayName: 'ゲストB', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          { slotNo: 3, participantType: 'GUEST', displayName: 'ゲストC', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          { slotNo: 4, participantType: 'GUEST', displayName: 'ゲストD', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        ],
+        halfGames: [],
+        settledTransfers: [],
+      },
+      claimableGuestSlots: guestJoinEnabled
+        ? [
+            { slotNo: 2, displayName: 'ゲストB' },
+            { slotNo: 3, displayName: 'ゲストC' },
+            { slotNo: 4, displayName: 'ゲストD' },
+          ]
+        : [],
+      isParticipant: false,
+      alreadyParticipating: false,
+      participantSlotNo: null,
+    });
+
     const nativeCap = {
       isNativePlatform: () => true,
       Plugins: {
@@ -157,15 +215,17 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
           addListener: (eventName, cb) => {
             if (eventName === 'appUrlOpen') {
               appUrlOpenCallback = cb;
+            } else if (eventName === 'appStateChange') {
+              appStateChangeCallback = cb;
             }
             return {
               remove: () => {
-                removed = true;
+                removedCount += 1;
               },
             };
           },
           getLaunchUrl: async () => ({
-            url: 'https://jantaku.app/invite/COLD-START-TOKEN',
+            url: 'https://jantaku.app/s/COLD-START-TOKEN',
           }),
         },
         SignInWithApple: {
@@ -207,6 +267,7 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
       const root = createFakeDomRoot();
       const modalRoot = createFakeDomRoot();
       const toastRoot = createFakeDomRoot();
+      const unauthRequestedUrls = [];
       const app = new JanboApp({
         root,
         modalRoot,
@@ -217,55 +278,78 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
         capacitor: nativeCap,
         location: { protocol: 'capacitor:', origin: 'capacitor://localhost', pathname: '/', search: '' },
         navigator: { onLine: true },
-        fetch: async () => ({
-          ok: true,
-          status: 200,
-          json: async () => ({}),
-        }),
+        fetch: async (url) => {
+          unauthRequestedUrls.push(String(url));
+          if (String(url).endsWith('/api/v1/public-shares/COLD-START-TOKEN')) {
+            return new Response(JSON.stringify(makePublicShareInspectPayload('gs-cold', true)), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          if (String(url).endsWith('/api/v1/public-shares/RESUME-TOKEN-99')) {
+            return new Response(JSON.stringify(makePublicShareInspectPayload('gs-resume', false)), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+        },
       });
 
       app.mount();
       const launchRes = await app.nativeLaunchUrlResult();
       assert.deepEqual(launchRes, { handled: true, token: 'COLD-START-TOKEN' });
       assert.equal(typeof appUrlOpenCallback, 'function');
-      assert.match(modalRoot.innerHTML, /ログイン/);
+      assert.equal(typeof appStateChangeCallback, 'function');
+      assert.equal(app.isReadOnlyShareMode(), true);
+      assert.ok(unauthRequestedUrls.some((u) => u.endsWith('/api/v1/public-shares/COLD-START-TOKEN')));
+      assert.match(root.innerHTML, /閲覧専用/);
+      assert.match(root.innerHTML, /ログインして参加/);
 
-      // 招待以外のURLは無視する
-      const ignored = await app.handleIncomingAppUrl('https://jantaku.app/s/PUBLIC-SHARE-TOKEN');
-      assert.deepEqual(ignored, { handled: false, token: null });
+      // 旧 /invite/ URL および無関係な URL は無視する
+      const ignoredInvite = await app.handleIncomingAppUrl('https://jantaku.app/invite/OLD-INVITE-TOKEN');
+      assert.deepEqual(ignoredInvite, { handled: false, token: null });
+      const ignoredOther = await app.handleIncomingAppUrl('https://jantaku.app/privacy.html');
+      assert.deepEqual(ignoredOther, { handled: false, token: null });
 
-      // 復帰時 appUrlOpen イベント結線だけでクエリ形式の招待URLを処理できること（手動再実行しない）
-      appUrlOpenCallback({ url: 'https://jantaku.app/?invite=RESUME-TOKEN-99' });
+      // 復帰時 appUrlOpen イベント結線でクエリ形式 ?share= の共有URLを処理できること
+      appUrlOpenCallback({ url: 'https://jantaku.app/?share=RESUME-TOKEN-99' });
       const openEventRes = await app.lastNativeAppUrlResult();
       assert.deepEqual(openEventRes, { handled: true, token: 'RESUME-TOKEN-99' });
-      assert.match(modalRoot.innerHTML, /ログイン/);
+      assert.ok(unauthRequestedUrls.some((u) => u.endsWith('/api/v1/public-shares/RESUME-TOKEN-99')));
+      assert.match(root.innerHTML, /閲覧専用/);
+      assert.equal(/ログインして参加/.test(root.innerHTML), false, 'guestJoinEnabled=false のときは参加ボタン非表示');
 
       // ネイティブ Capacitor 環境では既定の AppleAuthBridge 経由で資格情報取得できる
       const obtained = await app.cloudClient().obtainAppleCredentials();
       assert.equal(obtained.idToken, 'tok-ios');
       assert.equal(obtained.authorizationCode, 'code-ios');
 
-      // リスナ解除
+      // リスナ解除（appUrlOpen + appStateChange の双方）
       await app.unbindNativeAppUrlListener();
-      assert.equal(removed, true);
+      assert.equal(removedCount, 2);
 
-      // ログイン済み状態での appUrlOpen 受信で招待プレビュー API が自動実行されモーダル遷移すること
+      // ログイン済み状態での appUrlOpen 受信および appStateChange(isActive:true) 自動再取得を検証する
       let loggedInAppUrlOpenCb = null;
+      let loggedInAppStateCb = null;
       const requestedUrls = [];
-      const loggedInModalRoot = createFakeDomRoot();
+      const requestedAuthHeaders = [];
+      const loggedInRoot = createFakeDomRoot();
       const loggedInApp = new JanboApp({
-        root: createFakeDomRoot(),
-        modalRoot: loggedInModalRoot,
+        root: loggedInRoot,
+        modalRoot: createFakeDomRoot(),
         toastRoot: createFakeDomRoot(),
         storage: new MemoryStorage(),
         cloudTokenStorage: new MemoryStorage(),
         cloudQueueStorage: new MemoryStorage(),
+        autoRefreshCooldownMs: 0,
         capacitor: {
           isNativePlatform: () => true,
           Plugins: {
             App: {
               addListener: (eventName, cb) => {
                 if (eventName === 'appUrlOpen') loggedInAppUrlOpenCb = cb;
+                if (eventName === 'appStateChange') loggedInAppStateCb = cb;
                 return { remove: () => {} };
               },
               getLaunchUrl: async () => ({ url: '' }),
@@ -279,8 +363,9 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
         },
         location: { protocol: 'capacitor:', origin: 'capacitor://localhost', pathname: '/', search: '' },
         navigator: { onLine: true },
-        fetch: async (url) => {
+        fetch: async (url, init = {}) => {
           requestedUrls.push(String(url));
+          requestedAuthHeaders.push(init?.headers?.Authorization ?? null);
           if (String(url).endsWith('/api/v1/auth/apple')) {
             return new Response(
               JSON.stringify({
@@ -309,22 +394,40 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
               { status: 200, headers: { 'Content-Type': 'application/json' } }
             );
           }
-          if (String(url).endsWith('/api/v1/invites/LOGGED-IN-INVITE/claim')) {
+          if (String(url).endsWith('/api/v1/sync/bootstrap')) {
             return new Response(
               JSON.stringify({
-                invite: {
-                  gameSessionId: 'gs-100',
-                  gameDate: '2026-12-31',
-                  slotNo: 2,
-                  guestDisplayName: 'ゲストB',
-                  issuedUser: {
-                    displayName: 'ホストA',
-                    friendCode: 'HOST1234',
+                account: {
+                  user: {
+                    userId: 'u-ios-1',
+                    friendCode: 'IOS12345',
+                    displayName: 'iOS太郎',
+                    userStatus: 'ACTIVE',
+                    registeredDatetime: '2026-06-01T00:00:00.000Z',
+                    lockVersion: 1,
                   },
-                  expiresDatetime: '2027-01-01T23:59:59.000Z',
-                  alreadyParticipating: false,
+                  authProviders: [
+                    {
+                      authProviderType: 'APPLE',
+                      providerSubject: 'sub-ios-1',
+                      emailAddress: 'ios@privaterelay.appleid.com',
+                      linkedDatetime: '2026-06-01T00:00:00.000Z',
+                    },
+                  ],
                 },
+                guests: [],
+                rules: [],
+                sessions: [],
+                friends: [],
+                guestClaims: [],
+                pendingApprovalCount: 2,
               }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (String(url).endsWith('/api/v1/public-shares/LOGGED-IN-SHARE')) {
+            return new Response(
+              JSON.stringify(makePublicShareInspectPayload('gs-100', true)),
               { status: 200, headers: { 'Content-Type': 'application/json' } }
             );
           }
@@ -337,14 +440,23 @@ describe('Phase 4 検証: AppleAuthBridge・Universal Links・iOSネイティブ
       await loggedInApp.cloudClient().authenticateWithApple(loginCreds);
       assert.equal(loggedInApp.cloudClient().isAuthenticated(), true);
 
-      loggedInAppUrlOpenCb({ url: 'https://jantaku.app/invite/LOGGED-IN-INVITE' });
+      // appStateChange(isActive: true) で自動再取得が実行され承認待ち件数バッジへ反映される
+      loggedInApp.closeModal({ force: true });
+      loggedInAppStateCb({ isActive: true });
+      const autoRefreshRes = await loggedInApp.lastAutoRefreshResult();
+      assert.equal(autoRefreshRes.status, 'refreshed');
+      assert.equal(loggedInApp.cloudClient().pendingApprovalCount(), 2);
+
+      loggedInAppUrlOpenCb({ url: 'https://jantaku.app/s/LOGGED-IN-SHARE' });
       const loggedInOpenRes = await loggedInApp.lastNativeAppUrlResult();
-      assert.deepEqual(loggedInOpenRes, { handled: true, token: 'LOGGED-IN-INVITE' });
-      assert.ok(
-        requestedUrls.some((u) => u.endsWith('/api/v1/invites/LOGGED-IN-INVITE/claim')),
-        'ログイン済み時の appUrlOpen で招待プレビュー API が呼ばれること'
+      assert.deepEqual(loggedInOpenRes, { handled: true, token: 'LOGGED-IN-SHARE' });
+      const shareReqIdx = requestedUrls.findIndex((u) =>
+        u.endsWith('/api/v1/public-shares/LOGGED-IN-SHARE')
       );
-      assert.match(loggedInModalRoot.innerHTML, /ゲストB/);
+      assert.ok(shareReqIdx >= 0, 'ログイン済み時の appUrlOpen で公開共有参照 API が呼ばれること');
+      assert.equal(requestedAuthHeaders[shareReqIdx], 'Bearer acc-ios-1');
+      assert.match(loggedInRoot.innerHTML, /自分の枠として参加/);
+      assert.match(loggedInRoot.innerHTML, /ゲストB/);
 
       // getLaunchUrl() 失敗時は握り潰さずエラーバナー・トーストへ通知し { handled: false, token: null, error } を返すこと
       const errorRoot = createFakeDomRoot();

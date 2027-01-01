@@ -884,11 +884,12 @@ describe('GameSessionRoom Durable Object・WebSocket 認証・SQLite 冪等・RE
     await wsB2.closeAndWait();
   });
 
-  it('SHARED 対局の招待発行・取消・受取、閲覧共有設定・再発行、および複数共有対局の一括引き継ぎ承認が DO 直列化＋即時配信で連動する', async () => {
+  it('対局共有設定・再発行・共有 URL ゲスト枠参加確定（同時競合・SQLite 冪等・破損検知）および複数共有対局の一括引き継ぎ承認が DO 直列化＋即時配信で連動する', async () => {
     const userA = await registerUser('a4', '記録者A');
     const userB = await registerUser('b4', 'フレンドB');
     const userC = await registerUser('c4', 'フレンドC');
-    const userD = await registerUser('d4', '招待受取D');
+    const userD = await registerUser('d4', '参加確定D');
+    const userE = await registerUser('e4', '競合参加E');
     await makeFriends(userA, userB);
     await makeFriends(userA, userC);
     await createGuest(userA.accessToken, 'g-c', 'ゲストC');
@@ -912,21 +913,27 @@ describe('GameSessionRoom Durable Object・WebSocket 認証・SQLite 冪等・RE
     wsB1.drainJsonMessages();
     wsB2.drainJsonMessages();
 
-    // 1. 閲覧共有 ON / トークン再発行（DO runSerialized 内実行＋即時配信）
+    // 1. 対局共有 ON（guestJoinEnabled = true） / トークン再発行（DO runSerialized 内実行＋即時配信）
     const putShareRes = await callApi(
       'PUT',
       '/api/v1/sessions/sess-ops-1/public-share',
-      { publicEnabled: true },
+      { publicEnabled: true, guestJoinEnabled: true },
       userA.accessToken,
     );
     expect(putShareRes.status).toBe(200);
     const putShareBody = (await putShareRes.json()) as {
-      publicShare: { publicToken: string; lockVersion: number };
+      publicShare: { publicToken: string; guestJoinEnabled: boolean; lockVersion: number };
     };
+    expect(putShareBody.publicShare.guestJoinEnabled).toBe(true);
     const shareMsgs1 = wsB1.drainJsonMessages();
     expect(shareMsgs1).toHaveLength(1);
+    expect(shareMsgs1[0]!.type).toBe('session_updated');
+    expect(shareMsgs1[0]!.lockVersion).toBe(1);
     expect((shareMsgs1[0]!.session as BootstrapSessionItem).publicShare?.publicToken).toBe(
       putShareBody.publicShare.publicToken,
+    );
+    expect((shareMsgs1[0]!.session as BootstrapSessionItem).publicShare?.guestJoinEnabled).toBe(
+      true,
     );
 
     const rotateRes = await callApi(
@@ -937,75 +944,128 @@ describe('GameSessionRoom Durable Object・WebSocket 認証・SQLite 冪等・RE
     );
     expect(rotateRes.status).toBe(200);
     const rotateBody = (await rotateRes.json()) as {
-      publicShare: { publicToken: string };
+      publicShare: { publicToken: string; guestJoinEnabled: boolean };
     };
+    expect(rotateBody.publicShare.guestJoinEnabled).toBe(true);
     const shareMsgs2 = wsB1.drainJsonMessages();
     expect(shareMsgs2).toHaveLength(1);
+    expect(shareMsgs2[0]!.type).toBe('session_updated');
+    expect(shareMsgs2[0]!.lockVersion).toBe(1);
     expect((shareMsgs2[0]!.session as BootstrapSessionItem).publicShare?.publicToken).toBe(
       rotateBody.publicShare.publicToken,
     );
 
-    // 2. 招待発行（POST invites）・招待取消（DELETE invites/:slotNo）も DO 直列化で openInvites 変更を即時配信
-    const issue1Res = await callApi(
-      'POST',
-      '/api/v1/sessions/sess-ops-1/invites',
-      { slotNo: 4 },
-      userA.accessToken,
-    );
-    expect(issue1Res.status).toBe(201);
-    const issueMsgs = wsB1.drainJsonMessages();
-    expect(issueMsgs).toHaveLength(1);
-    expect((issueMsgs[0]!.session as BootstrapSessionItem).openInvites).toHaveLength(1);
+    // 2. 共有 URL からの同一ゲスト枠（slot 4）同時参加確定競合（Promise.all）: DO 直列化で片方 200・片方 409 SLOT_NOT_GUEST、session_updated.lockVersion が +1（1→2）で配信
+    const publicToken = rotateBody.publicShare.publicToken;
+    const [concurrentClaimD, concurrentClaimE] = await Promise.all([
+      callApi(
+        'POST',
+        `/api/v1/public-shares/${publicToken}/claim`,
+        { slotNo: 4, mutationId: 'mut-claim-d-1' },
+        userD.accessToken,
+      ),
+      callApi(
+        'POST',
+        `/api/v1/public-shares/${publicToken}/claim`,
+        { slotNo: 4, mutationId: 'mut-claim-e-1' },
+        userE.accessToken,
+      ),
+    ]);
+    const statuses = [concurrentClaimD.status, concurrentClaimE.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
 
-    const revokeRes = await callApi(
-      'DELETE',
-      '/api/v1/sessions/sess-ops-1/invites/4',
-      undefined,
-      userA.accessToken,
-    );
-    expect(revokeRes.status).toBe(200);
-    const revokeMsgs = wsB1.drainJsonMessages();
-    expect(revokeMsgs).toHaveLength(1);
-    expect((revokeMsgs[0]!.session as BootstrapSessionItem).openInvites).toEqual([]);
+    const winnerRes = concurrentClaimD.status === 200 ? concurrentClaimD : concurrentClaimE;
+    const loserRes = concurrentClaimD.status === 200 ? concurrentClaimE : concurrentClaimD;
+    const winnerUser = concurrentClaimD.status === 200 ? userD : userE;
+    const winnerMutationId =
+      concurrentClaimD.status === 200 ? 'mut-claim-d-1' : 'mut-claim-e-1';
 
-    // 3. 再招待発行 → 受取（POST /api/v1/invites/:token/claim）＋ DO 再起動後の同一 mutationId 冪等
-    const issue2Res = await callApi(
-      'POST',
-      '/api/v1/sessions/sess-ops-1/invites',
-      { slotNo: 4 },
-      userA.accessToken,
-    );
-    expect(issue2Res.status).toBe(201);
-    const inviteToken = (
-      (await issue2Res.json()) as { invite: { inviteToken: string } }
-    ).invite.inviteToken;
-    wsB1.drainJsonMessages();
+    const loserBody = (await loserRes.json()) as { error: { code: string } };
+    expect(loserBody.error.code).toBe('SLOT_NOT_GUEST');
 
-    const claimRes = await callApi(
-      'POST',
-      `/api/v1/invites/${inviteToken}/claim`,
-      { mutationId: 'mut-claim-d-1' },
-      userD.accessToken,
-    );
-    expect(claimRes.status).toBe(200);
+    const claimBody = (await winnerRes.json()) as {
+      mutationId: string;
+      claimedSlotNo: number;
+      session: BootstrapSessionItem;
+      issuedUser: { userId: string; friendCode: string; displayName: string };
+      friendStatus: string;
+      unclaimedPastSessionCount: number;
+    };
+    expect(claimBody.mutationId).toBe(winnerMutationId);
+    expect(claimBody.claimedSlotNo).toBe(4);
+    expect(claimBody.session.lockVersion).toBe(2);
+    expect(claimBody.issuedUser.userId).toBe(userA.userId);
+    expect(claimBody.friendStatus).toBe('NONE');
+    expect(claimBody.unclaimedPastSessionCount).toBe(1);
+
     const claimMsgs = wsB1.drainJsonMessages();
     expect(claimMsgs).toHaveLength(1);
+    expect(claimMsgs[0]!.type).toBe('session_updated');
+    expect(claimMsgs[0]!.lockVersion).toBe(2);
     expect(
       (claimMsgs[0]!.session as BootstrapSessionItem).participants.find((p) => p.slotNo === 4)
         ?.userId,
-    ).toBe(userD.userId);
+    ).toBe(winnerUser.userId);
 
+    // DO 再起動後も同一 mutationId 再送は SQLite 冪等キャッシュから 200 を返し再配信しない
     roomNamespace.evictRoomInstance('sess-ops-1');
     const claimReplayRes = await callApi(
       'POST',
-      `/api/v1/invites/${inviteToken}/claim`,
-      { mutationId: 'mut-claim-d-1' },
-      userD.accessToken,
+      `/api/v1/public-shares/${publicToken}/claim`,
+      { slotNo: 4, mutationId: winnerMutationId },
+      winnerUser.accessToken,
     );
     expect(claimReplayRes.status).toBe(200);
+    expect(await claimReplayRes.json()).toEqual(claimBody);
     expect(wsB1.drainJsonMessages()).toEqual([]);
 
-    // 4. 過去ゲスト一括引き継ぎ承認 → 影響する2つの共有対局双方へ session_updated 即時配信
+    // processed_public_share_claims のキャッシュ破損（不正 JSON および必須項目欠落）時は握り潰さず 500 ROOM_STATE_CORRUPTED を送出
+    roomNamespace.execRoomSql(
+      'sess-ops-1',
+      `UPDATE processed_public_share_claims SET response_json = '{corrupted' WHERE user_id = ? AND public_token = ? AND mutation_id = ?`,
+      winnerUser.userId,
+      publicToken,
+      winnerMutationId,
+    );
+    const corruptedJsonRes = await callApi(
+      'POST',
+      `/api/v1/public-shares/${publicToken}/claim`,
+      { slotNo: 4, mutationId: winnerMutationId },
+      winnerUser.accessToken,
+    );
+    expect(corruptedJsonRes.status).toBe(500);
+    expect(((await corruptedJsonRes.json()) as { error: { code: string } }).error.code).toBe(
+      'ROOM_STATE_CORRUPTED',
+    );
+
+    roomNamespace.execRoomSql(
+      'sess-ops-1',
+      `UPDATE processed_public_share_claims SET response_json = ? WHERE user_id = ? AND public_token = ? AND mutation_id = ?`,
+      JSON.stringify({
+        mutationId: winnerMutationId,
+        claimedSlotNo: 4,
+        claimedDatetime: '2026-04-04T12:00:00.000Z',
+        session: claimBody.session,
+        issuedUser: claimBody.issuedUser,
+        friendStatus: 'UNKNOWN_STATUS',
+        unclaimedPastSessionCount: 0,
+      }),
+      winnerUser.userId,
+      publicToken,
+      winnerMutationId,
+    );
+    const corruptedShapeRes = await callApi(
+      'POST',
+      `/api/v1/public-shares/${publicToken}/claim`,
+      { slotNo: 4, mutationId: winnerMutationId },
+      winnerUser.accessToken,
+    );
+    expect(corruptedShapeRes.status).toBe(500);
+    expect(((await corruptedShapeRes.json()) as { error: { code: string } }).error.code).toBe(
+      'ROOM_STATE_CORRUPTED',
+    );
+
+    // 3. 過去ゲスト一括引き継ぎ承認 → 影響する2つの共有対局双方へ session_updated 即時配信
     const createClaimRes = await callApi(
       'POST',
       '/api/v1/guest-claims',

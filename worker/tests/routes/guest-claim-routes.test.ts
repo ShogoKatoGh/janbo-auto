@@ -435,7 +435,7 @@ describe('過去ゲスト一括引き継ぎ API 実 SQLite 結合テスト', () 
     expect(bootstrapBody.pendingApprovalCount).toBe(1);
   });
 
-  it('POST /api/v1/guest-claims/:claimId/approve: 単一バッチで全対象ACTIVE対局スロットUSER化・付随OPEN招待REVOKED化・SHARED化＆LOCK_VERSION+1・M_GUEST_PLAYER更新・他PENDING取消・冪等・確定後再遷移409を原子実行する', async () => {
+  it('POST /api/v1/guest-claims/:claimId/approve: 単一バッチで全対象ACTIVE対局スロットUSER化・SHARED化＆LOCK_VERSION+1・M_GUEST_PLAYER更新・他PENDING取消・冪等・確定後再遷移409を原子実行する', async () => {
     const owner = await registerAppleUser('owner-2', '記録者A');
     const target = await registerAppleUser('target-2', '承認者B');
     const otherFriend = await registerAppleUser('other-2', '別フレンドC');
@@ -448,7 +448,7 @@ describe('過去ゲスト一括引き継ぎ API 実 SQLite 結合テスト', () 
     await createGuest(owner, 'g-3', 'ゲスト3');
     await createGuest(owner, 'g-4', 'ゲスト4');
 
-    // 対局1（ACTIVE, g-target 参加, 半荘あり, OPEN 招待あり）
+    // 対局1（ACTIVE, g-target 参加, 半荘あり, 共有 URL あり）
     await createPointSession(owner, {
       mutationId: 'mut-s1',
       gameSessionId: 'sess-claim-1',
@@ -481,16 +481,17 @@ describe('過去ゲスト一括引き継ぎ API 実 SQLite 結合テスト', () 
     );
     expect(hgRes.status).toBe(200);
 
-    // 対局1の slot 2（g-target）へ OPEN 招待を発行
-    const inviteRes = await callApi(
-      'POST',
-      '/api/v1/sessions/sess-claim-1/invites',
-      { slotNo: 2 },
+    // 対局1の共有 URL（ゲスト参加許可 ON）を有効化しておく
+    const publicShareRes = await callApi(
+      'PUT',
+      '/api/v1/sessions/sess-claim-1/public-share',
+      { publicEnabled: true, guestJoinEnabled: true },
       owner.accessToken,
     );
-    expect(inviteRes.status).toBe(201);
-    const inviteToken = ((await inviteRes.json()) as { invite: { inviteToken: string } }).invite
-      .inviteToken;
+    expect(publicShareRes.status).toBe(200);
+    const publicToken = (
+      (await publicShareRes.json()) as { publicShare: { publicToken: string } }
+    ).publicShare.publicToken;
 
     // 対局2（ACTIVE, g-target 参加）
     await createPointSession(owner, {
@@ -617,7 +618,6 @@ describe('過去ゲスト一括引き継ぎ API 実 SQLite 結合テスト', () 
       claim: BootstrapGuestClaimItem;
       transferredSlotCount: number;
       updatedSessionCount: number;
-      revokedInviteCount: number;
       cancelledOtherClaimCount: number;
     };
     expect(approveBody.mutationId).toBe('mut-approve-b-1');
@@ -626,7 +626,6 @@ describe('過去ゲスト一括引き継ぎ API 実 SQLite 結合テスト', () 
     expect(approveBody.claim.respondedDatetime).toBe('2026-04-04T10:01:00.000Z');
     expect(approveBody.transferredSlotCount).toBe(2);
     expect(approveBody.updatedSessionCount).toBe(2);
-    expect(approveBody.revokedInviteCount).toBe(1);
     expect(approveBody.cancelledOtherClaimCount).toBe(1);
 
     // D1 実データ全件検証
@@ -678,16 +677,16 @@ describe('過去ゲスト一括引き継ぎ API 実 SQLite 結合テスト', () 
       PARTICIPANT_DISPLAY_NAME: 'ゲストB',
     });
 
-    // 付随 OPEN 招待が REVOKED 化されていること
-    const inspectRevoked = await callApi(
-      'GET',
-      `/api/v1/invites/${inviteToken}/claim`,
-      undefined,
+    // slot 2 は既に USER 化済みのため、共有 URL から slot 2 の参加確定は 409 SLOT_NOT_GUEST となること
+    const claimAlreadyUserRes = await callApi(
+      'POST',
+      `/api/v1/public-shares/${publicToken}/claim`,
+      { slotNo: 2, mutationId: 'mut-after-batch-approve' },
       otherFriend.accessToken,
     );
-    expect(inspectRevoked.status).toBe(410);
-    expect(((await inspectRevoked.json()) as { error: { code: string } }).error.code).toBe(
-      'INVITE_REVOKED',
+    expect(claimAlreadyUserRes.status).toBe(409);
+    expect(((await claimAlreadyUserRes.json()) as { error: { code: string } }).error.code).toBe(
+      'SLOT_NOT_GUEST',
     );
 
     // M_GUEST_PLAYER.LINKED_USER_ID / LINKED_DATETIME 更新
@@ -741,7 +740,7 @@ describe('過去ゲスト一括引き継ぎ API 実 SQLite 結合テスト', () 
     ]);
     const fetchedS1 = targetSessionsBody.sessions.find((s) => s.gameSessionId === 'sess-claim-1');
     expect(fetchedS1?.halfGames).toHaveLength(1);
-    expect(fetchedS1?.openInvites).toHaveLength(0);
+    expect(fetchedS1?.publicShare?.publicToken).toBe(publicToken);
 
     // 同一 mutationId の再承認は冪等応答 200
     const idempotentApprove = await callApi(

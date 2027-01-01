@@ -187,9 +187,8 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     );
   });
 
-  it('DELETE /api/v1/account は Apple /auth/revoke 失敗時に DB 無変更で 503 停止し、成功時は正本5段階削除①〜⑤を FK 整合維持のまま原子完遂する', async () => {
+  it('DELETE /api/v1/account は Apple /auth/revoke 失敗時に DB 無変更で 503 停止し、成功時は正本4段階削除①〜④を FK 整合維持のまま原子完遂する', async () => {
     const nowIso = clock.now().toIsoString();
-    const laterIso = clock.now().addSeconds(86400).toIsoString();
 
     // 退会対象ユーザー（Apple + EMAIL_OTP 連携）を作成
     appleClient.register({
@@ -224,7 +223,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     clock.advanceSeconds(61);
     await callApi('POST', '/api/v1/auth/otp/request', { email: 'withdraw@example.com' });
 
-    // 他者2名・フレンド関係・ゲスト・ルール・共有対局・PRIVATE(ACTIVE/DELETED)対局・招待・閲覧共有・引き継ぎ申請を一式投入
+    // 他者2名・フレンド関係・ゲスト・ルール・共有対局・PRIVATE(ACTIVE/DELETED)対局・対局共有URL・引き継ぎ申請を一式投入
     await gateway.executeBatch([
       {
         sql: `INSERT INTO M_USER (USER_ID, FRIEND_CODE, DISPLAY_NAME, USER_STATUS, REGISTERED_DATETIME, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
@@ -310,17 +309,6 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
               VALUES ('s-shared', 2, 1, 1000, ?, ?, ?)`,
         bindings: [nowIso, nowIso, nowIso],
       },
-      // 共有対局の招待2件（slot 3=退会者所有ゲスト枠 → REVOKED 対象、slot 4=他者所有ゲスト枠 → OPEN 維持）
-      {
-        sql: `INSERT INTO T_SESSION_INVITE (INVITE_TOKEN_HASH, GAME_SESSION_ID, PARTICIPANT_SLOT_NO, ISSUED_USER_ID, INVITE_STATUS, CLAIMED_USER_ID, EXPIRES_DATETIME, CLAIMED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-              VALUES ('inv-shared-withdraw-guest', 's-shared', 3, ?, 'OPEN', NULL, ?, NULL, 1, ?, ?)`,
-        bindings: [withdrawId, laterIso, nowIso, nowIso],
-      },
-      {
-        sql: `INSERT INTO T_SESSION_INVITE (INVITE_TOKEN_HASH, GAME_SESSION_ID, PARTICIPANT_SLOT_NO, ISSUED_USER_ID, INVITE_STATUS, CLAIMED_USER_ID, EXPIRES_DATETIME, CLAIMED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-              VALUES ('inv-shared-other-guest', 's-shared', 4, 'u-other', 'OPEN', NULL, ?, NULL, 1, ?, ?)`,
-        bindings: [laterIso, nowIso, nowIso],
-      },
       // 単独 PRIVATE 対局（ACTIVE、子テーブル全種あり）
       {
         sql: `INSERT INTO T_GAME_SESSION (GAME_SESSION_ID, GAME_DATE, GAME_FORMAT_TYPE, VENUE_NAME, INPUT_MODE_TYPE, SCORING_RULE_ID, POINT_RATE_AMOUNT, CHIP_RATE_AMOUNT, TABLE_FEE_SPLIT_TYPE, MEMO_TEXT, SHARE_SCOPE_TYPE, SESSION_STATUS, CREATED_USER_ID, DELETED_USER_ID, DELETED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
@@ -353,13 +341,8 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
         bindings: [nowIso, nowIso, nowIso],
       },
       {
-        sql: `INSERT INTO T_SESSION_INVITE (INVITE_TOKEN_HASH, GAME_SESSION_ID, PARTICIPANT_SLOT_NO, ISSUED_USER_ID, INVITE_STATUS, CLAIMED_USER_ID, EXPIRES_DATETIME, CLAIMED_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-              VALUES ('inv-priv-1', 's-priv-active', 2, ?, 'OPEN', NULL, ?, NULL, 1, ?, ?)`,
-        bindings: [withdrawId, laterIso, nowIso, nowIso],
-      },
-      {
-        sql: `INSERT INTO T_SESSION_PUBLIC_SHARE (GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
-              VALUES ('s-priv-active', 'pubtoken_priv_active_001', 1, ?, NULL, 1, ?, ?)`,
+        sql: `INSERT INTO T_SESSION_PUBLIC_SHARE (GAME_SESSION_ID, PUBLIC_TOKEN, PUBLIC_ENABLED_FLG, GUEST_JOIN_ENABLED_FLG, TOKEN_ROTATED_DATETIME, EXPIRES_DATETIME, LOCK_VERSION, SYS_CREATED_DATETIME, SYS_UPDATED_DATETIME)
+              VALUES ('s-priv-active', 'pubtoken_priv_active_001', 1, 1, ?, NULL, 1, ?, ?)`,
         bindings: [nowIso, nowIso, nowIso],
       },
       // 単独 PRIVATE 対局（DELETED）
@@ -407,7 +390,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
 
     // 0.5 バッチ内の楽観ロック前提ガード検証: 不一致の expectedLockVersion で直接実行しても全テーブルが1行も変更されないこと
     const deletionRepo = new AccountDeletionRepository(gateway);
-    const guardRejected = await deletionRepo.executeFiveStageDeletion({
+    const guardRejected = await deletionRepo.executeFourStageDeletion({
       userId: withdrawId,
       expectedLockVersion: 999,
       now: clock.now(),
@@ -416,9 +399,6 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     expect(
       (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM T_GAME_SESSION WHERE GAME_SESSION_ID IN ('s-priv-active', 's-priv-deleted')`))?.cnt,
     ).toBe(2);
-    expect(
-      (await gateway.queryFirst<{ INVITE_STATUS: string }>(`SELECT INVITE_STATUS FROM T_SESSION_INVITE WHERE INVITE_TOKEN_HASH = 'inv-shared-withdraw-guest'`))?.INVITE_STATUS,
-    ).toBe('OPEN');
     expect(
       (await gateway.queryFirst<{ PARTICIPANT_TYPE: string }>(`SELECT PARTICIPANT_TYPE FROM T_GAME_PARTICIPANT WHERE GAME_SESSION_ID = 's-shared' AND PARTICIPANT_SLOT_NO = 1`))?.PARTICIPANT_TYPE,
     ).toBe('USER');
@@ -449,7 +429,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     );
     expect(privStillExists?.cnt).toBe(2);
 
-    // 2. Apple /auth/revoke 成功時は正本5段階削除①〜⑤を一貫完遂する
+    // 2. Apple /auth/revoke 成功時は正本4段階削除①〜④を一貫完遂する
     appleClient.setFailRevoke(false);
     const deleteRes = await callApi('DELETE', '/api/v1/account', undefined, withdrawLogin.accessToken);
     expect(deleteRes.status).toBe(200);
@@ -462,17 +442,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
       },
     ]);
 
-    // 手順①検証: 共有対局の退会者所有ゲスト枠の招待のみ REVOKED、他者ゲスト枠招待は OPEN 維持
-    const sharedInvites = await gateway.queryAll<{
-      INVITE_TOKEN_HASH: string;
-      INVITE_STATUS: string;
-    }>(`SELECT INVITE_TOKEN_HASH, INVITE_STATUS FROM T_SESSION_INVITE ORDER BY INVITE_TOKEN_HASH`);
-    expect(sharedInvites).toEqual([
-      { INVITE_TOKEN_HASH: 'inv-shared-other-guest', INVITE_STATUS: 'OPEN' },
-      { INVITE_TOKEN_HASH: 'inv-shared-withdraw-guest', INVITE_STATUS: 'REVOKED' },
-    ]);
-
-    // 手順②検証: 共有対局の退会者本人枠(slot 1)・退会者所有ゲスト枠(slot 3)は WITHDRAWN 化かつ表示名維持、他者枠(slot 2,4)と半荘明細は保全
+    // 手順①検証: 共有対局の退会者本人枠(slot 1)・退会者所有ゲスト枠(slot 3)は WITHDRAWN 化かつ表示名維持、他者枠(slot 2,4)と半荘明細は保全
     const sharedParticipants = await gateway.queryAll<{
       PARTICIPANT_SLOT_NO: number;
       PARTICIPANT_TYPE: string;
@@ -525,7 +495,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     );
     expect(sharedEntries?.cnt).toBe(1);
 
-    // 手順③検証: 単独 PRIVATE 対局（ACTIVE・DELETED 双方）が完全物理削除
+    // 手順②検証: 単独 PRIVATE 対局（ACTIVE・DELETED 双方）が完全物理削除
     const remainingPrivate = await gateway.queryFirst<{ cnt: number }>(
       `SELECT COUNT(*) AS cnt FROM T_GAME_SESSION WHERE GAME_SESSION_ID IN ('s-priv-active', 's-priv-deleted')`,
     );
@@ -535,7 +505,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
     );
     expect(remainingPublicShares?.cnt).toBe(0);
 
-    // 手順④検証: TARGET=退会者の PENDING 申請は CANCELLED 化、OWNER=退会者の申請は全件物理削除
+    // 手順③検証: TARGET=退会者の PENDING 申請は CANCELLED 化、OWNER=退会者の申請は全件物理削除
     const remainingClaims = await gateway.queryAll<{
       CLAIM_REQUEST_ID: string;
       CLAIM_STATUS: string;
@@ -549,7 +519,7 @@ describe('アカウント管理・5段階削除 API 実 SQLite 結合テスト',
       },
     ]);
 
-    // 手順⑤検証: 所有台帳・認証・社交・OTP 物理削除と M_USER の DELETED 確定
+    // 手順④検証: 所有台帳・認証・社交・OTP 物理削除と M_USER の DELETED 確定
     expect(
       (await gateway.queryFirst<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM M_GUEST_PLAYER WHERE OWNER_USER_ID = ?`, [withdrawId]))?.cnt,
     ).toBe(0);

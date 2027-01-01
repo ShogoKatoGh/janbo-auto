@@ -416,7 +416,6 @@ function buildSampleCloudSession(overrides = {}) {
     ],
     settledTransfers: [],
     publicShare: null,
-    openInvites: [],
     ...overrides,
   };
 }
@@ -949,29 +948,10 @@ describe('PendingMutationQueue: 永続化・FIFO・通信断保持・409自動�
   });
 });
 
-describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロット解決・ローカル反映・401/file:検証', () => {
-  it('台帳(8)・対局(4)・フレンド(7)・引き継ぎ(5)・招待(4)の全28 APIが Worker 契約と一致しメタデータを整合更新する', async () => {
+describe('CloudSyncClient: Phase 2 全24 API契約・メタデータ・スロット解決・ローカル反映・401/file:検証', () => {
+  it('台帳(8)・対局(4)・フレンド(7)・引き継ぎ(5)の全24 APIが Worker 契約と一致し旧招待 API および openInvites が廃止されている', async () => {
     const requests = [];
     const sampleSession = buildSampleCloudSession();
-    const claimedSession = buildSampleCloudSession({
-      lockVersion: 6,
-      shareScopeType: 'SHARED',
-      participants: [
-        ...sampleSession.participants.slice(0, 2),
-        {
-          slotNo: 3,
-          participantType: 'USER',
-          userId: 'u-invited',
-          ownerUserId: null,
-          guestPlayerId: null,
-          displayName: '招待受取人',
-          chipDeltaCount: 0,
-          tableFeePaidAmount: 0,
-          manualTableFeeAmount: 0,
-        },
-        sampleSession.participants[3],
-      ],
-    });
 
     const { client } = await createAuthenticatedClient(async (url, init) => {
       const body = init.body ? JSON.parse(init.body) : null;
@@ -1288,7 +1268,6 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
           },
           transferredSlotCount: 2,
           updatedSessionCount: 2,
-          revokedInviteCount: 0,
           cancelledOtherClaimCount: 0,
         });
       }
@@ -1324,63 +1303,6 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
             ownerDisplayName: '自分太郎',
             targetDisplayName: '相手花子',
           },
-        });
-      }
-
-      // 対局招待
-      if (init.method === 'POST' && url === '/api/v1/sessions/sess-100/invites') {
-        return createJsonResponse(201, {
-          invite: {
-            gameSessionId: 'sess-100',
-            slotNo: body.slotNo,
-            issuedUserId: 'u-self',
-            inviteStatus: 'OPEN',
-            expiresDatetime: '2026-07-06T10:00:00.000Z',
-            lockVersion: 1,
-            inviteToken: 'tok-abc-123',
-            inviteUrl: 'https://janbo.example.com/invite/tok-abc-123',
-            guestDisplayName: '自ゲスト鈴木',
-          },
-        });
-      }
-      if (init.method === 'DELETE' && url === '/api/v1/sessions/sess-100/invites/3') {
-        return createJsonResponse(200, {
-          revoked: true,
-          gameSessionId: 'sess-100',
-          slotNo: 3,
-          inviteStatus: 'REVOKED',
-          lockVersion: 2,
-        });
-      }
-      if (init.method === 'GET' && url === '/api/v1/invites/tok-abc-123/claim') {
-        return createJsonResponse(200, {
-          invite: {
-            gameSessionId: 'sess-100',
-            gameDate: '2026-07-05',
-            slotNo: 3,
-            guestDisplayName: '自ゲスト鈴木',
-            guestOwnerUserId: 'u-self',
-            guestPlayerId: 'g-own-1',
-            issuedUser: { userId: 'u-self', friendCode: 'SELF1234', displayName: '自分太郎' },
-            inviteStatus: 'OPEN',
-            expiresDatetime: '2026-07-06T10:00:00.000Z',
-            lockVersion: 1,
-            alreadyParticipating: false,
-            friendStatus: 'NONE',
-            unclaimedPastSessionCount: 3,
-          },
-        });
-      }
-      if (init.method === 'POST' && url === '/api/v1/invites/tok-abc-123/claim') {
-        return createJsonResponse(200, {
-          mutationId: body.mutationId,
-          claimedSlotNo: 3,
-          inviteStatus: 'CLAIMED',
-          claimedDatetime: '2026-07-05T11:00:00.000Z',
-          session: claimedSession,
-          issuedUser: { userId: 'u-self', friendCode: 'SELF1234', displayName: '自分太郎' },
-          friendStatus: 'NONE',
-          unclaimedPastSessionCount: 3,
         });
       }
 
@@ -1484,17 +1406,12 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
     assert.equal(updatedOutcome.lockVersion, 6);
     assert.equal(client.sessionMeta('sess-100').lockVersion, 6);
 
-    // 4. 対局招待 発行・取消・確認・受取
-    const issued = await client.issueSessionInvite('sess-100', 3);
-    assert.equal(issued.invite.inviteToken, 'tok-abc-123');
-    assert.equal(client.sessionMeta('sess-100').openInvites.length, 1);
-    await client.revokeSessionInvite('sess-100', 3, 1);
-    assert.equal(client.sessionMeta('sess-100').openInvites.length, 0);
-    const preview = await client.previewSessionInvite('tok-abc-123');
-    assert.equal(preview.invite.unclaimedPastSessionCount, 3);
-    const claimed = await client.claimSessionInvite('tok-abc-123');
-    assert.equal(claimed.claimedSlotNo, 3);
-    assert.equal(client.resolveLocalPlayerIdForSlot('sess-100', 3), 'u-invited');
+    // 旧招待 API メソッドおよび #sessionsMeta.openInvites が物理削除されていること
+    assert.equal('issueSessionInvite' in client, false);
+    assert.equal('revokeSessionInvite' in client, false);
+    assert.equal('previewSessionInvite' in client, false);
+    assert.equal('claimSessionInvite' in client, false);
+    assert.equal('openInvites' in client.sessionMeta('sess-100'), false);
 
     // 対局削除で sessionsMeta から除去
     await client.mutateSession('sess-100', {
@@ -1530,7 +1447,7 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
     await client.unblockUser('u-friend', 3);
 
     // 全リクエストに Bearer トークンが付与されている
-    assert.ok(requests.length >= 28);
+    assert.ok(requests.length >= 24);
     assert.ok(requests.every((r) => r.auth === 'Bearer at-init'));
 
     // clearSession で全クラウドメタデータが完全クリアされる
@@ -1542,6 +1459,7 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
     assert.deepEqual(client.friends(), []);
     assert.deepEqual(client.guestClaims(), []);
     assert.equal(client.pendingApprovalCount(), 0);
+    assert.equal(client.lastBootstrapSyncedAt(), null);
   });
 
   it('bootstrapメタデータ同期・プレイヤーID⇔スロット双方向解決・単一対局スナップショットローカル反映・削除支援を検証する', async () => {
@@ -1817,7 +1735,6 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
     await assert.rejects(() => fileClient.listSessions(), /file: 環境ではオフライン専用/);
     await assert.rejects(() => fileClient.listFriends(), /file: 環境ではオフライン専用/);
     await assert.rejects(() => fileClient.listGuestClaims(), /file: 環境ではオフライン専用/);
-    await assert.rejects(() => fileClient.issueSessionInvite('s1', 2), /file: 環境ではオフライン専用/);
     assert.equal(fileFetchCount, 0);
 
     // 2. Phase 2 API 呼び出しで 401 → 1回 refresh → 新 Access Token で再試行成功
@@ -1852,13 +1769,14 @@ describe('CloudSyncClient: Phase 2 全28 API契約・メタデータ・スロッ
   });
 });
 
-describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・URL 構築・メタデータ同期検証 (RULE-CLD-007/012)', () => {
-  it('updatePublicShare・rotatePublicShare・issueWsTicket の全契約と #sessionsMeta 同期・409同期・入力/応答検証を検証する', async () => {
+describe('CloudSyncClient: Phase 3 対局共有 URL／QR・アプリ内閲覧・ゲスト枠参加・WebSocket・同期時刻検証 (RULE-CLD-007/008/011/012 / RULE-00900-001)', () => {
+  it('updatePublicShare・rotatePublicShare(guestJoinEnabled対応)・issueWsTicket の全契約と #sessionsMeta 同期・409同期・入力/応答検証を検証する', async () => {
     const sampleSession = buildSampleCloudSession({ gameSessionId: 'sess-p3', lockVersion: 5 });
     const requests = [];
     let rotateConflictMode = false;
     let updateConflictMode = false;
     let shareVersion = 1;
+    let currentGuestJoinEnabled = false;
 
     const { client } = await createAuthenticatedClient(async (url, init) => {
       const parsedBody = init && init.body ? JSON.parse(init.body) : null;
@@ -1880,6 +1798,7 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
                 publicShare: {
                   publicToken: 'tok-server-v4-123456789012',
                   publicEnabled: true,
+                  guestJoinEnabled: true,
                   tokenRotatedDatetime: '2026-07-06T01:00:00.000Z',
                   expiresDatetime: null,
                   lockVersion: 4,
@@ -1888,9 +1807,13 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
             },
           });
         }
+        if (Object.prototype.hasOwnProperty.call(parsedBody, 'guestJoinEnabled')) {
+          currentGuestJoinEnabled = parsedBody.guestJoinEnabled;
+        }
         const nextShare = {
           publicToken: 'tok-initial-1234567890123456',
           publicEnabled: parsedBody.publicEnabled,
+          guestJoinEnabled: currentGuestJoinEnabled,
           tokenRotatedDatetime: '2026-07-06T00:00:00.000Z',
           expiresDatetime: Object.prototype.hasOwnProperty.call(parsedBody, 'expiresDatetime')
             ? parsedBody.expiresDatetime
@@ -1915,6 +1838,7 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
                 publicShare: {
                   publicToken: 'tok-server-v6-123456789012',
                   publicEnabled: true,
+                  guestJoinEnabled: true,
                   tokenRotatedDatetime: '2026-07-06T03:00:00.000Z',
                   expiresDatetime: null,
                   lockVersion: 6,
@@ -1926,6 +1850,7 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
         const rotatedShare = {
           publicToken: 'tok-rotated-9876543210987654',
           publicEnabled: true,
+          guestJoinEnabled: true,
           tokenRotatedDatetime: '2026-07-06T02:00:00.000Z',
           expiresDatetime: null,
           lockVersion: parsedBody.baseVersion + 1,
@@ -1952,59 +1877,73 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
     client.applyRemoteSessionSnapshot(sampleSession);
     assert.equal(client.sessionMeta('sess-p3').publicShare, null);
 
-    // 1. updatePublicShare 初回作成（baseVersion 省略=null、expiresDatetime 未指定→JSON に含めない）
+    // 1. updatePublicShare 初回作成（baseVersion・guestJoinEnabled・expiresDatetime 未指定→JSON に含めない）
     const created = await client.updatePublicShare('sess-p3', { publicEnabled: true });
     assert.equal(created.publicShare.publicEnabled, true);
+    assert.equal(created.publicShare.guestJoinEnabled, false);
     assert.equal(created.publicShare.lockVersion, 1);
     assert.equal(created.shareUrl, 'https://janbo.example.com/s/tok-initial-1234567890123456');
     assert.deepEqual(requests[0].body, { publicEnabled: true });
+    assert.equal('guestJoinEnabled' in requests[0].body, false);
     assert.equal('baseVersion' in requests[0].body, false);
     assert.equal('expiresDatetime' in requests[0].body, false);
     assert.equal(client.sessionMeta('sess-p3').publicShare.lockVersion, 1);
+    assert.equal(client.sessionMeta('sess-p3').publicShare.guestJoinEnabled, false);
 
-    // 2. updatePublicShare 有効期限設定あり＋baseVersion 指定
-    const withExpires = await client.updatePublicShare('sess-p3', {
+    // 2. updatePublicShare guestJoinEnabled: true ＋有効期限設定あり＋baseVersion 指定
+    const withGuestJoin = await client.updatePublicShare('sess-p3', {
       publicEnabled: true,
+      guestJoinEnabled: true,
       baseVersion: 1,
       expiresDatetime: '2026-08-01T12:00:00.000Z',
     });
-    assert.equal(withExpires.publicShare.expiresDatetime, '2026-08-01T12:00:00.000Z');
+    assert.equal(withGuestJoin.publicShare.guestJoinEnabled, true);
+    assert.equal(withGuestJoin.publicShare.expiresDatetime, '2026-08-01T12:00:00.000Z');
     assert.deepEqual(requests[1].body, {
       publicEnabled: true,
+      guestJoinEnabled: true,
       baseVersion: 1,
       expiresDatetime: '2026-08-01T12:00:00.000Z',
     });
+    assert.equal(client.sessionMeta('sess-p3').publicShare.guestJoinEnabled, true);
 
-    // 3. updatePublicShare 有効期限解除（expiresDatetime: null を明示送信）＋公開 OFF
+    // 3. updatePublicShare guestJoinEnabled: false ＋有効期限解除（expiresDatetime: null）＋公開 OFF
     const clearedExpires = await client.updatePublicShare('sess-p3', {
       publicEnabled: false,
+      guestJoinEnabled: false,
       baseVersion: 2,
       expiresDatetime: null,
     });
     assert.equal(clearedExpires.publicShare.publicEnabled, false);
+    assert.equal(clearedExpires.publicShare.guestJoinEnabled, false);
     assert.equal(clearedExpires.publicShare.expiresDatetime, null);
     assert.deepEqual(requests[2].body, {
       publicEnabled: false,
+      guestJoinEnabled: false,
       baseVersion: 2,
       expiresDatetime: null,
     });
     assert.equal(client.sessionMeta('sess-p3').publicShare.publicEnabled, false);
+    assert.equal(client.sessionMeta('sess-p3').publicShare.guestJoinEnabled, false);
 
-    // 4. updatePublicShare 409 競合時に #sessionsMeta.publicShare を最新へ同期しつつエラー送出
+    // 4. updatePublicShare 409 競合時に #sessionsMeta.publicShare（guestJoinEnabled 含む）を最新へ同期しつつエラー送出
     updateConflictMode = true;
     await assert.rejects(
       () => client.updatePublicShare('sess-p3', { publicEnabled: true, baseVersion: 2 }),
       (err) => err.status === 409 && err.code === 'VERSION_CONFLICT'
     );
     assert.equal(client.sessionMeta('sess-p3').publicShare.lockVersion, 4);
+    assert.equal(client.sessionMeta('sess-p3').publicShare.guestJoinEnabled, true);
     updateConflictMode = false;
 
-    // 5. rotatePublicShare 正常再発行と #sessionsMeta.publicShare 更新
+    // 5. rotatePublicShare 正常再発行で guestJoinEnabled を含む応答を保持・#sessionsMeta.publicShare 更新
     const rotated = await client.rotatePublicShare('sess-p3', 4);
     assert.equal(rotated.publicShare.publicToken, 'tok-rotated-9876543210987654');
+    assert.equal(rotated.publicShare.guestJoinEnabled, true);
     assert.equal(rotated.publicShare.lockVersion, 5);
     assert.equal(rotated.shareUrl, 'https://janbo.example.com/s/tok-rotated-9876543210987654');
     assert.equal(client.sessionMeta('sess-p3').publicShare.publicToken, 'tok-rotated-9876543210987654');
+    assert.equal(client.sessionMeta('sess-p3').publicShare.guestJoinEnabled, true);
 
     // 6. rotatePublicShare 409 競合時も #sessionsMeta.publicShare 同期＋エラー送出
     rotateConflictMode = true;
@@ -2013,6 +1952,7 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
       (err) => err.status === 409 && err.code === 'VERSION_CONFLICT'
     );
     assert.equal(client.sessionMeta('sess-p3').publicShare.lockVersion, 6);
+    assert.equal(client.sessionMeta('sess-p3').publicShare.guestJoinEnabled, true);
     rotateConflictMode = false;
 
     // 7. issueWsTicket 正常発行（{ ticket, expiresAt, gameSessionId } のみ返却）
@@ -2027,6 +1967,9 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
     await assert.rejects(() => client.updatePublicShare('', { publicEnabled: true }), /gameSessionId/);
     await assert.rejects(() => client.updatePublicShare('sess-p3', null), /オブジェクト/);
     await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: 'yes' }), /真偽値/);
+    await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, guestJoinEnabled: 'yes' }), /guestJoinEnabled/);
+    await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, guestJoinEnabled: 1 }), /guestJoinEnabled/);
+    await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, guestJoinEnabled: null }), /guestJoinEnabled/);
     await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, baseVersion: 0 }), /baseVersion/);
     await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, baseVersion: 1.5 }), /baseVersion/);
     await assert.rejects(() => client.updatePublicShare('sess-p3', { publicEnabled: true, expiresDatetime: 'not-a-date' }), /expiresDatetime/);
@@ -2049,18 +1992,31 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
     assert.throws(() => client.applyRemoteSessionSnapshot(buildSampleCloudSession({ sessionStatus: 'DELETED' })), /ACTIVE/);
   });
 
-  it('Phase 3 API の不正応答検証・401 1回リフレッシュ再試行・file: プロトコル遮断・WebSocket URL 構築を検証する', async () => {
+  it('Phase 3 API の不正応答検証(guestJoinEnabled欠落含む)・401 1回リフレッシュ再試行・file: プロトコル遮断・WebSocket URL 構築を検証する', async () => {
     // 1. 不正応答の厳格拒否
     let scenario = 'bad-share';
     const { client: badClient } = await createAuthenticatedClient(async (url) => {
       if (scenario === 'bad-share') {
         return createJsonResponse(200, { publicShare: { publicEnabled: true }, shareUrl: 'https://x/s/a' });
       }
+      if (scenario === 'missing-guest-join') {
+        return createJsonResponse(200, {
+          publicShare: {
+            publicToken: 'tok-valid-123456789012345678',
+            publicEnabled: true,
+            tokenRotatedDatetime: '2026-07-06T00:00:00.000Z',
+            expiresDatetime: null,
+            lockVersion: 1,
+          },
+          shareUrl: 'https://janbo.example.com/s/tok-valid-123456789012345678',
+        });
+      }
       if (scenario === 'missing-url') {
         return createJsonResponse(200, {
           publicShare: {
             publicToken: 'tok-valid-123456789012345678',
             publicEnabled: true,
+            guestJoinEnabled: false,
             tokenRotatedDatetime: '2026-07-06T00:00:00.000Z',
             expiresDatetime: null,
             lockVersion: 1,
@@ -2085,6 +2041,9 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
       throw new Error(`未想定: ${url}`);
     });
     await assert.rejects(() => badClient.updatePublicShare('sess-1', { publicEnabled: true }), /publicShare/);
+    scenario = 'missing-guest-join';
+    await assert.rejects(() => badClient.updatePublicShare('sess-1', { publicEnabled: true }), /publicShare/);
+    await assert.rejects(() => badClient.rotatePublicShare('sess-1', 1), /publicShare/);
     scenario = 'missing-url';
     await assert.rejects(() => badClient.rotatePublicShare('sess-1', 1), /shareUrl/);
     scenario = 'bad-ticket-session';
@@ -2180,9 +2139,617 @@ describe('CloudSyncClient: Phase 3 閲覧共有 API・WebSocket チケット・U
     });
     await assert.rejects(() => fileClient.updatePublicShare('s1', { publicEnabled: true }), /file: 環境ではオフライン専用/);
     await assert.rejects(() => fileClient.rotatePublicShare('s1', 1), /file: 環境ではオフライン専用/);
+    await assert.rejects(() => fileClient.inspectPublicShare('tok-1234567890123456789012'), /file: 環境ではオフライン専用/);
+    await assert.rejects(() => fileClient.claimPublicShare('tok-1234567890123456789012', { slotNo: 3 }), /file: 環境ではオフライン専用/);
     await assert.rejects(() => fileClient.issueWsTicket('s1'), /file: 環境ではオフライン専用/);
     assert.throws(() => fileClient.buildSessionWebSocketUrl('s1', 'tk'), /file: 環境ではオフライン専用/);
     assert.equal(fileFetchCount, 0);
+  });
+
+  it('inspectPublicShare の未認証呼び出し・任意 Bearer 付与・401 1回リフレッシュ再試行・厳格応答検証を検証する', async () => {
+    const publicSession = {
+      gameSessionId: 'sess-pub-1',
+      gameDate: '2026-07-05',
+      gameFormatType: 'FOUR_PLAYER',
+      venueName: null,
+      inputModeType: 'raw',
+      appliedRule: {
+        ruleName: '10-30（標準）',
+        startScoreAmount: 25000,
+        returnScoreAmount: 30000,
+        uma1stTenth: 300,
+        uma2ndTenth: 100,
+        uma3rdTenth: -100,
+        uma4thTenth: -300,
+        roundingUnitAmount: 1000,
+        roundingMethodType: 'goshya',
+        tieRuleType: 'split',
+        tobiEnabled: true,
+        tobiBonusTenth: 100,
+        hakoshita: true,
+        yakitoriEnabled: false,
+        yakitoriPenaltyTenth: 0,
+        yakitoriModeType: 'top',
+      },
+      pointRateAmount: 50,
+      chipRateAmount: 100,
+      tableFeeSplitType: 'equal',
+      memoText: '公開閲覧メモ',
+      shareScopeType: 'PRIVATE',
+      lockVersion: 3,
+      participants: [
+        { slotNo: 1, participantType: 'USER', displayName: '太郎', chipDeltaCount: 2, tableFeePaidAmount: 4000, manualTableFeeAmount: 0 },
+        { slotNo: 2, participantType: 'GUEST', displayName: '花子', chipDeltaCount: -2, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 3, participantType: 'GUEST', displayName: 'ゲスト次郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 4, participantType: 'WITHDRAWN', displayName: '退会済三郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+      ],
+      halfGames: [
+        {
+          halfGameNo: 1,
+          halfGameId: 'hg-pub-1',
+          lockVersion: 1,
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 42000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 31000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 29000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 4, tiePriorityOrder: 3, rawScoreAmount: -2000, directPointTenth: null, tobiTargetSlotNo: 1, yakitori: false },
+          ],
+        },
+      ],
+      settledTransfers: [],
+    };
+
+    // 1. 未ログイン時: Authorization ヘッダなしで GET /api/v1/public-shares/:publicToken が成功し #sessionsMeta を変更しない
+    const anonHeaders = [];
+    const anonClient = new CloudSyncClient({
+      location: { protocol: 'https:', origin: 'https://janbo.example.com' },
+      fetch: async (url, init) => {
+        anonHeaders.push({ url, method: init.method, auth: init.headers?.Authorization ?? null });
+        assert.equal(url, '/api/v1/public-shares/tok_pub_valid_123456789012');
+        assert.equal(init.method, 'GET');
+        return createJsonResponse(200, {
+          publicShare: {
+            publicEnabled: true,
+            guestJoinEnabled: true,
+            expiresDatetime: null,
+          },
+          session: publicSession,
+          claimableGuestSlots: [
+            { slotNo: 2, displayName: '花子' },
+            { slotNo: 3, displayName: 'ゲスト次郎' },
+          ],
+          isParticipant: false,
+          alreadyParticipating: false,
+          participantSlotNo: null,
+        });
+      },
+    });
+    const anonRes = await anonClient.inspectPublicShare('tok_pub_valid_123456789012');
+    assert.equal(anonHeaders[0].auth, null);
+    assert.equal(anonRes.publicShare.publicEnabled, true);
+    assert.equal(anonRes.publicShare.guestJoinEnabled, true);
+    assert.equal(anonRes.session.gameSessionId, 'sess-pub-1');
+    assert.equal(anonRes.claimableGuestSlots.length, 2);
+    assert.equal(anonRes.isParticipant, false);
+    assert.equal(anonRes.alreadyParticipating, false);
+    assert.equal(anonRes.participantSlotNo, null);
+    assert.equal(anonClient.sessionMeta('sess-pub-1'), null);
+
+    // 入力検証エラー
+    await assert.rejects(() => anonClient.inspectPublicShare(''), /公開共有トークン/);
+    await assert.rejects(() => anonClient.inspectPublicShare('   '), /公開共有トークン/);
+    await assert.rejects(() => anonClient.inspectPublicShare(null), /公開共有トークン/);
+
+    // 2. ログイン済み（accessToken 保有）時: Authorization: Bearer を任意付与し、401 時は1回リフレッシュ再試行して成功する
+    let inspectCalls = 0;
+    let refreshCalls = 0;
+    const { client: authedClient } = await createAuthenticatedClient(async (url, init) => {
+      if (url === '/api/v1/public-shares/tok_pub_valid_123456789012') {
+        inspectCalls += 1;
+        if (init.headers.Authorization === 'Bearer at-init') {
+          return createJsonResponse(401, { error: { code: 'TOKEN_EXPIRED', message: '期限切れ' } });
+        }
+        assert.equal(init.headers.Authorization, 'Bearer at-inspect-refreshed');
+        return createJsonResponse(200, {
+          publicShare: {
+            publicEnabled: true,
+            guestJoinEnabled: false,
+            expiresDatetime: '2026-08-01T00:00:00.000Z',
+          },
+          session: publicSession,
+          claimableGuestSlots: [],
+          isParticipant: true,
+          alreadyParticipating: true,
+          participantSlotNo: 1,
+        });
+      }
+      if (url === '/api/v1/auth/refresh') {
+        refreshCalls += 1;
+        return createJsonResponse(200, {
+          accessToken: 'at-inspect-refreshed',
+          accessTokenExpiresAt: '2026-08-01T00:30:00.000Z',
+          refreshToken: 'rt-inspect-refreshed',
+          refreshTokenExpiresAt: '2026-09-01T00:00:00.000Z',
+          user: { userId: 'u-self', friendCode: 'SELF1234', displayName: '自分太郎', userStatus: 'ACTIVE' },
+        });
+      }
+      throw new Error(`未想定API: ${url}`);
+    });
+    const authedRes = await authedClient.inspectPublicShare('tok_pub_valid_123456789012');
+    assert.equal(inspectCalls, 2);
+    assert.equal(refreshCalls, 1);
+    assert.equal(authedRes.isParticipant, true);
+    assert.equal(authedRes.alreadyParticipating, true);
+    assert.equal(authedRes.participantSlotNo, 1);
+    assert.deepEqual(authedRes.claimableGuestSlots, []);
+
+    // 3. 厳格応答検証: 不正フィールドや矛盾する応答は暗黙補完せずすべて例外送出
+    const baseValid = {
+      publicShare: { publicEnabled: true, guestJoinEnabled: true, expiresDatetime: null },
+      session: publicSession,
+      claimableGuestSlots: [{ slotNo: 2, displayName: '花子' }],
+      isParticipant: false,
+      alreadyParticipating: false,
+      participantSlotNo: null,
+    };
+    const invalidPayloads = [
+      { label: 'publicEnabled=false', body: { ...baseValid, publicShare: { publicEnabled: false, guestJoinEnabled: true, expiresDatetime: null } }, pattern: /publicShare/ },
+      { label: 'guestJoinEnabled欠落', body: { ...baseValid, publicShare: { publicEnabled: true, expiresDatetime: null } }, pattern: /publicShare/ },
+      { label: 'guestJoinEnabled=falseなのにclaimable非空', body: { ...baseValid, publicShare: { publicEnabled: true, guestJoinEnabled: false, expiresDatetime: null } }, pattern: /claimableGuestSlots/ },
+      { label: 'claimableがUSER枠を指す', body: { ...baseValid, claimableGuestSlots: [{ slotNo: 1, displayName: '太郎' }] }, pattern: /未引き継ぎ GUEST 枠/ },
+      { label: 'alreadyParticipating=trueでslotNo=null', body: { ...baseValid, isParticipant: true, alreadyParticipating: true, participantSlotNo: null }, pattern: /不整合/ },
+      { label: 'alreadyParticipating=falseでslotNo有', body: { ...baseValid, isParticipant: false, alreadyParticipating: false, participantSlotNo: 1 }, pattern: /未参加応答/ },
+      { label: 'alreadyParticipating=trueでisParticipant=false', body: { ...baseValid, isParticipant: false, alreadyParticipating: true, participantSlotNo: 1 }, pattern: /不整合/ },
+      { label: 'session欠落', body: { ...baseValid, session: null }, pattern: /対局スナップショット/ },
+    ];
+    for (const tc of invalidPayloads) {
+      const invalidClient = new CloudSyncClient({
+        location: { protocol: 'https:', origin: 'https://janbo.example.com' },
+        fetch: async () => createJsonResponse(200, tc.body),
+      });
+      await assert.rejects(
+        () => invalidClient.inspectPublicShare('tok_pub_valid_123456789012'),
+        tc.pattern,
+        `inspectPublicShare invalid: ${tc.label}`
+      );
+    }
+  });
+
+  it('claimPublicShare の Bearer 必須・応答厳格検証・#sessionsMeta 更新・異常系非汚染を検証する', async () => {
+    const claimedSession = buildSampleCloudSession({
+      gameSessionId: 'sess-claim-1',
+      lockVersion: 6,
+      shareScopeType: 'SHARED',
+      participants: [
+        { slotNo: 1, participantType: 'USER', userId: 'u-issuer', ownerUserId: null, guestPlayerId: null, displayName: '発行者', chipDeltaCount: 2, tableFeePaidAmount: 4000, manualTableFeeAmount: 0 },
+        { slotNo: 2, participantType: 'USER', userId: 'u-friend', ownerUserId: null, guestPlayerId: null, displayName: '相手花子', chipDeltaCount: -2, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 3, participantType: 'USER', userId: 'u-self', ownerUserId: null, guestPlayerId: null, displayName: '自分太郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 4, participantType: 'GUEST', userId: null, ownerUserId: 'u-issuer', guestPlayerId: 'g-4', displayName: '他ゲスト', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+      ],
+    });
+
+    const sentRequests = [];
+    let responseOverride = null;
+    const { client } = await createAuthenticatedClient(async (url, init) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      sentRequests.push({ method: init.method, url, auth: init.headers?.Authorization ?? null, body });
+      if (responseOverride !== null) {
+        return responseOverride;
+      }
+      assert.equal(init.method, 'POST');
+      assert.equal(url, '/api/v1/public-shares/tok_claim_1234567890123456/claim');
+      return createJsonResponse(200, {
+        mutationId: body.mutationId,
+        claimedSlotNo: body.slotNo,
+        claimedDatetime: '2026-07-06T10:00:00.000Z',
+        session: claimedSession,
+        issuedUser: {
+          userId: 'u-issuer',
+          friendCode: 'ISSR1234',
+          displayName: '発行者',
+        },
+        friendStatus: 'NONE',
+        unclaimedPastSessionCount: 2,
+      });
+    });
+
+    // 1. 正常系: mutationId 明示指定で成功し #sessionsMeta が更新される
+    const outcome = await client.claimPublicShare('tok_claim_1234567890123456', {
+      slotNo: 3,
+      mutationId: 'mut-claim-explicit-1',
+    });
+    assert.equal(sentRequests[0].auth, 'Bearer at-init');
+    assert.deepEqual(sentRequests[0].body, {
+      slotNo: 3,
+      mutationId: 'mut-claim-explicit-1',
+    });
+    assert.equal(outcome.mutationId, 'mut-claim-explicit-1');
+    assert.equal(outcome.claimedSlotNo, 3);
+    assert.equal(outcome.claimedDatetime, '2026-07-06T10:00:00.000Z');
+    assert.equal(outcome.session.gameSessionId, 'sess-claim-1');
+    assert.equal(outcome.issuedUser.friendCode, 'ISSR1234');
+    assert.equal(outcome.friendStatus, 'NONE');
+    assert.equal(outcome.unclaimedPastSessionCount, 2);
+    assert.equal(client.sessionMeta('sess-claim-1').lockVersion, 6);
+    assert.equal(client.resolveLocalPlayerIdForSlot('sess-claim-1', 3), 'u-self');
+
+    // 2. mutationId 省略時は自動採番される
+    const autoOutcome = await client.claimPublicShare('tok_claim_1234567890123456', { slotNo: 3 });
+    assert.ok(typeof autoOutcome.mutationId === 'string' && autoOutcome.mutationId.length > 0);
+
+    // 3. 入力検証エラー
+    await assert.rejects(() => client.claimPublicShare('', { slotNo: 3 }), /公開共有トークン/);
+    await assert.rejects(() => client.claimPublicShare('tok_claim_1234567890123456', null), /オブジェクト/);
+    await assert.rejects(() => client.claimPublicShare('tok_claim_1234567890123456', { slotNo: 0 }), /1〜6/);
+    await assert.rejects(() => client.claimPublicShare('tok_claim_1234567890123456', { slotNo: 7 }), /1〜6/);
+    await assert.rejects(() => client.claimPublicShare('tok_claim_1234567890123456', { slotNo: 3, mutationId: '' }), /mutationId/);
+
+    // 4. 未ログイン時は Bearer 必須のため fetch せず 401 UNAUTHORIZED
+    let unauthFetchCount = 0;
+    const unauthClient = new CloudSyncClient({
+      location: { protocol: 'https:', origin: 'https://janbo.example.com' },
+      fetch: async () => {
+        unauthFetchCount += 1;
+        return createJsonResponse(200, {});
+      },
+    });
+    await assert.rejects(
+      () => unauthClient.claimPublicShare('tok_claim_1234567890123456', { slotNo: 3 }),
+      (err) => err.status === 401 && err.code === 'UNAUTHORIZED'
+    );
+    assert.equal(unauthFetchCount, 0);
+
+    // 5. 応答検証失敗時は #sessionsMeta を汚染せず例外送出する
+    const validClaimResponse = {
+      mutationId: 'mut-bad',
+      claimedSlotNo: 3,
+      claimedDatetime: '2026-07-06T10:00:00.000Z',
+      session: buildSampleCloudSession({ gameSessionId: 'sess-unpolluted', lockVersion: 2 }),
+      issuedUser: { userId: 'u-issuer', friendCode: 'ISSR1234', displayName: '発行者' },
+      friendStatus: 'NONE',
+      unclaimedPastSessionCount: 0,
+    };
+    const badClaimCases = [
+      { label: 'claimedSlotNo不一致', body: { ...validClaimResponse, claimedSlotNo: 2 }, pattern: /claimedSlotNo/ },
+      { label: 'claimedDatetime不正', body: { ...validClaimResponse, claimedDatetime: 'not-date' }, pattern: /claimedDatetime/ },
+      { label: 'issuedUser欠落', body: { ...validClaimResponse, issuedUser: { userId: 'u-issuer' } }, pattern: /issuedUser/ },
+      { label: 'friendStatus未定義', body: { ...validClaimResponse, friendStatus: 'STRANGER' }, pattern: /friendStatus/ },
+      { label: 'unclaimedPastSessionCount負数', body: { ...validClaimResponse, unclaimedPastSessionCount: -1 }, pattern: /unclaimedPastSessionCount/ },
+    ];
+    for (const tc of badClaimCases) {
+      responseOverride = createJsonResponse(200, tc.body);
+      await assert.rejects(
+        () => client.claimPublicShare('tok_claim_1234567890123456', { slotNo: 3, mutationId: 'mut-bad' }),
+        tc.pattern,
+        `claimPublicShare invalid: ${tc.label}`
+      );
+      assert.equal(client.sessionMeta('sess-unpolluted'), null);
+    }
+
+    // 6. 403 GUEST_JOIN_DISABLED / 409 ALREADY_PARTICIPATING エラー伝播
+    responseOverride = createJsonResponse(403, {
+      error: { code: 'GUEST_JOIN_DISABLED', message: 'ゲスト枠からの参加は許可されていません。' },
+    });
+    await assert.rejects(
+      () => client.claimPublicShare('tok_claim_1234567890123456', { slotNo: 3 }),
+      (err) => err.status === 403 && err.code === 'GUEST_JOIN_DISABLED'
+    );
+  });
+
+  it('buildReadOnlyStoreFromPublicShare が素点入力・ポイント入力双方の閲覧専用一時 JanboStore(storage: null)を構築しローカル保存を汚染しない', () => {
+    const tokenStorage = new MemoryStorage();
+    const client = new CloudSyncClient({
+      location: { protocol: 'https:', origin: 'https://janbo.example.com' },
+      tokenStorage,
+      fetch: async () => createJsonResponse(200, {}),
+    });
+
+    // 1. 素点入力（同名参加者重複・トビ対象・チップ・場代立替・移動完了含む）
+    const rawPublicSession = {
+      gameSessionId: 'sess-ro-raw',
+      gameDate: '2026-07-05',
+      gameFormatType: 'FOUR_PLAYER',
+      venueName: null,
+      inputModeType: 'raw',
+      appliedRule: {
+        ruleName: '10-30（標準）',
+        startScoreAmount: 25000,
+        returnScoreAmount: 30000,
+        uma1stTenth: 300,
+        uma2ndTenth: 100,
+        uma3rdTenth: -100,
+        uma4thTenth: -300,
+        roundingUnitAmount: 1000,
+        roundingMethodType: 'goshya',
+        tieRuleType: 'split',
+        tobiEnabled: true,
+        tobiBonusTenth: 100,
+        hakoshita: true,
+        yakitoriEnabled: false,
+        yakitoriPenaltyTenth: 0,
+        yakitoriModeType: 'top',
+      },
+      pointRateAmount: 50,
+      chipRateAmount: 100,
+      tableFeeSplitType: 'equal',
+      memoText: '閲覧専用テスト',
+      shareScopeType: 'SHARED',
+      lockVersion: 4,
+      participants: [
+        { slotNo: 1, participantType: 'USER', displayName: '佐藤', chipDeltaCount: 2, tableFeePaidAmount: 4000, manualTableFeeAmount: 0 },
+        { slotNo: 2, participantType: 'USER', displayName: '佐藤', chipDeltaCount: -2, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 3, participantType: 'GUEST', displayName: '鈴木', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 4, participantType: 'WITHDRAWN', displayName: '退会太郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+      ],
+      halfGames: [
+        {
+          halfGameNo: 1,
+          halfGameId: 'hg-ro-1',
+          lockVersion: 1,
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: 42000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: 31000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: 29000, directPointTenth: null, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 4, tiePriorityOrder: 3, rawScoreAmount: -2000, directPointTenth: null, tobiTargetSlotNo: 1, yakitori: false },
+          ],
+        },
+      ],
+      settledTransfers: [],
+    };
+
+    const rawStore = client.buildReadOnlyStoreFromPublicShare(rawPublicSession);
+    assert.ok(rawStore instanceof JanboStore);
+    assert.equal(rawStore.currentSessionId(), 'sess-ro-raw');
+    assert.equal(rawStore.selfPlayerId(), null);
+    assert.equal(rawStore.sessions().count(), 1);
+    assert.equal(rawStore.currentSession().gameCount(), 1);
+    assert.equal(rawStore.players().getById('public_sess-ro-raw_s1').name(), '佐藤');
+    assert.equal(rawStore.players().getById('public_sess-ro-raw_s2').name(), '佐藤(2)');
+    assert.equal(rawStore.players().getById('public_sess-ro-raw_s3').name(), '鈴木');
+    assert.equal(rawStore.players().getById('public_sess-ro-raw_s4').name(), '退会太郎');
+    assert.equal(rawStore.rules().getById('frozen_sess-ro-raw').name(), '10-30（標準）');
+    const rawSettlement = rawStore.settleSession('sess-ro-raw');
+    assert.equal(rawSettlement.transferCount() > 0, true);
+    assert.equal(client.sessionMeta('sess-ro-raw'), null);
+    assert.equal(tokenStorage.getItem('janbo_auto_state_v1'), null);
+
+    // 移動完了済み（settledTransfers）を含む公開対局も完了状態が復元される
+    const firstTransfer = rawSettlement.transferAt(0);
+    const fromSlot = Number(firstTransfer.fromPlayerId().split('_s').pop());
+    const toSlot = Number(firstTransfer.toPlayerId().split('_s').pop());
+    const settledStore = client.buildReadOnlyStoreFromPublicShare({
+      ...rawPublicSession,
+      settledTransfers: [
+        {
+          fromSlotNo: fromSlot,
+          toSlotNo: toSlot,
+          transferAmount: firstTransfer.amount(),
+          completedDatetime: '2026-07-05T15:00:00.000Z',
+        },
+      ],
+    });
+    const settledTransfer = settledStore
+      .settleSession('sess-ro-raw')
+      .findTransfer(firstTransfer.fromPlayerId(), firstTransfer.toPlayerId());
+    assert.equal(settledTransfer.isSettled(), true);
+
+    // 2. ポイント入力（appliedRule: null）
+    const pointPublicSession = {
+      gameSessionId: 'sess-ro-point',
+      gameDate: '2026-07-06',
+      gameFormatType: 'FOUR_PLAYER',
+      venueName: null,
+      inputModeType: 'point',
+      appliedRule: null,
+      pointRateAmount: 100,
+      chipRateAmount: 0,
+      tableFeeSplitType: 'equal',
+      memoText: '',
+      shareScopeType: 'PRIVATE',
+      lockVersion: 1,
+      participants: [
+        { slotNo: 1, participantType: 'USER', displayName: 'A', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 2, participantType: 'GUEST', displayName: 'B', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 3, participantType: 'GUEST', displayName: 'C', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        { slotNo: 4, participantType: 'GUEST', displayName: 'D', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+      ],
+      halfGames: [
+        {
+          halfGameNo: 1,
+          halfGameId: 'hg-ro-p1',
+          lockVersion: 1,
+          entries: [
+            { slotNo: 1, tiePriorityOrder: 0, rawScoreAmount: null, directPointTenth: 355, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 2, tiePriorityOrder: 1, rawScoreAmount: null, directPointTenth: 55, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 3, tiePriorityOrder: 2, rawScoreAmount: null, directPointTenth: -110, tobiTargetSlotNo: null, yakitori: false },
+            { slotNo: 4, tiePriorityOrder: 3, rawScoreAmount: null, directPointTenth: -300, tobiTargetSlotNo: null, yakitori: false },
+          ],
+        },
+      ],
+      settledTransfers: [],
+    };
+
+    const pointStore = client.buildReadOnlyStoreFromPublicShare(pointPublicSession);
+    assert.equal(pointStore.currentSession().isPointInput(), true);
+    assert.equal(pointStore.currentSession().ruleId(), null);
+    assert.equal(pointStore.rules().count(), 5);
+    const pointSettlement = pointStore.settleSession('sess-ro-point');
+    assert.equal(pointSettlement.memberStat('public_sess-ro-point_s1').totalPoints.value(), 35.5);
+
+    // 3. 異常系入力は暗黙補完せず例外送出
+    assert.throws(() => client.buildReadOnlyStoreFromPublicShare(null), /対局スナップショット/);
+    assert.throws(
+      () => client.buildReadOnlyStoreFromPublicShare({ ...rawPublicSession, appliedRule: null }),
+      /appliedRule/
+    );
+    assert.throws(
+      () => client.buildReadOnlyStoreFromPublicShare({ ...pointPublicSession, appliedRule: rawPublicSession.appliedRule }),
+      /appliedRule/
+    );
+  });
+
+  it('lastBootstrapSyncedAt が初期 null・getBootstrap 成功時にエポック ms 更新・失敗時維持・clearSession で null リセットされる', async () => {
+    let shouldFail = false;
+    const bootstrapPayload = {
+      account: {
+        user: { userId: 'u-self', friendCode: 'SELF1234', displayName: '自分太郎', userStatus: 'ACTIVE', lockVersion: 1 },
+        authProviders: [],
+      },
+      guests: [],
+      rules: [],
+      sessions: [],
+      friends: [],
+      guestClaims: [],
+      pendingApprovalCount: 0,
+    };
+
+    const { client } = await createAuthenticatedClient(async (url) => {
+      if (url === '/api/v1/sync/bootstrap') {
+        if (shouldFail) {
+          return createJsonResponse(503, { error: { code: 'DB_UNAVAILABLE', message: '一時障害' } });
+        }
+        return createJsonResponse(200, bootstrapPayload);
+      }
+      throw new Error(`未想定API: ${url}`);
+    });
+
+    assert.equal(client.lastBootstrapSyncedAt(), null);
+
+    const beforeMs = Date.now();
+    await client.getBootstrap();
+    const afterMs = Date.now();
+    const firstSyncedAt = client.lastBootstrapSyncedAt();
+    assert.equal(Number.isSafeInteger(firstSyncedAt), true);
+    assert.ok(firstSyncedAt >= beforeMs && firstSyncedAt <= afterMs);
+
+    // 失敗時は前回の lastBootstrapSyncedAt を破壊・変更しない
+    shouldFail = true;
+    await assert.rejects(() => client.getBootstrap(), (err) => err.status === 503);
+    assert.equal(client.lastBootstrapSyncedAt(), firstSyncedAt);
+
+    // clearSession で null リセットされる
+    client.clearSession();
+    assert.equal(client.lastBootstrapSyncedAt(), null);
+  });
+
+  it('refreshSession 一時障害後も isAuthenticated を維持し、optionalAuth(inspectPublicShare) と requiresAuth(getBootstrap) が復帰後自動リフレッシュで回復し、401 では未ログイン化する', async () => {
+    let refreshMode = '503';
+    let refreshCallCount = 0;
+    let inspectAuthHeaders = [];
+    let bootstrapCallCount = 0;
+
+    const publicSharePayload = {
+      publicShare: {
+        publicEnabled: true,
+        guestJoinEnabled: false,
+        expiresDatetime: null,
+      },
+      isParticipant: true,
+      alreadyParticipating: true,
+      participantSlotNo: 1,
+      claimableGuestSlots: [],
+      session: {
+        gameSessionId: 'cs-rec-1',
+        gameDate: '2026-04-01',
+        gameFormatType: 'FOUR_PLAYER',
+        venueName: null,
+        inputModeType: 'point',
+        appliedRule: null,
+        pointRateAmount: 50,
+        chipRateAmount: 100,
+        tableFeeSplitType: 'equal',
+        memoText: '復帰確認対局',
+        shareScopeType: 'SHARED',
+        lockVersion: 1,
+        participants: [
+          { slotNo: 1, participantType: 'USER', displayName: '自分太郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          { slotNo: 2, participantType: 'GUEST', displayName: '二郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          { slotNo: 3, participantType: 'GUEST', displayName: '三郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+          { slotNo: 4, participantType: 'GUEST', displayName: '四郎', chipDeltaCount: 0, tableFeePaidAmount: 0, manualTableFeeAmount: 0 },
+        ],
+        halfGames: [],
+        settledTransfers: [],
+      },
+    };
+    const bootstrapPayload = {
+      account: {
+        user: { userId: 'u-self', friendCode: 'SELF1234', displayName: '自分太郎', userStatus: 'ACTIVE', lockVersion: 1 },
+        authProviders: [],
+      },
+      guests: [],
+      rules: [],
+      sessions: [],
+      friends: [],
+      guestClaims: [],
+      pendingApprovalCount: 0,
+    };
+
+    const { client } = await createAuthenticatedClient(async (url, init) => {
+      if (url === '/api/v1/auth/refresh') {
+        refreshCallCount += 1;
+        if (refreshMode === '503') {
+          return createJsonResponse(503, { error: { code: 'SERVICE_UNAVAILABLE', message: '一時障害' } });
+        }
+        if (refreshMode === 'network') {
+          throw new TypeError('Failed to fetch');
+        }
+        if (refreshMode === '401') {
+          return createJsonResponse(401, { error: { code: 'REFRESH_REVOKED', message: 'トークン失効' } });
+        }
+        return createJsonResponse(200, {
+          accessToken: `at-refreshed-${refreshCallCount}`,
+          accessTokenExpiresAt: '2026-04-02T00:00:00Z',
+          refreshToken: `rt-refreshed-${refreshCallCount}`,
+          refreshTokenExpiresAt: '2026-05-02T00:00:00Z',
+          user: { userId: 'u-self', friendCode: 'SELF1234', displayName: '自分太郎', userStatus: 'ACTIVE', lockVersion: 1 },
+        });
+      }
+      if (url === '/api/v1/public-shares/tok-recover') {
+        inspectAuthHeaders.push(init?.headers?.Authorization ?? null);
+        return createJsonResponse(200, publicSharePayload);
+      }
+      if (url === '/api/v1/sync/bootstrap') {
+        bootstrapCallCount += 1;
+        return createJsonResponse(200, bootstrapPayload);
+      }
+      throw new Error(`未想定API: ${url}`);
+    });
+
+    // 1. 503 一時障害で refreshSession 失敗 → Access Token は失効するが isAuthenticated() は true を維持
+    await assert.rejects(() => client.refreshSession(), (err) => err.status === 503);
+    assert.equal(client.accessToken(), null);
+    assert.equal(client.hasStoredRefreshToken(), true);
+    assert.equal(client.isAuthenticated(), true);
+
+    // 2. サーバー復帰後に optionalAuth: true の inspectPublicShare を呼ぶ → 先に refreshSession が1回走り認証ヘッダ付きで成功
+    refreshMode = 'ok';
+    const inspected = await client.inspectPublicShare('tok-recover');
+    assert.equal(inspected.isParticipant, true);
+    assert.equal(inspectAuthHeaders.length, 1);
+    assert.match(inspectAuthHeaders[0], /^Bearer at-refreshed-/);
+    assert.equal(client.isAuthenticated(), true);
+
+    // 3. ネットワーク一時障害で refreshSession 失敗 → optionalAuth 経路もエラーを握り潰さず送出しログイン継続状態を維持
+    refreshMode = 'network';
+    await assert.rejects(() => client.refreshSession(), (err) => err.code === 'NETWORK_ERROR');
+    assert.equal(client.accessToken(), null);
+    assert.equal(client.isAuthenticated(), true);
+    await assert.rejects(() => client.inspectPublicShare('tok-recover'), (err) => err.code === 'NETWORK_ERROR');
+    assert.equal(client.isAuthenticated(), true);
+
+    // 4. サーバー復帰後に requiresAuth: true の getBootstrap が自動リフレッシュ経由で回復する
+    refreshMode = 'ok';
+    const boot = await client.getBootstrap();
+    assert.equal(boot.account.user.userId, 'u-self');
+    assert.equal(bootstrapCallCount, 1);
+    assert.ok(client.accessToken());
+
+    // 5. 401 失効時は clearSession され isAuthenticated() も false になる
+    refreshMode = '401';
+    await assert.rejects(() => client.refreshSession(), (err) => err.status === 401);
+    assert.equal(client.isAuthenticated(), false);
+    assert.equal(client.hasStoredRefreshToken(), false);
+    assert.equal(client.accessToken(), null);
   });
 });
 
@@ -3477,7 +4044,6 @@ describe('CloudSyncClient: フレンド別名更新(updateFriendAlias)および�
           halfGames: [],
           settledTransfers: [],
           publicShare: null,
-          openInvites: [],
         },
       ],
       guestClaims: [],
