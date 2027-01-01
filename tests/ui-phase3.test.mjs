@@ -1114,6 +1114,9 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
       env.sockets[0].url,
       'wss://janbo.example.com/api/v1/sessions/sess-shared-1/ws?ticket=wst-1'
     );
+    // 初回接続中（connecting）は未同期・エラー・他者オンラインなしのため上部同期状態バーを表示しない（チラつき防止）
+    assert.equal(env.app.sessionRoomConnection().connectionState(), 'connecting');
+    assert.equal(env.root.querySelector('[data-cloud-sync-bar]'), null, 'connecting 中は上部同期状態バーを非表示にすること');
 
     // open + snapshot 受信 → 00100 共有バーに「オンライン 2人」表示
     env.sockets[0].open();
@@ -1177,6 +1180,11 @@ describe('UI検証 Phase 3: 共有対局リアルタイム共同入力（Session
     assert.equal(env.sockets.length, 3);
     env.sockets[2].open();
     assert.equal(env.app.sessionRoomConnection().isConnected(), true);
+
+    // 異常切断後の reconnecting 中も未同期・エラー等がない限り上部同期状態バーを非表示にする（チラつき防止）
+    env.sockets[2].close(1006, 'network-drop');
+    assert.equal(env.app.sessionRoomConnection().connectionState(), 'reconnecting');
+    assert.equal(env.root.querySelector('[data-cloud-sync-bar]'), null, 'reconnecting 中も上部同期状態バーを非表示にすること');
 
     // 00500 へ画面離脱 → 即 disconnect()
     env.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();

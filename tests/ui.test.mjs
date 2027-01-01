@@ -7709,7 +7709,11 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*gap:\s*8px;/s);
     assert.match(
       cssSource,
-      /\.session-list-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*background:\s*var\(--surface\);[^}]*font-size:\s*13px;/s
+      /\.session-list-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*padding:\s*6px\s+8px;[^}]*background:\s*var\(--surface\);[^}]*font-size:\s*13px;/s
+    );
+    assert.match(
+      cssSource,
+      /\.session-list-share-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*padding:\s*6px\s+8px;[^}]*font-size:\s*13px;[^}]*white-space:\s*nowrap;/s
     );
     assert.match(cssSource, /\.session-fab-btn\s*\{[^}]*position:\s*fixed;[^}]*width:\s*52px;[^}]*height:\s*52px;[^}]*border-radius:\s*50%;/s);
     assert.match(cssSource, /\.app-shell\.has-session-fab\s+\.scroll-top-btn\s*\{[^}]*left:\s*calc\(16px/s);

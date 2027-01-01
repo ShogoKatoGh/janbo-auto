@@ -1063,7 +1063,10 @@ describe('UI検証 Phase 2: 00400アカウントタブ（フレンド・QR・ブ
     assert.equal(env.root.querySelector('[data-friend-blocked-row="u-alice"]'), null);
   });
 
-  it('過去ゲスト一括引き継ぎ（申請作成・取消・承認409重複参加明示停止・承認成功＋bootstrap反映・拒否）とログイン時台帳CRUD同期を検証する', async () => {
+  it('過去ゲスト一括引き継ぎ（2段階確認モーダル・送信中二重送信防止/閉鎖抑止・申請作成/失敗保護/取消・承認409重複参加明示停止・承認成功＋bootstrap反映・拒否）とログイン時台帳CRUD同期を検証する', async () => {
+    let claimCreateFailOnce = true;
+    let claimCreateCallCount = 0;
+    let resolvePendingClaimCreate = null;
     let claimApproveConflictOnce = true;
     let bootstrapCount = 0;
     const apiLog = [];
@@ -1183,21 +1186,36 @@ describe('UI検証 Phase 2: 00400アカウントタブ（フレンド・QR・ブ
         if (url === '/api/v1/guest-claims' && method === 'POST') {
           assert.equal(body.guestPlayerId, 'g-unclaimed');
           assert.equal(body.targetUserId, 'u-owner');
-          return createJsonResponse(201, {
-            mutationId: body.mutationId,
-            claim: {
-              claimRequestId: 'cl-out-1',
-              ownerUserId: 'u-self',
-              guestPlayerId: 'g-unclaimed',
-              targetUserId: 'u-owner',
-              claimStatus: 'PENDING',
-              requestedDatetime: '2026-07-01T00:00:00.000Z',
-              respondedDatetime: null,
-              lockVersion: 1,
-              guestPlayerName: '未引継ゲスト',
-              ownerDisplayName: '自分',
-              targetDisplayName: '記録者A',
-            },
+          claimCreateCallCount += 1;
+          if (claimCreateFailOnce) {
+            claimCreateFailOnce = false;
+            return createJsonResponse(409, {
+              error: {
+                code: 'GUEST_CLAIM_ALREADY_PENDING',
+                message: '同一ゲストに対する引き継ぎ申請が既に進行中です。',
+              },
+            });
+          }
+          return await new Promise((resolve) => {
+            resolvePendingClaimCreate = () =>
+              resolve(
+                createJsonResponse(201, {
+                  mutationId: body.mutationId,
+                  claim: {
+                    claimRequestId: 'cl-out-1',
+                    ownerUserId: 'u-self',
+                    guestPlayerId: 'g-unclaimed',
+                    targetUserId: 'u-owner',
+                    claimStatus: 'PENDING',
+                    requestedDatetime: '2026-07-01T00:00:00.000Z',
+                    respondedDatetime: null,
+                    lockVersion: 1,
+                    guestPlayerName: '未引継ゲスト',
+                    ownerDisplayName: '自分',
+                    targetDisplayName: '記録者A',
+                  },
+                })
+              );
           });
         }
         if (url === '/api/v1/guest-claims/cl-out-1/cancel' && method === 'POST') {
@@ -1321,11 +1339,82 @@ describe('UI検証 Phase 2: 00400アカウントタブ（フレンド・QR・ブ
     env.modalRoot.querySelector('[data-action="close-modal"]').click();
     await loginViaEmailOtp(env);
 
-    // 1. 未引き継ぎゲスト × フレンドの申請作成 → 送信中申請の取消
-    env.root.querySelector('form[data-form="account-create-guest-claim"]').dispatchEvent(
+    // 1. 未引き継ぎゲスト × フレンドの申請作成（常時露出selectなし → 2段階確認モーダル → 失敗時モーダル維持 → 成功時閉鎖反映）→ 送信中申請の取消
+    const guestClaimsCard = env.root.querySelector('[data-account-guest-claims-card]');
+    assert.ok(guestClaimsCard);
+    assert.equal(guestClaimsCard.querySelector('form[data-form="account-create-guest-claim"]'), null, 'アカウントタブに常時露出の引き継ぎフォームを置かないこと');
+    assert.equal(guestClaimsCard.querySelector('select'), null, 'アカウントタブに常時露出の<select>を置かないこと');
+    const openGuestClaimBtn = guestClaimsCard.querySelector('[data-action="open-guest-claim-modal"]');
+    assert.ok(openGuestClaimBtn, '未引き継ぎゲストと成立済フレンド双方存在時は「過去ゲストを引き継ぐ」ボタンを表示すること');
+    assert.equal(openGuestClaimBtn.textContent.trim(), '過去ゲストを引き継ぐ');
+
+    // step: 'select' 表示確認
+    openGuestClaimBtn.click();
+    assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, '過去ゲストを引き継ぐ');
+    const guestSelect = env.modalRoot.querySelector('#guest-claim-guest-select');
+    const friendSelect = env.modalRoot.querySelector('#guest-claim-friend-select');
+    assert.ok(guestSelect && friendSelect, 'select ステップにゲスト・フレンド選択<select>が表示されること');
+    assert.equal(guestSelect.value, 'g-unclaimed');
+    assert.equal(friendSelect.value, 'u-owner');
+    assert.ok(env.modalRoot.querySelector('[data-action="close-modal"]'));
+
+    // step: 'select' → 'confirm' 遷移確認
+    env.modalRoot.querySelector('form[data-modal-form="guest-claim-select"]').dispatchEvent(
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
+    const confirmMsgEl = env.modalRoot.querySelector('[data-guest-claim-confirm-message]');
+    assert.ok(confirmMsgEl, 'confirm ステップに確認メッセージが表示されること');
+    assert.equal(
+      confirmMsgEl.textContent,
+      'ゲスト『未引継ゲスト』が参加している過去の対局実績を、フレンド『記録者A』へ一括引き継ぎ申請します。よろしいですか？'
+    );
+    const backBtn = env.modalRoot.querySelector('[data-action="guest-claim-back"]');
+    const submitBtn = env.modalRoot.querySelector('[data-action="guest-claim-submit"]');
+    assert.ok(backBtn && submitBtn);
+    assert.equal(submitBtn.classList.contains('btn-primary'), true);
+
+    // 「戻る」で選択値を保持したまま select ステップへ戻る
+    backBtn.click();
+    assert.equal(env.modalRoot.querySelector('#guest-claim-guest-select').value, 'g-unclaimed');
+    assert.equal(env.modalRoot.querySelector('#guest-claim-friend-select').value, 'u-owner');
+
+    // 再度 confirm へ進み送信: 1回目409エラー時はモーダルを閉じずエラー表示
+    env.modalRoot.querySelector('form[data-modal-form="guest-claim-select"]').dispatchEvent(
+      new FakeEvent('submit', { bubbles: true, cancelable: true })
+    );
+    env.modalRoot.querySelector('[data-action="guest-claim-submit"]').click();
     await env.app.lastCloudActionResult();
+    assert.ok(env.modalRoot.querySelector('[data-guest-claim-modal-error]'), '送信失敗時はモーダルを閉じずにエラーを表示すること');
+
+    // 2回目送信: 応答保留中の二重送信防止（disabled/aria-busy/送信1回限定）とバックドロップ・Escape閉鎖抑止を検証
+    const callsBeforeSubmit = claimCreateCallCount;
+    env.modalRoot.querySelector('[data-action="guest-claim-submit"]').click();
+    const busySubmitBtn = env.modalRoot.querySelector('[data-action="guest-claim-submit"]');
+    const busyBackBtn = env.modalRoot.querySelector('[data-action="guest-claim-back"]');
+    const busyCloseBtn = env.modalRoot.querySelector('.modal-header [data-action="close-modal"]');
+    assert.equal(busySubmitBtn.disabled, true, '送信中は送信ボタンが disabled になること');
+    assert.equal(busySubmitBtn.getAttribute('aria-busy'), 'true', '送信中は送信ボタンに aria-busy="true" が付与されること');
+    assert.equal(busyBackBtn.disabled, true, '送信中は戻るボタンが disabled になること');
+    assert.equal(busyBackBtn.getAttribute('aria-busy'), 'true');
+    assert.equal(busyCloseBtn.disabled, true, '送信中は閉じるボタンが disabled になること');
+    assert.equal(busyCloseBtn.getAttribute('aria-busy'), 'true');
+    // 連打しても二重送信されない
+    busySubmitBtn.click();
+    busySubmitBtn.click();
+    assert.equal(claimCreateCallCount, callsBeforeSubmit + 1, '送信中の連打で二重送信されないこと');
+    // バックドロップクリック・閉じるボタン・Escape キー押下のいずれでも通信中はモーダルを閉じない
+    env.modalRoot.querySelector('[data-action="modal-backdrop"]').click();
+    busyCloseBtn.click();
+    busyBackBtn.click();
+    env.doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.ok(env.modalRoot.querySelector('[role="dialog"]'), '送信中はバックドロップ・Escapeでモーダルが閉じないこと');
+    assert.ok(env.modalRoot.querySelector('[data-action="guest-claim-submit"]'), '送信中は confirm ステップを維持すること');
+
+    // 応答解決後: モーダルが閉じてアカウントタブへ反映される
+    assert.equal(typeof resolvePendingClaimCreate, 'function');
+    resolvePendingClaimCreate();
+    await env.app.lastCloudActionResult();
+    assert.equal(env.modalRoot.innerHTML.trim(), '', '送信成功時はモーダルを閉じること');
     assert.ok(env.root.querySelector('[data-guest-claim-outgoing-row="cl-out-1"]'));
 
     env.root.querySelector('[data-guest-claim-outgoing-row="cl-out-1"] [data-action="cancel-guest-claim"]').click();
@@ -2326,10 +2415,12 @@ describe('UI検証 Phase 2: 対局共有URL一本化・アプリ内閲覧専用�
     queryEnv.root.querySelector('[data-action="close-readonly-share"]').click();
     assert.equal(queryEnv.app.isReadOnlyShareMode(), false);
 
-    // 2. 00500 の「共有URLを開く」は未ログインでも表示され、旧 /invite/ URL はエラー拒否・平文トークンは受け付ける
+    // 2. 00500 の「共有URL」（aria-label="共有URLを開く"）は未ログインでも表示され、旧 /invite/ URL はエラー拒否・平文トークンは受け付ける
     queryEnv.modalRoot.querySelector('[data-action="close-modal"]')?.click();
     const openShareBtn = queryEnv.root.querySelector('[data-action="open-public-share-input-modal"]');
-    assert.ok(openShareBtn, '未ログインでも00500に「共有URLを開く」が表示されること');
+    assert.ok(openShareBtn, '未ログインでも00500に「共有URL」が表示されること');
+    assert.equal(openShareBtn.textContent.trim(), '共有URL');
+    assert.equal(openShareBtn.getAttribute('aria-label'), '共有URLを開く');
     openShareBtn.click();
     queryEnv.modalRoot.querySelector('#modal-public-share-input').value = 'https://jantaku.app/invite/old-token';
     queryEnv.modalRoot.querySelector('form[data-modal-form="public-share-open"]').dispatchEvent(
@@ -2502,6 +2593,14 @@ describe('UI検証 Phase 2: 対局共有URL一本化・アプリ内閲覧専用�
     assert.match(cssSource, /\.sync-bar-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/s);
     assert.match(cssSource, /\.qr-code-frame\s*\{[^}]*background:\s*#ffffff;/s);
     assert.match(cssSource, /\.session-list-toolbar\s*\{[^}]*flex-wrap:\s*wrap;[^}]*gap:\s*8px;/s);
+    assert.match(
+      cssSource,
+      /\.session-list-toolbar\s+\.session-toolbar-filter-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*padding:\s*6px\s+8px;[^}]*font-size:\s*13px;/s
+    );
+    assert.match(
+      cssSource,
+      /\.session-list-share-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;[^}]*padding:\s*6px\s+8px;[^}]*font-size:\s*13px;[^}]*white-space:\s*nowrap;/s
+    );
     assert.doesNotMatch(cssSource, /\.session-list-top-action/);
     assert.doesNotMatch(cssSource, /\.session-list-new-btn/);
     assert.doesNotMatch(cssSource, /対局招待/);
@@ -3671,6 +3770,11 @@ describe('UI検証: ログイン時プレイヤー台帳5種別バッジ・ア�
     const emptySaved = JSON.parse(emptyCloudEnv.storage.getItem('janbo_auto_state_v1'));
     assert.equal(emptySaved.selfPlayerId, 'u-empty-self');
     assert.deepEqual(emptySaved.players, [{ id: 'u-empty-self', name: '空アカウント本人' }]);
+    // 未引き継ぎゲスト・成立済フレンド不在時は「過去ゲストを引き継ぐ」ボタンを非表示にし案内文のみ表示する
+    const emptyGuestClaimsCard = emptyCloudEnv.root.querySelector('[data-account-guest-claims-card]');
+    assert.ok(emptyGuestClaimsCard);
+    assert.equal(emptyGuestClaimsCard.querySelector('[data-action="open-guest-claim-modal"]'), null);
+    assert.match(emptyGuestClaimsCard.textContent, /未引き継ぎのゲストとフレンド登録済みの相手がいる場合に申請できます/);
     emptyCloudEnv.root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
     assert.equal(emptyCloudEnv.modalRoot.querySelector('[role="dialog"]'), null, '空クラウドアカウントでも本人登録済みのため初回自分モーダルを出さない');
 
@@ -3938,11 +4042,12 @@ describe('UI検証: ログイン時プレイヤー台帳5種別バッジ・ア�
     assert.equal(env.root.querySelector('[data-action="toggle-self-player"]'), null, 'ログイン時は自分切替ボタン非表示');
     assert.equal(env.root.querySelector('[data-ledger-player-row="g-already-linked"]'), null, '引き継ぎ済み旧ゲストはプレイヤー台帳から除外');
 
-    // ① 本人行: 自分バッジ + アカウントボタン
+    // ① 本人行: 自分バッジと表示名のみ（アカウントボタン・編集ボタンなし）
     const selfRow = env.root.querySelector('[data-ledger-player-row="u-self"]');
     assert.equal(selfRow.getAttribute('data-ledger-player-kind'), 'self');
     assert.equal(selfRow.querySelector('[data-ledger-player-badge="self"]').textContent, '自分');
-    assert.ok(selfRow.querySelector('[data-action="go-account-display-name"]'));
+    assert.equal(selfRow.querySelector('[data-action="go-account-display-name"]'), null, '本人行から「アカウント」ボタンを削除すること');
+    assert.equal(selfRow.querySelector('button'), null, '本人行には操作ボタンを配置しないこと');
     assert.equal(selfRow.querySelector('[data-action="open-edit-player"]'), null);
 
     // ② フレンド行: 常時ボタンなし・行全体がタップ可能なフレンド詳細ボタン（編集・削除なし）
@@ -3976,12 +4081,7 @@ describe('UI検証: ログイン時プレイヤー台帳5種別バッジ・ア�
     assert.equal(withdrawnRow.querySelector('[data-ledger-player-badge="withdrawn"]').textContent, 'ゲスト');
     assert.equal(withdrawnRow.querySelector('button'), null);
 
-    // 本人行の「アカウント」ボタンでアカウントタブへ切替
-    selfRow.querySelector('[data-action="go-account-display-name"]').click();
-    assert.ok(env.root.querySelector('[data-ledger-panel="account"]'));
-
     // 2-2. プレイヤー台帳のフレンド行タップからフレンド詳細モーダルを起動・重複名検証・409同期・保存・解除確認
-    env.root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').click();
     env.root.querySelector('[data-ledger-player-row="u-alice"]').click();
     assert.equal(env.modalRoot.querySelector('#janbo-modal-title').textContent, 'フレンド詳細');
     assert.equal(env.modalRoot.querySelector('[data-friend-detail-display-name]').textContent, 'アリス');
@@ -4176,7 +4276,10 @@ describe('UI検証: ログイン時プレイヤー台帳5種別バッジ・ア�
     assert.match(cssText, /\.ledger-player-badge\s*\{[\s\S]*?justify-content:\s*center[\s\S]*?width:\s*calc\(4em \+ 14px\)[\s\S]*?var\(--surface-subtle\)/);
     assert.match(cssText, /\.ledger-player-badge-self\s*\{[\s\S]*?var\(--fg\)/);
     assert.match(cssText, /\.ledger-player-main\s*\{[\s\S]*?min-width:\s*0/);
-    assert.match(cssText, /\.ledger-friend-row-btn\s*\{[\s\S]*?min-width:\s*44px[\s\S]*?min-height:\s*44px/);
+    assert.match(cssText, /\.ledger-friend-row-btn\s*\{[\s\S]*?min-width:\s*44px[\s\S]*?min-height:\s*44px[\s\S]*?padding:\s*10px\s+0;/);
     assert.match(cssText, /\.friend-detail-meta\s*\{[\s\S]*?border-top:\s*1px solid var\(--border\)/);
+    const appSource = readFileSync(resolve(rootDir, 'src/ui/JanboApp.js'), 'utf8');
+    assert.doesNotMatch(appSource, /go-account-display-name/, '廃止アクション go-account-display-name が残存しないこと');
+    assert.doesNotMatch(appSource, /account-create-guest-claim/, '廃止フォーム account-create-guest-claim が残存しないこと');
   });
 });
