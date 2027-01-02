@@ -1220,7 +1220,7 @@ describe('閲覧共有制御 API および対局閲覧共有画面 00900 実 SQL
       '<tr><td>三麻花子</td><td class="tone-positive">1戦</td><td class="tone-positive">2.00</td><td class="tone-negative">-5pt</td><td class="tone-negative">-500P</td><td class="tone-positive">1,000P</td><td class="tone-zero">0P</td><td class="tone-negative">-1,500P</td></tr>',
     );
     expect(html).toContain(
-      '<tr><td>三麻次郎</td><td class="tone-positive">1戦</td><td class="tone-positive">3.00</td><td class="tone-negative">-40pt</td><td class="tone-negative">-4,000P</td><td class="tone-positive">1,000P</td><td class="tone-zero">0P</td><td class="tone-negative">-5,000P</td></tr>',
+      '<tr><td>三麻次郎</td><td class="tone-positive">1戦</td><td class="tone-negative">3.00</td><td class="tone-negative">-40pt</td><td class="tone-negative">-4,000P</td><td class="tone-positive">1,000P</td><td class="tone-zero">0P</td><td class="tone-negative">-5,000P</td></tr>',
     );
     expect(html).toContain(
       '<tr><td>三麻抜け番</td><td class="tone-zero">0戦</td><td class="tone-zero">—</td><td class="tone-zero">0pt</td><td class="tone-zero">0P</td><td class="tone-zero">0P</td><td class="tone-zero">0P</td><td class="tone-zero">0P</td></tr>',

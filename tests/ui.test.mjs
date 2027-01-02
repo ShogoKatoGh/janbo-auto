@@ -993,7 +993,7 @@ describe('UI検証: 初回自分登録モーダル・その場JSON取込・4人�
     root.querySelector('[data-action="open-confirm-init"]').click();
     assert.equal(
       modalRoot.querySelector('.modal-message').textContent,
-      'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール11種（4人用5種・3人用3種・フリー用3種）のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？'
+      'すべての対局・カスタムルール・登録プレイヤーを削除し、プリセット計算ルール10種（4人用5種・3人用3種・フリー用2種）のみ（プレイヤー0人・対局0件）の状態へ初期化します。よろしいですか？'
     );
     modalRoot.querySelector('[data-action="confirm-modal-ok"]').click();
     root.querySelector('[data-action="switch-ledger-tab"][data-ledger-tab="players"]').click();
@@ -1533,8 +1533,8 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
     const expectedRows = [
       { id: 'p1', name: '山田', games: '1戦', gTone: 'tone-positive', avg: '1.50', aTone: 'tone-positive', pt: '+35', bal: '+1,750P', bTone: 'tone-positive', share: '0P', paid: '0P', net: '+1,750P', nTone: 'tone-positive' },
       { id: 'p2', name: '佐藤', games: '1戦', gTone: 'tone-positive', avg: '1.50', aTone: 'tone-positive', pt: '+35', bal: '+1,750P', bTone: 'tone-positive', share: '0P', paid: '0P', net: '+1,750P', nTone: 'tone-positive' },
-      { id: 'p3', name: '鈴木', games: '1戦', gTone: 'tone-positive', avg: '3.00', aTone: 'tone-positive', pt: '-20', bal: '-1,000P', bTone: 'tone-negative', share: '0P', paid: '0P', net: '-1,000P', nTone: 'tone-negative' },
-      { id: 'p4', name: '高橋', games: '1戦', gTone: 'tone-positive', avg: '4.00', aTone: 'tone-positive', pt: '-50', bal: '-2,500P', bTone: 'tone-negative', share: '0P', paid: '0P', net: '-2,500P', nTone: 'tone-negative' },
+      { id: 'p3', name: '鈴木', games: '1戦', gTone: 'tone-positive', avg: '3.00', aTone: 'tone-negative', pt: '-20', bal: '-1,000P', bTone: 'tone-negative', share: '0P', paid: '0P', net: '-1,000P', nTone: 'tone-negative' },
+      { id: 'p4', name: '高橋', games: '1戦', gTone: 'tone-positive', avg: '4.00', aTone: 'tone-negative', pt: '-50', bal: '-2,500P', bTone: 'tone-negative', share: '0P', paid: '0P', net: '-2,500P', nTone: 'tone-negative' },
       { id: 'p5', name: '田中', games: '0戦', gTone: 'tone-zero', avg: '—', aTone: 'tone-zero', pt: '0', bal: '0P', bTone: 'tone-zero', share: '0P', paid: '0P', net: '0P', nTone: 'tone-zero' },
     ];
     for (const exp of expectedRows) {
@@ -1555,6 +1555,7 @@ describe('UI検証: 対局スコア帳(00100)の単価設定集約・チップ�
       assert.equal(root.querySelector(`[data-mobile-games="${exp.id}"]`).textContent, exp.games);
       assert.equal(root.querySelector(`[data-mobile-games="${exp.id}"]`).classList.contains(exp.gTone), true);
       assert.equal(root.querySelector(`[data-mobile-avg-rank="${exp.id}"]`).textContent, exp.avg);
+      assert.equal(root.querySelector(`[data-mobile-avg-rank="${exp.id}"]`).classList.contains(exp.aTone), true);
       assert.equal(root.querySelector(`[data-mobile-points="${exp.id}"]`).textContent, exp.pt);
       assert.equal(root.querySelector(`[data-mobile-balance="${exp.id}"]`).textContent, exp.bal);
       assert.equal(root.querySelector(`[data-mobile-fee-share="${exp.id}"]`).textContent, exp.share);
@@ -7595,7 +7596,7 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
-    assert.match(root.querySelector('.session-header-sub').textContent, /定番ワンスリー \(10-30\)（調整あり）/);
+    assert.match(root.querySelector('.session-header-sub').textContent, /4麻10-30\(トビあり・焼鳥なし\)（調整あり）/);
     const saved = JSON.parse(storage.getItem('janbo_auto_state_v1'));
     assert.equal(saved.rules.length, initialRuleCount);
     assert.deepEqual(saved.sessions[0].ruleAdjustment, {
@@ -7663,7 +7664,7 @@ describe('UI検証: 1行ヘッダー（雀卓・対局一覧・通算成績・�
     modalRoot.querySelector('form[data-modal-form="session"]').dispatchEvent(
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
-    assert.equal(root.querySelector('.session-header-sub').textContent, '0半荘 / 定番ワンスリー (10-30)');
+    assert.equal(root.querySelector('.session-header-sub').textContent, '0半荘 / 4麻10-30(トビあり・焼鳥なし)');
 
     // 7. 縦長モーダル（計算ルール編集・ユーザ変更）の固定ヘッダー＆固定フッター構成を検証
     root.querySelector('[data-action="switch-screen"][data-screen="00500"]').click();
@@ -8251,7 +8252,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(uploadEnv.modalRoot.querySelector('#janbo-modal-title').textContent, '初回クラウド同期の選択');
     assert.match(
       uploadEnv.modalRoot.querySelector('[data-initial-sync-local-summary]').textContent,
-      /対局 1件・プレイヤー 5人・計算ルール 11件/
+      /対局 1件・プレイヤー 5人・計算ルール 10件/
     );
     assert.match(
       uploadEnv.modalRoot.querySelector('[data-initial-sync-cloud-summary]').textContent,
@@ -8363,7 +8364,7 @@ describe('UI検証: Phase 1 クラウドクライアント基礎・00400アカ�
     assert.equal(downloadEnv.modalRoot.querySelector('#janbo-modal-title').textContent, 'クラウドデータで上書き確認');
     assert.match(
       downloadEnv.modalRoot.querySelector('[data-initial-sync-local-summary]').textContent,
-      /対局 0件・プレイヤー 5人・計算ルール 11件/
+      /対局 0件・プレイヤー 5人・計算ルール 10件/
     );
     assert.match(
       downloadEnv.modalRoot.querySelector('[data-initial-sync-cloud-summary]').textContent,
@@ -9882,7 +9883,7 @@ describe('UI検証: 3人麻雀セット (THREE_PLAYER) 全画面一貫フロー 
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
-    assert.equal(root.querySelector('.session-header-sub').textContent, '0半荘 / 三麻定番 (0-20)');
+    assert.equal(root.querySelector('.session-header-sub').textContent, '0半荘 / 3麻0-20(トビあり・焼鳥なし)');
 
     // 2. 0半荘時の対局設定モーダル: 対局形式・入力方式切替が可能で、4人セットへ切替→初期候補（調整あり）適用、3人セットへ戻し→三麻候補適用、point→raw 切替も正常動作
     root.querySelector('[data-action="open-edit-session"]').click();
@@ -9940,9 +9941,13 @@ describe('UI検証: 3人麻雀セット (THREE_PLAYER) 全画面一貫フロー 
     // 5. 00200 対局集計: 参加メンバーの平均着順（1.00〜3.00）・抜け番0戦の「—」表示・テキストコピー出力
     root.querySelector('[data-action="switch-screen"][data-screen="00200"]').click();
     assert.equal(root.querySelector('[data-settlement-avg-rank="p1"]').textContent, '1.00');
+    assert.equal(root.querySelector('[data-settlement-avg-rank="p1"]').classList.contains('tone-positive'), true);
     assert.equal(root.querySelector('[data-settlement-avg-rank="p2"]').textContent, '2.00');
+    assert.equal(root.querySelector('[data-settlement-avg-rank="p2"]').classList.contains('tone-positive'), true);
     assert.equal(root.querySelector('[data-settlement-avg-rank="p3"]').textContent, '3.00');
+    assert.equal(root.querySelector('[data-settlement-avg-rank="p3"]').classList.contains('tone-negative'), true);
     assert.equal(root.querySelector('[data-settlement-avg-rank="p4"]').textContent, '—');
+    assert.equal(root.querySelector('[data-settlement-avg-rank="p4"]').classList.contains('tone-zero'), true);
 
     root.querySelector('[data-action="copy-settlement-text"]').click();
     const copyTextarea = modalRoot.querySelector('[data-copy-textarea]');
@@ -10197,7 +10202,7 @@ describe('UI検証: 3人麻雀セット (THREE_PLAYER) 全画面一貫フロー 
     modalRoot.querySelector('form[data-modal-form="stats-filter"]').dispatchEvent(
       new FakeEvent('submit', { bubbles: true, cancelable: true })
     );
-    assert.match(root.querySelector('[data-stats-filter-summary]').textContent, /定番ワンスリー/);
+    assert.match(root.querySelector('[data-stats-filter-summary]').textContent, /4麻10-30\(トビあり・焼鳥なし\)/);
 
     root.querySelector('[data-action="set-stats-game-format"][data-game-format="THREE_PLAYER"]').click();
     assert.equal(root.querySelector('[data-career-stats-card-title]').textContent, '3人戦成績');
@@ -10206,6 +10211,7 @@ describe('UI検証: 3人麻雀セット (THREE_PLAYER) 全画面一貫フロー 
     assert.equal(root.querySelector('[data-summary-field="gamesPlayed"]').textContent, '3回');
     assert.equal(root.querySelector('[data-summary-field="rentaiRate"]').textContent, '66.7%');
     assert.equal(root.querySelector('[data-summary-field="averageRank"]').textContent, '2.00');
+    assert.equal(root.querySelector('[data-summary-field="averageRank"]').classList.contains('tone-positive'), true);
     assert.equal(root.querySelector('[data-stats-filter-meta]'), null);
     assert.equal(
       root.querySelector('[data-monthly-stats-card]').dataset.periodStatsGranularity,

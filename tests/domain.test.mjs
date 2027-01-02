@@ -2530,7 +2530,11 @@ describe('台帳管理・バックアップ保全ルール (RULE-00400-001〜007
     const rM = store.rules().getById('rule-mleague');
     const rY = store.rules().getById('rule-yakitori-set');
 
-    assert.equal(r13.name(), '定番ワンスリー (10-30)');
+    assert.equal(r13.name(), '4麻10-30(トビあり・焼鳥なし)');
+    assert.equal(r12.name(), '4麻10-20(トビあり・焼鳥なし)');
+    assert.equal(r510.name(), '4麻5-10(トビあり・焼鳥なし)');
+    assert.equal(rM.name(), 'Mリーグルール (0.1pt・トビなし)');
+    assert.equal(rY.name(), '4麻10-30(トビあり・焼鳥あり)');
     assert.equal(r13.tieRule(), 'split');
     assert.equal(r12.umaAt(0).value(), 20);
     assert.equal(r510.umaAt(0).value(), 10);
@@ -3212,9 +3216,10 @@ describe('対局一覧・入力順固定・同点優先選択ルール (RULE-005
 });
 
 describe('実効着順・平均着順・着順獲得回数・参加対局別自分成績ルール (RULE-CMN-002/003, RULE-00100-008, RULE-00200-007, RULE-00500-002)', () => {
-  it('RULE-CMN-002 & 003: AverageRank・EffectiveRank の0.01単位/0.5単位精度・小数第2位固定表記・標準文字色・範囲整合検証を検証する', () => {
+  it('RULE-CMN-002 & 003: AverageRank・EffectiveRank の0.01単位/0.5単位精度・小数第2位固定表記・中央値超過赤文字トーン・範囲整合検証を検証する', () => {
     const minRank = new AverageRank(1);
     const midRank = new AverageRank(2.5);
+    const overMidRank = new AverageRank(2.51);
     const centRank = new AverageRank(203, { unit: 'hundredths' });
     const maxRank = new AverageRank(4);
 
@@ -3222,10 +3227,16 @@ describe('実効着順・平均着順・着順獲得回数・参加対局別自�
     assert.equal(minRank.hundredths(), 100);
     assert.equal(minRank.format(), '1.00');
     assert.equal(midRank.format(), '2.50');
+    assert.equal(overMidRank.format(), '2.51');
     assert.equal(centRank.format(), '2.03');
     assert.equal(maxRank.format(), '4.00');
+    // 4人麻雀は 2.50 以下が標準文字色 (positive)、2.51 以上 (> 2.50) が赤文字 (negative)
+    assert.equal(minRank.displayTone(), 'positive');
     assert.equal(midRank.displayTone(), 'positive');
     assert.equal(midRank.displayTone('unsigned'), 'positive');
+    assert.equal(overMidRank.displayTone(), 'negative');
+    assert.equal(overMidRank.displayTone('unsigned'), 'negative');
+    assert.equal(maxRank.displayTone('unsigned'), 'negative');
     assert.ok(minRank.compareTo(midRank) < 0);
     assert.ok(maxRank.compareTo(midRank) > 0);
     assert.equal(midRank.equals(new AverageRank(250, { unit: 'hundredths' })), true);
@@ -4201,9 +4212,9 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
     assert.equal(p1Detail.totalBalance().format({ signed: true, withUnit: true }), '+2,100P');
     assert.equal(p1Detail.totalBalance().displayTone('signed'), 'positive');
 
-    // 平均着順 (10.5 / 4 = 2.63)・1〜4着回数と構成比・連対率 (50.0%)・飛び率 (1/4 = 25.0%)
+    // 平均着順 (10.5 / 4 = 2.63 > 2.50 のため赤文字 negative)・1〜4着回数と構成比・連対率 (50.0%)・飛び率 (1/4 = 25.0%)
     assert.equal(p1Detail.averageRankText(), '2.63');
-    assert.equal(p1Detail.averageRankTone('unsigned'), 'positive');
+    assert.equal(p1Detail.averageRankTone('unsigned'), 'negative');
     assert.equal(
       p1Detail.rankCounts().equals(new RankCounts({ first: 2, second: 0, third: 0, fourth: 2, gamesPlayed: 4 })),
       true
@@ -4266,7 +4277,7 @@ describe('百分率・共通絞り込み・個人通算成績・月別複合推�
           gamesText: '1回',
           gamesTone: 'positive',
           avgText: '4.00',
-          avgTone: 'positive',
+          avgTone: 'negative',
           pt: -61,
           bal: -3050,
           balText: '-3,050P',
@@ -7586,11 +7597,22 @@ describe('3人麻雀セット対応 (Phase A: FOUR_PLAYER / THREE_PLAYER 両対�
       assert.throws(() => GameFormat.of(invalid), /未定義の対局形式/);
     }
 
-    // AverageRank: 3人セットは 1.00〜3.00 のみ許可
+    // AverageRank: 3人セットは 1.00〜3.00 のみ許可、2.00 以下は positive・2.01 以上 (> 2.00) は negative
+    assert.equal(f4.averageRankMidpointHundredths(), 250);
+    assert.equal(f3.averageRankMidpointHundredths(), 200);
+    const avg3Min = new AverageRank(1.0, { gameFormat: f3 });
+    const avg3Mid = new AverageRank(2.0, { gameFormat: 'THREE_PLAYER' });
+    const avg3OverMid = new AverageRank(2.01, { gameFormat: 'THREE_PLAYER' });
     const avg3Max = new AverageRank(3.0, { gameFormat: 'THREE_PLAYER' });
+    assert.equal(avg3Min.format(), '1.00');
+    assert.equal(avg3Min.displayTone('unsigned'), 'positive');
+    assert.equal(avg3Mid.format(), '2.00');
+    assert.equal(avg3Mid.displayTone('unsigned'), 'positive');
+    assert.equal(avg3OverMid.format(), '2.01');
+    assert.equal(avg3OverMid.displayTone('unsigned'), 'negative');
     assert.equal(avg3Max.format(), '3.00');
+    assert.equal(avg3Max.displayTone('unsigned'), 'negative');
     assert.equal(avg3Max.gameFormat(), f3);
-    assert.equal(new AverageRank(1.0, { gameFormat: f3 }).format(), '1.00');
     assert.throws(() => new AverageRank(3.01, { gameFormat: 'THREE_PLAYER' }), /1\.00〜3\.00/);
     assert.throws(() => new AverageRank(0.99, { gameFormat: 'THREE_PLAYER' }), /1\.00〜3\.00/);
     assert.throws(() => new AverageRank(2.0, { gameFormat: null }), /未定義の対局形式/);
@@ -7650,7 +7672,7 @@ describe('3人麻雀セット対応 (Phase A: FOUR_PLAYER / THREE_PLAYER 両対�
     );
 
     const s020 = store.rules().getById('rule-sanma-0-20');
-    assert.equal(s020.name(), '三麻定番 (0-20)');
+    assert.equal(s020.name(), '3麻0-20(トビあり・焼鳥なし)');
     assert.equal(s020.gameFormat(), GameFormat.THREE_PLAYER);
     assert.equal(s020.gameFormatCode(), 'THREE_PLAYER');
     assert.equal(s020.isPreset(), true);
@@ -7673,13 +7695,13 @@ describe('3人麻雀セット対応 (Phase A: FOUR_PLAYER / THREE_PLAYER 両対�
     assert.equal(s020.yakitoriPenalty().value(), 0);
 
     const s030 = store.rules().getById('rule-sanma-0-30');
-    assert.equal(s030.name(), '三麻定番 (0-30)');
+    assert.equal(s030.name(), '3麻0-30(トビあり・焼鳥なし)');
     assert.deepEqual(s030.toRecord().uma, [30, 0, -30, null]);
     assert.equal(s030.startPoints().value(), 35000);
     assert.equal(s030.returnPoints().value(), 40000);
 
     const sSimple = store.rules().getById('rule-sanma-simple');
-    assert.equal(sSimple.name(), '三麻シンプル (ウマなし)');
+    assert.equal(sSimple.name(), '3麻ウマなし(トビなし・焼鳥なし)');
     assert.equal(sSimple.startPoints().value(), 35000);
     assert.equal(sSimple.returnPoints().value(), 35000);
     assert.deepEqual(sSimple.toRecord().uma, [0, 0, 0, null]);

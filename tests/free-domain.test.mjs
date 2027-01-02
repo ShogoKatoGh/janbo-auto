@@ -98,11 +98,11 @@ function seedPlayersAndSetSession(store) {
 }
 
 describe('フリー用プリセット計算ルール初期値・旧形式互換補充 (RULE-FREE-001 / RULE-CMN-001)', () => {
-  it('初回起動・全データ初期化時にフリー用プリセット3種およびセット用プリセット8種が生成される', () => {
+  it('初回起動・全データ初期化時にフリー用プリセット2種およびセット用プリセット8種が生成される', () => {
     const { store } = createInitializedStore();
 
     assert.equal(store.rules().count(), 8);
-    assert.equal(store.freeRules().count(), 3);
+    assert.equal(store.freeRules().count(), 2);
     assert.equal(store.freeSessions().count(), 0);
     assert.equal(store.currentFreeSessionId(), null);
     assert.equal(store.currentFreeSession(), null);
@@ -110,8 +110,8 @@ describe('フリー用プリセット計算ルール初期値・旧形式互換�
     const presets = [...store.freeRules()].map((r) => r.toRecord());
     assert.deepEqual(presets, [
       {
-        id: 'free-rule-4p-ten5',
-        name: 'フリー4人 (点5)',
+        id: 'free-rule-4p',
+        name: 'フリー4人',
         tablePlayerCount: 4,
         isPreset: true,
         rate: 50,
@@ -120,18 +120,8 @@ describe('フリー用プリセット計算ルール初期値・旧形式互換�
         topPrizeFee: 200,
       },
       {
-        id: 'free-rule-4p-tenpin',
-        name: 'フリー4人 (点ピン)',
-        tablePlayerCount: 4,
-        isPreset: true,
-        rate: 100,
-        chipPrice: 500,
-        gameFee: 600,
-        topPrizeFee: 200,
-      },
-      {
-        id: 'free-rule-3p-ten5',
-        name: 'フリー3人 (点5)',
+        id: 'free-rule-3p',
+        name: 'フリー3人',
         tablePlayerCount: 3,
         isPreset: true,
         rate: 50,
@@ -152,15 +142,15 @@ describe('フリー用プリセット計算ルール初期値・旧形式互換�
       topPrizeFee: 100,
     });
     assert.equal(store.initializeEmpty({ confirmed: false }), false);
-    assert.equal(store.freeRules().count(), 4);
-
-    // 承認時はフリープリセット3種へ初期化
-    assert.equal(store.initializeEmpty({ confirmed: true }), true);
     assert.equal(store.freeRules().count(), 3);
+
+    // 承認時はフリープリセット2種へ初期化
+    assert.equal(store.initializeEmpty({ confirmed: true }), true);
+    assert.equal(store.freeRules().count(), 2);
     assert.equal(store.freeSessions().count(), 0);
   });
 
-  it('旧形式バックアップJSON（フリー3ストア不在）および freeRules 空配列は互換読込のうえ3種補充し、既存1件以上時は補充しない', () => {
+  it('旧形式バックアップJSON（フリー3ストア不在）および freeRules 空配列は互換読込のうえ2種補充し、既存1件以上時は補充しない', () => {
     const { store } = createInitializedStore();
     seedPlayersAndSetSession(store);
     const fullPayload = JSON.parse(store.exportJson());
@@ -179,11 +169,11 @@ describe('フリー用プリセット計算ルール初期値・旧形式互換�
 
     const res = legacyStore.importJson(JSON.stringify(legacyPayload), { confirmed: true });
     assert.deepEqual(res, { validated: true, restored: true });
-    assert.equal(legacyStore.freeRules().count(), 3);
+    assert.equal(legacyStore.freeRules().count(), 2);
     assert.equal(legacyStore.freeSessions().count(), 0);
     assert.equal(legacyStore.sessions().count(), 1);
 
-    // 2. freeRules が空配列の場合も3種補充される
+    // 2. freeRules が空配列の場合も2種補充される
     const emptyFreeRulesPayload = {
       ...fullPayload,
       freeRules: [],
@@ -192,7 +182,7 @@ describe('フリー用プリセット計算ルール初期値・旧形式互換�
     };
     const emptyStore = new JanboStore({ storage: new MemoryStorage() });
     emptyStore.importJson(JSON.stringify(emptyFreeRulesPayload), { confirmed: true });
-    assert.equal(emptyStore.freeRules().count(), 3);
+    assert.equal(emptyStore.freeRules().count(), 2);
 
     // 3. 既にカスタム1件存在する場合は補充されない
     const oneCustomPayload = {
@@ -288,14 +278,14 @@ describe('フリー計算ルールの保存検証・先頭追加・編集・複�
     assert.equal(added.isPreset(), false);
 
     // 複製も先頭（1件目）
-    const dup = store.duplicateFreeRule('free-rule-3p-ten5', 'fr-3p-dup');
+    const dup = store.duplicateFreeRule('free-rule-3p', 'fr-3p-dup');
     assert.equal(store.freeRules().first().id(), dup.id());
-    assert.equal(dup.name(), 'フリー3人 (点5)（複製）');
+    assert.equal(dup.name(), 'フリー3人（複製）');
     assert.equal(dup.isPreset(), false);
     assert.equal(dup.tablePlayerCount(), 3);
 
     // フィルタリング検証
-    assert.equal(store.freeRules().filterByTablePlayerCount(4).count(), 3);
+    assert.equal(store.freeRules().filterByTablePlayerCount(4).count(), 2);
     assert.equal(store.freeRules().filterByTablePlayerCount(3).count(), 2);
     assert.throws(() => store.freeRules().filterByTablePlayerCount(5), /卓人数は4または3/);
 
@@ -325,9 +315,8 @@ describe('フリー計算ルールの保存検証・先頭追加・編集・複�
     // 未参照ルールは残り1件になるまで削除可能、最後の1件は削除不可
     assert.equal(store.canRemoveFreeRule('fr-3p-dup'), true);
     store.removeFreeRule('fr-3p-dup');
-    store.removeFreeRule('free-rule-4p-ten5');
-    store.removeFreeRule('free-rule-4p-tenpin');
-    store.removeFreeRule('free-rule-3p-ten5');
+    store.removeFreeRule('free-rule-4p');
+    store.removeFreeRule('free-rule-3p');
     assert.equal(store.freeRules().count(), 1);
 
     // セッションを削除して未参照にしても最後の1件は削除拒否
@@ -344,22 +333,33 @@ describe('フリー対局セッション作成・設定変更・半荘CRUD・連
 
     // 履歴0件時の初期値
     assert.equal(store.defaultNewSessionKind(), 'FOUR_PLAYER');
-    assert.equal(store.defaultFreeRuleId(), 'free-rule-4p-ten5');
+    assert.equal(store.defaultFreeRuleId(), 'free-rule-4p');
     const draft0 = store.createDefaultFreeSessionDraft('2026-04-21');
     assert.equal(draft0.date, '2026-04-21');
-    assert.equal(draft0.freeRuleId, 'free-rule-4p-ten5');
+    assert.equal(draft0.freeRuleId, 'free-rule-4p');
     assert.equal(draft0.tablePlayerCount, 4);
     assert.equal(draft0.gameFee, 400);
+
+    // 4人点ピン相当のカスタムルールを1件追加しておく（同卓人数ルール変更検証用）
+    store.addFreeRule({
+      id: 'fr-4p-pin',
+      name: 'カスタム4人点ピン',
+      tablePlayerCount: 4,
+      rate: 100,
+      chipPrice: 500,
+      gameFee: 600,
+      topPrizeFee: 200,
+    });
 
     // 3人フリー作成後は直近形式が FREE、直近フリー計算ルールが 3p になる
     const s1 = store.createFreeSession({
       id: 'fs-3p',
       date: '2026-04-21',
-      freeRuleId: 'free-rule-3p-ten5',
+      freeRuleId: 'free-rule-3p',
       memo: '初回三麻フリー',
     });
     assert.equal(store.defaultNewSessionKind(), 'FREE');
-    assert.equal(store.defaultFreeRuleId(), 'free-rule-3p-ten5');
+    assert.equal(store.defaultFreeRuleId(), 'free-rule-3p');
     assert.equal(s1.tablePlayerCount(), 3);
     assert.equal(s1.chipDelta(), 0);
     assert.equal(s1.manualTotalFee(), null);
@@ -367,11 +367,11 @@ describe('フリー対局セッション作成・設定変更・半荘CRUD・連
 
     // 0半荘時は卓人数が異なるルール（3人 -> 4人）へ変更可能
     store.updateFreeSessionSettings('fs-3p', {
-      freeRuleId: 'free-rule-4p-tenpin',
+      freeRuleId: 'fr-4p-pin',
       memo: '4人へ変更',
     });
     assert.equal(s1.tablePlayerCount(), 4);
-    assert.equal(s1.appliedRuleName(), 'フリー4人 (点ピン)');
+    assert.equal(s1.appliedRuleName(), 'カスタム4人点ピン');
     assert.equal(s1.rate(), 100);
     assert.equal(s1.chipPrice(), 500);
     assert.equal(s1.gameFee(), 600);
@@ -380,20 +380,20 @@ describe('フリー対局セッション作成・設定変更・半荘CRUD・連
     // 半荘1件追加後は卓人数が異なるルール（4人 -> 3人）への変更を拒否
     store.addFreeGame('fs-3p', { id: 'fg-1', finishRank: 1, point: 45.2 });
     assert.throws(
-      () => store.updateFreeSessionSettings('fs-3p', { freeRuleId: 'free-rule-3p-ten5' }),
+      () => store.updateFreeSessionSettings('fs-3p', { freeRuleId: 'free-rule-3p' }),
       /卓人数が異なるフリー計算ルールへは変更できない/
     );
 
     // 同一卓人数ルール（4人 -> 4人）への変更および単価個別調整は許可
     store.updateFreeSessionSettings('fs-3p', {
       date: '2026-04-22',
-      freeRuleId: 'free-rule-4p-ten5',
+      freeRuleId: 'free-rule-4p',
       gameFee: 350,
       topPrizeFee: 0,
       memo: '割引デー',
     });
     assert.equal(s1.date(), '2026-04-22');
-    assert.equal(s1.appliedRuleName(), 'フリー4人 (点5)');
+    assert.equal(s1.appliedRuleName(), 'フリー4人');
     assert.equal(s1.rate(), 50);
     assert.equal(s1.gameFee(), 350);
     assert.equal(s1.topPrizeFee(), 0);
@@ -401,7 +401,7 @@ describe('フリー対局セッション作成・設定変更・半荘CRUD・連
 
     // 異常系検証
     assert.throws(
-      () => store.createFreeSession({ id: 'fs-bad', date: '2026-02-30', freeRuleId: 'free-rule-4p-ten5' }),
+      () => store.createFreeSession({ id: 'fs-bad', date: '2026-02-30', freeRuleId: 'free-rule-4p' }),
       /実在する日付ではない/
     );
     assert.throws(
@@ -426,8 +426,8 @@ describe('フリー対局セッション作成・設定変更・半荘CRUD・連
 
   it('4人/3人着順境界・0.1ptスコア正規化・半荘編集・削除時1始まり連番再採番・チップ/換算更新を検証する', () => {
     const { store } = createInitializedStore();
-    store.createFreeSession({ id: 'fs-4', date: '2026-04-20', freeRuleId: 'free-rule-4p-ten5' });
-    store.createFreeSession({ id: 'fs-3', date: '2026-04-20', freeRuleId: 'free-rule-3p-ten5' });
+    store.createFreeSession({ id: 'fs-4', date: '2026-04-20', freeRuleId: 'free-rule-4p' });
+    store.createFreeSession({ id: 'fs-3', date: '2026-04-20', freeRuleId: 'free-rule-3p' });
 
     // 4人フリーの着順境界 (1..4) と -0 正規化
     const g1 = store.addFreeGame('fs-4', { id: 'fg-4-1', finishRank: 1, point: 32.5 });
@@ -490,7 +490,7 @@ describe('フリー対局の個人収支計算・手動ゲーム代上書き・�
     const { store } = createInitializedStore();
 
     // 1. 0半荘フリー対局
-    store.createFreeSession({ id: 'fs-empty', date: '2026-04-01', freeRuleId: 'free-rule-4p-ten5' });
+    store.createFreeSession({ id: 'fs-empty', date: '2026-04-01', freeRuleId: 'free-rule-4p' });
     store.updateFreeSessionChipDelta('fs-empty', 2);
     const emptyRes = store.settleFreeSession('fs-empty');
     assert.equal(emptyRes instanceof FreeSettlementResult, true);
@@ -506,8 +506,8 @@ describe('フリー対局の個人収支計算・手動ゲーム代上書き・�
     assert.equal(emptyRes.appliedTotalFeeTone('unsigned'), 'zero');
     assert.equal(emptyRes.netBalance().value(), 200);
 
-    // 2. 4人フリー（点5: 換算50, チップ100, ゲーム代400, トップ賞200）
-    store.createFreeSession({ id: 'fs-calc', date: '2026-04-15', freeRuleId: 'free-rule-4p-ten5' });
+    // 2. 4人フリー（換算50, チップ100, ゲーム代400, トップ賞200）
+    store.createFreeSession({ id: 'fs-calc', date: '2026-04-15', freeRuleId: 'free-rule-4p' });
     // 3半荘: 1着 +42.3, 2着 +10.2, 4着 -35.0 => 合計 +17.5pt
     // スコア換算 = round(17.5 * 50) = 875P
     // チップ = +3枚 * 100 = +300P
@@ -540,7 +540,7 @@ describe('フリー対局の個人収支計算・手動ゲーム代上書き・�
 
     const shareAuto = autoRes.formatShareText();
     assert.match(shareAuto, /2026-04-15/);
-    assert.match(shareAuto, /フリー4人 \(点5\)（4人フリー）/);
+    assert.match(shareAuto, /フリー4人（4人フリー）/);
     assert.match(shareAuto, /3戦/);
     assert.match(shareAuto, /2\.33/);
     assert.match(shareAuto, /1着:1 \/ 2着:1 \/ 3着:0 \/ 4着:1/);
@@ -576,8 +576,8 @@ describe('フリー対局の個人収支計算・手動ゲーム代上書き・�
     assert.throws(() => store.updateFreeSessionManualTotalFee('fs-calc', 500.5), /1P単位の整数/);
     assert.throws(() => autoRes.appliedTotalFeeTone('signed'), /非損益項目/);
 
-    // 3. 3人フリー検算（点5: 換算50, チップ200, ゲーム代300, トップ賞200）
-    store.createFreeSession({ id: 'fs-3p-calc', date: '2026-04-18', freeRuleId: 'free-rule-3p-ten5' });
+    // 3. 3人フリー検算（換算50, チップ200, ゲーム代300, トップ賞200）
+    store.createFreeSession({ id: 'fs-3p-calc', date: '2026-04-18', freeRuleId: 'free-rule-3p' });
     store.addFreeGame('fs-3p-calc', { id: 'f3-1', finishRank: 1, point: 50 });
     store.addFreeGame('fs-3p-calc', { id: 'f3-2', finishRank: 2, point: -10 });
     store.addFreeGame('fs-3p-calc', { id: 'f3-3', finishRank: 1, point: 30 });
@@ -589,11 +589,21 @@ describe('フリー対局の個人収支計算・手動ゲーム代上書き・�
     // 平均着順 = (1+2+1)/3 = 1.333... => 1.33
     assert.equal(res3.badgeLabel(), '三麻フリー');
     assert.equal(res3.averageRank().format(), '1.33');
+    assert.equal(res3.averageRankTone('unsigned'), 'positive');
     assert.equal(res3.autoTotalFee().value(), 1300);
     assert.equal(res3.netBalance().value(), 2000);
     assert.match(res3.formatShareText(), /3人フリー/);
     assert.match(res3.formatShareText(), /1着:2 \/ 2着:1 \/ 3着:0/);
     assert.equal(res3.formatShareText().includes('4着:'), false);
+
+    // 4. 3人フリーで平均着順 > 2.00（2.33）のときは赤文字 negative となること
+    store.createFreeSession({ id: 'fs-3p-bad', date: '2026-04-19', freeRuleId: 'free-rule-3p' });
+    store.addFreeGame('fs-3p-bad', { id: 'f3b-1', finishRank: 2, point: 0 });
+    store.addFreeGame('fs-3p-bad', { id: 'f3b-2', finishRank: 2, point: 0 });
+    store.addFreeGame('fs-3p-bad', { id: 'f3b-3', finishRank: 3, point: -20 });
+    const res3Bad = store.settleFreeSession('fs-3p-bad');
+    assert.equal(res3Bad.averageRank().format(), '2.33');
+    assert.equal(res3Bad.averageRankTone('unsigned'), 'negative');
   });
 });
 
@@ -603,7 +613,7 @@ describe('対局一覧の混在表示・ソート・フィルター・自分の�
     seedPlayersAndSetSession(store); // set-s1: 2026-04-10, 4人セット, p1(自分)参加
 
     // 同日 2026-04-10 にフリー作成 -> 同日新登録順でフリーが先頭に来る
-    store.createFreeSession({ id: 'free-1', date: '2026-04-10', freeRuleId: 'free-rule-4p-ten5' });
+    store.createFreeSession({ id: 'free-1', date: '2026-04-10', freeRuleId: 'free-rule-4p' });
     // 同日 2026-04-10 に自分不参加の3人セット作成 -> さらに先頭
     store.createSession({
       id: 'set-s2-3p',
@@ -617,7 +627,7 @@ describe('対局一覧の混在表示・ソート・フィルター・自分の�
       chipPrice: 100,
     });
     // より新しい日付 2026-04-20 の3人フリー
-    store.createFreeSession({ id: 'free-2', date: '2026-04-20', freeRuleId: 'free-rule-3p-ten5' });
+    store.createFreeSession({ id: 'free-2', date: '2026-04-20', freeRuleId: 'free-rule-3p' });
 
     const allMixed = store.listMixedSessions();
     assert.deepEqual(
@@ -653,7 +663,7 @@ describe('対局一覧の混在表示・ソート・フィルター・自分の�
 
     // ルール絞り込み
     assert.deepEqual(
-      store.listMixedSessions({ ruleId: 'free-rule-3p-ten5' }).map((i) => i.session.id()),
+      store.listMixedSessions({ ruleId: 'free-rule-3p' }).map((i) => i.session.id()),
       ['free-2']
     );
     assert.deepEqual(
@@ -681,7 +691,7 @@ describe('対局一覧の混在表示・ソート・フィルター・自分の�
       /セット計算ルールは指定できない/
     );
     assert.throws(
-      () => store.listMixedSessions({ formatFilter: 'FOUR_PLAYER', ruleId: 'free-rule-4p-ten5' }),
+      () => store.listMixedSessions({ formatFilter: 'FOUR_PLAYER', ruleId: 'free-rule-4p' }),
       /フリー計算ルールは指定できない/
     );
     assert.throws(
@@ -712,33 +722,42 @@ describe('フリー通算成績（4人/3人分離・総ゲーム代・年別/月
     assert.equal(emptyDetail.defaultTrendGranularity(), 'monthly');
 
     // 4人フリー 2年跨ぎ 2セッション
-    // Session A (2025-12-20, 点5: rate50, chip100, fee400, top200)
+    // Session A (2025-12-20, プリセットフリー4人: rate50, chip100, fee400, top200)
     //   2戦: 1着 +40pt, 3着 -10pt => 合計 +30pt (+1,500P), チップ +2 (+200P), 自動ゲーム代 = 800 + 200 = 1,000P
     //   純収支 = 1,500 + 200 - 1,000 = +700P
-    store.createFreeSession({ id: 'f4-2025', date: '2025-12-20', freeRuleId: 'free-rule-4p-ten5' });
+    store.createFreeSession({ id: 'f4-2025', date: '2025-12-20', freeRuleId: 'free-rule-4p' });
     store.addFreeGame('f4-2025', { id: 'g4-1', finishRank: 1, point: 40 });
     store.addFreeGame('f4-2025', { id: 'g4-2', finishRank: 3, point: -10 });
     store.updateFreeSessionChipDelta('f4-2025', 2);
 
-    // Session B (2026-01-10, 点ピン: rate100, chip500, fee600, top200, 手動ゲーム代 1,500P)
+    // Session B (2026-01-10, カスタム4人点ピン: rate100, chip500, fee600, top200, 手動ゲーム代 1,500P)
     //   2戦: 2着 +10pt, 4着 -30pt => 合計 -20pt (-2,000P), チップ -1 (-500P), 適用ゲーム代 = 1,500P
     //   純収支 = -2,000 - 500 - 1,500 = -4,000P
-    store.createFreeSession({ id: 'f4-2026', date: '2026-01-10', freeRuleId: 'free-rule-4p-tenpin' });
+    store.addFreeRule({
+      id: 'fr-4p-pin',
+      name: 'カスタム4人点ピン',
+      tablePlayerCount: 4,
+      rate: 100,
+      chipPrice: 500,
+      gameFee: 600,
+      topPrizeFee: 200,
+    });
+    store.createFreeSession({ id: 'f4-2026', date: '2026-01-10', freeRuleId: 'fr-4p-pin' });
     store.addFreeGame('f4-2026', { id: 'g4-3', finishRank: 2, point: 10 });
     store.addFreeGame('f4-2026', { id: 'g4-4', finishRank: 4, point: -30 });
     store.updateFreeSessionChipDelta('f4-2026', -1);
     store.updateFreeSessionManualTotalFee('f4-2026', 1500);
 
     // 3人フリー 1セッション（4人集計に混入しないこと）
-    // Session C (2026-01-15, 3人点5: rate50, chip200, fee300, top200)
+    // Session C (2026-01-15, プリセットフリー3人: rate50, chip200, fee300, top200)
     //   2戦: 1着 +50pt, 2着 +10pt => 合計 +60pt (+3,000P), チップ +3 (+600P), 自動ゲーム代 = 600 + 200 = 800P
     //   純収支 = 3,000 + 600 - 800 = +2,800P
-    store.createFreeSession({ id: 'f3-2026', date: '2026-01-15', freeRuleId: 'free-rule-3p-ten5' });
+    store.createFreeSession({ id: 'f3-2026', date: '2026-01-15', freeRuleId: 'free-rule-3p' });
     store.addFreeGame('f3-2026', { id: 'g3-1', finishRank: 1, point: 50 });
     store.addFreeGame('f3-2026', { id: 'g3-2', finishRank: 2, point: 10 });
     store.updateFreeSessionChipDelta('f3-2026', 3);
 
-    // 4人フリー通算検証
+    // 4人フリー通算検証（平均着順 2.50 ちょうどは標準文字色 positive、2026年は 3.00 のため赤文字 negative）
     const d4 = store.freeCareerDetail({ tablePlayerCount: 4 });
     assert.equal(d4.sessionsPlayed(), 2);
     assert.equal(d4.gamesPlayed(), 4);
@@ -749,6 +768,7 @@ describe('フリー通算成績（4人/3人分離・総ゲーム代・年別/月
     assert.equal(d4.rankShareTextOf(1), '25.0%');
     assert.equal(d4.rentaiRateText(), '50.0%');
     assert.equal(d4.averageRankText(), '2.50');
+    assert.equal(d4.averageRankTone('unsigned'), 'positive');
     assert.equal(d4.totalPoints().value(), 10);
     assert.equal(d4.totalChips(), 1);
     assert.equal(d4.formatTotalChips(), '+1枚');
@@ -760,11 +780,14 @@ describe('フリー通算成績（4人/3人分離・総ゲーム代・年別/月
     assert.equal(d4.defaultTrendGranularity(), 'yearly');
     assert.equal(d4.yearlyStats().count(), 2);
     assert.equal(d4.yearlyStats().findByYear('2025').balance().value(), 700);
+    assert.equal(d4.yearlyStats().findByYear('2025').averageRankTone('unsigned'), 'positive');
     assert.equal(d4.yearlyStats().findByYear('2026').balance().value(), -4000);
+    assert.equal(d4.yearlyStats().findByYear('2026').averageRankTone('unsigned'), 'negative');
     assert.equal(d4.yearlyStats().findByYear('2026').cumulativeBalance().value(), -3300);
     const m2026 = d4.monthlyStatsForYear('2026');
     assert.equal(m2026.count(), 1);
     assert.equal(m2026.findByYearMonth('2026-01').balance().value(), -4000);
+    assert.equal(m2026.findByYearMonth('2026-01').averageRankTone('unsigned'), 'negative');
 
     // 3人フリー通算検証
     const d3 = store.freeCareerDetail({ tablePlayerCount: 3 });
@@ -772,20 +795,23 @@ describe('フリー通算成績（4人/3人分離・総ゲーム代・年別/月
     assert.equal(d3.sessionsPlayed(), 1);
     assert.equal(d3.gamesPlayed(), 2);
     assert.equal(d3.averageRankText(), '1.50');
+    assert.equal(d3.averageRankTone('unsigned'), 'positive');
     assert.equal(d3.rentaiRateText(), '100.0%');
     assert.equal(d3.totalGameFee().value(), 800);
     assert.equal(d3.totalBalance().value(), 2800);
     assert.equal(d3.defaultTrendGranularity(), 'monthly');
 
     // ルール絞り込み
-    const d4Pin = store.freeCareerDetail({ tablePlayerCount: 4, freeRuleId: 'free-rule-4p-tenpin' });
+    const d4Pin = store.freeCareerDetail({ tablePlayerCount: 4, freeRuleId: 'fr-4p-pin' });
     assert.equal(d4Pin.sessionsPlayed(), 1);
     assert.equal(d4Pin.totalBalance().value(), -4000);
+    assert.equal(d4Pin.averageRankText(), '3.00');
+    assert.equal(d4Pin.averageRankTone('unsigned'), 'negative');
 
     // 異常系: 未定義卓人数、卓人数不一致ルール、混在セッション直接投入
     assert.throws(() => store.freeCareerDetail({ tablePlayerCount: 2 }), /未定義のフリー卓人数/);
     assert.throws(
-      () => store.freeCareerDetail({ tablePlayerCount: 4, freeRuleId: 'free-rule-3p-ten5' }),
+      () => store.freeCareerDetail({ tablePlayerCount: 4, freeRuleId: 'free-rule-3p' }),
       /卓人数が一致しない/
     );
     assert.throws(
@@ -831,13 +857,13 @@ describe('単一フリー対局JSON入出力・10ストアバックアップ・�
     assert.equal(dry.plan instanceof FreeSessionImportPlan, true);
     assert.equal(dry.plan.ruleAction(), 'new');
     assert.equal(dry.plan.hasSessionIdConflict(), false);
-    assert.equal(dest.freeRules().count(), 3);
+    assert.equal(dest.freeRules().count(), 2);
     assert.equal(dest.freeSessions().count(), 0);
 
     const imp1 = dest.importFreeSessionJson(exported.content, { confirmed: true });
     assert.equal(imp1.imported, true);
     assert.equal(imp1.action, 'added');
-    assert.equal(dest.freeRules().count(), 4);
+    assert.equal(dest.freeRules().count(), 3);
     assert.equal(dest.freeRules().first().name(), '地元フリー雀荘');
     assert.equal(dest.freeRules().first().isPreset(), false);
     assert.equal(dest.freeSessions().count(), 1);
@@ -861,7 +887,7 @@ describe('単一フリー対局JSON入出力・10ストアバックアップ・�
     assert.equal(impDup.action, 'duplicated');
     assert.notEqual(impDup.sessionId, 'fs-export-1');
     assert.equal(impDup.plan.ruleAction(), 'existing');
-    assert.equal(dest.freeRules().count(), 4);
+    assert.equal(dest.freeRules().count(), 3);
     assert.equal(dest.freeSessions().count(), 2);
     const dupGames = [...dest.freeSessions().getById(impDup.sessionId).gamesIterable()];
     assert.equal(dupGames.every((g) => g.id() !== 'fg-exp-1' && g.id() !== 'fg-exp-2'), true);
@@ -889,7 +915,7 @@ describe('単一フリー対局JSON入出力・10ストアバックアップ・�
     const impNameMatch = dest.importFreeSessionJson(JSON.stringify(diffIdSameNameJson), { confirmed: true });
     assert.equal(impNameMatch.plan.ruleAction(), 'existing');
     assert.equal(impNameMatch.plan.resolvedRuleId(), 'fr-local-shop');
-    assert.equal(dest.freeRules().count(), 4);
+    assert.equal(dest.freeRules().count(), 3);
 
     const sameIdDiffSettingsJson = JSON.parse(exported.content);
     sameIdDiffSettingsJson.freeSession.id = 'fs-same-rule-id-diff-settings';
@@ -904,7 +930,7 @@ describe('単一フリー対局JSON入出力・10ストアバックアップ・�
     assert.equal(impDiffSet.plan.ruleAction(), 'new');
     assert.notEqual(impDiffSet.plan.resolvedRuleId(), 'fr-local-shop');
     assert.equal(dest.freeRules().first().id(), impDiffSet.plan.resolvedRuleId());
-    assert.equal(dest.freeRules().count(), 5);
+    assert.equal(dest.freeRules().count(), 4);
 
     // 4c. 参照元ルールが別卓人数へ変更済みのフリー対局エクスポートは凍結スナップショット由来ルールを出力する
     src.updateFreeRule('fr-local-shop', {
@@ -977,7 +1003,7 @@ describe('単一フリー対局JSON入出力・10ストアバックアップ・�
       store.createFreeSession({
         id: 'fs-conflict',
         date: '2026-04-11',
-        freeRuleId: 'free-rule-4p-ten5',
+        freeRuleId: 'free-rule-4p',
         memo: '既存フリー',
       });
       store.addFreeGame('fs-conflict', { id: 'fg-c1', finishRank: 4, point: -40 });

@@ -607,7 +607,7 @@ describe('フリー雀荘モード クライアント・実 Worker 結合同期�
         playerCount: 0,
         ruleCount: 8,
         sessionCount: 0,
-        freeRuleCount: 3,
+        freeRuleCount: 2,
         freeSessionCount: 0,
         totalSessionCount: 0,
       });
@@ -675,7 +675,7 @@ describe('フリー雀荘モード クライアント・実 Worker 結合同期�
       localStore.createFreeSession({
         id: 'fs-up-2',
         date: '2026-08-10',
-        freeRuleId: 'free-rule-3p-ten5',
+        freeRuleId: 'free-rule-3p',
         memo: '三麻フリー',
       });
       localStore.addFreeGame('fs-up-2', { id: 'fg-up-3', finishRank: 2, point: 5.5 });
@@ -686,7 +686,7 @@ describe('フリー雀荘モード クライアント・実 Worker 結合同期�
         playerCount: 4,
         ruleCount: 8,
         sessionCount: 1,
-        freeRuleCount: 4,
+        freeRuleCount: 3,
         freeSessionCount: 2,
         totalSessionCount: 3,
       });
@@ -697,16 +697,16 @@ describe('フリー雀荘モード クライアント・実 Worker 結合同期�
       });
       assert.equal(uploadOutcome.mutationId, 'mut-init-upload-free');
       assert.equal(uploadOutcome.uploaded.sessionCount, 1);
-      assert.equal(uploadOutcome.uploaded.freeRuleCount, 4);
+      assert.equal(uploadOutcome.uploaded.freeRuleCount, 3);
       assert.equal(uploadOutcome.uploaded.freeSessionCount, 2);
       assert.equal(uploadOutcome.uploaded.freeGameCount, 3);
 
       // bootstrap 取得でセット＋フリー一式とメタデータ・件数サマリーが一致する
       const bootstrap = await client.getBootstrap();
       assert.equal(bootstrap.sessions.length, 1);
-      assert.equal(bootstrap.freeRules.length, 4);
+      assert.equal(bootstrap.freeRules.length, 3);
       assert.equal(bootstrap.freeSessions.length, 2);
-      assert.equal(client.freeRulesMeta().length, 4);
+      assert.equal(client.freeRulesMeta().length, 3);
       assert.equal(client.freeRuleMeta('fr-shibuya').displayOrder, 0);
       assert.equal(client.freeSessionsMeta().length, 2);
       assert.equal(client.freeSessionMeta('fs-up-1').gameCount, 2);
@@ -714,7 +714,7 @@ describe('フリー雀荘モード クライアント・実 Worker 結合同期�
         guestCount: 3,
         ruleCount: 8,
         sessionCount: 1,
-        freeRuleCount: 4,
+        freeRuleCount: 3,
         freeSessionCount: 2,
         totalSessionCount: 3,
       });
@@ -724,7 +724,7 @@ describe('フリー雀荘モード クライアント・実 Worker 結合同期�
       device2Store.initializeEmpty({ confirmed: true });
       const applyRes = client.applyBootstrapToStore(device2Store, bootstrap);
       assert.equal(applyRes.sessionCount, 1);
-      assert.equal(applyRes.freeRuleCount, 4);
+      assert.equal(applyRes.freeRuleCount, 3);
       assert.equal(applyRes.freeSessionCount, 2);
       assert.deepEqual(applyRes.protectedFreeSessionIds, []);
       assert.equal(device2Store.sessions().has('set-1'), true);

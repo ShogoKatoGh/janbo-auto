@@ -843,7 +843,7 @@ async function loginAppViaOtp(env, email, displayName, emailSender) {
 }
 
 describe('UI検証: フリー雀荘モード 00400 フリー用ルール保守 (RULE-FREE-001 / RULE-FREE-002)', () => {
-  it('計算ルールタブ3区分（4人用/3人用/フリー用）の切替・プリセット3種・新規先頭追加・編集・複製・参照中＆最後1件の削除保護を検証する', () => {
+  it('計算ルールタブ3区分（4人用/3人用/フリー用）の切替・プリセット2種・新規先頭追加・編集・複製・参照中＆最後1件の削除保護を検証する', () => {
     const { root, modalRoot, toastRoot } = mountTestApp((store) => {
       store.addPlayer({ id: 'p1', name: '自分' });
       store.setSelfPlayer('p1');
@@ -862,13 +862,13 @@ describe('UI検証: フリー雀荘モード 00400 フリー用ルール保守 (
       ]
     );
 
-    // フリー用タブへ切替 → 初期プリセット3種が表示される
+    // フリー用タブへ切替 → 初期プリセット2種が表示される
     root.querySelector('[data-action="switch-ledger-rule-format"][data-game-format="FREE"]').click();
     let rows = root.querySelectorAll('[data-ledger-free-rule-row]');
-    assert.equal(rows.length, 3);
+    assert.equal(rows.length, 2);
     assert.deepEqual(
       rows.map((r) => r.querySelector('.flat-row-name').textContent.trim()),
-      ['フリー4人 (点5)', 'フリー4人 (点ピン)', 'フリー3人 (点5)']
+      ['フリー4人', 'フリー3人']
     );
 
     // 新規フリー用ルール作成（先頭へ追加される）
@@ -885,14 +885,14 @@ describe('UI検証: フリー雀荘モード 00400 フリー用ルール保守 (
     assert.equal(modalRoot.querySelector('[role="dialog"]'), null);
 
     rows = root.querySelectorAll('[data-ledger-free-rule-row]');
-    assert.equal(rows.length, 4);
+    assert.equal(rows.length, 3);
     assert.equal(rows[0].querySelector('.flat-row-name').textContent.trim(), '新宿マーチャオ 点5');
     const createdRuleId = rows[0].dataset.ledgerFreeRuleRow;
 
     // 編集（名前・ゲーム代変更）と不正値拒否
     rows[0].querySelector('[data-action="open-edit-free-rule"]').click();
     const editForm = modalRoot.querySelector('form[data-modal-form="free-rule"]');
-    assert.ok(modalRoot.querySelector('[data-action="confirm-delete-free-rule"]'), '未参照かつ4件のため削除ボタンあり');
+    assert.ok(modalRoot.querySelector('[data-action="confirm-delete-free-rule"]'), '未参照かつ3件のため削除ボタンあり');
     editForm.querySelector('[name="name"]').value = '   ';
     submitForm(editForm);
     assert.ok(modalRoot.querySelector('[role="dialog"]'), '空ルール名は拒否される');
@@ -914,11 +914,11 @@ describe('UI検証: フリー雀荘モード 00400 フリー用ルール保守 (
     assert.equal(dupForm.querySelector('[name="name"]').value, '新宿マーチャオ 点ピン（複製）');
     submitForm(dupForm);
     rows = root.querySelectorAll('[data-ledger-free-rule-row]');
-    assert.equal(rows.length, 5);
+    assert.equal(rows.length, 4);
     assert.equal(rows[0].querySelector('.flat-row-name').textContent.trim(), '新宿マーチャオ 点ピン（複製）');
 
     // 未参照ルールを削除して残り1件まで削減し、最後の1件では削除ボタンが非表示になることを検証
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       const firstRow = root.querySelector('[data-ledger-free-rule-row]');
       firstRow.querySelector('[data-action="open-edit-free-rule"]').click();
       modalRoot.querySelector('[data-action="confirm-delete-free-rule"]').click();
@@ -1084,7 +1084,7 @@ describe('UI検証: 00500 対局一覧（3択作成・混在降順・バッジ�
     root.querySelector('[data-action="open-edit-session"]').click();
     assert.equal(modalRoot.querySelector('[data-action="open-public-share-modal"]'), null, 'フリー対局に共有URL導線なし');
     assert.ok(modalRoot.querySelector('[data-free-rule-lock-note]'));
-    const threeRuleOpt = modalRoot.querySelector('#free-session-rule-input option[value="free-rule-3p-ten5"]');
+    const threeRuleOpt = modalRoot.querySelector('#free-session-rule-input option[value="free-rule-3p"]');
     assert.equal(threeRuleOpt.disabled, true, '半荘登録済み時は卓人数不一致ルールが非活性');
     modalRoot.querySelector('[data-action="close-modal"]').click();
 
@@ -1131,7 +1131,7 @@ describe('UI検証: 00500 対局一覧（3択作成・混在降順・バッジ�
     );
     const form3p = modalRoot.querySelector('form[data-modal-form="session"]');
     form3p.querySelector('#session-date-input').value = '2026-08-16';
-    form3p.querySelector('#session-free-rule-input').value = 'free-rule-3p-ten5';
+    form3p.querySelector('#session-free-rule-input').value = 'free-rule-3p';
     form3p.querySelector('#session-free-rule-input').dispatchEvent(new FakeEvent('change', { bubbles: true }));
     submitForm(form3p);
 
@@ -1178,7 +1178,7 @@ describe('UI検証: 00500 対局一覧（3択作成・混在降順・バッジ�
     filterForm.querySelector('#session-filter-game-format-input').value = 'FREE';
     filterForm.querySelector('#session-filter-game-format-input').dispatchEvent(new FakeEvent('change', { bubbles: true }));
     const updatedFilterForm = modalRoot.querySelector('form[data-modal-form="session-list-filter"]');
-    updatedFilterForm.querySelector('#session-filter-rule-input').value = 'free-rule-3p-ten5';
+    updatedFilterForm.querySelector('#session-filter-rule-input').value = 'free-rule-3p';
     submitForm(updatedFilterForm);
     assert.equal(root.querySelectorAll('[data-session-card]').length, 1);
     assert.equal(root.querySelector('[data-session-format-badge]').textContent.trim(), '三麻フリー');
@@ -1270,22 +1270,31 @@ describe('UI検証: 00600 通算成績画面（フリー対応・4人/3人分離
         store.createFreeSession({
           id: 'fs-2025-4p',
           date: '2025-11-10',
-          freeRuleId: 'free-rule-4p-ten5', // rate 50, chip 100, fee 400, top 200
+          freeRuleId: 'free-rule-4p', // rate 50, chip 100, fee 400, top 200
         });
         store.addFreeGame('fs-2025-4p', { id: 'fg-1', finishRank: 1, point: 40 }); // +2000 - 600 = +1400
         store.updateFreeSessionChipDelta('fs-2025-4p', 1); // +100 -> net +1500
 
+        store.addFreeRule({
+          id: 'fr-4p-pin',
+          name: 'カスタム4人点ピン',
+          tablePlayerCount: 4,
+          rate: 100,
+          chipPrice: 500,
+          gameFee: 600,
+          topPrizeFee: 200,
+        });
         store.createFreeSession({
           id: 'fs-2026-4p',
           date: '2026-08-10',
-          freeRuleId: 'free-rule-4p-tenpin', // rate 100, chip 500, fee 600, top 200
+          freeRuleId: 'fr-4p-pin', // rate 100, chip 500, fee 600, top 200
         });
         store.addFreeGame('fs-2026-4p', { id: 'fg-2', finishRank: 4, point: -30 }); // -3000 - 600 = -3600
 
         store.createFreeSession({
           id: 'fs-2026-3p',
           date: '2026-08-12',
-          freeRuleId: 'free-rule-3p-ten5', // rate 50, chip 200, fee 300, top 200
+          freeRuleId: 'free-rule-3p', // rate 50, chip 200, fee 300, top 200
         });
         store.addFreeGame('fs-2026-3p', { id: 'fg-3', finishRank: 1, point: 20 }); // +1000 - 500 = +500
       },
@@ -1312,15 +1321,17 @@ describe('UI検証: 00600 通算成績画面（フリー対応・4人/3人分離
     // 2年分あるため初期粒度は年別、2025年 +1,500P / 2026年 -3,600P
     assert.equal(root.querySelector('[data-monthly-stats-card]').dataset.periodStatsGranularity, 'yearly');
     assert.equal(root.querySelector('[data-yearly-row="2025"] [data-yearly-balance]').textContent.trim(), '+1,500P');
+    assert.equal(root.querySelector('[data-yearly-row="2025"] [data-yearly-avg]').classList.contains('tone-positive'), true);
     assert.equal(root.querySelector('[data-yearly-row="2026"] [data-yearly-balance]').textContent.trim(), '-3,600P');
+    assert.equal(root.querySelector('[data-yearly-row="2026"] [data-yearly-avg]').classList.contains('tone-negative'), true);
 
     // フィルターモーダル: 同卓メンバー欄非表示、4人フリー用ルールのみ選択可
     root.querySelector('[data-action="open-stats-filter"]').click();
     assert.equal(modalRoot.querySelector('.stats-filter-member-box'), null, 'フリー時は同卓メンバー欄非表示');
     const ruleOpts = modalRoot.querySelectorAll('#stats-filter-rule option');
-    assert.equal(ruleOpts.some((o) => o.value === 'free-rule-4p-ten5'), true);
-    assert.equal(ruleOpts.some((o) => o.value === 'free-rule-3p-ten5'), false);
-    modalRoot.querySelector('#stats-filter-rule').value = 'free-rule-4p-ten5';
+    assert.equal(ruleOpts.some((o) => o.value === 'free-rule-4p'), true);
+    assert.equal(ruleOpts.some((o) => o.value === 'free-rule-3p'), false);
+    modalRoot.querySelector('#stats-filter-rule').value = 'free-rule-4p';
     submitForm(modalRoot.querySelector('form[data-modal-form="stats-filter"]'));
     assert.equal(root.querySelector('[data-summary-field="gamesPlayed"]').textContent.trim(), '1回');
     assert.equal(root.querySelector('[data-summary-field="totalGameFee"]').textContent.trim(), '600P');
@@ -1604,7 +1615,7 @@ describe('UI検証: フリー雀荘モード クラウド同期・オフライ�
         env.root.querySelector('[data-action="open-edit-session"]').click();
         assert.equal(env.modalRoot.querySelector('[data-action="open-public-share-modal"]'), null);
         const editSessForm = env.modalRoot.querySelector('form[data-modal-form="free-session-edit"]');
-        editSessForm.querySelector('#free-session-rule-input').value = 'free-rule-4p-tenpin';
+        editSessForm.querySelector('#free-session-rule-input').value = 'free-rule-4p';
         editSessForm.querySelector('#free-session-rule-input').dispatchEvent(new FakeEvent('change', { bubbles: true }));
         const updatedEditSessForm = env.modalRoot.querySelector('form[data-modal-form="free-session-edit"]');
         updatedEditSessForm.querySelector('#free-session-game-fee-input').value = '550';
@@ -1612,7 +1623,7 @@ describe('UI検証: フリー雀荘モード クラウド同期・オフライ�
         submitForm(updatedEditSessForm);
         await env.app.lastSyncFlushResult();
         assert.equal(env.app.cloudClient().freeSessionMeta(freeSessionId).lockVersion, 7);
-        assert.match(env.root.querySelector('[data-free-session-info-bar]').textContent, /フリー4人 \(点ピン\)/);
+        assert.match(env.root.querySelector('[data-free-session-info-bar]').textContent, /フリー4人/);
 
         // 手動再同期後も設定変更がサーバーから維持されている
         env.root.querySelector('[data-action="open-edit-session"]').click();
@@ -1628,7 +1639,7 @@ describe('UI検証: フリー雀荘モード クラウド同期・オフライ�
             store.createFreeSession({
               id: 'fs-local-only',
               date: '2026-08-14',
-              freeRuleId: 'free-rule-4p-ten5',
+              freeRuleId: 'free-rule-4p',
             });
             store.addFreeGame('fs-local-only', { id: 'fg-local-1', finishRank: 1, point: 30 });
           },
@@ -1638,7 +1649,7 @@ describe('UI検証: フリー雀荘モード クラウド同期・オフライ�
         await loginAppViaOtp(freeOnlyEnv, 'free-only-sync@example.com', 'フリー専用太郎', harness.emailSender);
         assert.match(
           freeOnlyEnv.modalRoot.querySelector('[data-initial-sync-local-summary]').textContent,
-          /対局 1件・プレイヤー 0人・計算ルール 11件/
+          /対局 1件・プレイヤー 0人・計算ルール 10件/
         );
         freeOnlyEnv.modalRoot.querySelector('[data-action="cloud-initial-upload"]').click();
         await freeOnlyEnv.app.lastCloudActionResult();
