@@ -335,7 +335,8 @@ export class PublicSharePageHtml {
       const name = new HtmlEscapedText(participant.displayName).toString();
       const gamesTone = stat.gamesPlayed > 0 ? 'positive' : 'zero';
       const gamesText = new HtmlEscapedText(`${stat.gamesPlayed}戦`).toString();
-      const avgRankTone = stat.gamesPlayed > 0 ? 'positive' : 'zero';
+      const avgRankTone =
+        stat.averageRank !== null ? stat.averageRank.displayTone('unsigned') : 'zero';
       const avgRankText = new HtmlEscapedText(stat.averageRankText).toString();
       const totalPtTone = stat.totalPoints.displayTone('signed');
       const totalPtText = new HtmlEscapedText(

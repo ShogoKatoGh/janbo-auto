@@ -215,13 +215,13 @@ export class ScoringRuleList {
 
   /**
    * 業務ルール表に定義されたプリセット計算ルール8種（4人用5種・3人用3種）で台帳を初期化する。
-   * 4人用定番3種（ワンスリー・ワンツー・ゴットー）・Mリーグ・セット盛り盛り、および3人用3種（三麻定番0-20・三麻定番0-30・三麻シンプル）を生成する。
+   * 4人用5種（`4麻10-30(トビあり・焼鳥なし)`・`4麻10-20(トビあり・焼鳥なし)`・`4麻5-10(トビあり・焼鳥なし)`・`Mリーグルール (0.1pt・トビなし)`・`4麻10-30(トビあり・焼鳥あり)`）、および3人用3種（`3麻0-20(トビあり・焼鳥なし)`・`3麻0-30(トビあり・焼鳥なし)`・`3麻ウマなし(トビなし・焼鳥なし)`）を生成する。
    */
   loadPresets() {
     this.#rules = [
       new ScoringRule({
         id: 'rule-one-three',
-        name: '定番ワンスリー (10-30)',
+        name: '4麻10-30(トビあり・焼鳥なし)',
         gameFormat: GameFormat.FOUR_PLAYER,
         isPreset: true,
         startPoints: 25000,
@@ -239,7 +239,7 @@ export class ScoringRuleList {
       }),
       new ScoringRule({
         id: 'rule-one-two',
-        name: '定番ワンツー (10-20)',
+        name: '4麻10-20(トビあり・焼鳥なし)',
         gameFormat: GameFormat.FOUR_PLAYER,
         isPreset: true,
         startPoints: 25000,
@@ -257,7 +257,7 @@ export class ScoringRuleList {
       }),
       new ScoringRule({
         id: 'rule-gotto',
-        name: '定番ゴットー (5-10)',
+        name: '4麻5-10(トビあり・焼鳥なし)',
         gameFormat: GameFormat.FOUR_PLAYER,
         isPreset: true,
         startPoints: 25000,
@@ -293,7 +293,7 @@ export class ScoringRuleList {
       }),
       new ScoringRule({
         id: 'rule-yakitori-set',
-        name: 'セット盛り盛り (10-30・トビ・焼鳥)',
+        name: '4麻10-30(トビあり・焼鳥あり)',
         gameFormat: GameFormat.FOUR_PLAYER,
         isPreset: true,
         startPoints: 25000,
@@ -325,7 +325,7 @@ export class ScoringRuleList {
     const presetDefs = [
       {
         id: 'rule-sanma-0-20',
-        name: '三麻定番 (0-20)',
+        name: '3麻0-20(トビあり・焼鳥なし)',
         gameFormat: GameFormat.THREE_PLAYER,
         isPreset: true,
         startPoints: 35000,
@@ -343,7 +343,7 @@ export class ScoringRuleList {
       },
       {
         id: 'rule-sanma-0-30',
-        name: '三麻定番 (0-30)',
+        name: '3麻0-30(トビあり・焼鳥なし)',
         gameFormat: GameFormat.THREE_PLAYER,
         isPreset: true,
         startPoints: 35000,
@@ -361,7 +361,7 @@ export class ScoringRuleList {
       },
       {
         id: 'rule-sanma-simple',
-        name: '三麻シンプル (ウマなし)',
+        name: '3麻ウマなし(トビなし・焼鳥なし)',
         gameFormat: GameFormat.THREE_PLAYER,
         isPreset: true,
         startPoints: 35000,

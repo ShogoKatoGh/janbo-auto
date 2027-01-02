@@ -19,6 +19,7 @@ declare module '*src/domain/GameFormat.js' {
     expectedEffectiveRankSum(): number;
     expectedEffectiveRankHalves(): number;
     maxAverageRankHundredths(): number;
+    averageRankMidpointHundredths(): number;
     defaultFeeSplitMode(participantCount: number): 'equal' | 'games';
     validateParticipantCount(count: number): void;
     validateTableEntryCount(count: number): void;
@@ -84,7 +85,7 @@ declare module '*src/domain/AverageRank.js' {
     value(): number;
     hundredths(): number;
     format(): string;
-    displayTone(kind?: 'unsigned'): 'positive';
+    displayTone(kind?: 'unsigned'): 'positive' | 'negative';
   }
 }
 

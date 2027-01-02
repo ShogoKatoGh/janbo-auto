@@ -761,9 +761,9 @@ export class PlayerCareerDetail {
 
   /**
    * 通算の平均着順に対する文字色トーン区分を返す。
-   * 1回以上は標準文字色 `positive`、0回（`—` 表示）は補助文字色 `zero` を返す。
+   * 1回以上は `RULE-CMN-003` に従い中央値超過（4人 `2.51` 以上・3人 `2.01` 以上）を `negative`、それ以下を `positive` とし、0回（`—` 表示）は補助文字色 `zero` を返す。
    * @param {'unsigned'} [kind] 表示区分値
-   * @returns {'positive'|'zero'} 表示トーン区分
+   * @returns {'positive'|'negative'|'zero'} 表示トーン区分
    */
   averageRankTone(kind = 'unsigned') {
     if (kind === 'signed') {

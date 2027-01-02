@@ -2,7 +2,7 @@ import { GameFormat } from './GameFormat.js';
 
 /**
  * 0.01単位の平均着順を表す小粒クラスである。
- * 小数第3位四捨五入後の形式別範囲検証（4人セット `1.00〜4.00` / 3人セット `1.00〜3.00`）、0.01単位での大小比較、符号なし小数第2位固定表記、および非損益文字色トーン判定を担う。
+ * 小数第3位四捨五入後の形式別範囲検証（4人麻雀 `1.00〜4.00` / 3人麻雀 `1.00〜3.00`）、0.01単位での大小比較、符号なし小数第2位固定表記、および形式別中央値（4人 `2.50`・3人 `2.00`）基準の文字色トーン判定を担う。
  */
 export class AverageRank {
   /** @type {number} */
@@ -117,10 +117,10 @@ export class AverageRank {
   }
 
   /**
-   * 非損益項目の表示区分値を検証し、標準文字色に対応する表示トーン区分を返す。
-   * 非損益区分 `unsigned` のみを受け付けて `positive` を返し、損益区分や未定義区分が指定された場合はエラーを送出する。
+   * 非損益項目の表示区分値を検証し、`RULE-CMN-003` に従って平均着順の文字色トーン区分を返す。
+   * 非損益区分 `unsigned` のみを受け付け、対局形式の中央値を超える（4人麻雀 `2.51` 以上・3人麻雀 `2.01` 以上）ときは赤文字の `negative`、それ以下は標準文字色の `positive` を返し、損益区分や未定義区分が指定された場合はエラーを送出する。
    * @param {'unsigned'} [kind] 表示区分値
-   * @returns {'positive'} 標準文字色トーン区分
+   * @returns {'positive'|'negative'} 文字色トーン区分
    */
   displayTone(kind = 'unsigned') {
     if (kind === 'signed') {
@@ -129,6 +129,8 @@ export class AverageRank {
     if (kind !== 'unsigned') {
       throw new Error(`未定義の表示区分値である: ${String(kind)}`);
     }
-    return 'positive';
+    return this.#hundredths > this.#gameFormat.averageRankMidpointHundredths()
+      ? 'negative'
+      : 'positive';
   }
 }

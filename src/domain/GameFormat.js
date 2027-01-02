@@ -26,6 +26,8 @@ export class GameFormat {
   #expectedEffectiveRankHalves;
   /** @type {number} */
   #maxAverageRankHundredths;
+  /** @type {number} */
+  #averageRankMidpointHundredths;
   /** @type {string} */
   #label;
   /** @type {string} */
@@ -45,6 +47,7 @@ export class GameFormat {
    *   maxParticipants: number,
    *   expectedEffectiveRankHalves: number,
    *   maxAverageRankHundredths: number,
+   *   averageRankMidpointHundredths: number,
    *   label: string,
    *   ruleTabLabel: string,
    *   careerCardTitle: string,
@@ -68,6 +71,7 @@ export class GameFormat {
     this.#ranks = Object.freeze(ranks);
     this.#expectedEffectiveRankHalves = params.expectedEffectiveRankHalves;
     this.#maxAverageRankHundredths = params.maxAverageRankHundredths;
+    this.#averageRankMidpointHundredths = params.averageRankMidpointHundredths;
     this.#label = params.label;
     this.#ruleTabLabel = params.ruleTabLabel;
     this.#careerCardTitle = params.careerCardTitle;
@@ -89,6 +93,7 @@ export class GameFormat {
       maxParticipants: 6,
       expectedEffectiveRankHalves: 20,
       maxAverageRankHundredths: 400,
+      averageRankMidpointHundredths: 250,
       label: '4人セット',
       ruleTabLabel: '4人用',
       careerCardTitle: '4人戦成績',
@@ -101,6 +106,7 @@ export class GameFormat {
       maxParticipants: 5,
       expectedEffectiveRankHalves: 12,
       maxAverageRankHundredths: 300,
+      averageRankMidpointHundredths: 200,
       label: '3人セット',
       ruleTabLabel: '3人用',
       careerCardTitle: '3人戦成績',
@@ -263,6 +269,15 @@ export class GameFormat {
    */
   maxAverageRankHundredths() {
     return this.#maxAverageRankHundredths;
+  }
+
+  /**
+   * 平均着順の中央値0.01単位整数値（4人麻雀は `250`［2.50］、3人麻雀は `200`［2.00］）を返す。
+   * `RULE-CMN-003` に基づき、平均着順が中央値を下回る（数値が大きい）場合の赤文字判定に用いる。
+   * @returns {number} 平均着順中央値の100倍整数値
+   */
+  averageRankMidpointHundredths() {
+    return this.#averageRankMidpointHundredths;
   }
 
   /**

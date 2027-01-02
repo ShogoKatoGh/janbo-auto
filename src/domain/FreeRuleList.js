@@ -2,7 +2,7 @@ import { FreeRule } from './FreeRule.js';
 
 /**
  * フリー計算ルール台帳ストアのコレクションを封入する一覧クラスである。
- * プリセット3種の初期生成、0件時の末尾補充、新規・複製・取込ルールの先頭配置、設定一致による自動紐付け探索、および最後の1件削除保護を担う。
+ * プリセット2種の初期生成、0件時の末尾補充、新規・複製・取込ルールの先頭配置、設定一致による自動紐付け探索、および最後の1件削除保護を担う。
  */
 export class FreeRuleList {
   /** @type {FreeRule[]} */
@@ -176,7 +176,7 @@ export class FreeRuleList {
   }
 
   /**
-   * `RULE-FREE-001` に定義されたフリー用プリセット計算ルール3種で台帳を初期化する。
+   * `RULE-FREE-001` に定義されたフリー用プリセット計算ルール2種で台帳を初期化する。
    */
   loadPresets() {
     this.#rules = [];
@@ -184,9 +184,9 @@ export class FreeRuleList {
   }
 
   /**
-   * フリー計算ルール台帳が0件の場合のみ、`RULE-FREE-001` のフリー用プリセット3種を台帳の末尾へ補充する。
+   * フリー計算ルール台帳が0件の場合のみ、`RULE-FREE-001` のフリー用プリセット2種を台帳の末尾へ補充する。
    * 既に1件以上存在する場合は何も追加せず `false` を返す。
-   * @returns {boolean} プリセット3種を補充した場合は `true`、既に存在し補充しなかった場合は `false`
+   * @returns {boolean} プリセット2種を補充した場合は `true`、既に存在し補充しなかった場合は `false`
    */
   appendPresetsIfMissing() {
     if (this.#rules.length > 0) {
@@ -194,8 +194,8 @@ export class FreeRuleList {
     }
     const presetDefs = [
       {
-        id: 'free-rule-4p-ten5',
-        name: 'フリー4人 (点5)',
+        id: 'free-rule-4p',
+        name: 'フリー4人',
         tablePlayerCount: 4,
         isPreset: true,
         rate: 50,
@@ -204,18 +204,8 @@ export class FreeRuleList {
         topPrizeFee: 200,
       },
       {
-        id: 'free-rule-4p-tenpin',
-        name: 'フリー4人 (点ピン)',
-        tablePlayerCount: 4,
-        isPreset: true,
-        rate: 100,
-        chipPrice: 500,
-        gameFee: 600,
-        topPrizeFee: 200,
-      },
-      {
-        id: 'free-rule-3p-ten5',
-        name: 'フリー3人 (点5)',
+        id: 'free-rule-3p',
+        name: 'フリー3人',
         tablePlayerCount: 3,
         isPreset: true,
         rate: 50,
